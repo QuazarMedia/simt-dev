@@ -413,3 +413,30 @@ test('Q50: compare reads ablation from the local and legacy bench paths, and no-
     assert.doesNotMatch(draft.markdown, /rules\//, 'no-value drafts must cite section ids, not simt-dev rule paths');
   }
 });
+
+test('RA06: compare ADR drafts use the shared structured renderer without wall-clock dates', () => {
+  const input = {
+    draftId: 'ADR-DRAFT-001',
+    category: 'violated-rule',
+    title: 'Narrow a package rule',
+    affects: ['src/z.mjs', 'rules/core.md', 'src/z.mjs', 'src/a.mjs'],
+    supersedes: [{
+      adr: 'ADR-151',
+      source: 'simt',
+      ruling: 2,
+      kind: 'narrowed',
+      digest: `sha256:${'a'.repeat(64)}`,
+    }],
+    context: 'The same evidence always renders the same preview.',
+    rulings: ['**Narrow the rule.** Keep the useful constraint and remove the false positive.'],
+    consequences: ['Updates the repository policy through an explicit pinned edge.'],
+  };
+  const first = renderAdrDraft(input);
+  assert.equal(renderAdrDraft(input), first);
+  assert.match(first, /^simt-affects: \["rules\/core\.md", "src\/a\.mjs", "src\/z\.mjs"\]$/m);
+  assert.match(first, /^Status: draft · narrows simt:ADR-151 ruling 2$/m);
+  assert.match(first, /source: "simt"/);
+  assert.match(first, /kind: "narrowed"/);
+  assert.match(first, /digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"/);
+  assert.doesNotMatch(first, /\d{4}-\d{2}-\d{2}/);
+});

@@ -16,13 +16,42 @@ function normaliseKind(verb) {
 
 function unquote(value) {
   const t = String(value ?? '').trim();
-  return (t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))
-    ? t.slice(1, -1)
-    : t;
+  if (t.startsWith('"') && t.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(t);
+      if (typeof parsed === 'string') return parsed;
+    } catch {
+      // Legacy YAML may contain escapes JSON does not accept.
+    }
+    return t.slice(1, -1);
+  }
+  return t.startsWith("'") && t.endsWith("'") ? t.slice(1, -1).replace(/''/g, "'") : t;
+}
+
+function splitInlineList(inner) {
+  const parts = [];
+  let quote = null;
+  let escaped = false;
+  let start = 0;
+  for (let index = 0; index < inner.length; index += 1) {
+    const char = inner[index];
+    if (quote !== null) {
+      if (escaped) escaped = false;
+      else if (char === '\\' && quote === '"') escaped = true;
+      else if (char === quote) quote = null;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === ',') {
+      parts.push(inner.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(inner.slice(start));
+  return parts;
 }
 
 function parseInlineStringList(inner) {
-  return inner.trim() ? inner.split(',').map(unquote).filter(Boolean) : [];
+  return splitInlineList(inner).map(unquote).filter(Boolean);
 }
 
 function parseObjectLiteral(rawObj) {

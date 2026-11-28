@@ -51,6 +51,7 @@ export async function decideCommand(args, flags) {
   const journal = [];
   const res = await scaffoldDecision(root, {
     title,
+    source: flags.source,
     affects: explicitPaths,
     supersedes: flags.supersedes,
     write: mode.apply,
@@ -62,7 +63,7 @@ export async function decideCommand(args, flags) {
     return fail(
       res.errors[0],
       EXIT.USAGE,
-      `usage: ${CLI} decide "<title>" [--supersedes ADR-NNN:<ruling>] [--yes]`,
+      `usage: ${CLI} decide "<title>" [--source <id>] [--supersedes [source:]ADR-NNN[:ruling[:kind]]] [--yes]`,
     );
   }
 
@@ -84,6 +85,9 @@ export async function decideCommand(args, flags) {
       id: res.id,
       number: res.number,
       title: res.title,
+      source: res.source,
+      profile: res.profile,
+      template: res.template,
       file: res.file,
       path: res.relPath,
       affects: res.affects,
@@ -97,12 +101,18 @@ export async function decideCommand(args, flags) {
   const supersedesLabel =
     res.supersedes.length > 0
       ? res.supersedes
-          .map((s) => (s.ruling !== null ? `${s.adr} ruling ${s.ruling} (${s.kind})` : s.adr))
+          .map((s) => {
+            const target = s.source ? `${s.source}:${s.adr}` : s.adr;
+            return s.ruling !== null ? `${target} ruling ${s.ruling} (${s.kind})` : `${target} (${s.kind})`;
+          })
           .join('; ')
       : '(none)';
 
   const lines = [
     `id          ${res.id}`,
+    `source      ${res.source}`,
+    `profile     ${res.profile}`,
+    `template    ${res.template ?? '(built-in)'}`,
     `title       ${res.title}`,
     `file        ${res.relPath}`,
     `affects     ${res.affects.length > 0 ? res.affects.join(', ') : '(none)'}`,

@@ -5,6 +5,6 @@ Rendered from the command spec by `simt docs commands --yes`; do not edit by han
 | Command | Flags | What it does |
 | --- | --- | --- |
 | `simt decide lint` | `--check`, `--diff` | check every decision record for the structure a supersession needs |
-| `simt decide new "<title>" --yes` | `--yes`, `--check`, `--diff`, `--dry-run`, `--paths`, `--supersedes`, `--task` | scaffold a numbered decision record with its frontmatter |
+| `simt decide new "<title>" [--source <id>] --yes` | `--yes`, `--check`, `--diff`, `--dry-run`, `--paths`, `--source`, `--supersedes`, `--task` | scaffold a numbered decision record with its frontmatter |
 
 Writes to the repository: `simt decide new`. Each prints its plan and writes nothing without `--yes`.

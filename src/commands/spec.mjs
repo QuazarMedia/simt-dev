@@ -66,7 +66,7 @@ export const SPEC = [
   // The scaffold is the group's default, and it reads the rest of the line as its title:
   // `decide "a title"` is a title, never a subcommand, which is why the group declares
   // that its default takes arguments.
-  { path: 'decide new', usage: '"<title>" --yes', summary: 'scaffold a numbered decision record with its frontmatter', writes: 'repo', defaultFor: 'decide', flags: ["yes","check","diff","dry-run","paths","supersedes","task"], },
+  { path: 'decide new', usage: '"<title>" [--source <id>] --yes', summary: 'scaffold a numbered decision record with its frontmatter', writes: 'repo', defaultFor: 'decide', flags: ["yes","check","diff","dry-run","paths","source","supersedes","task"], },
   { path: 'distill', usage: '<skill|doc>', summary: 'turn a repository into a skill or rule proposal', flags: ["local"], },
   { path: 'docs commands', summary: 'render the command reference in docs/commands from the spec', writes: 'repo', defaultFor: 'docs', flags: ["yes","diff","dry-run"], },
   { path: 'doctor', usage: '[--fix]', mcp: { name: 'doctor', flags: [] }, summary: 'report what is wrong with this installation', writes: 'repo', flags: ["yes","diff","fix","workspace"], },

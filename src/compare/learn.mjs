@@ -18,6 +18,7 @@ import { basename, join } from 'node:path';
 import { mapCapped, DEFAULT_CONCURRENCY } from './parallel.mjs';
 
 import { policiesFor } from '../agenthooks/policy.mjs';
+import { renderDecisionDraft } from '../decisions/template.mjs';
 import { DEL_R_TOLERANCE, parseAblationArmName } from '../measure/ablation.mjs';
 import { evaluateRunRecord, loadPrices } from '../measure/metrics.mjs';
 import { loadRunRecords } from '../measure/records.mjs';
@@ -193,59 +194,12 @@ async function collectRepoAblationRecords(repoPath) {
   return records.map((rec) => evaluateRunRecord(rec, prices));
 }
 
-function formatAffectsList(affects) {
-  const sorted = [...new Set(affects.map(String).filter(Boolean))].sort();
-  return sorted.length > 0 ? `[${sorted.map((a) => JSON.stringify(a)).join(', ')}]` : '[]';
-}
-
-function formatSupersedesList(supersedes) {
-  if (!Array.isArray(supersedes) || supersedes.length === 0) return '[]';
-  return `[${supersedes
-    .map((s) => `{ adr: ${JSON.stringify(s.adr)}, ruling: ${s.ruling === null ? 'null' : s.ruling} }`)
-    .join(', ')}]`;
-}
-
 /**
  * Render a deterministic ADR draft markdown string (`Status: draft`).
  * Contains no wall-clock date so two runs over the same ledgers produce byte-identical output.
  */
-export function renderAdrDraft({
-  draftId,
-  category,
-  title,
-  affects = [],
-  supersedes = [],
-  context,
-  rulings = [],
-  consequences = [],
-}) {
-  const statusParts = ['draft'];
-  for (const s of supersedes) {
-    statusParts.push(s.ruling === null ? `supersedes ${s.adr}` : `supersedes ${s.adr} ruling ${s.ruling}`);
-  }
-  const lines = [
-    '---',
-    `simt-affects: ${formatAffectsList(affects)}`,
-    `simt-supersedes: ${formatSupersedesList(supersedes)}`,
-    '---',
-    `# ${draftId} — ${title}`,
-    '',
-    `Status: ${statusParts.join(' · ')}`,
-    `Category: ${category}`,
-    '',
-    '## Context',
-    '',
-    context,
-    '',
-    '## Rulings',
-    '',
-    ...rulings.flatMap((r, idx) => [`${idx + 1}. ${r}`, '']),
-    '## Consequences',
-    '',
-    ...consequences.map((c) => `- ${c}`),
-    '',
-  ];
-  return lines.join('\n');
+export function renderAdrDraft(input) {
+  return renderDecisionDraft(input);
 }
 
 /**

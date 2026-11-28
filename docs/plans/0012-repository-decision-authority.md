@@ -540,7 +540,7 @@ Compatibility and migration:
 
 | id | state | slice | depends | evidence |
 | --- | --- | --- | --- | --- |
-| RA01 | Queued | File authority, migration and resource-identity ADRs | none | pending |
+| RA01 | Complete | File authority, migration and resource-identity ADRs | none | pending — d14f1cf3 · test: node --test test/decisions-index.test.mjs test/decisions.test.mjs |
 | RA02 | Queued | Typed decision configuration and canonical source resolver | RA01 | pending |
 | RA03 | Queued | `simt conf` show, set, unset and lint | RA02 | pending |
 | RA04 | Queued | Source-qualified identity, parser profiles and shared catalog | RA02 | pending |

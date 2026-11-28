@@ -4,7 +4,7 @@
 // supersessions stated only in prose.
 
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { recordCreatedFile } from '../journal.mjs';
 import { decisionsDir } from '../decisions/dir.mjs';
 import { parseFrontmatter } from '../text/frontmatter.mjs';
@@ -42,28 +42,74 @@ export function parseSupersedesSpec(input) {
     for (const part of String(item).split(',')) {
       const token = part.trim();
       if (!token) continue;
-      const colonMatch = /^(ADR-\d{3,})(?:[:#](\d+))?(?::(superseded|narrowed|withdrawn))?$/i.exec(token);
+      const colonMatch = /^((?:[a-z][a-z0-9-]{0,63}:)?ADR-\d{3,})(?:[:#](\d+))?(?::(superseded|narrowed|withdrawn))?$/i.exec(token);
       if (colonMatch) {
+        const qualified = colonMatch[1];
+        const split = qualified.indexOf(':');
         entries.push({
-          adr: colonMatch[1].toUpperCase(),
+          adr: (split === -1 ? qualified : qualified.slice(split + 1)).toUpperCase(),
+          ...(split === -1 ? {} : { source: qualified.slice(0, split).toLowerCase() }),
           ruling: colonMatch[2] ? Number(colonMatch[2]) : null,
           kind: colonMatch[3] ? colonMatch[3].toLowerCase() : 'superseded',
         });
         continue;
       }
-      const proseMatch = /^(ADR-\d{3,})\s+ruling\s+(\d+)(?:\s+\(?(superseded|narrowed|withdrawn)\)?)?$/i.exec(token);
+      const proseMatch = /^((?:[a-z][a-z0-9-]{0,63}:)?ADR-\d{3,})\s+ruling\s+(\d+)(?:\s+\(?(superseded|narrowed|withdrawn)\)?)?$/i.exec(token);
       if (proseMatch) {
+        const qualified = proseMatch[1];
+        const split = qualified.indexOf(':');
         entries.push({
-          adr: proseMatch[1].toUpperCase(),
+          adr: (split === -1 ? qualified : qualified.slice(split + 1)).toUpperCase(),
+          ...(split === -1 ? {} : { source: qualified.slice(0, split).toLowerCase() }),
           ruling: Number(proseMatch[2]),
           kind: proseMatch[3] ? proseMatch[3].toLowerCase() : 'superseded',
         });
         continue;
       }
-      errors.push(`invalid --supersedes spec "${token}" (expected ADR-NNN or ADR-NNN:<ruling>[:<kind>])`);
+      errors.push(`invalid --supersedes spec "${token}" (expected [source:]ADR-NNN[:ruling[:kind]])`);
     }
   }
   return { entries, errors };
+}
+
+async function pinSupersedes(root, relDir, entries) {
+  if (entries.length === 0) return { entries, errors: [] };
+  const { loadDecisionCatalog } = await import('../decisions/catalog.mjs');
+  const catalog = await loadDecisionCatalog(root, { all: true });
+  const absDir = resolve(root, relDir);
+  const source = catalog.sources.find((candidate) => (
+    candidate.kind === 'repository' && resolve(candidate.root, candidate.dir) === absDir
+  )) ?? (catalog.sources.length === 1
+    ? catalog.sources[0]
+    : catalog.sources.find((candidate) => candidate.kind === 'repository'));
+  const sourceId = source?.id ?? 'repo';
+  const targets = new Map();
+  for (const record of catalog.records) {
+    const rows = targets.get(record.key) ?? [];
+    rows.push(record);
+    targets.set(record.key, rows);
+  }
+  const pinned = [];
+  const errors = [];
+  for (const entry of entries) {
+    const targetSource = entry.source ?? sourceId;
+    const key = `${targetSource}:${entry.adr}`;
+    const rows = targets.get(key) ?? [];
+    if (rows.length !== 1) {
+      errors.push(`${key} resolves to ${rows.length} decision records; a supersession target must be unambiguous`);
+      continue;
+    }
+    if (entry.digest && entry.digest !== rows[0].digest) {
+      errors.push(`${key} is pinned as ${entry.digest}, but its current digest is ${rows[0].digest}`);
+      continue;
+    }
+    pinned.push({
+      ...entry,
+      ...(entry.source ? { source: entry.source } : {}),
+      digest: rows[0].digest,
+    });
+  }
+  return { entries: pinned, errors };
 }
 
 /** Slugify an ADR title into a filename suffix. */
@@ -121,6 +167,8 @@ function formatSupersedesFrontmatter(supersedes) {
   const items = supersedes.map((entry) => {
     const parts = [`adr: "${entry.adr}"`, `ruling: ${entry.ruling === null ? 'null' : entry.ruling}`];
     if (entry.kind && entry.kind !== 'superseded') parts.push(`kind: "${entry.kind}"`);
+    if (entry.source) parts.push(`source: "${entry.source}"`);
+    if (entry.digest) parts.push(`digest: "${entry.digest}"`);
     return `{ ${parts.join(', ')} }`;
   });
   return `[${items.join(', ')}]`;
@@ -142,13 +190,13 @@ function renderDecisionScaffold({
   supersedes = [],
 }) {
   const cleanTitle = String(title ?? 'Untitled decision').trim() || 'Untitled decision';
-  const wholeSupersedes = supersedes.filter((s) => s.ruling === null).map((s) => s.adr);
+  const wholeSupersedes = supersedes.filter((s) => s.ruling === null).map((s) => s.source ? `${s.source}:${s.adr}` : s.adr);
   const partialSupersedes = supersedes.filter((s) => s.ruling !== null);
   const statusClauses = [`${status} · ${date}`];
   if (wholeSupersedes.length > 0) statusClauses.push(`supersedes ${wholeSupersedes.join(', ')}`);
   for (const p of partialSupersedes) {
     const verb = p.kind === 'narrowed' ? 'narrows' : p.kind === 'withdrawn' ? 'withdraws' : 'supersedes';
-    statusClauses.push(`${verb} ${p.adr} ruling ${p.ruling}`);
+    statusClauses.push(`${verb} ${p.source ? `${p.source}:` : ''}${p.adr} ruling ${p.ruling}`);
   }
 
   return [
@@ -198,8 +246,11 @@ export async function scaffoldDecision(root, options = {}) {
     ? options.affects.map((p) => String(p).trim()).filter(Boolean)
     : await diffAffectedPaths(root);
 
-  const { entries: supersedes, errors } = parseSupersedesSpec(options.supersedes);
-  if (errors.length > 0) return { ok: false, errors };
+  const parsed = parseSupersedesSpec(options.supersedes);
+  if (parsed.errors.length > 0) return { ok: false, errors: parsed.errors };
+  const pinned = await pinSupersedes(root, relDir, parsed.entries);
+  if (pinned.errors.length > 0) return { ok: false, errors: pinned.errors };
+  const supersedes = pinned.entries;
 
   // A dry run names the number without claiming it: the file must not exist
   // afterwards, so no exclusive create happens here.
@@ -395,4 +446,9 @@ export async function lintDecisions(decisionsDir, { historicalCutoff = 0 } = {})
     findings.push(...lintDecision(text, { file, historicalCutoff, declarationsByAdr }).findings);
   }
   return { ok: findings.length === 0, findings };
+}
+
+export async function lintDecisionCorpus(root, options = {}) {
+  const { lintDecisionAuthority } = await import('../decisions/authority.mjs');
+  return lintDecisionAuthority(root, options);
 }

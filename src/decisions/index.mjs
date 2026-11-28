@@ -27,7 +27,7 @@ import { packageVersion } from '../package-version.mjs';
 // evaluation would read an initialising binding on one of the two load
 // orders. Every use below happens at runtime, when both sides are loaded.
 import { COMMANDS } from '../commands/index.mjs';
-import { parseDecisionFrontmatter } from '../memory/decide.mjs';
+import { parseDecisionFrontmatter } from '../memory/decision-frontmatter.mjs';
 import { parseFrontmatter } from '../text/frontmatter.mjs';
 import { affectsTokens } from '../index/govern.mjs';
 import { PACKAGE_SOURCE_ID } from './config.mjs';
@@ -137,33 +137,74 @@ function statusParagraph(text, label = 'Status') {
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-/**
- * Rulings this record no longer stands behind, whole or in part.
- *
- * The shape is the reader's question rather than the writer's grammar: for each ruling
- * a later record moved, which record moved it and what it did. `ruling: null` is a
- * record that says "one ruling" without saying which, which is a fact about the record
- * and is carried rather than resolved by guessing.
- *
- * `by: null` is the same honesty in the other field: "narrowed by the same record"
- * resolves to the last record this status named, and a status that says "the same
- * record" without having named one leaves the question open rather than answering it
- * with the wrong record.
- *
- * @returns {{ruling: number|null, kind: string, by: string|null}[]}
- */
-function partialSupersessions(status) {
-  const out = [];
+/** Parse passive and active supersession prose without granting it authority. */
+export function proseSupersessionClaims(status) {
+  const claims = [];
+  const clean = String(status ?? '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*`]/g, '')
+    .replace(/\s+/g, ' ');
+  const source = '(?:([a-z][a-z0-9-]{0,63}):)?';
+  const passive = new RegExp(
+    `\\b(?:one ruling|rulings?\\s+(\\d+(?:\\s*(?:,|and)\\s*\\d+)*))\\s+(superseded|narrowed|withdrawn)\\s+by\\s+${source}(ADR-\\d{3,}|the same record)\\b`,
+    'gi',
+  );
+  const activeAfter = new RegExp(
+    `\\b(supersedes?|narrows|narrowed|withdraws|withdrawn)\\s+${source}(ADR-\\d{3,})\\s+rulings?\\s+(\\d+(?:\\s*(?:,|and)\\s*\\d+)*)\\b`,
+    'gi',
+  );
+  const activeWhole = new RegExp(
+    `\\b(supersedes?|narrows|narrowed|withdraws|withdrawn)\\s+${source}(ADR-\\d{3,})\\b(?!\\s+rulings?\\b)`,
+    'gi',
+  );
+  const activeBefore = new RegExp(
+    `\\b(supersedes?|narrows|narrowed|withdraws|withdrawn)\\s+rulings?\\s+(\\d+(?:\\s*(?:,|and)\\s*\\d+)*)\\s+of\\s+${source}(ADR-\\d{3,})\\b`,
+    'gi',
+  );
+
   let lastNamed = null;
-  const clause = /\b(?:one ruling|rulings?\s+(\d+(?:\s*(?:,|and)\s*\d+)*))\s+(superseded|narrowed|withdrawn)\s+by\s+(?:([a-z][a-z0-9-]{0,63}):)?(ADR-\d{3,}|the same record)\b/gi;
-  for (const m of status.matchAll(clause)) {
-    const [, list, kind, owner, ref] = m;
-    const by = /^ADR-/i.test(ref) ? (owner ? decisionKey(owner, ref) : ref.toUpperCase()) : lastNamed;
-    if (/^ADR-/i.test(ref)) lastNamed = by;
+  for (const match of clean.matchAll(passive)) {
+    const [raw, list, kind, owner, ref] = match;
+    const named = /^ADR-/i.test(ref) ? { adr: ref.toUpperCase(), source: owner?.toLowerCase() ?? null } : lastNamed;
+    if (/^ADR-/i.test(ref)) lastNamed = named;
     const rulings = list ? list.split(/\D+/).filter(Boolean).map(Number) : [null];
-    for (const ruling of rulings) out.push({ ruling, kind: kind.toLowerCase(), by });
+    for (const ruling of rulings) {
+      claims.push({ direction: 'passive', adr: named?.adr ?? null, source: named?.source ?? null, ruling, kind: kind.toLowerCase(), raw });
+    }
   }
-  return out;
+  for (const match of clean.matchAll(activeAfter)) {
+    const [raw, verb, owner, adr, list] = match;
+    for (const ruling of list.split(/\D+/).filter(Boolean).map(Number)) {
+      claims.push({ direction: 'active', adr: adr.toUpperCase(), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
+    }
+  }
+  for (const match of clean.matchAll(activeWhole)) {
+    const [raw, verb, owner, adr] = match;
+    claims.push({ direction: 'active', adr: adr.toUpperCase(), source: owner?.toLowerCase() ?? null, ruling: null, kind: verb.toLowerCase(), raw });
+  }
+  for (const match of clean.matchAll(activeBefore)) {
+    const [raw, verb, list, owner, adr] = match;
+    for (const ruling of list.split(/\D+/).filter(Boolean).map(Number)) {
+      claims.push({ direction: 'active', adr: adr.toUpperCase(), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
+    }
+  }
+  return claims;
+}
+
+function partialSupersessions(status) {
+  return proseSupersessionClaims(status)
+    .filter((claim) => claim.direction === 'passive')
+    .map(({ adr, source, ruling, kind }) => ({
+      ruling,
+      kind: normaliseProseKind(kind),
+      by: adr ? (source ? decisionKey(source, adr) : adr) : null,
+    }));
+}
+
+function normaliseProseKind(kind) {
+  if (kind.startsWith('narrow')) return 'narrowed';
+  if (kind.startsWith('withdraw')) return 'withdrawn';
+  return 'superseded';
 }
 
 /** Citations keep bare legacy IDs unless a source binding is supplied. */
@@ -547,6 +588,7 @@ const section = (names) => {
     // ordinal is one line of code — would otherwise be invisible, because no record in
     // the estate has both a word-numbered ruling and a partial supersession to catch it.
     rulingNumbers: printed.map((p) => p.number),
+    allRulingNumbers: withLead.map((item, index) => item.number ?? index + 1),
     rejected,
     // Named rather than stripped. A record that cites this org's repositories is still
     // the record; silently deleting the citation would hide which decisions were made in

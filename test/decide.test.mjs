@@ -22,6 +22,7 @@ import {
   scaffoldDecision,
 } from '../src/memory/decide.mjs';
 import { byId, DECISIONS_DIR, loadDecisions, parseDecision } from '../src/decisions/index.mjs';
+import { loadDecisionCatalog } from '../src/decisions/catalog.mjs';
 import { affectsTokens } from '../src/index/govern.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -124,6 +125,8 @@ test('R34: scaffoldDecision and simt decide generate an ADR that parses with ful
   );
   await git(['add', '-A'], { cwd: root });
   await git(['commit', '-qm', 'base'], { cwd: root });
+  const targetCatalog = await loadDecisionCatalog(root);
+  const targetDigest = targetCatalog.records.find((item) => item.key === 'repo:ADR-001').digest;
 
   // Edit src/engine.mjs so simt-affects picks it up from the diff.
   await writeFile(join(root, 'src', 'engine.mjs'), 'export const v = 2;\n');
@@ -142,10 +145,9 @@ test('R34: scaffoldDecision and simt decide generate an ADR that parses with ful
   assert.equal(preview.code, 0, preview.stderr);
   assert.match(preview.stdout, /ADR-002/);
   assert.match(preview.stdout, /simt-affects: \["src\/engine\.mjs"\]/);
-  assert.match(
-    preview.stdout,
-    /simt-supersedes: \[\{ adr: "ADR-001", ruling: 2 \}, \{ adr: "ADR-001", ruling: 3, kind: "narrowed" \}\]/,
-  );
+  assert.ok(preview.stdout.includes(
+    `simt-supersedes: [{ adr: "ADR-001", ruling: 2, digest: "${targetDigest}" }, { adr: "ADR-001", ruling: 3, kind: "narrowed", digest: "${targetDigest}" }]`,
+  ));
   assert.match(preview.stdout, /would write/);
 
   // Apply with --yes writes docs/decisions/ADR-002-structured-supersession-frontmatter.md.
@@ -168,8 +170,8 @@ test('R34: scaffoldDecision and simt decide generate an ADR that parses with ful
   assert.equal(payload.written, true);
   assert.deepEqual(payload.affects, ['src/engine.mjs']);
   assert.deepEqual(payload.supersedes, [
-    { adr: 'ADR-001', ruling: 2, kind: 'superseded' },
-    { adr: 'ADR-001', ruling: 3, kind: 'narrowed' },
+    { adr: 'ADR-001', ruling: 2, kind: 'superseded', digest: targetDigest },
+    { adr: 'ADR-001', ruling: 3, kind: 'narrowed', digest: targetDigest },
   ]);
 
   const generatedText = await readFile(join(root, payload.path), 'utf8');
@@ -179,8 +181,8 @@ test('R34: scaffoldDecision and simt decide generate an ADR that parses with ful
   assert.equal(singleParsed.decision.accepted, true);
   assert.deepEqual(singleParsed.decision.affects, ['src/engine.mjs']);
   assert.deepEqual(singleParsed.decision.supersedesRulings, [
-    { adr: 'ADR-001', ruling: 2, kind: 'superseded' },
-    { adr: 'ADR-001', ruling: 3, kind: 'narrowed' },
+    { adr: 'ADR-001', ruling: 2, kind: 'superseded', digest: targetDigest },
+    { adr: 'ADR-001', ruling: 3, kind: 'narrowed', digest: targetDigest },
   ]);
   assert.deepEqual(singleParsed.decision.summary.rulingNumbers, [1, 2]);
   assert.equal(singleParsed.decision.summary.rulingCount, 2);
@@ -223,6 +225,12 @@ test('R34: lint fails on partial supersession stated only in prose and passes wh
   // 1. Scaffolded ADR with structured frontmatter passes lint.
   const root = await mkdtemp(join(tmpdir(), 'simt-decide-lint-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = join(root, 'docs', 'decisions');
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, 'ADR-023-target.md'),
+    '# ADR-023 — Target\n\nStatus: accepted\n\n## Rulings\n\n1. **First ruling.** This target ruling exists so the scaffold can pin its current digest.\n\n2. **Second ruling.** This independent target ruling remains available for explicit replacement.\n',
+  );
 
   const scaffolded = await scaffoldDecision(root, {
     title: 'Replace ruling two',
@@ -312,8 +320,52 @@ test('R34: parseDecisionFrontmatter and parseSupersedesSpec support multi-line Y
     { adr: 'ADR-011', ruling: null, kind: 'superseded' },
   ]);
 
+  assert.deepEqual(parseSupersedesSpec(['simt:ADR-151:2:narrowed']).entries, [
+    { adr: 'ADR-151', source: 'simt', ruling: 2, kind: 'narrowed' },
+  ]);
   const badSpec = parseSupersedesSpec(['not-an-adr']);
   assert.equal(badSpec.errors.length, 1);
+});
+
+test('simt decide pins source-qualified package targets and refuses missing ones', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-decide-source-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const before = await loadDecisionCatalog(root);
+  const digest = before.records.find((item) => item.key === 'simt:ADR-151').digest;
+
+  const applied = await runCli([
+    'decide',
+    'Narrow package policy',
+    '--supersedes',
+    'simt:ADR-151:1:narrowed',
+    '--root',
+    root,
+    '--yes',
+    '--json',
+  ]);
+  assert.equal(applied.code, 0, applied.stderr);
+  const payload = JSON.parse(applied.stdout);
+  assert.deepEqual(payload.supersedes, [
+    { adr: 'ADR-151', source: 'simt', ruling: 1, kind: 'narrowed', digest },
+  ]);
+  const generated = await readFile(join(root, payload.path), 'utf8');
+  assert.match(generated, /narrows simt:ADR-151 ruling 1/);
+  const catalog = await loadDecisionCatalog(root);
+  const local = catalog.records.find((item) => item.key === 'repo:ADR-001');
+  assert.deepEqual(local.frontmatter.supersedes, payload.supersedes);
+
+  const missing = await runCli([
+    'decide',
+    'Missing package target',
+    '--supersedes',
+    'simt:ADR-999',
+    '--root',
+    root,
+    '--yes',
+    '--json',
+  ]);
+  assert.notEqual(missing.code, 0);
+  assert.match(`${missing.stdout}${missing.stderr}`, /simt:ADR-999 resolves to 0 decision records/);
 });
 
 test('a passive prose supersession is satisfied by the record it names declaring it', async (t) => {

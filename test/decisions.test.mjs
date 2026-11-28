@@ -55,6 +55,9 @@ async function runCli(args) {
 const PROSE_ONLY = (id) =>
   [`# ${id} — Something decided`, '', `Status: accepted · 2026-01-01`, '', '## Rulings', '', '1. **First ruling.** This ruling states a constraint clearly enough to be cited by number.', ''].join('\n');
 
+const STRUCTURED_REPLACEMENT = (id, target) =>
+  `---\nsimt-supersedes: ${JSON.stringify([{ adr: target }])}\n---\n\n${PROSE_ONLY(id)}`;
+
 test('decisionsDir: the manifest key wins over detection', async () => {
   const root = await scratch({
     'simt.json': JSON.stringify({ decisions: { dir: 'notes/adr' } }),
@@ -169,18 +172,34 @@ test('scaffoldDecision: an exclusive create never overwrites a collision', async
   }
 });
 
-test('rules why: the repo record overlays the shipped one, and both layers are named', async () => {
+test('rules why: bare lookup is repository-first and qualified lookup is exact', async () => {
   const { rulesWhyFacts } = await import('../src/commands/rules.mjs');
-  const root = await scratch({ 'docs/decisions/ADR-001-repo-first-thing.md': PROSE_ONLY('ADR-001') });
+  const root = await scratch({
+    'docs/decisions/ADR-001-repo-first-thing.md': PROSE_ONLY('ADR-001'),
+    'docs/decisions/ADR-002-replacement.md': STRUCTURED_REPLACEMENT('ADR-002', 'ADR-001'),
+  });
   try {
     const overlaid = await rulesWhyFacts(root, 'ADR-001');
     assert.equal(overlaid.direction, 'decision');
+    assert.equal(overlaid.adr.key, 'repo:ADR-001');
+    assert.equal(overlaid.adr.id, 'ADR-001');
     assert.equal(overlaid.adr.origin, 'repo', 'the same number resolves to the repo layer');
-    // Package ADR-001 is titled differently; the repo title must win, not merge.
+    assert.equal(overlaid.adr.supersededBy, 'repo:ADR-002');
+    assert.equal(overlaid.inForce.key, 'repo:ADR-002');
     assert.ok(!/centralise/i.test(overlaid.adr.title), `expected the repo title, got: ${overlaid.adr.title}`);
+    assert.equal(overlaid.matches.length, 2, 'both same-number records remain visible');
     const shipped = await rulesWhyFacts(root, 'ADR-099');
     assert.equal(shipped.adr.origin, 'package');
     assert.ok(shipped.origins['ADR-001'] === 'repo' && shipped.origins['ADR-099'] === 'package');
+    assert.equal(shipped.byKey['repo:ADR-001'], 'repo');
+    assert.equal(shipped.byKey['simt:ADR-001'], 'package');
+    const qualified = await rulesWhyFacts(root, 'simt:ADR-001');
+    assert.equal(qualified.adr.key, 'simt:ADR-001');
+    assert.equal(qualified.adr.origin, 'package');
+    assert.equal(qualified.adr.title, 'Push requires explicit approval');
+    const rule = await rulesWhyFacts(root, 'core');
+    const packageCitation = rule.adrs.find((decision) => decision.key === 'simt:ADR-001');
+    assert.equal(packageCitation.origin, 'package', 'a repository ADR-001 cannot hijack a shipped rule citation');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -205,19 +224,27 @@ test('rules why: an unknown decision points at rules decisions, not rules list',
 });
 
 test('rules decisions: one list, both layers, origins marked', async () => {
-  const root = await scratch({ 'docs/decisions/ADR-001-repo-first-thing.md': PROSE_ONLY('ADR-001') });
+  const root = await scratch({
+    'docs/decisions/ADR-001-repo-first-thing.md': PROSE_ONLY('ADR-001'),
+    'docs/decisions/ADR-002-replacement.md': STRUCTURED_REPLACEMENT('ADR-002', 'ADR-001'),
+  });
   try {
     const text = await runCli(['rules', 'decisions', '--root', root]);
     assert.equal(text.code, 0, text.stderr);
-    assert.match(text.stdout, /ADR-001\s+repo\s/);
-    assert.match(text.stdout, /ADR-099\s+package\s/);
+    assert.match(text.stdout, /repo:ADR-001\s+repo\s/);
+    assert.match(text.stdout, /simt:ADR-099\s+package\s/);
     const json = await runCli(['rules', 'decisions', '--root', root, '--json']);
     assert.equal(json.code, 0, json.stderr);
     const payload = JSON.parse(json.stdout);
-    const byId = new Map(payload.decisions.map((d) => [d.id, d]));
-    assert.equal(byId.get('ADR-001').origin, 'repo');
-    assert.equal(byId.get('ADR-099').origin, 'package');
-    assert.ok(byId.get('ADR-001').title.length > 0 && byId.get('ADR-001').status.length > 0);
+    const byKey = new Map(payload.decisions.map((d) => [d.key, d]));
+    assert.equal(byKey.get('repo:ADR-001').id, 'ADR-001');
+    assert.equal(byKey.get('repo:ADR-001').origin, 'repo');
+    assert.equal(byKey.get('repo:ADR-001').supersededBy, 'repo:ADR-002', 'listing replacement facts come from valid authority edges');
+    assert.equal(byKey.get('simt:ADR-001').origin, 'package');
+    assert.equal(byKey.get('simt:ADR-099').origin, 'package');
+    assert.equal(payload.origins['ADR-001'], 'repo');
+    assert.equal(payload.byKey['simt:ADR-001'], 'package');
+    assert.ok(byKey.get('repo:ADR-001').title.length > 0 && byKey.get('repo:ADR-001').status.length > 0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

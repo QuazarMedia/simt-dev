@@ -42,12 +42,24 @@ test('why filters registry skills, explains supersession and refreshes stale gov
   const legacy = await why('--retrieval', 'v1');
   assert.ok(legacy.items.some(({ id }) => id === 'tree-glob'));
   assert.ok(legacy.items.some(({ id }) => id === 'foreign-edge'));
+  assert.deepEqual(legacy.items.filter(({ kind }) => kind === 'decision').map(({ id }) => id), ['repo:ADR-002']);
+  assert.deepEqual(legacy.historical.map(({ id }) => id), ['repo:ADR-001']);
   const cold = await why();
   assert.equal(cold.basis, 'worktree');
   assert.deepEqual(cold.items.filter(({ kind }) => kind === 'skill').map(({ id }) => id), ['native-node']);
   assert.ok(cold.items.some(({ id }) => id === '@subject-owners'));
-  assert.deepEqual(cold.historical, [{ kind: 'decision', id: 'repo:ADR-001', detail: 'Old policy', supersededBy: 'repo:ADR-002' }]);
+  assert.deepEqual(cold.historical, [{
+    kind: 'decision', id: 'repo:ADR-001', key: 'repo:ADR-001', detail: 'Old policy',
+    source: 'repo', authority: 'repository', effective: false, conflicts: [],
+    supersededBy: 'repo:ADR-002', replacements: ['repo:ADR-002'],
+  }]);
   assert.deepEqual(cold.items.filter(({ kind }) => kind === 'decision').map(({ id }) => id), ['repo:ADR-002']);
+
+  const directory = await simt(['why', 'src', '--retrieval', 'v2', '--json'], { cwd: root });
+  assert.equal(directory.code, 0, directory.stderr || directory.stdout);
+  const directoryFacts = JSON.parse(directory.stdout);
+  assert.ok(directoryFacts.counts.some(({ id }) => id === 'repo:ADR-002'));
+  assert.ok(directoryFacts.historical.some(({ id, fileCount }) => id === 'repo:ADR-001' && fileCount > 0));
 
   await reindex(root);
   const warm = await why();

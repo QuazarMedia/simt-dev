@@ -69,7 +69,7 @@ export async function governanceBasis(root, ctx, inputState) {
   const state = inputState ?? await governanceInputState(root);
   const { dir, revisions, signals, decisions } = state;
   const files = ctx.filesList ?? (ctx.filesSorted ? [...ctx.files] : [...ctx.files].sort(cmp));
-  const basis = digestOf(JSON.stringify([2, packageVersion(), new Date().toISOString().slice(0, 10), dir,
+  const basis = digestOf(JSON.stringify([3, packageVersion(), new Date().toISOString().slice(0, 10), dir,
     decisions, revisions, files, [...ctx.commands].sort(cmp), [...signals].sort(cmp)]));
   return { basis, dir, signals };
 }
@@ -82,17 +82,6 @@ async function ownersText(root) {
   return '';
 }
 
-function replacementKeys(record) {
-  const keys = new Set();
-  if (record.supersededBy) {
-    for (const key of Array.isArray(record.supersededBy) ? record.supersededBy : [record.supersededBy]) keys.add(key);
-  }
-  for (const ruling of record.rulings ?? []) {
-    for (const key of ruling.supersededBy ?? []) keys.add(key);
-  }
-  return [...keys].sort(cmp);
-}
-
 export async function governanceSnapshot(root, ctx, { targets = ctx.files, basis, authority = null, decisionInput = null } = {}) {
   const stamp = basis ?? await governanceBasis(root, ctx);
   const facts = decisionInput ?? (await governanceInputState(root)).decisions;
@@ -101,6 +90,13 @@ export async function governanceSnapshot(root, ctx, { targets = ctx.files, basis
   const nodes = new Map();
   const edges = new Map();
   const tokens = new Map();
+  const replacements = new Map();
+  for (const edge of view.edges ?? []) {
+    if (!edge.valid || !edge.active) continue;
+    const keys = replacements.get(edge.target) ?? new Set();
+    keys.add(edge.from);
+    replacements.set(edge.target, keys);
+  }
   function node(kind, id, detail, supersededBy = null, metadata = {}) {
     const key = `${kind}:${id}`;
     if (!nodes.has(key)) nodes.set(key, { key, kind, id, detail, supersededBy, ...metadata });
@@ -110,7 +106,7 @@ export async function governanceSnapshot(root, ctx, { targets = ctx.files, basis
     edges.set(JSON.stringify([src, kind, dst]), { src, kind, dst });
   }
   for (const decision of view.records) {
-    const src = node('decision', decision.key, decision.title, replacementKeys(decision).join(' ') || null, {
+    const src = node('decision', decision.key, decision.title, [...(replacements.get(decision.key) ?? [])].sort().join(' ') || null, {
       source: decision.source,
       authority: decision.sourceKind === 'package' ? 'baseline' : 'repository',
       effective: Boolean(decision.effective),

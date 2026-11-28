@@ -14,20 +14,31 @@
 // one, because "this rule has no decision behind it" is exactly the fact a
 // reviewer needs and exactly the fact an empty output would hide.
 
-import { readdir } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { repoContext } from '../context.mjs';
-import { join } from 'node:path';
-import { renderDecisionsIndex } from '../decisions/index-doc.mjs';
+import { join, relative, resolve, sep } from 'node:path';
+import { renderDecisionsIndex, renderRepositoryDecisionsIndex } from '../decisions/index-doc.mjs';
 import { applyPlan, change } from '../write/plan.mjs';
 import { readBefore } from '../diff.mjs';
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { select } from '../projection/project.mjs';
 import { loadMdcRules } from '../projection/mdc.mjs';
-import { byId, citations, loadDecisionsCached, redactEstate } from '../decisions/index.mjs';
-import { DECISIONS_DIR } from '../decisions/index.mjs';
-import { decisionsDir } from '../decisions/dir.mjs';
+import { citations, decisionKey, DECISIONS_DIR, parseDecisionKey, redactEstate } from '../decisions/index.mjs';
+import { loadDecisionAuthority } from '../decisions/authority.mjs';
+import { resolveDecisionSources } from '../decisions/source.mjs';
+import { DEFAULT_SOURCE_ID, PACKAGE_SOURCE_ID } from '../decisions/config.mjs';
 import { nearMatches } from '../resolve/near.mjs';
 import { CLI } from '../name.mjs';
+import { commandRoot } from '../repo-root.mjs';
+
+const PACKAGE_ROOT = resolve(DECISIONS_DIR, '..', '..');
+const DECISION_READ_ERRORS = new Set([
+  'decision-config-invalid',
+  'decision-source-escape',
+  'decision-profile-invalid',
+  'decision-id-mismatch',
+  'decision-read-bound-exceeded',
+]);
 
 const kb = (bytes) => `${(bytes / 1000).toFixed(1)}k`;
 
@@ -180,36 +191,180 @@ function rulesFailure(message, remedy, exitCode) {
   throw Object.assign(new Error(message), { remedy, exitCode });
 }
 
-/**
- * The merged decision index: the package's shipped records underlay the
- * repository's own, which win on an id collision.
- *
- * Before this, a consumer with its own ADR-001/002 read `rules why core` as
- * settled by *their* ADR-001 while the package's ADR-003…009 — the ones the
- * shipped rules actually cite — reported MISSING. The overlay keeps both
- * visible: every decision carries which layer it came from, so a same-number
- * collision reads as two records, never as one answer wearing the wrong title.
- *
- * @returns {{ok: boolean, decisions: object[], errors: string[], origins: Record<string,'repo'|'package'>}}
- */
-async function loadDecisionsFor(root, all) {
-  // one resolution (manifest key, then detection) and the shared cache,
-  // so `rules why` answers from the repository's own records without re-parsing
-  // every record on every call. No root means the package's own records.
-  const pkg = await loadDecisionsCached({ root, dir: DECISIONS_DIR, all });
-  if (!root) return { ...pkg, origins: Object.fromEntries(pkg.decisions.map((d) => [d.id, 'package'])) };
-  const relDir = await decisionsDir(root);
-  const absDir = join(root, relDir);
-  const hasLocal = (await readdir(absDir).catch(() => [])).some((n) => /^ADR-\d{3,}-.*\.md$/i.test(n));
-  if (!hasLocal) return { ...pkg, origins: Object.fromEntries(pkg.decisions.map((d) => [d.id, 'package'])) };
-  const local = await loadDecisionsCached({ root, dir: absDir, all });
-  const merged = new Map(pkg.decisions.map((d) => [d.id, d]));
-  const origins = Object.fromEntries(pkg.decisions.map((d) => [d.id, 'package']));
-  for (const d of local.decisions) {
-    merged.set(d.id, d);
-    origins[d.id] = 'repo';
+function decisionOrigin(record) {
+  return record.sourceKind === 'package' || record.source === PACKAGE_SOURCE_ID ? 'package' : 'repo';
+}
+
+function publicDecision(record) {
+  return {
+    ...record,
+    id: record.localId,
+    key: record.key,
+    origin: decisionOrigin(record),
+    conflicts: [...(record.conflicts ?? [])],
+  };
+}
+
+function ruleDecisionSource(rule, view = null) {
+  if (rule.origin !== 'local') return PACKAGE_SOURCE_ID;
+  const repositories = (view?.sources ?? []).filter((source) => source.kind === 'repository');
+  return repositories.length === 1 ? repositories[0].id : DEFAULT_SOURCE_ID;
+}
+
+function decisionErrors(view) {
+  return view.findings
+    .filter((finding) => finding.blocking && DECISION_READ_ERRORS.has(finding.code))
+    .map((finding) => finding.detail);
+}
+
+function effectiveDecision(record, view, decisions) {
+  const index = new Map(decisions.map((decision) => [decision.key, decision]));
+  const incoming = new Map();
+  const outgoing = new Map();
+  for (const edge of view.edges ?? []) {
+    if (!edge.valid || !edge.active || edge.scope !== 'record' || edge.kind === 'narrowed') continue;
+    const replacements = incoming.get(edge.target) ?? new Set();
+    replacements.add(edge.from);
+    incoming.set(edge.target, replacements);
+    const targets = outgoing.get(edge.from) ?? new Set();
+    targets.add(edge.target);
+    outgoing.set(edge.from, targets);
   }
-  return { ok: pkg.ok && local.ok, decisions: [...merged.values()], errors: [...pkg.errors, ...local.errors], origins };
+  const chain = new Map();
+  const terminals = new Map();
+  const visiting = new Set();
+  const visited = new Set();
+  function visit(current) {
+    if (current.conflicts?.length) return;
+    if (current.effective) {
+      terminals.set(current.key, current);
+      return;
+    }
+    if (visiting.has(current.key) || visited.has(current.key)) return;
+    visiting.add(current.key);
+    for (const key of [...(incoming.get(current.key) ?? [])].sort()) {
+      const next = index.get(key);
+      if (!next) continue;
+      chain.set(next.key, next);
+      visit(next);
+    }
+    visiting.delete(current.key);
+    visited.add(current.key);
+  }
+  visit(record);
+  if (terminals.size === 1) {
+    const ordered = [];
+    const seen = new Set();
+    const active = new Set();
+    function order(key) {
+      if (seen.has(key) || active.has(key)) return;
+      active.add(key);
+      for (const target of [...(outgoing.get(key) ?? [])].sort()) {
+        if (chain.has(target)) order(target);
+      }
+      active.delete(key);
+      seen.add(key);
+      ordered.push(key);
+    }
+    for (const key of [...chain.keys()].sort()) order(key);
+    chain.clear();
+    for (const key of ordered) chain.set(key, index.get(key));
+  }
+  return {
+    record: terminals.size === 1 ? [...terminals.values()][0] : null,
+    chain: [...chain.values()].filter((decision) => decision.key !== record.key).map(publicDecision),
+  };
+}
+
+function decisionFacts(record, view, decisions) {
+  const incoming = (view.edges ?? [])
+    .filter((edge) => edge.valid && edge.active && edge.target === record.key);
+  const replacements = incoming
+    .map((edge) => {
+      const decision = decisions.find((candidate) => candidate.key === edge.from);
+      return decision ? {
+        kind: edge.kind,
+        ruling: edge.ruling ?? null,
+        id: decision.localId,
+        key: decision.key,
+        title: decision.title,
+        status: decision.status,
+        effective: Boolean(decision.effective),
+        conflicts: [...(decision.conflicts ?? [])],
+      } : null;
+    })
+    .filter(Boolean);
+  const partial = incoming
+    .filter((edge) => edge.scope === 'ruling')
+    .map((edge) => {
+      const decision = decisions.find((candidate) => candidate.key === edge.from);
+      return decision ? {
+        ruling: edge.ruling,
+        kind: edge.kind,
+        by: record.source === PACKAGE_SOURCE_ID || decision.source !== record.source ? decision.key : decision.localId,
+        byKey: decision.key,
+      } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => (a.ruling ?? 0) - (b.ruling ?? 0) || a.kind.localeCompare(b.kind) || a.byKey.localeCompare(b.byKey));
+  const partialClaims = [...partial];
+  const seenPartial = new Set(partial.map((entry) => JSON.stringify([entry.ruling, entry.kind, entry.byKey])));
+  for (const entry of record.partial ?? []) {
+    const byKey = entry.by ? parseDecisionKey(entry.by) ? entry.by : decisionKey(record.source, entry.by) : null;
+    const signature = JSON.stringify([entry.ruling ?? null, entry.kind, byKey]);
+    if (seenPartial.has(signature)) continue;
+    seenPartial.add(signature);
+    partialClaims.push({
+      ruling: entry.ruling ?? null,
+      kind: entry.kind,
+      by: record.source === PACKAGE_SOURCE_ID || !entry.by?.startsWith(`${record.source}:`) ? byKey : parseDecisionKey(byKey)?.localId ?? entry.by,
+      byKey,
+    });
+  }
+  partialClaims.sort((a, b) => (a.ruling ?? 0) - (b.ruling ?? 0) || a.kind.localeCompare(b.kind) || String(a.byKey).localeCompare(String(b.byKey)));
+  const summary = {
+    ...record.summary,
+    ruled: (record.summary?.ruled ?? []).map((text, index) => {
+      const number = record.summary?.rulingNumbers?.[index];
+      const hit = partial.find((entry) => entry.ruling === number);
+      const by = hit && hit.byKey.startsWith(`${record.source}:`) ? parseDecisionKey(hit.byKey)?.localId ?? hit.by : hit?.by;
+      const annotation = hit ? ` (${hit.kind} by ${by})` : '';
+      return annotation && !new RegExp(`\\(${hit.kind} by [^)]+\\)$`).test(text) ? `${text}${annotation}` : text;
+    }),
+  };
+  const effective = effectiveDecision(record, view, decisions);
+  const replacing = incoming.filter((edge) => edge.scope === 'record' && edge.kind !== 'narrowed');
+  return {
+    ...publicDecision(record),
+    summary,
+    partial: partialClaims,
+    replacements,
+    supersededBy: replacing.length === 1 ? replacing[0].from : null,
+    inForce: effective.record ? publicDecision(effective.record) : null,
+    chain: effective.chain,
+  };
+}
+
+/** The canonical decision index, with legacy bare-ID provenance kept alongside it. */
+async function loadDecisionsFor(root, all) {
+  const view = await loadDecisionAuthority(root ?? PACKAGE_ROOT, { all });
+  const errors = decisionErrors(view);
+  const decisions = view.records.map(publicDecision);
+  const origins = {};
+  const byKey = {};
+  for (const decision of decisions) {
+    if (decision.origin === 'repo' || !Object.hasOwn(origins, decision.id)) origins[decision.id] = decision.origin;
+    byKey[decision.key] = decision.origin;
+  }
+  return {
+    ok: errors.length === 0,
+    decisions,
+    errors,
+    origins,
+    byKey,
+    findings: view.findings,
+    authority: view,
+  };
 }
 
 /** The catalogue both surfaces answer from: every rule, its decisions, and the selection. */
@@ -218,20 +373,27 @@ export async function rulesCatalogue(root, { selectFor = null, ctx = null } = {}
   // `selectFor` is a different repository: the caller asked for the catalogue here and
   // the selection there, so it gets its own context rather than this repository answer.
   const selection = selectFor ? await selectionFor(rules, selectFor, repoContext(selectFor)) : null;
+  const resolved = await resolveDecisionSources(root ?? PACKAGE_ROOT);
+  const repositories = resolved.sources.filter((source) => source.kind === 'repository');
+  const localDecisionSource = repositories.length === 1 ? repositories[0].id : DEFAULT_SOURCE_ID;
   return {
-    rules: sorted(rules).map((r) => ({
-      id: r.id,
-      title: r.title,
-      origin: r.origin,
-      source: r.source,
-      applies: r.applies,
-      optIn: r.optIn ?? false,
-      fallback: r.fallback,
-      bytes: r.bytes,
-      error: r.error,
-      adrs: citations(r.body),
-      selected: selection ? selection.selected.has(r.id) : null,
-    })),
+    rules: sorted(rules).map((r) => {
+      const decisionKeys = citations(r.body, r.origin === 'local' ? localDecisionSource : PACKAGE_SOURCE_ID);
+      return {
+        id: r.id,
+        title: r.title,
+        origin: r.origin,
+        source: r.source,
+        applies: r.applies,
+        optIn: r.optIn ?? false,
+        fallback: r.fallback,
+        bytes: r.bytes,
+        error: r.error,
+        adrs: decisionKeys.map((key) => parseDecisionKey(key)?.localId ?? key),
+        decisionKeys,
+        selected: selection ? selection.selected.has(r.id) : null,
+      };
+    }),
     broken,
     notes: selection?.notes ?? [],
   };
@@ -243,29 +405,41 @@ export async function rulesCatalogue(root, { selectFor = null, ctx = null } = {}
  */
 export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}) {
   const { rules } = await load(root, ctx ?? repoContext(root));
-  if (/^ADR-\d{3,}$/i.test(what)) {
-    const id = what.toUpperCase();
-    const { ok, decisions, errors, origins } = await loadDecisionsFor(root, all);
+  const qualified = parseDecisionKey(what);
+  if (qualified || /^ADR-\d{3,}$/i.test(what)) {
+    const localId = qualified?.localId ?? what.toUpperCase();
+    const key = qualified ? decisionKey(qualified.source, localId) : null;
+    const { ok, decisions, errors, origins, byKey, authority } = await loadDecisionsFor(root, all);
     if (!ok) {
       rulesFailure(errors[0], 'the decision records must be readable for provenance to work', EXIT.CONFIG);
     }
-    const record = decisions.find((x) => x.id === id) ?? null;
-    // Was 'list them with: ls docs/decisions/' - a path relative to simt-dev's own
-    // tree, which resolves to nothing in the repo the reader is standing in. The
-    // remedy must be a command they can run (the decisions list, not the
-    // rules list - the reader asked about a decision, not a rule).
-    if (!record) rulesFailure(`no decision record ${id}`, `list the known decisions with: ${CLI} rules decisions`, EXIT.USAGE);
-    const replacement = record.supersededBy ? decisions.find((x) => x.id === record.supersededBy) : null;
+    const candidates = key
+      ? decisions.filter((decision) => decision.key === key)
+      : decisions.filter((decision) => decision.localId === localId);
+    const repository = candidates.filter((decision) => decision.origin === 'repo');
+    const packageRows = candidates.filter((decision) => decision.origin === 'package');
+    const record = key
+      ? (candidates.length === 1 ? candidates[0] : null)
+      : (repository.length === 1 ? repository[0] : repository.length > 1 ? null : packageRows.length === 1 ? packageRows[0] : null);
+    if (!record) {
+      const reason = candidates.length > 1
+        ? `${localId} is ambiguous across decision sources; use ${candidates.map((decision) => decision.key).join(' or ')}`
+        : `no decision record ${key ?? localId}`;
+      rulesFailure(reason, `list the known decisions with: ${CLI} rules decisions`, EXIT.USAGE);
+    }
+    const facts = decisionFacts(record, authority, decisions);
     return {
       direction: 'decision',
-      id,
-      adr: { ...record, origin: origins[id] ?? 'package' },
+      id: record.localId,
+      key: record.key,
+      matches: candidates.map((decision) => ({ id: decision.localId, key: decision.key, origin: decision.origin })),
+      adr: facts,
       origins,
-      supersededBy: replacement ? { id: replacement.id, title: replacement.title } : null,
-      inForce: replacement
-        ? { id: replacement.id, status: replacement.status, summary: replacement.summary }
-        : { id: record.id, status: record.status, summary: record.summary },
-      rules: rules.filter((r) => citations(r.body).includes(id)).map((r) => r.id),
+      byKey,
+      supersededBy: facts.supersededBy ? decisions.find((decision) => decision.key === facts.supersededBy) ?? null : null,
+      replacement: facts.inForce && facts.inForce.key !== facts.key ? facts.inForce : null,
+      inForce: facts.inForce,
+      rules: rules.filter((r) => citations(r.body, ruleDecisionSource(r, authority)).includes(record.key)).map((r) => r.id),
     };
   }
   const rule = rules.find((r) => r.id === what);
@@ -277,13 +451,13 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
       EXIT.USAGE,
     );
   }
-  const { ok, decisions, errors, origins } = await loadDecisionsFor(root, all);
+  const { ok, decisions, errors, origins, byKey, authority } = await loadDecisionsFor(root, all);
   if (!ok) {
     rulesFailure(errors[0], 'the decision records must be readable for provenance to work', EXIT.CONFIG);
   }
-  const index = byId(decisions);
-  const cited = citations(rule.body);
-  const others = rules.filter((r) => r.id !== rule.id && citations(r.body).some((c) => cited.includes(c)));
+  const index = new Map(decisions.map((decision) => [decision.key, decision]));
+  const cited = citations(rule.body, ruleDecisionSource(rule, authority));
+  const others = rules.filter((r) => r.id !== rule.id && citations(r.body, ruleDecisionSource(r, authority)).some((c) => cited.includes(c)));
   return {
     direction: 'rule',
     id: rule.id,
@@ -291,10 +465,19 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
     title: rule.title ?? null,
     source: rule.source,
     origin: rule.origin,
-    adrs: cited.map((c) => (index.has(c) ? { ...index.get(c), origin: origins[c] ?? 'package' } : { id: c, missing: true })),
+    adrs: cited.map((key) => {
+      const decision = index.get(key);
+      return decision ? decisionFacts(decision, authority, decisions) : {
+        id: parseDecisionKey(key)?.localId ?? key,
+        key,
+        missing: true,
+      };
+    }),
+    decisionKeys: cited,
     uncited: cited.length === 0,
     others: others.map((r) => r.id),
     origins,
+    byKey,
   };
 }
 
@@ -315,9 +498,11 @@ export async function showCommand(args, flags) {
     );
   }
 
-  const adrs = citations(rule.body);
+  const resolved = await resolveDecisionSources(commandRoot(flags));
+  const decisionKeys = citations(rule.body, ruleDecisionSource(rule, resolved));
+  const adrs = decisionKeys.map((key) => parseDecisionKey(key)?.localId ?? key);
   if (isJson(flags)) {
-    emitJson({ ok: !rule.error, ...rule, adrs });
+    emitJson({ ok: !rule.error, ...rule, adrs, decisionKeys });
     return rule.error ? EXIT.FAIL : EXIT.OK;
   }
 
@@ -330,7 +515,7 @@ export async function showCommand(args, flags) {
       `origin      ${rule.origin}`,
       `source      ${rule.source}`,
       `bytes       ${rule.bytes}`,
-      `adrs        ${adrs.length > 0 ? adrs.join(', ') : 'NONE - no decision is cited by this rule'}`,
+      `adrs        ${decisionKeys.length > 0 ? decisionKeys.join(', ') : 'NONE - no decision is cited by this rule'}`,
       '',
       rule.body,
     ].join('\n'),
@@ -347,7 +532,7 @@ export async function showCommand(args, flags) {
  */
 export async function whyCommand(args, flags) {
   const what = args[0];
-  if (!what) return fail('rules why needs a rule id or an ADR id', EXIT.USAGE, `usage: ${CLI} rules why <rule-id|ADR-NNN>`);
+  if (!what) return fail('rules why needs a rule id or an ADR id', EXIT.USAGE, `usage: ${CLI} rules why <rule-id|ADR-NNN|source:ADR-NNN>`);
 
   let facts;
   try {
@@ -380,16 +565,19 @@ function ruleDirection(facts, flags) {
 
   lines.push('', `settled by ${facts.adrs.length} decision${facts.adrs.length === 1 ? '' : 's'}`);
   for (const d of facts.adrs) {
+    const label = d.key ?? d.id;
     if (d.missing) {
-      lines.push(`  ${d.id}  MISSING - the rule cites it, but neither this repo nor this installation has a record of it`);
+      lines.push(`  ${label}  MISSING - the rule cites it, but neither this repo nor this installation has a record of it`);
       lines.push(`          remedy: list the known decisions with: ${CLI} rules decisions`);
       continue;
     }
-    lines.push(`  ${d.id}  [${d.origin ?? 'package'}]  ${d.title}`);
-    lines.push(`          ${d.status}`);
+    lines.push(`  ${label}  [${d.origin ?? 'package'}]  ${d.title}`);
+    lines.push(`          ${d.status}${d.effective ? '' : ' (not in force)'}`);
+    for (const conflict of d.conflicts ?? []) lines.push(`          CONFLICT ${conflict}`);
     if (d.supersededBy) {
-      // Never print a reversed ruling as if it were current.
       lines.push(`          SUPERSEDED by ${d.supersededBy} - read that record instead`);
+    } else if (d.effective === false && !d.inForce) {
+      lines.push('          NO UNIQUE EFFECTIVE REPLACEMENT - this record cannot be applied as policy');
     }
   }
 
@@ -408,25 +596,21 @@ function adrDirection(facts, flags) {
   const restates = facts.rules;
 
   const lines = [
-    `${d.id} - ${d.title}`,
+    `${d.key ?? d.id} - ${d.title}`,
     '',
-    `origin    ${d.origin ?? 'package'}${d.origin === 'repo' ? ' (this repository overlays the shipped record of the same number)' : ''}`,
-    `status    ${d.status}`,
+    `origin    ${d.origin ?? 'package'} (${d.source ?? 'simt'})`,
+    `status    ${d.status}${d.effective ? '' : ' (not in force)'}`,
     `restates  ${restates.length > 0 ? restates.join(', ') : '(no rule cites it)'}`,
   ];
+  for (const conflict of d.conflicts ?? []) lines.push(`conflict  ${conflict}`);
   if (d.supersededBy) lines.push(`SUPERSEDED by ${d.supersededBy} - this record is retained as evidence, not as policy.`);
   if (d.supersedes.length > 0) lines.push(`supersedes  ${d.supersedes.join(', ')}`);
   const partialForward = (d.supersedesRulings ?? []).filter((s) => s.ruling !== null);
   if (partialForward.length > 0) {
     lines.push(
-      `supersedes  ${partialForward.map((s) => `${s.adr} ruling ${s.ruling} (${s.kind})`).join('; ')}`,
+      `supersedes  ${partialForward.map((s) => `${s.source === d.source ? s.adr : s.targetKey ?? s.adr} ruling ${s.ruling} (${s.kind})`).join('; ')}`,
     );
   }
-  // A partial supersession is named here as well as on the ruling it moved, because the
-  // two print different sets: this prints every ruling the record lost, and the
-  // annotation prints the ones inside the excerpt below. A ruling past the excerpt
-  // exists in the estate but not in this output, and the status line above is the only
-  // other place it appears - which is the sentence the parser used to truncate.
   if (d.partial.length > 0) {
     lines.push(
       `partial    ${d.partial
@@ -435,22 +619,24 @@ function adrDirection(facts, flags) {
     );
   }
 
-  // A superseded record must not print its own ruling. ADR-011 ruled that Windows is
-  // supported; ADR-012 reversed it the same day. Printing "Windows is a supported v1
-  // platform" under a SUPERSEDED banner is a reversed instruction with a warning
-  // attached, and an agent that skims the ruling and not the banner acts on the
-  // reversal. This is the failure the decision index's own header names: a provenance
-  // feature that proves provenance but not currency.
-  const replacement = facts.replacement;
+  const replacement = facts.inForce && facts.inForce.key !== d.key ? facts.inForce : null;
+  if (!facts.inForce && d.effective === false) {
+    lines.push('', 'in force   NONE - no unique effective replacement establishes policy for this record');
+    emit(lines.join('\n'));
+    return EXIT.OK;
+  }
   const effective = replacement ?? d;
 
   if (replacement) {
     lines.push(
       '',
-      `instead     ${replacement.id} - ${replacement.title}`,
+      `instead     ${replacement.key ?? replacement.id} - ${replacement.title}`,
       `            status ${replacement.status}`,
     );
+    if (d.chain.length > 1) lines.push(`chain      ${d.chain.map((record) => record.key).join(' -> ')}`);
   }
+
+  const estate = (value) => effective.origin === 'package' ? redactEstate(value) : value;
 
   // The reason the ruling is printed at all, and not a pointer to this command: the
   // reader arrived here from a `(ADR-NNN)` citation in a rule, and the only question
@@ -462,7 +648,7 @@ function adrDirection(facts, flags) {
   // that owns none of those files.
   if (effective.summary.ruled.length > 0) {
     lines.push('', replacement ? 'ruled now' : 'ruled');
-    for (const r of effective.summary.ruled) lines.push(`  - ${redactEstate(r)}`);
+    for (const r of effective.summary.ruled) lines.push(`  - ${estate(r)}`);
     // The count, because the excerpt above is two rulings and a record may carry eight.
     // Without it the header reads as a claim about everything the record settled, which
     // is how a reader goes looking for a ruling that was never printed and concludes it
@@ -471,7 +657,7 @@ function adrDirection(facts, flags) {
     const total = effective.summary.rulingCount ?? shown;
     if (total > shown) {
       lines.push(
-        `  (${shown} of ${total} rulings shown; the rest: ${CLI} rules why ${effective.id} --all)`,
+        `  (${shown} of ${total} rulings shown; the rest: ${CLI} rules why ${effective.key ?? effective.id} --all)`,
       );
     }
   }
@@ -480,7 +666,7 @@ function adrDirection(facts, flags) {
     // only legible against the option it refused. Estate names in that option are
     // redacted: they name files the reader does not have.
     lines.push('', 'rejected');
-    for (const r of effective.summary.rejected) lines.push(`  - ${redactEstate(r)}`);
+    for (const r of effective.summary.rejected) lines.push(`  - ${estate(r)}`);
   }
   if (effective.summary.writtenAgainst.length > 0) {
     lines.push(
@@ -498,61 +684,79 @@ function adrDirection(facts, flags) {
 
 // --- decisions ------------------------------------------------------------------
 
-/**
- * `simt rules decisions`: every known decision record, both layers.
- *
- * The shipped records underlay the repository's own, which win on a number
- * collision. The column that matters is `origin`: a reader in
- * a consumer repository must be able to tell the package's ADR-001 from their
- * own, because they are two records that happen to share a number.
- */
+/** Every known decision record, preserving bare ids beside canonical source keys. */
 export async function decisionsCommand(args, flags) {
-  const root = flags.root ?? null;
-  const { ok, decisions, errors, origins } = await loadDecisionsFor(root, flags.all === true);
+  const root = commandRoot(flags);
+  const { ok, decisions, errors, origins, byKey, authority } = await loadDecisionsFor(root, flags.all === true);
   if (!ok) {
     return fail(errors[0], EXIT.CONFIG, 'the decision records must be readable to list them');
   }
+  const rootDir = await realpath(resolve(root));
+  const packageRoot = await realpath(PACKAGE_ROOT);
+  const replacements = new Map();
+  for (const edge of authority.edges ?? []) {
+    if (!edge.valid || !edge.active || edge.scope !== 'record' || edge.kind === 'narrowed') continue;
+    const keys = replacements.get(edge.target) ?? new Set();
+    keys.add(edge.from);
+    replacements.set(edge.target, keys);
+  }
   const rows = [...decisions]
-    .sort((a, b) => Number(a.id.replace(/^ADR-/i, '')) - Number(b.id.replace(/^ADR-/i, '')))
+    .sort((a, b) => a.source.localeCompare(b.source) || Number(a.localId.replace(/^ADR-/i, '')) - Number(b.localId.replace(/^ADR-/i, '')) || a.path.localeCompare(b.path))
     .map((d) => ({
-      id: d.id,
+      id: d.localId,
+      key: d.key,
+      source: d.source,
       title: d.title,
       status: d.status,
-      origin: origins[d.id] ?? 'package',
-      supersededBy: d.supersededBy ?? null,
-      file: d.file,
+      origin: d.origin,
+      effective: Boolean(d.effective),
+      conflicts: [...(d.conflicts ?? [])],
+      supersedes: [...(d.supersedes ?? [])],
+      supersededBy: (replacements.get(d.key)?.size === 1 ? [...replacements.get(d.key)][0] : null),
+      file: relative(d.origin === 'package' ? DECISIONS_DIR : rootDir, d.absolutePath).split(sep).join('/'),
+      absolutePath: d.absolutePath,
     }));
 
-  // The index is output, not authorship: the table is rendered from
-  // the same records this command lists, so a new ADR cannot leave it behind. The
-  // write is journaled like every other repo-file write, so `undo` restores the old
-  // table - the index is not internal state even though it is generated.
   if (flags.yes === true) {
-    const rootDir = root ?? process.cwd();
-    const index = join(rootDir, 'docs', 'decisions-index.md');
+    let index;
+    let after;
+    let label;
+    const packageCheckout = rootDir === packageRoot;
+    if (packageCheckout) {
+      index = join(PACKAGE_ROOT, 'docs', 'decisions-index.md');
+      after = renderDecisionsIndex(rows.filter((row) => row.origin === 'package'));
+      label = 'docs/decisions-index.md';
+    } else {
+      const resolved = await resolveDecisionSources(rootDir);
+      if (!resolved.ok) return fail(resolved.problems.join('; '), EXIT.CONFIG, 'repair the decisions keys in simt.json');
+      if (!resolved.indexPath) return fail('repository decision index generation is disabled', EXIT.CONFIG, 'set decisions.index to a repository-relative Markdown path');
+      index = resolved.indexPath;
+      after = renderRepositoryDecisionsIndex(rows.filter((row) => row.origin === 'repo'), { indexPath: index });
+      label = relative(rootDir, index).split(sep).join('/');
+    }
     await applyPlan(
       rootDir,
-      [change({ path: index, before: await readBefore(index), after: renderDecisionsIndex(rows), owner: 'rules decisions', reason: 'the index follows the decision files' })],
+      [change({ path: index, before: await readBefore(index), after, owner: 'rules decisions', reason: 'the index follows the decision files' })],
       { mode: { apply: true }, label: 'rules decisions' },
     );
-    emit(`wrote docs/decisions-index.md (${rows.length} decisions)`);
+    emit(`wrote ${label} (${rows.filter((row) => packageCheckout ? row.origin === 'package' : row.origin === 'repo').length} decisions)`);
     return EXIT.OK;
   }
 
   if (isJson(flags)) {
-    emitJson({ ok: true, command: 'rules decisions', root, decisions: rows });
+    emitJson({ ok: true, command: 'rules decisions', root, decisions: rows, origins, byKey });
     return EXIT.OK;
   }
 
   const repo = rows.filter((r) => r.origin === 'repo').length;
   const lines = [
-    `${rows.length} decisions${root && repo > 0 ? ` (${repo} from this repo overlay the shipped set)` : ''}`,
+    `${rows.length} decisions${root && repo > 0 ? ` (${repo} from this repository extend the shipped set)` : ''}`,
     '',
-    'id       origin   title',
+    'key                    origin   title',
   ];
   for (const r of rows) {
     const head = r.status.length > 80 ? `${r.status.slice(0, 80)}...` : r.status;
-    lines.push(`${r.id.padEnd(8)}  ${r.origin.padEnd(7)}  ${r.title} — ${head}`);
+    lines.push(`${r.key.padEnd(22)}  ${r.origin.padEnd(7)}  ${r.title} — ${head}`);
   }
   emit(lines.join('\n'));
   return EXIT.OK;

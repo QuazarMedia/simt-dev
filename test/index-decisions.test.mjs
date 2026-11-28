@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import { decisionGovernanceInput } from '../src/index/decision-store.mjs';
+import { digestOf } from '../src/knowledge/observations.mjs';
+import { packageVersion } from '../src/package-version.mjs';
 import { sourceRoots } from '../src/index/govern.mjs';
 import {
   BASIS_SQL,
@@ -16,6 +18,7 @@ import { SQLITE_FILE, SCHEMA_V, indexFileFor, readSqliteRows } from '../src/inde
 import { readFiles, reindex } from '../src/index/store.mjs';
 import { SPEC_PATHS } from '../src/commands/spec.mjs';
 import { ensureGit, git, simt, tempDir, trackedFiles } from './fixture.mjs';
+import { cmp } from '../src/util/sort.mjs';
 
 async function put(root, path, body) {
   const absolute = join(root, path);
@@ -119,6 +122,33 @@ test('schema 8 persists package and repository decisions, authority, conflicts, 
   assert.equal(why.basis, 'sqlite');
   assert.deepEqual(why.items.filter(({ kind, id }) => kind === 'decision' && id.startsWith('repo:')).map(({ id }) => id), ['repo:ADR-002']);
   assert.deepEqual(why.historical.filter(({ id }) => id.startsWith('repo:')).map(({ id }) => id), ['repo:ADR-001', 'repo:ADR-003']);
+});
+
+test('the governance projection version rejects caches written before authority-edge replacements', async () => {
+  const root = await tempDir('index-decisions-basis-');
+  await put(root, 'src/target.mjs', 'export const target = 1;\n');
+  await put(root, 'docs/decisions/ADR-001-policy.md', record('ADR-001', 'Basis policy'));
+  await ensureGit(root);
+  await reindex(root);
+
+  const ctx = await context(root);
+  const inputState = await governanceInputState(root);
+  const current = await governanceBasis(root, ctx, inputState);
+  const { dir, revisions, signals, decisions } = inputState;
+  const legacy = digestOf(JSON.stringify([2, packageVersion(), new Date().toISOString().slice(0, 10), dir,
+    decisions, revisions, [...ctx.files].sort(cmp), [...ctx.commands].sort(cmp), [...signals].sort(cmp)]));
+  assert.notEqual(current.basis, legacy);
+
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    db.prepare("update meta set value = ? where key = 'governance_basis'").run(legacy);
+  } finally {
+    db.close();
+  }
+  const stale = await readGovernance(root, ctx, new Set(['src/target.mjs']), {
+    includeCommands: true, observedBasis: current.basis, inputState,
+  });
+  assert.equal(stale.basis, 'worktree');
 });
 
 test('staged, unstaged and untracked ADRs invalidate governance without read-only cache writes', async () => {

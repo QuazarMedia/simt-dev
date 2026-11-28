@@ -72,7 +72,7 @@ export async function reportSubjects(args, flags, { root, commands }, unavailabl
   try {
     if (flags.changed === true) changed = candidatePaths((await readChanges(root)).files.map((path) => ({ path }))).map(({ path }) => path);
     if (flags.changed === true && changed.length === 0) {
-      const payload = { ok: true, command: 'why', root, subjects: [], files: [], items: [], historical: [], witnesses: {},
+      const payload = { ok: true, command: 'why', root, subjects: [], files: [], items: [], historical: [], conflicts: [], witnesses: {},
         counts: [], truncated: false };
       if (isJson(flags)) emitJson(payload);
       else emit('no changed files');
@@ -94,6 +94,8 @@ export async function reportSubjects(args, flags, { root, commands }, unavailabl
   const { explainGovernance } = await import('../index/why-graph.mjs');
   const facts = await explainGovernance(root, paths, { files, commands: new Set(commands), roots: sourceRoots(files) }, { graph });
   const counted = new Map();
+  const historicalCounted = new Map();
+  const conflicts = new Map();
   for (const path of paths) {
     for (const item of facts.current.get(path)) {
       const key = JSON.stringify([item.kind, item.id]);
@@ -101,12 +103,30 @@ export async function reportSubjects(args, flags, { root, commands }, unavailabl
       row.fileCount += 1;
       counted.set(key, row);
     }
+    for (const item of facts.historical.get(path)) {
+      const key = JSON.stringify([item.kind, item.id]);
+      const row = historicalCounted.get(key) ?? { ...item, fileCount: 0 };
+      row.fileCount += 1;
+      historicalCounted.set(key, row);
+    }
+    for (const item of [...facts.current.get(path), ...facts.historical.get(path)]) {
+      if (item.kind !== 'decision' || !item.conflicts?.length) continue;
+      const key = item.id;
+      const row = conflicts.get(key) ?? { id: item.id, source: item.source ?? null, conflicts: [...item.conflicts], fileCount: 0 };
+      row.fileCount += 1;
+      row.conflicts = [...new Set([...row.conflicts, ...item.conflicts])];
+      conflicts.set(key, row);
+    }
   }
   const counts = [...counted.values()].sort((a, b) => b.fileCount - a.fileCount || cmp(a.kind, b.kind) || cmp(a.id, b.id));
+  const historical = [...historicalCounted.values()].sort((a, b) => b.fileCount - a.fileCount || cmp(a.id, b.id));
   const { basis, graphBasis, witnesses, truncated } = facts;
-  const payload = { ok: true, command: 'why', root, subjects, files: paths, counts, witnesses, basis, graphBasis, truncated };
+  const payload = { ok: true, command: 'why', root, subjects, files: paths, counts, historical,
+    conflicts: [...conflicts.values()].sort((a, b) => cmp(a.id, b.id)), witnesses, basis, graphBasis, truncated };
   if (isJson(flags)) emitJson(payload);
   else emit([`files     ${paths.length}`, ...counts.map(({ kind, id, fileCount }) => `${kind.padEnd(10)}${id}  ${fileCount} file(s)`),
+    ...historical.map(({ id, fileCount, supersededBy }) => `historical ${id}  ${fileCount} file(s)${supersededBy ? `  superseded by ${supersededBy}` : ''}`),
+    ...[...conflicts.values()].sort((a, b) => cmp(a.id, b.id)).map(({ id, conflicts: codes }) => `conflict   ${id}  ${codes.join(', ')}`),
     ...witnessLines(payload)].join('\n'));
   return EXIT.OK;
 }

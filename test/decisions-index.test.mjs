@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { join } from 'node:path';
@@ -26,17 +26,25 @@ test('the decisions index is the records, rendered - not a table somebody kept',
   assert.equal(actual, renderDecisionsIndex(rows), 'the index disagrees with the records; run: simt rules decisions --yes');
 });
 
-test('rules decisions --yes writes the index', async () => {
-  // The writer called readBefore without importing it: the read path stayed green
-  // and the write path died on the first --yes (found while adding ADR-128).
+test('rules decisions --yes writes a repository-only index at the configured path', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'simt-decisions-'));
-  await mkdir(join(dir, 'docs', 'decisions'), { recursive: true });
-  await writeFile(
-    join(dir, 'docs', 'decisions', 'ADR-001-a-record.md'),
-    '# ADR-001 — a record\n\nStatus: **accepted** · 2026-01-01\n',
-  );
-  // A non-zero exit rejects the promise and fails the test here.
-  await promisify(execFile)(process.execPath, [BIN, 'rules', 'decisions', '--yes', '--root', dir], { maxBuffer: 32 << 20 });
-  const index = await readFile(join(dir, 'docs', 'decisions-index.md'), 'utf8');
-  assert.match(index, /ADR-001/);
+  try {
+    await mkdir(join(dir, 'policy', 'adr'), { recursive: true });
+    await mkdir(join(dir, 'docs', 'generated'), { recursive: true });
+    await writeFile(
+      join(dir, 'policy', 'adr', 'ADR-001-a-record.md'),
+      '# ADR-001 — a record\n\nStatus: **accepted** · 2026-01-01\n',
+    );
+    await writeFile(join(dir, 'simt.json'), JSON.stringify({
+      decisions: { dir: 'policy/adr', index: 'docs/generated/decisions.md' },
+    }));
+    await promisify(execFile)(process.execPath, [BIN, 'rules', 'decisions', '--yes'], { cwd: dir, maxBuffer: 32 << 20 });
+    const index = await readFile(join(dir, 'docs', 'generated', 'decisions.md'), 'utf8');
+    assert.match(index, /^# Repository decisions/);
+    assert.match(index, /\[ADR-001\]\(\.\.\/\.\.\/policy\/adr\/ADR-001-a-record\.md\)/);
+    assert.match(index, /\| repo \|/);
+    assert.doesNotMatch(index, /Push requires explicit approval/, 'the package baseline is not copied into a consumer index');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

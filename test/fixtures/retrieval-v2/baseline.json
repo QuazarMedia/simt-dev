@@ -281,7 +281,7 @@
       "items": [
         {
           "kind": "decision",
-          "id": "ADR-001",
+          "id": "repo:ADR-001",
           "detail": "Ranking"
         },
         {
@@ -300,6 +300,8 @@
           "detail": "the hook owns format for staged files, so an author never commits unformatted work"
         }
       ],
+      "historical": [],
+      "conflicts": [],
       "exitCode": 0
     }
   },

@@ -31,6 +31,8 @@ test('a path, a decision and a finding code are recognised without the corpus', 
   assert.deepEqual(classifySubject('AGENTS.md', { files }), { kind: 'path', value: 'AGENTS.md' });
   assert.deepEqual(classifySubject('src/commands/why.mjs', { files }), { kind: 'path', value: 'src/commands/why.mjs' });
   assert.deepEqual(classifySubject('adr-093', {}), { kind: 'adr', value: 'ADR-093' });
+  assert.deepEqual(classifySubject('repo:adr-001', {}), { kind: 'adr', value: 'repo:ADR-001' });
+  assert.deepEqual(classifySubject('simt:ADR-1000', {}), { kind: 'adr', value: 'simt:ADR-1000' });
   assert.deepEqual(classifySubject('BEYOND-READ-LIMIT', {}), { kind: 'finding', value: 'BEYOND-READ-LIMIT' });
 });
 

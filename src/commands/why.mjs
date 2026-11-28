@@ -20,9 +20,12 @@ import { CLI } from '../name.mjs';
 import { FORMATTABLE, GATES } from '../hooks/gates.mjs';
 import { loadManifest } from '../manifest/schema.mjs';
 import { decisionRecords } from '../decisions/catalog.mjs';
+import { decisionKey, parseDecisionKey } from '../decisions/index.mjs';
+import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { registryLocation } from '../graph/load.mjs';
 import {
   governs,
+  decisionHits,
   scopePaths,
   sourceRoots,
   unresolvedAffects,
@@ -40,7 +43,7 @@ export const RULE_DIRS = ['rules', 'rules/stacks', 'rules/mdc', '.simt/profiles'
 
 /** Upper case with a hyphen: a finding code, never a rule id or a path. */
 const FINDING_SHAPE = /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$/;
-const DECISION_SHAPE = /^ADR-\d{3,}$/i;
+const DECISION_SHAPE = /^(?:[a-z][a-z0-9-]{0,63}:)?ADR-\d{3,}$/i;
 const PREFIX_SHAPE = /^(rule|skill):(.*)$/i;
 
 /**
@@ -58,7 +61,7 @@ const PREFIX_SHAPE = /^(rule|skill):(.*)$/i;
 export function classifySubject(raw, { ruleIds = new Set(), skillNames = new Set(), files = new Set() } = {}) {
   const token = String(raw ?? '').trim();
   if (token === '') {
-    return { error: 'why needs a subject', remedy: `one of: a path git tracks, ADR-NNN, rule:<id>, skill:<name>, or a finding code` };
+    return { error: 'why needs a subject', remedy: `one of: a path git tracks, ADR-NNN or source:ADR-NNN, rule:<id>, skill:<name>, or a finding code` };
   }
   const prefixed = PREFIX_SHAPE.exec(token);
   if (prefixed) {
@@ -75,7 +78,10 @@ export function classifySubject(raw, { ruleIds = new Set(), skillNames = new Set
     }
     return { kind, value };
   }
-  if (DECISION_SHAPE.test(token)) return { kind: 'adr', value: token.toUpperCase() };
+  if (DECISION_SHAPE.test(token)) {
+    const parsed = parseDecisionKey(token);
+    return { kind: 'adr', value: parsed ? decisionKey(parsed.source, parsed.localId) : token.toUpperCase() };
+  }
   if (FINDING_SHAPE.test(token)) return { kind: 'finding', value: token };
   if (files.has(token)) return { kind: 'path', value: token };
   const rule = ruleIds.has(token);
@@ -90,7 +96,7 @@ export function classifySubject(raw, { ruleIds = new Set(), skillNames = new Set
   if (skill) return { kind: 'skill', value: token };
   return {
     error: `no such subject: ${token}`,
-    remedy: `one of: a path git tracks, ADR-NNN, rule:<id>, skill:<name>, or a finding code`,
+    remedy: `one of: a path git tracks, ADR-NNN or source:ADR-NNN, rule:<id>, skill:<name>, or a finding code`,
   };
 }
 
@@ -173,7 +179,7 @@ export async function whyCommand(args, flags, commands = []) {
     if (target && flags.changed === true) return fail('--changed selects its own paths', EXIT.USAGE, `run: ${CLI} why --changed`);
     return reportSubjects(args, flags, { root, commands });
   }
-  if (target && shapedSubject(target)) return answer(await classify(target, { root, files: new Set() }), flags);
+  if (target && shapedSubject(target)) return answer(await classify(target, { root, files: new Set() }), { ...flags, root });
 
   if (target && flags.retrieval !== 'v1') {
     const canFastPath = candidatePaths([{ path: target }]).length > 0 && existsSync(join(root, target));
@@ -247,7 +253,7 @@ export async function whyCommand(args, flags, commands = []) {
   if (subject.error && located?.directory) {
     return fail(`${located.directory} is a directory`, EXIT.USAGE, 'pass a file: a directory is not a subject');
   }
-  return answer(subject, flags, { root, files, commands });
+  return answer(subject, { ...flags, root }, { root, files, commands });
 }
 
 /** Route a classified subject to the handler that owns its envelope and remedy. */
@@ -275,8 +281,32 @@ async function reportPath(target, flags, { root, files, filesList = null, filesS
   };
   const payload = { ok: true, command: 'why', root, path: target };
   if (flags.retrieval === 'v1') {
-    const [records, corpus] = await Promise.all([decisionRecords(root), loadCorpus(root)]);
-    payload.items = governs(target, { records, ...corpus, ctx });
+    const [authority, corpus] = await Promise.all([loadDecisionAuthority(root), loadCorpus(root)]);
+    const records = authority.records;
+    const recordsByKey = new Map(records.map((record) => [record.key, record]));
+    const currentRecords = records.filter((record) => record.effective !== false);
+    const historicalRecords = records.filter((record) => record.effective === false);
+    const replacementKeys = new Map();
+    for (const edge of authority.edges ?? []) {
+      if (!edge.valid || !edge.active) continue;
+      const keys = replacementKeys.get(edge.target) ?? new Set();
+      keys.add(edge.from);
+      replacementKeys.set(edge.target, keys);
+    }
+    payload.items = governs(target, { records: currentRecords, ...corpus, ctx });
+    payload.historical = decisionHits(historicalRecords, target, ctx).hits.map((item) => {
+      const record = recordsByKey.get(item.id);
+      const replacements = [...(replacementKeys.get(item.id) ?? [])].sort();
+      return {
+        ...item,
+        source: record?.source ?? null,
+        authority: record?.sourceKind === 'package' ? 'baseline' : 'repository',
+        effective: false,
+        conflicts: [...(record?.conflicts ?? [])],
+        supersededBy: replacements.length === 1 ? replacements[0] : null,
+        replacements,
+      };
+    });
   } else {
     const { explainGovernance } = await import('../index/why-graph.mjs');
     const facts = await explainGovernance(root, [target], ctx, { tree, inputState, staged, commits, preloadedGov });
@@ -284,6 +314,10 @@ async function reportPath(target, flags, { root, files, filesList = null, filesS
     Object.assign(payload, { items: facts.current.get(target), historical: facts.historical.get(target),
       basis, graphBasis, witnesses, truncated });
   }
+  const decisionRows = [...payload.items, ...(payload.historical ?? [])].filter((item) => item.kind === 'decision');
+  payload.conflicts = decisionRows
+    .filter((item) => item.conflicts?.length)
+    .map((item) => ({ id: item.id, source: item.source ?? null, conflicts: item.conflicts }));
   if (isJson(flags)) {
     emitJson(payload);
     return EXIT.OK;
@@ -299,7 +333,8 @@ async function reportPath(target, flags, { root, files, filesList = null, filesS
   emit([
     ...items.map((item) => `${item.kind.padEnd(10)}${item.id}  ${item.detail}`),
     ...witnesses,
-    ...historical.map((item) => `historical ${item.id}  ${item.detail}  superseded by ${item.supersededBy}`),
+    ...historical.map((item) => `historical ${item.id}  ${item.detail}${item.supersededBy ? `  superseded by ${item.supersededBy}` : ''}`),
+    ...payload.conflicts.map((item) => `conflict   ${item.id}  ${item.conflicts.join(', ')}`),
   ].join('\n'));
   return EXIT.OK;
 }

@@ -402,7 +402,7 @@ loader; it never serves bare-ID governance as if it were current.
 | --- | --- |
 | `rules why ADR-NNN` | Preserve repository-first bare lookup when unambiguous; report lookup provenance and collisions. |
 | `rules why source:ADR-NNN` | Resolve exactly one source-qualified record and its effective replacement chain. |
-| `rules why <rule-id>` | Bind each shipped citation to `simt-dev`; show repository replacements without attaching an unrelated same-number local ADR. |
+| `rules why <rule-id>` | Bind each shipped citation to `simt`; show repository replacements without attaching an unrelated same-number local ADR. |
 | `rules decisions` | List package and repository records, including same-number rows; retain `origin: repo\|package` and add `key`, `source`, `effective` and `conflicts`. |
 | `rules decisions --yes` | In simt-dev, regenerate the package index byte-for-byte. In a consumer, write the configured repository-only index. |
 | `why` | Return effective source-qualified decisions for path, command, diff, directory and symbol queries; show conflicts and historical replacements with their basis. |

@@ -1,3 +1,5 @@
+import { dirname, relative, sep } from 'node:path';
+
 // The decisions index document, rendered from the records.
 //
 // The file was 590 hand-written lines: a table of every ADR kept in step by whoever
@@ -40,7 +42,47 @@ export function renderDecisionsIndex(rows) {
   return `${HEADER}${lines.join('\n')}\n`;
 }
 
-/** `ADR-007` -> `007`, the number the table and the ordering both use. */
 function number(id) {
-  return id.replace(/^ADR-/i, '').padStart(3, '0');
+  const local = String(id).includes(':') ? String(id).slice(String(id).indexOf(':') + 1) : String(id);
+  return local.replace(/^ADR-/i, '').padStart(3, '0');
+}
+
+const REPOSITORY_HEADER = `# Repository decisions
+
+Repository decision records and their declared replacements. Package policy remains in
+the SIMT baseline and is referenced by source-qualified key rather than copied here.
+
+This table is generated from the records: \`simt rules decisions --yes\` writes it.
+
+| Source | ADR | Decision | Status | Effective | Supersedes |
+|---|---|---|---|---|---|
+`;
+
+function cell(value) {
+  return String(value ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
+}
+
+function localId(row) {
+  return row.localId ?? (String(row.id).includes(':') ? String(row.id).slice(String(row.id).indexOf(':') + 1) : row.id);
+}
+
+function recordLink(row, indexPath) {
+  if (!indexPath || !row.absolutePath) return localId(row);
+  const path = relative(dirname(indexPath), row.absolutePath).split(sep).join('/');
+  const href = path.split('/').map(encodeURIComponent).join('/');
+  return `[${cell(localId(row))}](${href})`;
+}
+
+/** Render repository sources only, with links relative to the configured index. */
+export function renderRepositoryDecisionsIndex(rows, { indexPath = null } = {}) {
+  const ordered = [...rows].sort((a, b) => (
+    String(a.source).localeCompare(String(b.source))
+    || number(a.id) - number(b.id)
+    || String(a.path ?? '').localeCompare(String(b.path ?? ''))
+  ));
+  const lines = ordered.map((row) => {
+    const supersedes = Array.isArray(row.supersedes) ? row.supersedes.join('; ') : row.supersedes ?? '';
+    return `| ${cell(row.source)} | ${recordLink(row, indexPath)} | ${cell(row.title)} | ${cell(row.status)} | ${row.effective ? 'yes' : 'no'} | ${cell(supersedes)} |`;
+  });
+  return `${REPOSITORY_HEADER}${lines.join('\n')}\n`;
 }

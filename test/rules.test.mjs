@@ -529,9 +529,9 @@ test('a ruling past the printed excerpt is still named, not only annotated', asy
   // the third, so the annotation cannot reach it and the status line is all that is
   // left - which is why the partial set is also printed as a line of its own.
   const { stdout } = await run(['rules', 'why', 'ADR-021']);
-  assert.match(stdout, /partial\s+ruling 3 superseded by ADR-046/);
+  assert.match(stdout, /partial\s+ruling 3 superseded by simt:ADR-046/);
   const { stdout: out } = await run(['rules', 'why', 'ADR-016']);
-  assert.match(out, /partial\s+ruling \(not numbered\) narrowed by ADR-045/);
+  assert.match(out, /partial\s+ruling \(not numbered\) narrowed by simt:ADR-045/);
 });
 
 test('a record yields one ruling per ruling it declares, in every family', async () => {
@@ -674,7 +674,7 @@ test('rules show: prints the body and the ADRs it cites', async () => {
   const { code, stdout } = await run(['rules', 'show', 'core']);
   assert.equal(code, 0);
   assert.ok(stdout.includes('## Git'), 'the body must be emitted, not just metadata');
-  assert.match(stdout, /adrs\s+ADR-001/);
+  assert.match(stdout, /adrs\s+simt:ADR-001/);
 });
 
 test('rules show: an unknown id exits USAGE and suggests a near match', async () => {
@@ -694,7 +694,7 @@ test('rules why: resolves a rule to the decisions that settled it', async () => 
   const { code, stdout } = await run(['rules', 'why', 'python']);
   assert.equal(code, 0);
   assert.match(stdout, /settled by 1 decision/);
-  assert.match(stdout, /ADR-006\s+\[package\]\s+Evidence discipline is central/);
+  assert.match(stdout, /simt:ADR-006\s+\[package\]\s+Evidence discipline is central/);
 });
 
 test('rules why: a rule with no citation reports the absence as a finding', async () => {
@@ -739,7 +739,7 @@ test('rules why <ADR>: lists the rules that restate a decision', async () => {
 test('rules why <ADR>: a superseded record warns rather than handing back a dead ruling', async () => {
   const { code, stdout } = await run(['rules', 'why', 'ADR-011']);
   assert.equal(code, 0, 'a superseded record is not a failure; the supersession rule is working');
-  assert.match(stdout, /SUPERSEDED by ADR-012/);
+  assert.match(stdout, /SUPERSEDED by simt:ADR-012/);
   assert.match(stdout, /retained as evidence, not as policy/);
 });
 

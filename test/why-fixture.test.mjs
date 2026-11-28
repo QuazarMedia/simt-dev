@@ -73,9 +73,12 @@ test('a fixture repository lists every governor and reports an unresolved token'
   const here = process.cwd();
   process.chdir(join(root, 'src'));
   try {
-    const fromBelow = await capture(() => whyCommand(['keep.mjs'], { root }, []));
+    const fromBelow = await capture(() => whyCommand(['keep.mjs'], {}, []));
     assert.equal(fromBelow.code, 0, fromBelow.stderr);
     assert.match(fromBelow.stdout, /decision {2}repo:ADR-001/);
+    const localDecision = await capture(() => whyCommand(['ADR-001'], {}, []));
+    assert.equal(localDecision.code, 0, localDecision.stderr);
+    assert.match(localDecision.stdout, /repo:ADR-001 - Keep the file/);
   } finally {
     process.chdir(here);
   }
@@ -109,6 +112,13 @@ test('a decision answers with no git repository and no tracked files', async () 
     const decided = await capture(() => whyCommand(['ADR-009'], { root }, []));
     assert.equal(decided.code, 0, decided.stderr);
     assert.match(decided.stdout, /ADR-009/);
+    const local = await capture(() => whyCommand(['repo:ADR-009'], { root }, []));
+    assert.equal(local.code, 0, local.stderr);
+    assert.match(local.stdout, /repo:ADR-009 - A note/);
+    const shipped = await capture(() => whyCommand(['simt:ADR-009'], { root }, []));
+    assert.equal(shipped.code, 0, shipped.stderr);
+    assert.match(shipped.stdout, /simt:ADR-009 - Skills are/);
+    assert.doesNotMatch(shipped.stdout, /A note/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

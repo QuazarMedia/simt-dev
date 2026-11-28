@@ -7,6 +7,8 @@ import { test } from 'node:test';
 
 import { loadDecisionAuthority, lintDecisionAuthority } from '../src/decisions/authority.mjs';
 import { loadDecisionCatalog } from '../src/decisions/catalog.mjs';
+import { rulesWhyFacts, whyCommand as rulesWhyCommand } from '../src/commands/rules.mjs';
+import { capture } from './fixture.mjs';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const packageCatalog = await loadDecisionCatalog(PACKAGE_ROOT);
@@ -381,6 +383,48 @@ test('cycles and incomparable replacements are visible conflicts with no winner'
   const incomparableAuthority = await loadDecisionAuthority(incomparable);
   assert.ok(hasFinding(incomparableAuthority, 'decision-incomparable-replacements', 'repo:ADR-001', 'repo:ADR-002', 'repo:ADR-003'));
   assert.equal(incomparableAuthority.effective.some((item) => ['repo:ADR-001', 'repo:ADR-002', 'repo:ADR-003'].includes(item.key)), false);
+});
+
+test('rule provenance follows explicit replacement chains and refuses ambiguous winners', async (t) => {
+  const chained = await fixture(t, {
+    'ADR-001-target.md': document('ADR-001', 'Target', { rulings: ['1. **Dead ruling.** This historical instruction must not print as current policy.'] }),
+    'ADR-002-middle.md': document('ADR-002', 'Middle', { supersedes: [{ adr: 'ADR-001' }] }),
+    'ADR-003-tip.md': document('ADR-003', 'Tip', { supersedes: [{ adr: 'ADR-001' }, { adr: 'ADR-002' }] }),
+  });
+  const facts = await rulesWhyFacts(chained, 'repo:ADR-001');
+  assert.equal(facts.adr.effective, false);
+  assert.equal(facts.inForce.key, 'repo:ADR-003');
+  assert.deepEqual(facts.adr.chain.map((record) => record.key), ['repo:ADR-002', 'repo:ADR-003']);
+  const text = await capture(() => rulesWhyCommand(['repo:ADR-001'], { root: chained }, []));
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /instead\s+repo:ADR-003/);
+  assert.doesNotMatch(text.stdout, /Dead ruling/);
+  const json = await capture(() => rulesWhyCommand(['repo:ADR-001'], { root: chained, json: true }, []));
+  assert.equal(json.code, 0, json.stderr);
+  assert.deepEqual(JSON.parse(json.stdout).adr, facts.adr, 'text and JSON are rendered from the same replacement facts');
+
+  const ambiguous = await fixture(t, {
+    'ADR-001-target.md': document('ADR-001', 'Target'),
+    'ADR-002-one.md': document('ADR-002', 'One', { supersedes: [{ adr: 'ADR-001' }] }),
+    'ADR-003-two.md': document('ADR-003', 'Two', { supersedes: [{ adr: 'ADR-001' }] }),
+  });
+  const refused = await rulesWhyFacts(ambiguous, 'repo:ADR-001');
+  assert.equal(refused.inForce, null);
+  assert.ok(refused.adr.conflicts.includes('decision-incomparable-replacements'));
+  const refusedText = await capture(() => rulesWhyCommand(['repo:ADR-001'], { root: ambiguous }, []));
+  assert.match(refusedText.stdout, /in force\s+NONE/);
+  assert.doesNotMatch(refusedText.stdout, /First ruling/);
+});
+
+test('replacement chains follow authority edges rather than ADR number order', async (t) => {
+  const root = await fixture(t, {
+    'ADR-010-target.md': document('ADR-010', 'Target'),
+    'ADR-002-middle.md': document('ADR-002', 'Middle', { supersedes: [{ adr: 'ADR-010' }] }),
+    'ADR-001-tip.md': document('ADR-001', 'Tip', { supersedes: [{ adr: 'ADR-010' }, { adr: 'ADR-002' }] }),
+  });
+  const facts = await rulesWhyFacts(root, 'repo:ADR-010');
+  assert.equal(facts.inForce.key, 'repo:ADR-001');
+  assert.deepEqual(facts.adr.chain.map((record) => record.key), ['repo:ADR-002', 'repo:ADR-001']);
 });
 
 test('an explicit chain orders replacements, while distinct ruling targets do not conflict', async (t) => {

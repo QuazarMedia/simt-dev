@@ -77,9 +77,27 @@ function recordsByPath(snapshot) {
   return paths;
 }
 
+function decisionFacts(record) {
+  if (record.kind !== 'decision') return {};
+  const replacements = String(record.supersededBy ?? '').split(/\s+/u).filter(Boolean);
+  return {
+    key: record.id,
+    source: record.source ?? null,
+    authority: record.authority ?? null,
+    effective: record.effective !== false,
+    conflicts: [...(record.conflicts ?? [])],
+    supersededBy: record.supersededBy ?? null,
+    replacements,
+  };
+}
+
+function hit(record) {
+  return { kind: record.kind, id: record.id, detail: record.detail, ...decisionFacts(record) };
+}
+
 function addWitness(witnesses, record, path, witness) {
   const key = JSON.stringify([record.kind, record.id, path]);
-  if (!witnesses.has(key)) witnesses.set(key, { kind: record.kind, id: record.id, detail: record.detail, path, witness });
+  if (!witnesses.has(key)) witnesses.set(key, { ...hit(record), path, witness });
 }
 
 function currentRecord(record) {
@@ -127,9 +145,9 @@ export async function explainGovernance(root, paths, ctx, { tree, graph, inputSt
     const records = byPath.get(path) ?? [];
     const items = records.filter(currentRecord);
     const retired = records.filter((record) => !currentRecord(record));
-    current.set(path, sortHits(items).map(({ kind, id, detail }) => ({ kind, id, detail })));
-    historical.set(path, sortHits(retired).map(({ kind, id, detail, supersededBy }) => ({ kind, id, detail, supersededBy })));
-    for (const record of items) result.direct.push({ kind: record.kind, id: record.id, detail: record.detail, path, witness: [path] });
+    current.set(path, sortHits(items).map(hit));
+    historical.set(path, sortHits(retired).map(hit));
+    for (const record of items) result.direct.push({ ...hit(record), path, witness: [path] });
   }
   const commandWitness = new Map();
   for (const { target, path, visited } of pathsToEntrypoints) {

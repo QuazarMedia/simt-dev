@@ -254,6 +254,10 @@ export const IMPLEMENTED = {
   'lessons capture': async () => (await import('./lessons.mjs')).lessonsCaptureCommand,
   'lessons list': async () => (await import('./lessons.mjs')).lessonsListCommand,
   'lessons review': async () => (await import('./lessons.mjs')).lessonsReviewCommand,
+  'conf show': async () => (await import('./conf.mjs')).confShowCommand,
+  'conf set': async () => (await import('./conf.mjs')).confSetCommand,
+  'conf unset': async () => (await import('./conf.mjs')).confUnsetCommand,
+  'conf lint': async () => (await import('./conf.mjs')).confLintCommand,
   'decide new': async () => (await import('./decide.mjs')).decideCommand,
   // `decide lint` is the check that used to be `decide --check`. It routes through the
   // same handler with the flag set, so the two spellings cannot answer differently.

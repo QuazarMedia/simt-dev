@@ -85,24 +85,36 @@ function refused(packageBaseline, problems) {
   };
 }
 
+async function resolveRoot(inputRoot) {
+  const root = resolve(String(inputRoot));
+  try {
+    return { root: await realpath(root), problem: null };
+  } catch (error) {
+    return { root: null, problem: `repository root could not be resolved: ${error.message}` };
+  }
+}
+
 /** Resolve the implicit package source and every validated repository source. */
 export async function resolveDecisionSources(inputRoot) {
-  const root = resolve(String(inputRoot));
   const packageBaseline = await packageSource();
-  let realRoot;
-  try {
-    realRoot = await realpath(root);
-  } catch (error) {
-    return refused(packageBaseline, [`repository root could not be resolved: ${error.message}`]);
-  }
+  const resolved = await resolveRoot(inputRoot);
+  if (resolved.problem) return refused(packageBaseline, [resolved.problem]);
 
-  const loaded = await loadManifest(root);
-  if (!loaded.exists) return compileAt(realRoot, packageBaseline, undefined);
+  const loaded = await loadManifest(resolved.root);
+  if (!loaded.exists) return compileAt(resolved.root, packageBaseline, undefined);
   if (loaded.manifest === null) return refused(packageBaseline, loaded.problems);
   if (loaded.problems.some((problem) => problem.startsWith('unsupported manifest version'))) {
     return refused(packageBaseline, loaded.problems.filter((problem) => problem.startsWith('unsupported manifest version')));
   }
-  return compileAt(realRoot, packageBaseline, loaded.manifest.decisions);
+  return compileAt(resolved.root, packageBaseline, loaded.manifest.decisions);
+}
+
+/** Validate a proposed decision declaration without reading it from the manifest. */
+export async function resolveDecisionDeclaration(inputRoot, declaration) {
+  const packageBaseline = await packageSource();
+  const resolved = await resolveRoot(inputRoot);
+  if (resolved.problem) return refused(packageBaseline, [resolved.problem]);
+  return compileAt(resolved.root, packageBaseline, declaration);
 }
 
 async function compileAt(root, packageBaseline, declaration) {

@@ -1,0 +1,319 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { CLI, MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
+import { loadManifest, manifestPath } from '../manifest/schema.mjs';
+import { manifestText, writeManifest } from '../projection/manifest.mjs';
+import { resolveDecisionDeclaration, resolveDecisionSources } from '../decisions/source.mjs';
+import {
+  BUILTIN_DECISION_PROFILES,
+  DEFAULT_DECISIONS_DIR,
+  DEFAULT_DECISION_INDEX,
+  DEFAULT_MAX_RECORD_BYTES,
+  DEFAULT_SOURCE_ID,
+} from '../decisions/config.mjs';
+import { commitJournal, ignoreJournal, journalIgnoreNext, journaledRemoveFile, journaledWriteFile } from '../journal.mjs';
+import { diffField, emitDiffs, readBefore } from '../diff.mjs';
+import { EXIT, fail, present, writeMode } from '../output/index.mjs';
+import { commandRoot } from '../repo-root.mjs';
+import { invalidateCheckCache } from '../status.mjs';
+
+const KEYS = new Set([
+  'decisions',
+  'decisions.dir',
+  'decisions.sourceId',
+  'decisions.profile',
+  'decisions.template',
+  'decisions.index',
+  'decisions.historicalCutoff',
+  'decisions.maxRecordBytes',
+  'decisions.sources',
+]);
+const STRUCTURED = new Set(['decisions', 'decisions.sources']);
+const NUMERIC = new Set(['historicalCutoff', 'maxRecordBytes']);
+const NULLABLE = new Set(['template', 'index']);
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const reason = (error) => String(error?.message ?? error).split('\n')[0];
+const keyList = [...KEYS].join(', ');
+
+function unknownKey(key) {
+  return fail(`unknown configuration key \`${key}\``, EXIT.USAGE, `choose one of: ${keyList}`);
+}
+
+function unsupportedManifest(loaded) {
+  return loaded.problems.find((problem) => problem.startsWith('unsupported manifest version')) ?? null;
+}
+
+function resolvedFacts(resolved) {
+  return {
+    sources: resolved.sources,
+    index: resolved.index,
+    indexPath: resolved.indexPath,
+    maxRecordBytes: resolved.maxRecordBytes,
+  };
+}
+
+function shownValue(manifest, resolved, key) {
+  const declaration = isObject(manifest?.decisions) ? manifest.decisions : null;
+  if (key === 'decisions') {
+    return isObject(manifest) && Object.hasOwn(manifest, 'decisions')
+      ? { value: manifest.decisions, origin: 'manifest' }
+      : { value: null, origin: 'default' };
+  }
+  const field = key.slice('decisions.'.length);
+  if (declaration !== null && Object.hasOwn(declaration, field)) {
+    return { value: declaration[field], origin: 'manifest' };
+  }
+  if (field === 'index') {
+    return { value: resolved.index ?? DEFAULT_DECISION_INDEX, origin: 'default' };
+  }
+  if (field === 'maxRecordBytes') {
+    return { value: resolved.maxRecordBytes ?? DEFAULT_MAX_RECORD_BYTES, origin: 'default' };
+  }
+  if (field === 'sources') return { value: null, origin: 'shorthand' };
+  if (declaration !== null && Object.hasOwn(declaration, 'sources')) {
+    return { value: null, origin: 'registry' };
+  }
+
+  const source = resolved.sources.find((entry) => entry.kind === 'repository');
+  if (field === 'dir') {
+    const value = source?.dir ?? DEFAULT_DECISIONS_DIR;
+    return { value, origin: source !== undefined && value !== DEFAULT_DECISIONS_DIR ? 'detected' : 'default' };
+  }
+  if (field === 'sourceId') return { value: source?.id ?? DEFAULT_SOURCE_ID, origin: 'default' };
+  if (field === 'profile') return { value: source?.profile ?? BUILTIN_DECISION_PROFILES[0], origin: 'default' };
+  if (field === 'template') return { value: source?.template ?? null, origin: 'default' };
+  if (field === 'historicalCutoff') return { value: source?.historicalCutoff ?? 0, origin: 'default' };
+  return { value: null, origin: 'default' };
+}
+
+function renderShow(payload) {
+  const lines = [
+    `key        ${payload.key}`,
+    `value      ${JSON.stringify(payload.value)}`,
+    `origin     ${payload.origin}`,
+    ...payload.resolved.sources.map((source) =>
+      `source     ${source.id}  ${source.kind}  ${source.dir}  profile=${source.profile}`),
+    `index      ${payload.resolved.index === null ? 'disabled' : payload.resolved.index}`,
+    `max bytes  ${payload.resolved.maxRecordBytes}`,
+  ];
+  if (payload.ok === false) lines.push(...payload.problems.map((problem) => `problem    ${problem}`));
+  return lines.join('\n');
+}
+
+export async function confShowCommand(args, flags) {
+  if (args.length > 1) return fail('conf show takes at most one key', EXIT.USAGE, `run: ${CLI} conf show [key]`);
+  const key = args[0] ?? 'decisions';
+  if (!KEYS.has(key)) return unknownKey(key);
+  const root = commandRoot(flags);
+  const loaded = await loadManifest(root);
+  const resolved = await resolveDecisionSources(root);
+  const shown = shownValue(loaded.manifest, resolved, key);
+  const payload = {
+    ok: resolved.ok,
+    command: 'conf show',
+    root,
+    key,
+    ...shown,
+    resolved: resolvedFacts(resolved),
+    ...(resolved.ok ? {} : { problems: resolved.problems }),
+  };
+  present(payload, () => renderShow(payload), flags);
+  return resolved.ok ? EXIT.OK : EXIT.CONFIG;
+}
+
+export async function confLintCommand(args, flags) {
+  if (args.length > 0) return fail('conf lint takes no arguments', EXIT.USAGE, `run: ${CLI} conf lint`);
+  const root = commandRoot(flags);
+  const resolved = await resolveDecisionSources(root);
+  const payload = {
+    ok: resolved.ok,
+    command: 'conf lint',
+    root,
+    problems: resolved.problems,
+    resolved: resolvedFacts(resolved),
+  };
+  present(
+    payload,
+    () => resolved.ok
+      ? `ok  ${resolved.sources.length} decision source(s); configuration resolves inside the repository`
+      : ['invalid  decision configuration', ...resolved.problems.map((problem) => `problem  ${problem}`)].join('\n'),
+    flags,
+  );
+  return resolved.ok ? EXIT.OK : EXIT.CONFIG;
+}
+
+function parseValue(key, raw) {
+  if (STRUCTURED.has(key) || NUMERIC.has(key.slice('decisions.'.length))) {
+    try {
+      return { value: JSON.parse(raw) };
+    } catch (error) {
+      return { error: `${key} must be JSON: ${reason(error)}` };
+    }
+  }
+  const field = key.slice('decisions.'.length);
+  if (NULLABLE.has(field) && raw === 'null') return { value: null };
+  if (raw.startsWith('"')) {
+    try {
+      const value = JSON.parse(raw);
+      if (typeof value !== 'string') return { error: `${key} must be a string${NULLABLE.has(field) ? ' or null' : ''}` };
+      return { value };
+    } catch (error) {
+      return { error: `${key} must be a string: ${reason(error)}` };
+    }
+  }
+  return { value: raw };
+}
+
+function propose(manifest, key, value, unset) {
+  const next = { ...manifest };
+  if (key === 'decisions') {
+    if (unset) delete next.decisions;
+    else next.decisions = value;
+    return { next };
+  }
+  const field = key.slice('decisions.'.length);
+  const current = next.decisions;
+  if (unset && current === undefined) return { next: manifest };
+  if (current !== undefined && !isObject(current)) {
+    return { error: `decisions must be an object before ${key} can be changed` };
+  }
+  const declaration = { ...(current ?? {}) };
+  if (unset) delete declaration[field];
+  else declaration[field] = value;
+  next.decisions = declaration;
+  return { next };
+}
+
+function shellQuote(value) {
+  const text = String(value);
+  return /^[A-Za-z0-9_./:@%+=,-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+function commandValue(value) {
+  return typeof value === 'string' ? shellQuote(value) : JSON.stringify(value);
+}
+
+function applyCommand(sub, key, value) {
+  const setting = sub === 'set' ? `${shellQuote(key)} ${commandValue(value)}` : shellQuote(key);
+  return `run: ${CLI} conf ${sub} ${setting} --yes`;
+}
+
+function legacyManifest(root) {
+  return existsSync(join(root, MANIFEST_LEGACY)) && !existsSync(join(root, MANIFEST_FILE)) ? MANIFEST_LEGACY : null;
+}
+
+function renderWrite(payload) {
+  const lines = [
+    `manifest   ${payload.manifest}`,
+    `key        ${payload.key}`,
+    `value      ${JSON.stringify(payload.value)}`,
+  ];
+  if (payload.retired !== null) lines.push(`retires    ${payload.retired}`);
+  if (payload.addsLocalIgnore) lines.push(`gitignore  .simt/local/`);
+  if (!payload.changed) lines.push('unchanged  this setting already has the requested value; nothing to write');
+  else lines.push(payload.written ? 'wrote      one setting' : 'would write one setting (preview: no bytes written)');
+  if (payload.set !== null) lines.push(`journal    ${payload.set}  (${CLI} undo restores it)`);
+  if (payload.remedy !== null) lines.push(`apply      ${payload.remedy}`);
+  return lines.join('\n');
+}
+
+async function writeConfig(sub, args, flags) {
+  const [key, raw] = args;
+  let value;
+  if (sub === 'set') {
+    const parsed = parseValue(key, raw);
+    if (parsed.error) return fail(parsed.error, EXIT.USAGE, `run: ${CLI} conf set <key> <value>`);
+    value = parsed.value;
+  }
+
+  const root = commandRoot(flags);
+  const loaded = await loadManifest(root);
+  if (loaded.exists && loaded.manifest === null) {
+    return fail(`${MANIFEST_FILE}: ${loaded.problems[0] ?? 'unparseable'}`, EXIT.CONFIG, `fix ${MANIFEST_FILE}, then rerun: ${CLI} conf ${sub} ${key}`);
+  }
+  const unsupported = unsupportedManifest(loaded);
+  if (unsupported !== null) return fail(unsupported, EXIT.CONFIG, `use a ${CLI} build that supports this manifest version`);
+
+  const manifest = loaded.manifest ?? {};
+  const proposal = propose(manifest, key, value, sub === 'unset');
+  if (proposal.error) return fail(proposal.error, EXIT.CONFIG, `set ${key} to a valid value, or unset decisions as a whole`);
+  const changed = JSON.stringify(manifest) !== JSON.stringify(proposal.next);
+  const resolved = await resolveDecisionDeclaration(root, proposal.next.decisions);
+  if (!resolved.ok) {
+    return fail(resolved.problems.join('; '), EXIT.CONFIG, `repair the proposed decision configuration; nothing was written`);
+  }
+
+  const mode = writeMode(flags);
+  const before = await readBefore(await manifestPath(root));
+  const after = changed ? manifestText(proposal.next) : before;
+  const retired = changed ? legacyManifest(root) : null;
+  const ignoreBefore = changed ? await readBefore(join(root, '.gitignore')) : null;
+  const ignoreAfter = changed ? journalIgnoreNext(ignoreBefore ?? '') : null;
+  const diffs = [
+    { path: MANIFEST_FILE, before: retired === null ? before : null, after },
+    ...(retired === null ? [] : [{ path: MANIFEST_LEGACY, before, after: null }]),
+    ...(ignoreAfter === null ? [] : [{ path: '.gitignore', before: ignoreBefore, after: ignoreAfter }]),
+  ];
+  const remedy = changed && !mode.apply ? applyCommand(sub, key, value) : null;
+  const payload = {
+    ok: true,
+    command: `conf ${sub}`,
+    root,
+    manifest: MANIFEST_FILE,
+    key,
+    value: sub === 'unset' ? null : value,
+    action: changed ? 'write' : 'unchanged',
+    changed,
+    written: false,
+    dryRun: !mode.apply,
+    retired,
+    addsLocalIgnore: ignoreAfter !== null,
+    set: null,
+    next: after,
+    remedy,
+    ...diffField(diffs, flags),
+  };
+
+  if (mode.apply && changed) {
+    const journal = [];
+    if (retired !== null) {
+      const bytes = readFileSync(join(root, MANIFEST_LEGACY), 'utf8');
+      await journaledWriteFile(root, journal, join(root, MANIFEST_FILE), bytes);
+      await journaledRemoveFile(root, journal, join(root, MANIFEST_LEGACY));
+    }
+    try {
+      await writeManifest(root, proposal.next, journal);
+    } catch (error) {
+      return fail(`${MANIFEST_FILE} could not be written: ${reason(error)}`, EXIT.FAIL, `nothing was recorded: fix the reason, then rerun ${payload.remedy ?? applyCommand(sub, key, value).replace('run: ', '')}`);
+    }
+    try {
+      await ignoreJournal(root, journal);
+      payload.set = await commitJournal(root, `conf ${sub}`, journal);
+    } catch (error) {
+      return fail(`${MANIFEST_FILE} is written, but its journal set is not: ${reason(error)}`, EXIT.FAIL, `the setting stands; ${CLI} undo cannot reverse this write, so inspect ${MANIFEST_FILE} and .gitignore by hand`);
+    }
+    try {
+      await invalidateCheckCache(root);
+    } catch (error) {
+      return fail(`${MANIFEST_FILE} and its journal are written, but the check cache could not be invalidated: ${reason(error)}`, EXIT.FAIL, `the setting stands and ${CLI} undo can reverse it; remove the stale check cache before reading status`);
+    }
+    payload.written = true;
+  }
+
+  present(payload, () => renderWrite(payload), flags);
+  emitDiffs(diffs, flags);
+  return EXIT.OK;
+}
+
+export async function confSetCommand(args, flags) {
+  if (args.length !== 2) return fail('conf set needs a key and a value', EXIT.USAGE, `run: ${CLI} conf set <key> <value> [--yes]`);
+  if (!KEYS.has(args[0])) return unknownKey(args[0]);
+  return writeConfig('set', args, flags);
+}
+
+export async function confUnsetCommand(args, flags) {
+  if (args.length !== 1) return fail('conf unset needs one key', EXIT.USAGE, `run: ${CLI} conf unset <key> [--yes]`);
+  if (!KEYS.has(args[0])) return unknownKey(args[0]);
+  return writeConfig('unset', args, flags);
+}

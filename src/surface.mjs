@@ -44,7 +44,7 @@ export const DISPOSITIONS = [
     consumer: 'a repository adopting the tool, and the agent working in it',
     note: 'the path this review is about: init, projection, gates, hooks, evidence, index, brief',
     groups: [
-      'agent-hook', 'agent-hooks', 'agents', 'brief', 'check', 'completions', 'decide', 'docs',
+      'agent-hook', 'agent-hooks', 'agents', 'brief', 'check', 'completions', 'conf', 'decide', 'docs',
       'doctor', 'evidence', 'explain', 'gate', 'graph', 'harness', 'hooks', 'ignore', 'impact',
       'index', 'init', 'lease', 'lessons', 'map', 'mcp', 'plan', 'pr-body', 'review', 'rules',
       'skills', 'slice', 'status', 'sync', 'tests', 'tokens', 'undo', 'why', 'workspace',

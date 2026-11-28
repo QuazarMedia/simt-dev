@@ -58,6 +58,10 @@ export const SPEC = [
   { path: 'work setup', usage: '--scope <id> --path <dir> [--kind <kind>] [--validator "<command>"]', summary: 'declare one work scope in the manifest, previewed before it writes', writes: 'repo', flags: ["yes","diff","scope","path","kind","validator"], },
   { path: 'workspace compare', mcp: { name: 'compare', flags: [] }, summary: 'the adoption and drift matrix across every sibling repository', aliases: ['compare'], flags: ["learn","concurrency"], },
   { path: 'completions', usage: '<bash|zsh|fish>', summary: 'print a bash, zsh or fish completion script generated from this spec', flags: [], },
+  { path: 'conf show', usage: '[key]', summary: 'show a typed setting, its origin and the decision sources it resolves', defaultFor: 'conf', flags: [], },
+  { path: 'conf set', usage: '<key> <value> [--yes]', summary: 'set one typed decision setting, previewed before it writes', writes: 'repo', flags: ["yes","diff","dry-run"], },
+  { path: 'conf unset', usage: '<key> [--yes]', summary: 'remove one typed decision setting, previewed before it writes', writes: 'repo', flags: ["yes","diff","dry-run"], },
+  { path: 'conf lint', summary: 'validate decision configuration and canonical source containment', flags: [], },
   { path: 'decide lint', summary: 'check every decision record for the structure a supersession needs', flags: ["check","diff"], },
   // The scaffold is the group's default, and it reads the rest of the line as its title:
   // `decide "a title"` is a title, never a subcommand, which is why the group declares

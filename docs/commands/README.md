@@ -15,6 +15,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [work](work.md) | 7 |
 | [workspace](workspace.md) | 4 |
 | [completions](completions.md) | 1 |
+| [conf](conf.md) | 4 |
 | [decide](decide.md) | 2 |
 | [distill](distill.md) | 1 |
 | [docs](docs.md) | 1 |
@@ -113,6 +114,12 @@ simt workspace upgrade --yes                                                    
 
 # completions
 simt completions <bash|zsh|fish>                                                                                                          # print a bash, zsh or fish completion script generated from this spec
+
+# conf
+simt conf lint                                                                                                                            # validate decision configuration and canonical source containment
+simt conf set <key> <value> [--yes]                                                                                                       # set one typed decision setting, previewed before it writes
+simt conf show [key]                                                                                                                      # show a typed setting, its origin and the decision sources it resolves
+simt conf unset <key> [--yes]                                                                                                             # remove one typed decision setting, previewed before it writes
 
 # decide
 simt decide lint                                                                                                                          # check every decision record for the structure a supersession needs

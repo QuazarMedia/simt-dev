@@ -65,6 +65,11 @@ ${CLI} bench world --input  run the seeded world model and ask the oracle what t
 ${CLI} doctor [--fix]        classify a repo and check config health (with --fix:
                            apply the remedies flagged safe and list the rest;
                            dry-run unless --yes)
+${CLI} conf show [key]       show a typed setting, its origin and resolved decision sources
+${CLI} conf set <key> <value>  set one decision setting; previewed, --yes writes
+                           (structured values are JSON; --diff prints the manifest diff)
+${CLI} conf unset <key>      remove one decision setting; previewed, --yes writes
+${CLI} conf lint             validate decision configuration and source containment
 ${CLI} status --line         one line from the last check, for prompts and tmux
                            (as of the last check; STALE after new commits)
 ${CLI} check                  the gate: projection drift, manifest validity, policy

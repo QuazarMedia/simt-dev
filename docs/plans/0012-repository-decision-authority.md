@@ -547,7 +547,7 @@ Compatibility and migration:
 | RA05 | Complete | Effective-authority graph, digest pinning and lint | RA04 | pending — 57b08b46 · test: node --test test/decision-authority.test.mjs test/decide.test.mjs test/decisions-index.test.mjs test/surfaces.test.mjs test/manifest-config.test.mjs |
 | RA06 | Complete | Custom templates and source-aware scaffolding | RA04 | pending — 263094c912574c5e46cb110e7bab8599e7183c64 · test: node --test test/decide.test.mjs test/decisions.test.mjs test/decisions-config.test.mjs test/decision-catalog.test.mjs test/compare2.test.mjs test/undo.test.mjs |
 | RA07 | Complete | SQLite decision catalog, FTS and incremental invalidation | RA05 | pending — 1f554f1f · test: node --test --test-concurrency=4 --test-reporter=tap test/*.test.mjs |
-| RA08 | Queued | Rule/why CLI surfaces and repository index generation | RA05, RA07 | pending |
+| RA08 | Complete | Rule/why CLI surfaces and repository index generation | RA05, RA07 | pending — b4351f35f2797b7fc72acb65468110b427ef0089 · test: node --test --test-concurrency=4 --test-reporter=tap test/*.test.mjs |
 | RA09 | Queued | Decision-aware brief and impact facts | RA07, RA08 | pending |
 | RA10 | Queued | Check, doctor, PR-body and projected agent guidance | RA05, RA08 | pending |
 | RA11 | Queued | Read-only MCP tools and source-qualified resources | RA07, RA08 | pending |

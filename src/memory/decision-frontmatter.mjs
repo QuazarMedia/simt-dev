@@ -4,6 +4,9 @@
 
 import { parseFrontmatter } from '../text/frontmatter.mjs';
 
+const SOURCE_ID = /^[a-z][a-z0-9-]{0,63}$/;
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+
 function normaliseKind(verb) {
   const v = String(verb ?? 'superseded').toLowerCase();
   if (v.startsWith('narrow')) return 'narrowed';
@@ -60,24 +63,77 @@ function normaliseSupersedesEntry(obj, errors) {
     errors.push(`simt-supersedes entry for ${rawAdr} has unknown kind "${obj.kind}"`);
     return null;
   }
-  return { adr: rawAdr, ruling, kind: rawKind };
+  const rawSource = obj.source === undefined || obj.source === null || obj.source === ''
+    ? null
+    : String(obj.source).trim();
+  if (rawSource !== null && !SOURCE_ID.test(rawSource)) {
+    errors.push(`simt-supersedes entry for ${rawAdr} has invalid source "${obj.source}"`);
+    return null;
+  }
+  const rawDigest = obj.digest === undefined || obj.digest === null || obj.digest === ''
+    ? null
+    : String(obj.digest).trim();
+  if (rawDigest !== null && !DIGEST.test(rawDigest)) {
+    errors.push(`simt-supersedes entry for ${rawAdr} has invalid digest "${obj.digest}"`);
+    return null;
+  }
+  const source = rawSource?.toLowerCase() ?? null;
+  const digest = rawDigest?.toLowerCase() ?? null;
+  return {
+    adr: rawAdr,
+    ruling,
+    kind: rawKind,
+    ...(source === null ? {} : { source }),
+    ...(digest === null ? {} : { digest }),
+  };
 }
 
 /** Parse `simt-affects` and `simt-supersedes` from an ADR's YAML frontmatter. */
 export function parseDecisionFrontmatter(text) {
   const { front } = parseFrontmatter(text);
   if (front === null) {
-    return { hasFrontmatter: false, hasAffects: false, hasSupersedes: false, affects: [], supersedes: [], errors: [] };
+    return {
+      hasFrontmatter: false,
+      hasAffects: false,
+      hasSupersedes: false,
+      hasSource: false,
+      hasDigest: false,
+      source: null,
+      digest: null,
+      affects: [],
+      supersedes: [],
+      errors: [],
+    };
   }
   const errors = [];
   let hasAffects = false;
   let hasSupersedes = false;
+  let hasSource = false;
+  let hasDigest = false;
+  let source = null;
+  let digest = null;
   const affects = [];
   const supersedes = [];
   const lines = front.split(/\r?\n/);
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
+    const sourceMatch = /^source:\s*(.*)$/.exec(line);
+    if (sourceMatch) {
+      hasSource = true;
+      const raw = unquote(sourceMatch[1]).trim();
+      if (!SOURCE_ID.test(raw)) errors.push(`invalid source "${sourceMatch[1]}"`);
+      else source = raw.toLowerCase();
+      continue;
+    }
+    const digestMatch = /^digest:\s*(.*)$/.exec(line);
+    if (digestMatch) {
+      hasDigest = true;
+      const raw = unquote(digestMatch[1]).trim();
+      if (!DIGEST.test(raw)) errors.push(`invalid digest "${digestMatch[1]}"`);
+      else digest = raw.toLowerCase();
+      continue;
+    }
     const affectsMatch = /^simt-affects:\s*(.*)$/.exec(line);
     if (affectsMatch) {
       hasAffects = true;
@@ -110,10 +166,12 @@ export function parseDecisionFrontmatter(text) {
         const close = combined.lastIndexOf(']');
         const inner = (close >= 0 ? combined.slice(1, close) : combined.slice(1)).trim();
         if (inner) {
-          const objMatches = [...inner.matchAll(/\{[^{}]*\}/g)];
-          if (objMatches.length === 0) errors.push('simt-supersedes list must contain {adr, ruling} objects');
-          for (const m of objMatches) {
-            const parsed = normaliseSupersedesEntry(parseObjectLiteral(m[0]), errors);
+          const entries = [...inner.matchAll(/\s*(?:\{[^{}]*\}|[^,]+)/g)].map((match) => match[0].trim()).filter(Boolean);
+          if (entries.length === 0) errors.push('simt-supersedes list must contain ADR-NNN strings or {adr, ruling} objects');
+          for (const entry of entries) {
+            const parsed = entry.startsWith('{')
+              ? normaliseSupersedesEntry(parseObjectLiteral(entry), errors)
+              : normaliseSupersedesEntry({ adr: unquote(entry) }, errors);
             if (parsed) supersedes.push(parsed);
           }
         }
@@ -137,6 +195,9 @@ export function parseDecisionFrontmatter(text) {
             } else if (afterDash.includes(':')) {
               const [k, ...vParts] = afterDash.split(':');
               currentObj = { [unquote(k)]: unquote(vParts.join(':')) };
+            } else {
+              const parsed = normaliseSupersedesEntry({ adr: unquote(afterDash) }, errors);
+              if (parsed) supersedes.push(parsed);
             }
           } else if (currentObj && sub.includes(':')) {
             const [k, ...vParts] = sub.split(':');
@@ -151,7 +212,18 @@ export function parseDecisionFrontmatter(text) {
     }
   }
 
-  return { hasFrontmatter: true, hasAffects, hasSupersedes, affects, supersedes, errors };
+  return {
+    hasFrontmatter: true,
+    hasAffects,
+    hasSupersedes,
+    hasSource,
+    hasDigest,
+    source,
+    digest,
+    affects,
+    supersedes,
+    errors,
+  };
 }
 
 const VALID_KINDS = new Set(['superseded', 'narrowed', 'withdrawn']);

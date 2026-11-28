@@ -19,7 +19,7 @@ import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { FORMATTABLE, GATES } from '../hooks/gates.mjs';
 import { loadManifest } from '../manifest/schema.mjs';
-import { decisionsDir } from '../decisions/dir.mjs';
+import { decisionRecords } from '../decisions/catalog.mjs';
 import { registryLocation } from '../graph/load.mjs';
 import {
   governs,
@@ -27,7 +27,6 @@ import {
   sourceRoots,
   unresolvedAffects,
 } from '../index/govern.mjs';
-import { parseFrontmatter } from '../text/frontmatter.mjs';
 import { listPromotedLessons } from '../memory/lessons.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { candidatePaths, livePaths } from '../index/live.mjs';
@@ -334,28 +333,7 @@ export async function tracked(root) {
   }
 }
 
-export async function decisionRecords(root) {
-  // the repository's own records, wherever it keeps them — not a hard-coded path.
-  const dir = join(root, await decisionsDir(root));
-  let names = [];
-  try {
-    names = (await readdir(dir))
-      .filter((name) => /^ADR-\d{3,}-.*\.md$/i.test(name))
-      .sort((a, b) => Number(/^ADR-(\d{3,})/i.exec(a)[1]) - Number(/^ADR-(\d{3,})/i.exec(b)[1]));
-  } catch {
-    return [];
-  }
-  const records = [];
-  for (const name of names) {
-    const text = await readFile(join(dir, name), 'utf8');
-    const { body } = parseFrontmatter(text);
-    const id = /^ADR-\d{3,}/i.exec(name)[0].toUpperCase();
-    const heading = /^#\s+(.*)$/m.exec(body)?.[1] ?? id;
-    const title = heading.replace(/^ADR-\d{3,}\s*[—–-]\s*/i, '').trim();
-    records.push({ id, title, text });
-  }
-  return records;
-}
+export { decisionRecords };
 
 // `async function loadCorpus(root)` (read by `simt why`) becomes `export async`.
 export async function loadCorpus(root) {

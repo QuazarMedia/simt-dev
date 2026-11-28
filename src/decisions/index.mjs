@@ -14,23 +14,24 @@
 // such, because "no decision behind this" is exactly what a reviewer needs to
 // see and exactly what an empty output would hide.
 
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MANIFEST_FILE } from '../name.mjs';
 import { CLI } from '../name.mjs';
 import { PREFIX_ARGUING, TOOL_WORDS } from '../toolwords.mjs';
-import { LOCAL_DIR } from '../state.mjs';
 import { packageVersion } from '../package-version.mjs';
 // read lazily (see commandVerbs). The registry imports the `decide`
 // command, which imports this module, so touching COMMANDS during module
 // evaluation would read an initialising binding on one of the two load
 // orders. Every use below happens at runtime, when both sides are loaded.
 import { COMMANDS } from '../commands/index.mjs';
-import { PARTIAL_CLAUSE, parseDecisionFrontmatter } from '../memory/decide.mjs';
+import { parseDecisionFrontmatter } from '../memory/decide.mjs';
 import { parseFrontmatter } from '../text/frontmatter.mjs';
 import { affectsTokens } from '../index/govern.mjs';
+import { PACKAGE_SOURCE_ID } from './config.mjs';
+import { builtinDecisionProfile, decisionFileId, decisionHeading } from './profile.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DECISIONS_DIR = resolve(HERE, '..', '..', 'docs', 'decisions');
@@ -72,33 +73,32 @@ function internalPathPattern() {
   return internalPath;
 }
 
-/**
- * Name the thing rather than the path, in text that travels.
- *
- * `rules why` output is read inside a repository that owns none of this package's files,
- * and a path that resolves here resolves nowhere there. The judgement this function
- * refuses to make is the one about PROSE: `docs/plans/` means this package's plan in one
- * record and the adopting repository's own plans in another, and no amount of reading the
- * string separates them. So this is not applied to a record's argument — it is applied to
- * the `Status:` line, where every clause is a statement about THIS package by
- * construction and there is no benign reading to confuse it with (S54).
- *
- * @param {string} text
- * @returns {string}
- */
-export function redactInternalPaths(text) {
+/** Redact package-internal paths only when the record belongs to `simt`. */
+export function redactInternalPaths(text, options = {}) {
+  const source = String(typeof options === 'string' ? options : options.source ?? PACKAGE_SOURCE_ID).toLowerCase();
+  if (source !== PACKAGE_SOURCE_ID) return String(text ?? '');
   return String(text ?? '').replace(internalPathPattern(), 'a file in this tool');
 }
 
-// four digits and more are real record numbers, not a typo. The old `\d{3}`
+// Four digits and more are real record numbers, not a typo. The old `\d{3}`
 // silently dropped every citation past ADR-999, and lexical sorting put ADR-1000
 // before ADR-999 in every listing that trusted string order.
-const ADR_IN_TEXT = /\bADR-(\d{3,})\b/g;
+const ADR_IN_TEXT = /\b(?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})\b/gi;
+const DECISION_KEY = /^([a-z][a-z0-9-]{0,63}):(ADR-\d{3,})$/i;
+
+export function decisionKey(source, localId) {
+  return `${String(source).toLowerCase()}:${String(localId).toUpperCase()}`;
+}
+
+export function parseDecisionKey(value) {
+  const match = DECISION_KEY.exec(String(value ?? '').trim());
+  return match ? { source: match[1].toLowerCase(), localId: match[2].toUpperCase() } : null;
+}
 
 /** Numeric sort for record ids: ADR-1000 follows ADR-999, not ADR-100. */
 function compareAdrIds(a, b) {
-  const num = (id) => Number(id.replace(/^ADR-/i, ''));
-  return num(a) - num(b) || (a < b ? -1 : a > b ? 1 : 0);
+  const number = (id) => Number(parseDecisionKey(id)?.localId.replace(/^ADR-/i, '') ?? id.replace(/^ADR-/i, ''));
+  return number(a) - number(b) || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 /**
@@ -124,11 +124,12 @@ const ORDINAL_NUMBER = new Map(ORDINALS.map((w, i) => [w, i + 1]));
  *
  * @returns {string|null} the paragraph, flattened, or null when there is no such field.
  */
-function statusParagraph(text) {
+function statusParagraph(text, label = 'Status') {
   const lines = text.split('\n');
-  const start = lines.findIndex((l) => /^Status:/.test(l));
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const start = lines.findIndex((line) => new RegExp(`^\\*{0,2}${escaped}:\\*{0,2}(?:[ \\t]|$)`).test(line));
   if (start === -1) return null;
-  const parts = [lines[start].slice('Status:'.length)];
+  const parts = [lines[start].replace(new RegExp(`^\\*{0,2}${escaped}:\\*{0,2}[ \\t]*`), '')];
   for (let i = start + 1; i < lines.length; i += 1) {
     if (lines[i].trim() === '' || SIBLING_FIELD.test(lines[i])) break;
     parts.push(lines[i]);
@@ -154,106 +155,85 @@ function statusParagraph(text) {
 function partialSupersessions(status) {
   const out = [];
   let lastNamed = null;
-  for (const m of status.matchAll(PARTIAL_CLAUSE)) {
-    const [, list, kind, ref] = m;
-    const by = /^ADR-/.test(ref) ? ref : lastNamed;
-    if (/^ADR-/.test(ref)) lastNamed = ref;
+  const clause = /\b(?:one ruling|rulings?\s+(\d+(?:\s*(?:,|and)\s*\d+)*))\s+(superseded|narrowed|withdrawn)\s+by\s+(?:([a-z][a-z0-9-]{0,63}):)?(ADR-\d{3,}|the same record)\b/gi;
+  for (const m of status.matchAll(clause)) {
+    const [, list, kind, owner, ref] = m;
+    const by = /^ADR-/i.test(ref) ? (owner ? decisionKey(owner, ref) : ref.toUpperCase()) : lastNamed;
+    if (/^ADR-/i.test(ref)) lastNamed = by;
     const rulings = list ? list.split(/\D+/).filter(Boolean).map(Number) : [null];
     for (const ruling of rulings) out.push({ ruling, kind: kind.toLowerCase(), by });
   }
   return out;
 }
 
-/**
- * Every ADR cited in a body, sorted and deduped. A citation is matched anywhere
- * in the text, including inside a link, because `Status: ... supersedes
- * [ADR-011](ADR-011-...)` names the same record a rule body would.
- *
- * @returns {string[]} e.g. ['ADR-001', 'ADR-005']
- */
-export function citations(text) {
+/** Citations keep bare legacy IDs unless a source binding is supplied. */
+export function citations(text, source = null) {
   const found = new Set();
+  const bound = typeof source === 'string' ? source.toLowerCase() : null;
   for (const match of String(text ?? '').matchAll(ADR_IN_TEXT)) {
-    found.add(`ADR-${match[1]}`);
+    const owner = match[1]?.toLowerCase() ?? bound;
+    const id = `ADR-${match[2]}`;
+    found.add(owner ? decisionKey(owner, id) : id);
   }
   return [...found].sort(compareAdrIds);
 }
 
-/**
- * Parse one ADR markdown document, reading structured `simt-affects` and
- * `simt-supersedes` frontmatter first.
- *
- * @param {string} file filename (e.g. `ADR-097-example.md`)
- * @param {string} text raw markdown content
- * @param {{all?: boolean}} [options]
- * @returns {{ok: boolean, decision?: object, error?: string, rawBody?: string}}
- */
-export function parseDecision(file, text, { all = false } = {}) {
-  const fm = parseDecisionFrontmatter(text);
-  const { body } = parseFrontmatter(text);
-  const fileId = /^ADR-(\d{3,})/i.exec(file)?.[0]?.toUpperCase();
-  const heading = /^#\s+(.*)$/m.exec(body)?.[1] ?? null;
-  const headId = heading ? /^(ADR-\d{3,})/i.exec(heading)?.[1]?.toUpperCase() : null;
-  const id = fileId ?? headId ?? null;
-  if (!id) {
-    return { ok: false, error: `${file}: filename does not start with ADR-NNN` };
+/** Parse one decision using a built-in or custom data profile. */
+export function parseDecision(file, text, { all = false, profile = null, source = PACKAGE_SOURCE_ID } = {}) {
+  const raw = String(text ?? '');
+  const sourceId = String(source).toLowerCase();
+  const activeProfile = profile ?? builtinDecisionProfile('simt');
+  const fm = parseDecisionFrontmatter(raw);
+  if (fm.errors.length > 0) return { ok: false, error: `${file}: ${fm.errors.join('; ')}` };
+  const { body } = parseFrontmatter(raw);
+  const fileIdentity = decisionFileId(activeProfile, file);
+  if (!fileIdentity.ok) return { ok: false, error: `${file}: filename does not match the ${activeProfile.id ?? 'custom'} decision profile` };
+  const head = decisionHeading(activeProfile, body);
+  if (!head.ok) return { ok: false, error: `${file}: ${head.error}` };
+  const id = fileIdentity.localId;
+  if (head.localId !== null && head.localId !== id) {
+    return { ok: false, error: `${file}: filename identifies ${id}, heading identifies ${head.localId}` };
   }
-  if (!heading) {
-    return { ok: false, error: `${file}: no level-1 heading` };
-  }
-  const rawStatus = statusParagraph(body);
+  const rawStatus = statusParagraph(body, activeProfile.status.label);
   if (rawStatus === null) {
-    return { ok: false, error: `${file}: no Status: line, so currency cannot be reported` };
+    return { ok: false, error: `${file}: no ${activeProfile.status.label}: line, so currency cannot be reported` };
   }
   const status = stripMarkdown(rawStatus);
-  const selfNum = Number(id.replace(/^ADR-/i, ''));
-
-  const fmPartial = [];
-  const fmWholeSupersedes = [];
-  for (const entry of fm.supersedes) {
-    const otherNum = Number(entry.adr.replace(/^ADR-/i, ''));
-    if (entry.ruling === null) {
-      if (otherNum < selfNum) fmWholeSupersedes.push(entry.adr);
-    } else if (otherNum > selfNum || entry.adr === id) {
-      fmPartial.push({
-        ruling: entry.ruling,
-        kind: entry.kind ?? 'superseded',
-        by: entry.adr === id ? null : entry.adr,
-      });
-    }
-  }
-
   const prosePartial = partialSupersessions(status);
-  const partial = [...fmPartial];
-  for (const p of prosePartial) {
-    if (!partial.some((x) => x.ruling === p.ruling && x.by === p.by)) {
-      partial.push(p);
-    }
-  }
-
-  const proseSupersedes = [...status.matchAll(/supersedes ADR-(\d{3,})(?!\s+[Ss]?rulings?\b)/g)].map(
-    (m) => `ADR-${m[1]}`,
-  );
-  const supersedes = [...new Set([...fmWholeSupersedes, ...proseSupersedes])];
-  const title = heading.replace(/^ADR-\d{3,}\s*[—–-]\s*/i, '').trim();
+  const proseSupersedes = [...status.matchAll(/\bsupersedes\s+(?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})(?!\s+[Ss]?rulings?\b)/gi)]
+    .map((match) => match[1] ? decisionKey(match[1], `ADR-${match[2]}`) : `ADR-${match[2]}`);
+  const structuredSupersedes = fm.supersedes
+    .filter((entry) => entry.ruling === null)
+    .map((entry) => entry.source ? decisionKey(entry.source, entry.adr) : entry.adr);
+  const supersedes = [...new Set([...structuredSupersedes, ...proseSupersedes])];
+  const supersededMatch = /^superseded by (?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})/i.exec(status);
+  const supersededBy = supersededMatch
+    ? (supersededMatch[1] ? decisionKey(supersededMatch[1], `ADR-${supersededMatch[2]}`) : `ADR-${supersededMatch[2]}`)
+    : null;
 
   return {
     ok: true,
     rawBody: body,
     decision: {
       id,
+      localId: id,
+      source: sourceId,
+      profile: activeProfile.id ?? null,
       file,
-      title,
-      status: redactInternalPaths(redactCommand(status)),
-      accepted: /^accepted\b/i.test(status),
-      supersededBy: firstMatch(status, /^superseded by ADR-(\d{3,})/i),
+      text: raw,
+      title: head.title,
+      status: redactInternalPaths(redactCommand(status), { source: sourceId }),
+      accepted: /^accepted\b/i.test(status) && supersededBy === null,
+      supersededBy,
       supersedes,
       supersedesRulings: fm.supersedes,
-      affects: affectsTokens(text),
-      frontmatter: fm.hasFrontmatter ? { affects: fm.affects, supersedes: fm.supersedes } : null,
-      partial,
-      summary: summarise(body, partial, { all, file }),
-      bytes: Buffer.byteLength(text),
+      affects: affectsTokens(raw),
+      frontmatter: fm.hasFrontmatter
+        ? { affects: fm.affects, supersedes: fm.supersedes, source: fm.source, digest: fm.digest }
+        : null,
+      partial: prosePartial,
+      summary: summarise(body, prosePartial, { all, file, sections: activeProfile.sections }),
+      bytes: Buffer.byteLength(raw),
     },
   };
 }
@@ -269,8 +249,6 @@ export function parseDecision(file, text, { all = false } = {}) {
 export async function loadDecisions({ all = false, dir = DECISIONS_DIR } = {}) {
   let names;
   try {
-    // Numeric, so the first record `byId` keeps under a duplicate is deterministic
-    // (lint flags the collision; the load does not guess between two files).
     names = (await readdir(dir))
       .filter((n) => /^ADR-\d{3,}-.*\.md$/i.test(n))
       .sort((a, b) => compareAdrIds(adrIdOf(a) ?? a, adrIdOf(b) ?? b));
@@ -279,36 +257,44 @@ export async function loadDecisions({ all = false, dir = DECISIONS_DIR } = {}) {
   }
 
   const decisions = [];
-  const rawBodies = new Map();
   const errors = [];
-
+  const rawBodies = new Map();
+  const seen = new Map();
   for (const file of names) {
-    const text = await readFile(join(dir, file), 'utf8');
+    let text;
+    try {
+      text = await readFile(join(dir, file), 'utf8');
+    } catch (error) {
+      errors.push(`${join(dir, file)}: unreadable (${error.message})`);
+      continue;
+    }
     const parsed = parseDecision(file, text, { all });
     if (!parsed.ok) {
       errors.push(parsed.error);
       continue;
     }
+    const previous = seen.get(parsed.decision.id);
+    if (previous) errors.push(`${file}: duplicate decision id ${parsed.decision.id} (also ${previous})`);
+    seen.set(parsed.decision.id, file);
     rawBodies.set(parsed.decision.id, parsed.rawBody);
     decisions.push(parsed.decision);
   }
 
+  // Legacy renderers read structured claims from the loaded set, not record order.
   const index = byId(decisions);
-  for (const d of decisions) {
-    const selfNum = Number(d.id.replace(/^ADR-/i, ''));
-    for (const entry of d.supersedesRulings ?? []) {
-      const otherNum = Number(entry.adr.replace(/^ADR-/i, ''));
-      if (otherNum >= selfNum) continue;
+  for (const decision of decisions) {
+    for (const entry of decision.supersedesRulings ?? []) {
+      if (entry.source && entry.source !== decision.source) continue;
       const target = index.get(entry.adr);
       if (!target) continue;
       if (entry.ruling === null) {
-        target.supersededBy = d.id;
+        target.supersededBy = decision.id;
         target.accepted = false;
-      } else if (!target.partial.some((p) => p.ruling === entry.ruling && p.by === d.id)) {
+      } else if (!target.partial.some((partial) => partial.ruling === entry.ruling && partial.by === decision.id)) {
         target.partial.unshift({
           ruling: entry.ruling,
           kind: entry.kind ?? 'superseded',
-          by: d.id,
+          by: decision.id,
         });
         target.summary = summarise(rawBodies.get(target.id) ?? '', target.partial, {
           all,
@@ -328,7 +314,7 @@ function adrIdOf(file) {
 
 /** Index by id, for a lookup per cited ADR. */
 export function byId(decisions) {
-  return new Map(decisions.map((d) => [d.id, d]));
+  return new Map(decisions.map((decision) => [decision.key ?? decision.id, decision]));
 }
 
 /** The command verbs a record may quote, derived from the dispatch registry. */
@@ -342,21 +328,10 @@ async function fileSignature(dir, name) {
   return { name, size: st.size, mtimeMs: st.mtimeMs };
 }
 
-/**
- * Load the records, reusing a machine-local cache when the tree is unchanged.
- *
- * Every call used to re-parse every record (`rules why` 44 ms; part of
- * `resources/list` 771 ms). The cache lives under `.simt/local/` — machine
- * state, never committed — and is keyed on the directory, the `all` flag, the
- * running version and one signature per file, so an edit, an add or an upgrade
- * all miss honestly. Best-effort throughout: any cache failure loads fresh.
- *
- * @param {{root: string, dir: string, all?: boolean}} input `dir` is absolute;
- *   callers resolve it with `decisionsDir(root)` (or the package directory for
- *   shipped records) so this loader never guesses whose records these are.
- */
-export async function loadDecisionsCached({ root, dir, all = false } = {}) {
-  const cachePath = root ? join(root, LOCAL_DIR, 'decisions.index.json') : null;
+const decisionLoadCache = new Map();
+
+/** Load legacy records with an in-process cache; read-only calls never write state. */
+export async function loadDecisionsCached({ root = null, dir, all = false } = {}) {
   let files = null;
   try {
     const names = (await readdir(dir)).filter((n) => /^ADR-\d{3,}-.*\.md$/i.test(n));
@@ -366,24 +341,16 @@ export async function loadDecisionsCached({ root, dir, all = false } = {}) {
   } catch {
     return loadDecisions({ all, dir });
   }
-  const key = { v: 1, tool: packageVersion(), dir, all, files };
-  if (cachePath) {
-    try {
-      const cached = JSON.parse(await readFile(cachePath, 'utf8'));
-      if (JSON.stringify(cached.key) === JSON.stringify(key)) return cached.result;
-    } catch {
-      // A missing or corrupt cache is a miss, never an error.
-    }
+  const key = JSON.stringify({ v: 2, tool: packageVersion(), root, dir, all, files });
+  if (decisionLoadCache.has(key)) {
+    const cached = decisionLoadCache.get(key);
+    decisionLoadCache.delete(key);
+    decisionLoadCache.set(key, cached);
+    return cached;
   }
   const fresh = await loadDecisions({ all, dir });
-  if (cachePath) {
-    try {
-      await mkdir(join(root, LOCAL_DIR), { recursive: true });
-      await writeFile(cachePath, JSON.stringify({ key, result: fresh }), 'utf8');
-    } catch {
-      // A read-only checkout keeps working uncached.
-    }
-  }
+  if (decisionLoadCache.size >= 64) decisionLoadCache.delete(decisionLoadCache.keys().next().value);
+  decisionLoadCache.set(key, fresh);
   return fresh;
 }
 
@@ -422,24 +389,28 @@ export async function loadDecisionsCached({ root, dir, all = false } = {}) {
  *   answer "why is this here"; the reader who needs the rest asks.
  * @returns {{ruled: string[], rulingNumbers: (number|null)[], rulingCount: number, rejected: string[], writtenAgainst: string[]}}
  */
-function summarise(text, partial = [], { all = false, file = null } = {}) {
+function summarise(text, partial = [], { all = false, file = null, sections = null } = {}) {
   // A section ends at the next `## ` — but not at one inside a fenced code block.
 // ADR-007's entire ruling is a document skeleton in a fence whose headings are `##`,
 // so the old lookahead ended the section at the first line of the ruling itself. It
 // went unnoticed because the truncated remnant was still longer than the minimum
 // length, and the test that asks whether every record yields a ruling asked only that.
-const section = (name) => {
+const section = (names) => {
   const lines = text.split('\n');
-  const start = lines.findIndex((l) => l.startsWith(`## ${name}`));
-  if (start === -1) return '';
-  const out = [];
-  let fence = false;
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (lines[i].trim().startsWith('```')) fence = !fence;
-    else if (!fence && lines[i].startsWith('## ')) break;
-    out.push(lines[i]);
+  for (const name of names) {
+    const start = lines.findIndex((l) => l.startsWith(`## ${name}`));
+    if (start === -1) continue;
+    const out = [];
+    let fence = false;
+    for (let i = start + 1; i < lines.length; i += 1) {
+      if (lines[i].trim().startsWith('```')) fence = !fence;
+      else if (!fence && lines[i].startsWith('## ')) break;
+      out.push(lines[i]);
+    }
+    const found = out.join('\n');
+    if (found.trim() !== '') return found;
   }
-  return out.join('\n');
+  return '';
 };
 
   // The records number their rulings in five ways and this has to read all of them,
@@ -546,13 +517,13 @@ const section = (name) => {
     return `${text2} (${hit.kind}${by})`;
   };
 
-  const rejected = units(section('Rejected'))
+  const rejected = units(section(sections?.rejected ?? ['Rejected']))
     .slice(0, 3)
     .map((p) => sentence(redactCommand(p.text)));
 
   // A lead-in ending in a colon introduces what follows it, so on its own it is a
   // sentence with no predicate. Kept only when nothing follows.
-  const ruled = units(section('Ruling') || section('Rulings'));
+  const ruled = units(section(sections?.rulings ?? ['Ruling', 'Rulings']));
   const withLead = ruled.filter((p, i) => !p.text.endsWith(':') || i === ruled.length - 1);
 
   // Two by default, and every one of them on request. Fifty-five of the sixty records
@@ -711,9 +682,4 @@ function stripMarkdown(text) {
     .replace(/[*`]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function firstMatch(text, re) {
-  const m = re.exec(text);
-  return m ? `ADR-${m[1]}` : null;
 }

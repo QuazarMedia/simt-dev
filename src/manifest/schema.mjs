@@ -24,6 +24,7 @@ import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
+import { decisionConfigProblems } from '../decisions/config.mjs';
 import { SUPPORTED_WORK_VERSIONS, WORK_VERSION, validateWork } from '../work/config.mjs';
 import { runnerSpecProblem } from '../testing/contract.mjs';
 import { architectureProblem, graphLimitsProblem } from './architecture.mjs';
@@ -121,7 +122,7 @@ export const KEYS = [
   // A workspace declaration is a path relative to the repository; `workspace.mjs`
   // refuses to walk one that resolves outside, so the type is the whole check.
   { key: 'workspace', owner: 'repo', since: '0.7.0', check: (v) => (typeof v === 'string' ? null : 'workspace must be a path string') },
-  { key: 'decisions', owner: 'repo', since: '0.8.0', check: (v) => (isObject(v) ? null : 'decisions must be an object') },
+  { key: 'decisions', owner: 'repo', since: '0.8.0', check: (v) => decisionConfigProblems(v).join('; ') || null },
   // Both have a module that validates them further and reports findings in their own
   // words. The schema's job is the boundary: a repository that wrote a string where
   // these modules read an object should hear that here, not learn it when a command

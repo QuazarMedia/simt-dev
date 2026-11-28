@@ -85,6 +85,7 @@ export async function briefPayload(args, { only = null } = {}) {
     basis: result.basis,
     task: result.task,
     scope: result.scope,
+    ...(result.retrieval === undefined ? {} : { retrieval: result.retrieval }),
     budget: result.budget,
     bytes: result.packed.after,
     before: result.packed.before,

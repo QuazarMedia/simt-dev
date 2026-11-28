@@ -276,3 +276,5 @@ in [architecture/history.md](architecture/history.md).
 | [266](decisions/ADR-266-nash-fair-packing-and-symbol-scope-briefs.md) | Opt-in Nash packing, symbol-scope spans, and session anti-redundancy | accepted · 2026-11-27 |
 | [267](decisions/ADR-267-retrieval-v3-opt-in-and-zero-rebuild-rollback.md) | Retrieval v3 opt-in and zero-rebuild rollback | accepted · 2026-11-27 |
 | [268](decisions/ADR-268-retrieval-v3-is-the-default.md) | Retrieval v3 is the default | accepted · 2026-11-27 |
+| [269](decisions/ADR-269-decision-authority-is-source-qualified-and-explicitly-superseded.md) | decision authority is source-qualified and explicitly superseded | accepted · 2026-11-28 |
+| [270](decisions/ADR-270-repository-decision-configuration-is-typed-data.md) | repository decision configuration is typed data | accepted · 2026-11-28 |

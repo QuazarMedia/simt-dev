@@ -1,11 +1,9 @@
 // `simt decide` — scaffold an ADR with the next free number, a Status: line,
 // a rulings skeleton, and structured `simt-affects` + `simt-supersedes` frontmatter
 
-import { join } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
-import { decisionsCutoff, decisionsDir } from '../decisions/dir.mjs';
-import { lintDecisions, scaffoldDecision } from '../memory/decide.mjs';
+import { lintDecisionCorpus, scaffoldDecision } from '../memory/decide.mjs';
 import { commitJournal } from '../journal.mjs';
 import { diffField, emitDiffs } from '../diff.mjs';
 import { parsePathList } from '../argv.mjs';
@@ -15,10 +13,7 @@ export async function decideCommand(args, flags) {
   const root = commandRoot(flags);
 
   if (flags.check === true) {
-    // one resolution — the manifest key, then the detected directory —
-    // and the cutoff from the same config, never a hard-coded number or path.
-    const relDir = await decisionsDir(root);
-    const res = await lintDecisions(join(root, relDir), { historicalCutoff: await decisionsCutoff(root) });
+    const res = await lintDecisionCorpus(root);
 
     if (isJson(flags)) {
       emitJson({
@@ -43,7 +38,7 @@ export async function decideCommand(args, flags) {
         ])
         .join('\n'),
     );
-    return EXIT.FAIL;
+    return res.ok ? EXIT.OK : EXIT.FAIL;
   }
 
   const mode = writeMode(flags);
@@ -56,6 +51,7 @@ export async function decideCommand(args, flags) {
   const journal = [];
   const res = await scaffoldDecision(root, {
     title,
+    source: flags.source,
     affects: explicitPaths,
     supersedes: flags.supersedes,
     write: mode.apply,
@@ -67,7 +63,7 @@ export async function decideCommand(args, flags) {
     return fail(
       res.errors[0],
       EXIT.USAGE,
-      `usage: ${CLI} decide "<title>" [--supersedes ADR-NNN:<ruling>] [--yes]`,
+      `usage: ${CLI} decide "<title>" [--source <id>] [--supersedes [source:]ADR-NNN[:ruling[:kind]]] [--yes]`,
     );
   }
 
@@ -89,6 +85,9 @@ export async function decideCommand(args, flags) {
       id: res.id,
       number: res.number,
       title: res.title,
+      source: res.source,
+      profile: res.profile,
+      template: res.template,
       file: res.file,
       path: res.relPath,
       affects: res.affects,
@@ -102,12 +101,18 @@ export async function decideCommand(args, flags) {
   const supersedesLabel =
     res.supersedes.length > 0
       ? res.supersedes
-          .map((s) => (s.ruling !== null ? `${s.adr} ruling ${s.ruling} (${s.kind})` : s.adr))
+          .map((s) => {
+            const target = s.source ? `${s.source}:${s.adr}` : s.adr;
+            return s.ruling !== null ? `${target} ruling ${s.ruling} (${s.kind})` : `${target} (${s.kind})`;
+          })
           .join('; ')
       : '(none)';
 
   const lines = [
     `id          ${res.id}`,
+    `source      ${res.source}`,
+    `profile     ${res.profile}`,
+    `template    ${res.template ?? '(built-in)'}`,
     `title       ${res.title}`,
     `file        ${res.relPath}`,
     `affects     ${res.affects.length > 0 ? res.affects.join(', ') : '(none)'}`,

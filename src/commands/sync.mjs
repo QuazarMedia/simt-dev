@@ -36,8 +36,7 @@ import { buildCacheRecord, hooksSummary, invalidateCheckCache, writeCheckCache }
 import { computeLock, readLock } from '../projection/lock.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
 import { runDeclaredChecks } from '../kernel/checks.mjs';
-import { decisionsCutoff, decisionsDir } from '../decisions/dir.mjs';
-import { lintDecisions } from '../memory/decide.mjs';
+import { lintDecisionCorpus } from '../memory/decide.mjs';
 import { knowledgeInputFindings } from '../knowledge/inputs.mjs';
 import { commandRoot } from '../repo-root.mjs';
 
@@ -62,9 +61,11 @@ import { commandRoot } from '../repo-root.mjs';
  *  pointer belongs — is reported loudly with what is in the way, because that one is a
  *  decision somebody has to make. */
 const GRAPH_ADVISORIES = ['dead-export', 'graph-coverage-warn', 'hub-fanin-warn', 'hub-fanout-warn'];
+const DECISION_ADVISORY = 'decision-authority-warning';
 
 export const SYNC_NON_BLOCKING = new Set([
   ...GRAPH_ADVISORIES,
+  DECISION_ADVISORY,
   // An unknown manifest key is named, not failed, in both commands.
   // The manifest is the repository's file; a key this build does not read says the
   // repository is newer or older than the tool, and neither is something `sync` can
@@ -136,6 +137,7 @@ export const SYNC_NON_BLOCKING = new Set([
 // does not fail the gate.
 export const CHECK_NON_BLOCKING = new Set([
   ...GRAPH_ADVISORIES,
+  DECISION_ADVISORY,
   // An unknown manifest key is named, not failed: the repository owns the file, and a
   // key this build does not read is a fact about the version, not a broken gate.
   'manifest-unknown-key',
@@ -660,18 +662,19 @@ export async function checkRepo(root, opts = {}) {
   const { selected } = select(rules.filter((r) => r.error === null), fp.stack ?? [], fp.facts ?? []);
   findings.push(...(await runDeclaredChecks(root, selected, manifest ?? null, { changed: opts.changed === true })));
 
-  // one resolution shared with `decide --check`, so the two commands
-  // cannot disagree about whose records these are or which are historical.
-  const relDecisionsDir = await decisionsDir(root);
-  const decisionLint = await lintDecisions(join(root, relDecisionsDir), {
-    historicalCutoff: await decisionsCutoff(root),
-  });
+  // One source-aware corpus for `decide --check` and the gate: configured sources,
+  // working-tree records and authority findings cannot drift between the two doors.
+  const decisionLint = await lintDecisionCorpus(root);
   findings.push(
-    ...decisionLint.findings.map((f) => ({
-      file: [relDecisionsDir, f.file].join('/'),
-      status: f.status,
-      detail: f.detail,
-      remedy: f.remedy,
+    ...decisionLint.findings.map((finding) => ({
+      file: finding.file ?? finding.path ?? MANIFEST_FILE,
+      status: finding.blocking
+        ? finding.code === 'decision-config-invalid' ? 'manifest-invalid' : finding.status
+        : DECISION_ADVISORY,
+      detail: finding.code === 'decision-config-invalid'
+        ? `invalid decision configuration: ${finding.detail}`
+        : finding.detail,
+      remedy: finding.remedy,
     })),
   );
 

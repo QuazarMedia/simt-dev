@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { citations, byId, loadDecisions, redactInternalPaths } from '../src/decisions/index.mjs';
+import { citations, byId, loadDecisions, parseDecisionKey, redactInternalPaths } from '../src/decisions/index.mjs';
 import { initCommand } from '../src/commands/init.mjs';
 import { loadRules, select } from '../src/projection/project.mjs';
 import { fingerprint } from '../src/resolve/fingerprint.mjs';
@@ -183,6 +183,8 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // ADR-108 joined when ADR-237 landed: its status line states that ruling 2 is
     // superseded, and the parser reads the claim on the changed record.
     'ADR-108',
+    // ADR-099 carries a structured claim against ADR-117.
+    'ADR-117',
     // ADR-120 joined when ADR-197 landed: its status line states that ruling 1's evidence
     // matching is superseded, which is the claim the parser reads on the changed record.
     'ADR-120',
@@ -201,6 +203,8 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // ADR-252 joined when ADR-256 landed: its frontmatter supersedes ruling 1's opt-in
     // default for retrieval v2 once Track A qualification passed.
     'ADR-252',
+    'ADR-256',
+    'ADR-267',
   ]);
   for (const d of decisions) {
     for (const p of d.partial) {
@@ -752,19 +756,23 @@ test('rules why: without an argument it fails rather than guessing a rule', asyn
   assert.match(stderr, cmd('usage: {cli} rules why'));
 });
 
-test('every ADR cited in docs/ is a record that exists', async () => {
+test('every package ADR cited in docs/ is a package record that exists', async () => {
   // Plans and reviews used to carry pre-allocated numbers, which is how review
   // 0002 came to cite ADR-027 through ADR-031 for rulings that had nothing to do
   // with the five records those numbers now hold. A citation that resolves is
   // the only property that keeps a review honest as records are written.
+  // Explicit repository-source examples describe consumer policy, not package records.
   const { decisions } = await loadDecisions();
-  const known = new Set(decisions.map((d) => d.id));
+  const known = new Set(decisions.map((d) => `simt:${d.id}`));
   for (const dir of await templateDirectories()) {
     for (const name of await readdir(resolve(HERE, '..', dir.path))) {
       if (!name.endsWith('.md')) continue;
       const path = join(HERE, '..', dir.path, name);
       for (const id of citations(await readFile(path, 'utf8'))) {
-        assert.ok(known.has(id), `${dir.path}/${name} cites ${id}, which is not a record`);
+        const qualified = parseDecisionKey(id);
+        if (qualified && qualified.source !== 'simt') continue;
+        const key = qualified ? id : `simt:${id}`;
+        assert.ok(known.has(key), `${dir.path}/${name} cites ${key}, which is not a record`);
       }
     }
   }

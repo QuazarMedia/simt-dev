@@ -4,9 +4,15 @@
 // supersessions stated only in prose.
 
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { recordCreatedFile } from '../journal.mjs';
-import { decisionsDir } from '../decisions/dir.mjs';
+import { decisionFileId, loadDecisionProfile } from '../decisions/profile.mjs';
+import { resolveDecisionSources } from '../decisions/source.mjs';
+import {
+  decisionFilename,
+  loadDecisionTemplate,
+  renderDecisionTemplate,
+} from '../decisions/template.mjs';
 import { parseFrontmatter } from '../text/frontmatter.mjs';
 import { gitText } from '../sys/git.mjs';
 import { parseDecisionFrontmatter } from './decision-frontmatter.mjs';
@@ -42,28 +48,72 @@ export function parseSupersedesSpec(input) {
     for (const part of String(item).split(',')) {
       const token = part.trim();
       if (!token) continue;
-      const colonMatch = /^(ADR-\d{3,})(?:[:#](\d+))?(?::(superseded|narrowed|withdrawn))?$/i.exec(token);
+      const colonMatch = /^((?:[a-z][a-z0-9-]{0,63}:)?ADR-\d{3,})(?:[:#](\d+))?(?::(superseded|narrowed|withdrawn))?$/i.exec(token);
       if (colonMatch) {
+        const qualified = colonMatch[1];
+        const split = qualified.indexOf(':');
         entries.push({
-          adr: colonMatch[1].toUpperCase(),
+          adr: (split === -1 ? qualified : qualified.slice(split + 1)).toUpperCase(),
+          ...(split === -1 ? {} : { source: qualified.slice(0, split).toLowerCase() }),
           ruling: colonMatch[2] ? Number(colonMatch[2]) : null,
           kind: colonMatch[3] ? colonMatch[3].toLowerCase() : 'superseded',
         });
         continue;
       }
-      const proseMatch = /^(ADR-\d{3,})\s+ruling\s+(\d+)(?:\s+\(?(superseded|narrowed|withdrawn)\)?)?$/i.exec(token);
+      const proseMatch = /^((?:[a-z][a-z0-9-]{0,63}:)?ADR-\d{3,})\s+ruling\s+(\d+)(?:\s+\(?(superseded|narrowed|withdrawn)\)?)?$/i.exec(token);
       if (proseMatch) {
+        const qualified = proseMatch[1];
+        const split = qualified.indexOf(':');
         entries.push({
-          adr: proseMatch[1].toUpperCase(),
+          adr: (split === -1 ? qualified : qualified.slice(split + 1)).toUpperCase(),
+          ...(split === -1 ? {} : { source: qualified.slice(0, split).toLowerCase() }),
           ruling: Number(proseMatch[2]),
           kind: proseMatch[3] ? proseMatch[3].toLowerCase() : 'superseded',
         });
         continue;
       }
-      errors.push(`invalid --supersedes spec "${token}" (expected ADR-NNN or ADR-NNN:<ruling>[:<kind>])`);
+      errors.push(`invalid --supersedes spec "${token}" (expected [source:]ADR-NNN[:ruling[:kind]])`);
     }
   }
   return { entries, errors };
+}
+
+function pinSupersedes(entries, sourceId, catalog) {
+  if (entries.length === 0) return { entries, errors: [] };
+  const targets = new Map();
+  for (const record of catalog.records) {
+    const rows = targets.get(record.key) ?? [];
+    rows.push(record);
+    targets.set(record.key, rows);
+  }
+  const pinned = [];
+  const errors = [];
+  for (const entry of entries) {
+    const targetSource = entry.source ?? sourceId;
+    const key = `${targetSource}:${entry.adr}`;
+    const rows = targets.get(key) ?? [];
+    if (rows.length !== 1) {
+      errors.push(`${key} resolves to ${rows.length} decision records; a supersession target must be unambiguous`);
+      continue;
+    }
+    if (entry.digest && entry.digest !== rows[0].digest) {
+      errors.push(`${key} is pinned as ${entry.digest}, but its current digest is ${rows[0].digest}`);
+      continue;
+    }
+    if (entry.ruling !== null) {
+      const numbers = rows[0].summary?.allRulingNumbers ?? rows[0].summary?.rulingNumbers ?? [];
+      if (!numbers.includes(entry.ruling)) {
+        errors.push(`${key} has no ruling ${entry.ruling}`);
+        continue;
+      }
+    }
+    pinned.push({
+      ...entry,
+      ...(entry.source ? { source: entry.source } : {}),
+      digest: rows[0].digest,
+    });
+  }
+  return { entries: pinned, errors };
 }
 
 /** Slugify an ADR title into a filename suffix. */
@@ -73,12 +123,16 @@ function slugifyTitle(title) {
 }
 
 /** Determine the next free ADR number in a decisions directory. */
-export async function nextDecisionNumber(decisionsDir) {
+export async function nextDecisionNumber(decisionsDir, profile = null) {
   const names = await readdir(decisionsDir).catch(() => []);
   let max = 0;
   for (const name of names) {
-    const m = /^ADR-(\d+)-.*\.md$/i.exec(name);
-    if (m && Number(m[1]) > max) max = Number(m[1]);
+    const identity = profile
+      ? decisionFileId(profile, name)
+      : { ok: /^ADR-(\d+)-.*\.md$/i.test(name), localId: /^ADR-(\d+)-.*\.md$/i.exec(name)?.[1] };
+    if (!identity.ok) continue;
+    const number = Number(String(identity.localId).replace(/^ADR-/i, ''));
+    if (number > max) max = number;
   }
   const next = max + 1;
   return { number: next, id: `ADR-${String(next).padStart(3, '0')}` };
@@ -116,73 +170,8 @@ export async function diffAffectedPaths(root) {
   return [...paths].sort();
 }
 
-function formatSupersedesFrontmatter(supersedes) {
-  if (!Array.isArray(supersedes) || supersedes.length === 0) return '[]';
-  const items = supersedes.map((entry) => {
-    const parts = [`adr: "${entry.adr}"`, `ruling: ${entry.ruling === null ? 'null' : entry.ruling}`];
-    if (entry.kind && entry.kind !== 'superseded') parts.push(`kind: "${entry.kind}"`);
-    return `{ ${parts.join(', ')} }`;
-  });
-  return `[${items.join(', ')}]`;
-}
-
-function formatAffectsFrontmatter(affects) {
-  return Array.isArray(affects) && affects.length > 0
-    ? `[${affects.map((p) => JSON.stringify(String(p))).join(', ')}]`
-    : '[]';
-}
-
-/** Render an ADR markdown document with structured frontmatter, a Status line, and a rulings skeleton. */
-function renderDecisionScaffold({
-  id,
-  title,
-  date = new Date().toISOString().slice(0, 10),
-  status = 'accepted',
-  affects = [],
-  supersedes = [],
-}) {
-  const cleanTitle = String(title ?? 'Untitled decision').trim() || 'Untitled decision';
-  const wholeSupersedes = supersedes.filter((s) => s.ruling === null).map((s) => s.adr);
-  const partialSupersedes = supersedes.filter((s) => s.ruling !== null);
-  const statusClauses = [`${status} · ${date}`];
-  if (wholeSupersedes.length > 0) statusClauses.push(`supersedes ${wholeSupersedes.join(', ')}`);
-  for (const p of partialSupersedes) {
-    const verb = p.kind === 'narrowed' ? 'narrows' : p.kind === 'withdrawn' ? 'withdraws' : 'supersedes';
-    statusClauses.push(`${verb} ${p.adr} ruling ${p.ruling}`);
-  }
-
-  return [
-    '---',
-    `simt-affects: ${formatAffectsFrontmatter(affects)}`,
-    `simt-supersedes: ${formatSupersedesFrontmatter(supersedes)}`,
-    '---',
-    `# ${id} — ${cleanTitle}`,
-    '',
-    `Status: ${statusClauses.join(' · ')}`,
-    '',
-    '## Context',
-    '',
-    'State the context and the measurement that prompted this decision.',
-    '',
-    '## Rulings',
-    '',
-    '1. **First ruling.** State the first constraint or invariant clearly so it can be cited by number.',
-    '',
-    '2. **Second ruling.** State the second constraint or invariant clearly so it can be cited by number.',
-    '',
-    '## Consequences',
-    '',
-    '- State what changes in the repository or projection as a result of these rulings.',
-    '',
-    '## Rejected',
-    '',
-    '- **Alternative considered.** Rejected: state why this option was refused.',
-    '',
-  ].join('\n');
-}
-
 /**
- * Scaffold a new ADR in the repository's decisions directory with structured frontmatter.
+ * Scaffold a new ADR in a configured repository source with structured frontmatter.
  *
  * The number is claimed with `O_EXCL`: two concurrent scaffolds that both read
  * the same maximum must not land on the same number, and a check-then-write
@@ -190,65 +179,121 @@ function renderDecisionScaffold({
  * re-read and the next free one taken, so the retry always terminates.
  */
 export async function scaffoldDecision(root, options = {}) {
-  const relDir = options.decisionsDir ?? (await decisionsDir(root));
-  const absDir = join(root, relDir);
+  const resolved = await resolveDecisionSources(root);
+  if (!resolved.ok) return { ok: false, errors: resolved.problems };
+  const repositories = resolved.sources.filter((source) => source.kind === 'repository');
+  let source;
+  if (options.source !== undefined) {
+    source = resolved.sources.find((candidate) => candidate.id === String(options.source).toLowerCase());
+    if (!source) return { ok: false, errors: [`unknown decision source "${options.source}"`] };
+    if (source.kind === 'package') return { ok: false, errors: [`decision source "${source.id}" is the package baseline and cannot be scaffolded`] };
+  } else if (options.decisionsDir !== undefined) {
+    const dir = posix.normalize(String(options.decisionsDir)).replace(/\/+$/u, '');
+    source = repositories.find((candidate) => candidate.dir === dir);
+    if (!source) return { ok: false, errors: [`decision directory "${options.decisionsDir}" is not a configured repository source`] };
+  } else {
+    source = repositories[0];
+    if (!source) return { ok: false, errors: ['no repository decision source is configured; the package baseline cannot be scaffolded'] };
+  }
+
+  const loadedProfile = await loadDecisionProfile(source);
+  if (!loadedProfile.ok) return { ok: false, errors: loadedProfile.problems };
+  const loadedTemplate = await loadDecisionTemplate(source, loadedProfile.profile);
+  if (!loadedTemplate.ok) return { ok: false, errors: loadedTemplate.problems };
+  const profile = loadedProfile.profile;
   const title = String(options.title ?? 'Untitled decision').trim() || 'Untitled decision';
   const slug = slugifyTitle(title);
+  const date = options.date ?? new Date().toISOString().slice(0, 10);
   const affects = Array.isArray(options.affects)
     ? options.affects.map((p) => String(p).trim()).filter(Boolean)
     : await diffAffectedPaths(root);
 
-  const { entries: supersedes, errors } = parseSupersedesSpec(options.supersedes);
-  if (errors.length > 0) return { ok: false, errors };
+  const parsed = parseSupersedesSpec(options.supersedes);
+  if (parsed.errors.length > 0) return { ok: false, errors: parsed.errors };
+  let supersedes = parsed.entries;
+  if (supersedes.length > 0) {
+    const { loadDecisionCatalog } = await import('../decisions/catalog.mjs');
+    const catalog = await loadDecisionCatalog(source.root, {
+      sources: resolved.sources,
+      all: true,
+      maxRecordBytes: resolved.maxRecordBytes,
+    });
+    const pinned = pinSupersedes(supersedes, source.id, catalog);
+    if (pinned.errors.length > 0) return { ok: false, errors: pinned.errors };
+    supersedes = pinned.entries;
+  }
 
-  // A dry run names the number without claiming it: the file must not exist
-  // afterwards, so no exclusive create happens here.
-  if (!options.write) {
-    const { number, id } = await nextDecisionNumber(absDir);
-    const file = `${id}-${slug}.md`;
-    return {
-      ok: true,
-      id,
-      number,
-      title,
-      slug,
+  function render(id, file) {
+    return renderDecisionTemplate({
+      template: loadedTemplate.template,
+      profile,
       file,
-      relPath: [relDir, file].join('/'),
-      path: join(absDir, file),
+      id,
+      title,
+      date,
+      status: options.status ?? 'accepted',
+      source: source.id,
       affects,
       supersedes,
-      text: renderDecisionScaffold({ id, title, date: options.date, status: options.status, affects, supersedes }),
+    });
+  }
+
+  const first = await nextDecisionNumber(source.path, profile);
+  const firstFile = decisionFilename(profile, first.id, slug);
+  const firstRender = render(first.id, firstFile);
+  if (!firstRender.ok) return { ok: false, errors: firstRender.problems };
+
+  if (!options.write) {
+    return {
+      ok: true,
+      id: first.id,
+      number: first.number,
+      title,
+      slug,
+      source: source.id,
+      profile: profile.id ?? source.profile,
+      template: source.template,
+      file: firstFile,
+      relPath: posix.join(source.dir, firstFile),
+      path: join(source.path, firstFile),
+      affects,
+      supersedes,
+      text: firstRender.text,
       written: false,
     };
   }
 
-  await mkdir(absDir, { recursive: true });
+  await mkdir(source.path, { recursive: true });
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const { number, id } = await nextDecisionNumber(absDir);
-    const file = `${id}-${slug}.md`;
-    const fullPath = join(absDir, file);
-    const text = renderDecisionScaffold({ id, title, date: options.date, status: options.status, affects, supersedes });
+    const { number, id } = attempt === 0 ? first : await nextDecisionNumber(source.path, profile);
+    const file = decisionFilename(profile, id, slug);
+    const fullPath = join(source.path, file);
+    const rendered = attempt === 0 ? firstRender : render(id, file);
+    if (!rendered.ok) return { ok: false, errors: rendered.problems };
     try {
-      await writeFile(fullPath, text, { flag: 'wx' });
+      await writeFile(fullPath, rendered.text, { flag: 'wx' });
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       continue;
     }
     // The exclusive create is the journal entry's `before: null`: the file did
     // not exist a moment ago, by construction rather than by re-reading.
-    if (options.journal) recordCreatedFile(root, options.journal, fullPath, text);
+    if (options.journal) recordCreatedFile(source.root, options.journal, fullPath, rendered.text);
     return {
       ok: true,
       id,
       number,
       title,
       slug,
+      source: source.id,
+      profile: profile.id ?? source.profile,
+      template: source.template,
       file,
-      relPath: [relDir, file].join('/'),
+      relPath: posix.join(source.dir, file),
       path: fullPath,
       affects,
       supersedes,
-      text,
+      text: rendered.text,
       written: true,
     };
   }
@@ -395,4 +440,9 @@ export async function lintDecisions(decisionsDir, { historicalCutoff = 0 } = {})
     findings.push(...lintDecision(text, { file, historicalCutoff, declarationsByAdr }).findings);
   }
   return { ok: findings.length === 0, findings };
+}
+
+export async function lintDecisionCorpus(root, options = {}) {
+  const { lintDecisionAuthority } = await import('../decisions/authority.mjs');
+  return lintDecisionAuthority(root, options);
 }

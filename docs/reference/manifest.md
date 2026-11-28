@@ -188,6 +188,72 @@ first: the manifest it would produce is printed, `--yes` writes it through the j
 changes nothing. It never rewrites a scope the repository wrote, never invents a runner or a
 gate, and leaves every other key - including `work.version` - as it found it.
 
+## Decision configuration
+
+`decisions` declares repository decision sources alongside the immutable package baseline.
+The package source id is `simt`; that id is reserved and cannot name a repository source.
+`simt conf` is the CLI-only writer for this block. `show` and `lint` are read-only, while
+`set` and `unset` preview by default and write only with `--yes`.
+
+```json
+{
+  "decisions": {
+    "dir": "docs/adr",
+    "sourceId": "repo",
+    "profile": "numbered",
+    "template": "docs/templates/adr.md",
+    "index": "docs/adr/index.md",
+    "historicalCutoff": 0,
+    "maxRecordBytes": 262144
+  }
+}
+```
+
+| Key | What it decides |
+| --- | --- |
+| `decisions.dir` | repository-relative decision directory; omitted shorthands detect `docs/decisions`, `docs/adr`, `docs/adrs`, then `adr` |
+| `decisions.sourceId` | source-qualified id for the shorthand source; default `repo` |
+| `decisions.profile` | built-in `simt` or `numbered`, or a contained JSON profile path |
+| `decisions.template` | contained Markdown template path; `null` selects the built-in scaffold |
+| `decisions.index` | generated repository index path; `null` disables repository index generation |
+| `decisions.historicalCutoff` | non-negative historical cutoff used by the compatibility decision reader |
+| `decisions.maxRecordBytes` | per-record byte bound, from 1024 through 1048576; default 262144 |
+| `decisions.sources` | explicit source registry; mutually exclusive with every shorthand field |
+
+An explicit registry carries independent source settings and at most eight entries:
+
+```json
+{
+  "decisions": {
+    "sources": [
+      { "id": "repo", "dir": "docs/adr", "profile": "numbered" },
+      { "id": "platform", "dir": "docs/platform-adr", "template": null }
+    ],
+    "index": "docs/decisions-index.md"
+  }
+}
+```
+
+`sources: []` is package-only. Paths must be repository-relative, use `/`, and remain
+inside the repository after symlink resolution. Source directories and generated indexes
+may not exist yet; configured profiles and templates must be readable regular files.
+Unknown non-`x-` keys are errors. Parser profiles and templates are data, never executable
+code.
+
+```sh
+simt conf show decisions.dir
+simt conf set decisions.dir docs/adr
+simt conf set decisions.sources '[{"id":"repo","dir":"docs/adr","profile":"numbered"}]' --yes
+simt conf unset decisions.template --yes
+simt conf lint
+```
+
+`show` reports the effective value, whether it came from the manifest, detection or a
+default, and the resolved package/repository source facts. `set` accepts JSON for objects,
+arrays and numbers. A malformed key or value, a shorthand/registry conflict, or a path
+escape refuses before any write. Applied changes are journaled, so `simt undo --yes`
+restores the prior manifest when every touched file is unchanged.
+
 ## When a value is wrong
 
 The schema names a known key with an impossible value as `manifest-invalid`, and that finding

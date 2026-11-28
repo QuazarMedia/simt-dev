@@ -15,7 +15,7 @@ add `--yes` and hope.
 
 `init`, `sync`, `plan done`, `slice start`, `slice finish`, `slice abandon`,
 `agents install`, `agent-hooks install`, `hooks install`, `mcp install`, `doctor --fix`,
-`ignore`, `shared install`, `lessons review`, `decide`, `undo`,
+`ignore`, `shared install`, `lessons review`, `decide`, `conf set|unset`, `undo`,
 `skills install`, `bench mine|run|ablate|probes`, `pack new|publish`,
 `lease`, `plugin <harness>`, `workspace upgrade`
 
@@ -24,7 +24,7 @@ add `--yes` and hope.
 `brief`, `why`, `tests`, `gate`, `impact`, `map`, `check`, `status`, `studio`,
 `plan status|next`, `rules *`, `agents status`, `agent-hooks status`,
 `hooks status`, `evidence`, `evidence check`, `evidence validate`,
-`pr-body`, `explain`, `graph lint`,
+`pr-body`, `explain`, `graph lint`, `conf show|lint`,
 `skills index|brief|show|why|find|compile|eval`, `index`, `index overlay`,
 `review`, `tokens`, `harness *`, `compare`, `workspace compare|share`,
 `distill`, `docs readme`, `local doctor`, `shared plan`,
@@ -57,6 +57,10 @@ Pick the command by what you need, not by what you remember:
 | Explain a finding | `simt explain <CODE>` | Decision, fix, trigger |
 | Read a rule | `simt rules show <id>` | One rule body |
 | Read a decision | `simt rules why <ADR-NNN>` | `--all` for every ruling |
+| Inspect decision configuration | `simt conf show [key]` | Typed value, origin, resolved sources and bounds |
+| Configure decision sources | `simt conf set <key> <value> --yes` | Preview first; paths must resolve inside the repository |
+| Remove a decision setting | `simt conf unset <key> --yes` | Restores the default or detection behavior |
+| Validate decision configuration | `simt conf lint` | Source, profile, template and index containment |
 | Scaffold an ADR | `simt decide [<title>] --yes` | Next number, skeleton, frontmatter |
 | Adopt a repo | `simt init [path] --yes` | `--backup` tags the pre-adoption commit |
 | Install the agent | `simt agents install --yes` | `--harness <id>` for one |

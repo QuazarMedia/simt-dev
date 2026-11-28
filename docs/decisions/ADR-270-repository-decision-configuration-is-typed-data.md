@@ -12,8 +12,8 @@ Repository decisions need configuration that can name a local directory, a
 non-SIMT ADR format, a custom scaffold and a generated index. The existing
 `decisions.dir` and `historicalCutoff` keys are under-validated, no configuration
 command exists, and the only parser assumes `ADR-NNN-title.md` plus SIMT section
-names. A repository such as simt-social uses `001-title.md`, `# ADR 001: Title`
-and a `Decision` section, so hardcoding another filename branch would not scale.
+names. An existing corpus uses `001-title.md`, `# ADR 001: Title` and a
+`Decision` section, so hardcoding another filename branch would not scale.
 
 ADR-013 requires local formats to be data profiles. ADR-205 requires canonical
 containment and fail-closed trust configuration. ADR-074 and ADR-126 require
@@ -70,8 +70,8 @@ configuration and persistence contract that follows from those constraints.
 
 - **Executable templates or parser plugins.** A clone must not gain code execution
   by changing a decision path.
-- **A hardcoded simt-social parser.** It does not scale to the next repository and
-  turns content conventions into engine branches.
+- **A hardcoded parser for one repository.** It does not scale to the next
+  repository and turns content conventions into engine branches.
 - **One combined package/repository generated index.** It copies package policy
   into repositories and breaks the byte-stable package artifact.
 - **A second configuration writer.** `simt conf` must reuse the manifest and

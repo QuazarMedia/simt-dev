@@ -544,7 +544,7 @@ Compatibility and migration:
 | RA02 | Complete | Typed decision configuration and canonical source resolver | RA01 | pending — 3827b5bb · test: node --test test/decisions-config.test.mjs test/decisions.test.mjs test/manifest-config.test.mjs test/manifest-schema.test.mjs |
 | RA03 | Complete | `simt conf` show, set, unset and lint | RA02 | pending — ca7e3490 · test: node --test test/conf.test.mjs test/decisions-config.test.mjs test/decisions.test.mjs test/manifest-config.test.mjs test/manifest-schema.test.mjs |
 | RA04 | Complete | Source-qualified identity, parser profiles and shared catalog | RA02 | pending — 7da655d3 · test: node --test test/decision-catalog.test.mjs test/decisions.test.mjs test/decisions-index.test.mjs test/why.test.mjs test/why-precision.test.mjs test/decide.test.mjs test/rules.test.mjs |
-| RA05 | Queued | Effective-authority graph, digest pinning and lint | RA04 | pending |
+| RA05 | Complete | Effective-authority graph, digest pinning and lint | RA04 | pending — 57b08b46 · test: node --test test/decision-authority.test.mjs test/decide.test.mjs test/decisions-index.test.mjs test/surfaces.test.mjs test/manifest-config.test.mjs |
 | RA06 | Queued | Custom templates and source-aware scaffolding | RA04 | pending |
 | RA07 | Queued | SQLite decision catalog, FTS and incremental invalidation | RA05 | pending |
 | RA08 | Queued | Rule/why CLI surfaces and repository index generation | RA05, RA07 | pending |

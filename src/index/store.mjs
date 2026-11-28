@@ -276,7 +276,7 @@ export async function reindex(root, opts = {}) {
   const version = await readSchema(root);
   // A cache written before symbols existed has the right blobs and the wrong
   // tables. Re-extract once, then an unchanged blob stays untouched.
-  const forceSchema = version !== SCHEMA_V && version !== '5' && version !== '6';
+  const forceSchema = version !== SCHEMA_V && !['5', '6', '7'].includes(version);
   // The package layout is an input of the row, not decoration: an unchanged blob
   // under a new nearest package marker has a new `pkg`, and resolution can cross a
   // boundary it did not before.
@@ -286,16 +286,13 @@ export async function reindex(root, opts = {}) {
   const hadFielded = stored.meta.fts_fields === '1';
   const fielded = hadFielded || opts.fielded !== false;
   const inputs = inputsDigest(root, { adapter, packages });
-  const priorInputs = version === '5' || version === '6'
-    ? inputsDigest(root, { adapter, packages, schema: version })
-    : inputs;
   const resolution = resolutionDigest(root, listed);
   // A cache with no stamp was written by a reading this one cannot describe, so
   // it is rebuilt rather than partly reused.
   const force = forceSchema
     || (fielded && (stored.meta.lexical_terms !== '1' || stored.meta.concept_map !== '1' || stored.meta.fts_constructs !== '1'))
     || stored.error != null
-    || stored.meta.inputs !== priorInputs;
+    || stored.meta.inputs !== inputs;
   // Import resolution reads the tracked path set and the language table, not a
   // file's bytes. When either moves, an unchanged importer's edge can name a
   // destination that was added, deleted or renamed; its stored specifiers are
@@ -450,10 +447,11 @@ const byEntryName = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
  * a row's `pkg` nor how a relative import resolves, and rebuilding the tree for it
  * would make every newly tracked file a full re-extraction.
  */
-function inputsDigest(root, { adapter, packages, schema = SCHEMA_V }) {
+function inputsDigest(root, { adapter, packages }) {
+  // Schema 8 adds decision tables, not file rows; schemas 7 and 8 share extraction inputs.
   return digestOfParts({
     format: 'index-inputs-v1',
-    schema,
+    schema: '7',
     revision: INDEX_INPUT_REVISION,
     scope: INDEX_SCOPE,
     parser: {

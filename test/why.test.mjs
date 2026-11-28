@@ -63,9 +63,9 @@ test('why resolves an Affects token and names the decisions on the dispatcher', 
   await ensureGit(root);
   const listed = await capture(() => whyCommand(['src/hooks/dispatcher.mjs'], { root }, commands));
   assert.equal(listed.code, 0);
-  assert.match(listed.stdout, /decision {2}ADR-017 {2}A declared gate must be one the repo can actually run/);
-  assert.match(listed.stdout, /decision {2}ADR-066 /);
-  assert.match(listed.stdout, /decision {2}ADR-087 /);
+  assert.match(listed.stdout, /decision {2}repo:ADR-017 {2}A declared gate must be one the repo can actually run/);
+  assert.match(listed.stdout, /decision {2}repo:ADR-066 /);
+  assert.match(listed.stdout, /decision {2}repo:ADR-087 /);
   assert.match(listed.stdout, /gate {6}format /);
 });
 

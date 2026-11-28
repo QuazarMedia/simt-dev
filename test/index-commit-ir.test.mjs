@@ -75,7 +75,7 @@ test('commit IR surfaces zero-lexical-overlap files via commit history and recor
   assert.equal(explainRow.channels.commit_ir.weight, 0.7);
 });
 
-test('cold or un-migrated DB returns empty commit IR results and v6 upgrades to v7 with commit_fts', async () => {
+test('cold or un-migrated DB returns empty commit IR results and v6 upgrades to v8 with commit_fts', async () => {
   const root = await tempDir('index-commit-ir-v6-');
   await mkdir(join(root, 'src'), { recursive: true });
   await writeFile(join(root, 'src', 'alpha.mjs'), 'export function handle(x) { return x; }\n');
@@ -99,7 +99,7 @@ test('cold or un-migrated DB returns empty commit IR results and v6 upgrades to 
   await reindex(root);
   const upgraded = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    assert.equal(upgraded.prepare('pragma user_version').get().user_version, 7);
+    assert.equal(upgraded.prepare('pragma user_version').get().user_version, 8);
     assert.equal(upgraded.prepare("select value from meta where key = 'commit_fts'").get().value, '1');
   } finally {
     upgraded.close();

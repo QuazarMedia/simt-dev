@@ -16,7 +16,8 @@ import {
   CONCEPT_MAP_DDL, CONCEPT_SOURCES_DDL, rebuildConceptMapTable, writeConceptSources,
 } from './concept-map.mjs';
 import { writeCitations } from './commit-citations.mjs';
-import { writeGovernance } from './governance-persist.mjs';
+import { DECISION_SCHEMA } from './decision-store.mjs';
+import { ensureGovernanceSchema, writeGovernance } from './governance-persist.mjs';
 import { persistFileHits } from './hits.mjs';
 import { BINDING_VERSION } from './bind.mjs';
 import { BM25F_FIELDS } from './bm25f.mjs';
@@ -25,7 +26,7 @@ import { persistSymbolGraph } from './symbol-persist.mjs';
 
 export const SQLITE_FILE = join(LOCAL_DIR, 'index.sqlite');
 const SQLITE_FILE_LEGACY = '.simt/index.sqlite';
-export const SCHEMA_V = '7';
+export const SCHEMA_V = '8';
 
 // The writer has waited 5 s for a busy database since ADR-115; a reader that
 // returned immediately turned a transient build into INDEX_BUSY for a caller that
@@ -160,6 +161,14 @@ const MIGRATIONS = [
       db.exec(COMMIT_FTS_DDL);
       db.exec(CONCEPT_MAP_DDL);
       db.exec(CONCEPT_SOURCES_DDL);
+    },
+  },
+  {
+    from: 7,
+    to: 8,
+    apply: (db) => {
+      db.exec(DECISION_SCHEMA);
+      ensureGovernanceSchema(db);
     },
   },
 ];
@@ -434,6 +443,8 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     db.exec(FTS_TRI_SCHEMA);
     db.exec('begin immediate');
     migrateDb(db);
+    db.exec(DECISION_SCHEMA);
+    ensureGovernanceSchema(db);
     db.exec(FTS_SCHEMA);
     db.exec(FTS_LEGACY_SCHEMA);
     db.exec(COMMIT_FTS_DDL);

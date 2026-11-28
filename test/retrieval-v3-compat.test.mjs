@@ -68,9 +68,9 @@ async function calls(root, ...requests) {
   });
 }
 
-test('installed v7 index upgrades v5 and v6 safely and keeps newer schemas byte-identical', async () => {
+test('installed v8 index upgrades v5 and v6 safely and keeps newer schemas byte-identical', async () => {
   const root = await consumer({
-    'package.json': '{"name":"v7-mig-fixture","type":"module"}\n',
+    'package.json': '{"name":"v8-mig-fixture","type":"module"}\n',
     'src/session.mjs': '// Prevent premature logout during browsing.\nexport function extendSession(ttl) { return ttl + 1000; }\n',
     'src/billing.mjs': 'export function invoiceTotal(items) { return items.length; }\n',
   });
@@ -107,12 +107,12 @@ test('installed v7 index upgrades v5 and v6 safely and keeps newer schemas byte-
   assert.ok(v6Brief.text.includes('src/session.mjs'));
   assert.deepEqual(await readFile(dbPath), v6Saved);
 
-  // Explicit `simt index` upgrades v6 -> v7 and populates v7 tables.
+  // Explicit `simt index` upgrades v6 -> v8 and populates decision tables.
   await cli(root, ['index']);
   const upgraded = new DatabaseSync(dbPath);
   try {
-    assert.equal(upgraded.prepare('pragma user_version').get().user_version, 7);
-    assert.equal(upgraded.prepare("select value from meta where key = 'schema'").get().value, '7');
+    assert.equal(upgraded.prepare('pragma user_version').get().user_version, 8);
+    assert.equal(upgraded.prepare("select value from meta where key = 'schema'").get().value, '8');
     assert.equal(upgraded.prepare("select value from meta where key = 'commit_fts'").get().value, '1');
     assert.equal(upgraded.prepare("select value from meta where key = 'concept_map'").get().value, '1');
     assert.equal(upgraded.prepare("select value from meta where key = 'fts_constructs'").get().value, '1');
@@ -120,7 +120,7 @@ test('installed v7 index upgrades v5 and v6 safely and keeps newer schemas byte-
     const cols = upgraded.prepare('pragma table_info(fts)').all().map((row) => row.name);
     assert.ok(cols.includes('invocations'));
     assert.ok(cols.includes('string_literals'));
-    // Downgrade further to v5 and verify v5 -> v7 upgrade also succeeds.
+    // Downgrade further to v5 and verify v5 -> v8 upgrade also succeeds.
     upgraded.exec(`
       drop table if exists commit_fts;
       drop table if exists concept_map;
@@ -136,13 +136,13 @@ test('installed v7 index upgrades v5 and v6 safely and keeps newer schemas byte-
   }
 
   await cli(root, ['index']);
-  const v7 = new DatabaseSync(dbPath);
+  const current = new DatabaseSync(dbPath);
   try {
-    assert.equal(v7.prepare('pragma user_version').get().user_version, 7);
-    assert.equal(v7.prepare("select value from meta where key = 'fts_constructs'").get().value, '1');
-    v7.exec("update meta set value = '99' where key = 'schema'; pragma user_version = 99");
+    assert.equal(current.prepare('pragma user_version').get().user_version, 8);
+    assert.equal(current.prepare("select value from meta where key = 'fts_constructs'").get().value, '1');
+    current.exec("update meta set value = '99' where key = 'schema'; pragma user_version = 99");
   } finally {
-    v7.close();
+    current.close();
   }
 
   // ADR-115: newer schema version must remain byte-identical under index and read calls.

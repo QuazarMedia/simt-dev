@@ -244,7 +244,7 @@ test('R34: scaffoldDecision and simt decide generate an ADR that parses with ful
   await git(['commit', '-qm', 'add adr-002'], { cwd: root });
   const govWhy = await runCli(['why', 'src/engine.mjs', '--root', root]);
   assert.equal(govWhy.code, 0, govWhy.stderr);
-  assert.match(govWhy.stdout, /decision\s+ADR-002\s+Structured supersession frontmatter/);
+  assert.match(govWhy.stdout, /decision\s+repo:ADR-002\s+Structured supersession frontmatter/);
 });
 
 test('R34: lint fails on partial supersession stated only in prose and passes when declared in frontmatter', async (t) => {

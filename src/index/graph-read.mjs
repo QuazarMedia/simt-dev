@@ -20,7 +20,7 @@ export function withReadError(rows, error) {
 // The v5 layout keys files as `sources` rows; the git blob sha is `revision`
 // and the package directory rides in `props`, which the v4 `files` table named
 // `pkg`. One spelling per read, shared by the single read and the batched one.
-const FILE_COLUMNS = "s.path, s.revision as blob, s.lang, s.bytes, json_extract(s.props, '$.pkg') as pkg";
+const FILE_COLUMNS = "s.path, s.revision as blob, s.lang, s.bytes, json_extract(s.props, '$.pkg') as pkg, json_extract(s.props, '$.decision') as decision";
 const FILE_SOURCE = "from sources s where s.kind = 'blob' order by s.path";
 const FILES_SQL = `select ${FILE_COLUMNS} ${FILE_SOURCE}`;
 const SYMBOLS_SQL = `select s.path as path, n.name as name, json_extract(n.props, '$.kind') as kind,

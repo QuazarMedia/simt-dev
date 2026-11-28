@@ -104,8 +104,8 @@ export function isConfigPath(path) {
 
 const META_DOC_PATH = /(?:^|\/)(?:decisions|adrs?|plans|research|reviews|archive|backlog|roadmap)\//i;
 
-export function isMetaDocPath(path) {
-  return isDocPath(path) && META_DOC_PATH.test(String(path ?? ''));
+export function isMetaDocPath(path, decision = null) {
+  return Boolean(decision) || (isDocPath(path) && META_DOC_PATH.test(String(path ?? '')));
 }
 
 const KIND_PRIORS = Object.freeze({
@@ -131,10 +131,10 @@ export function inferRetrievalIntent(task, { includeTests = false } = {}) {
   return 'default';
 }
 
-export function kindPriorFor(path, intent = 'default', isTest = false) {
+export function kindPriorFor(path, intent = 'default', isTest = false, decision = null) {
   const table = KIND_PRIORS[intent] ?? KIND_PRIORS.default;
   if (isTest) return table.test;
-  if (isMetaDocPath(path)) return table.metaDocs;
+  if (isMetaDocPath(path, decision)) return table.metaDocs;
   if (isDocPath(path)) return table.docs;
   if (isConfigPath(path)) return table.config;
   return table.code;

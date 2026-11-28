@@ -82,6 +82,10 @@ function addWitness(witnesses, record, path, witness) {
   if (!witnesses.has(key)) witnesses.set(key, { kind: record.kind, id: record.id, detail: record.detail, path, witness });
 }
 
+function currentRecord(record) {
+  return record.kind !== 'decision' || record.effective !== false;
+}
+
 export async function explainGovernance(root, paths, ctx, { tree, graph, inputState, staged: preloadedStaged = undefined, commits: preloadedCommits = undefined, preloadedGov = null } = {}) {
   const requested = [...new Set(paths)].sort(cmp);
   const [staged, commits, observedBasis] = await Promise.all([
@@ -98,18 +102,18 @@ export async function explainGovernance(root, paths, ctx, { tree, graph, inputSt
     for (const file of entrypoints(command, ctx)) if (!routes.has(file)) routes.set(file, command);
   }
   const governors = new Set([...requested, ...dependencies.map(({ dst }) => dst), ...routes.keys()]);
-  const snapshot = await readGovernance(root, ctx, governors, { includeCommands: true, observedBasis, preloaded: preloadedGov });
+  const snapshot = await readGovernance(root, ctx, governors, { includeCommands: true, observedBasis, inputState, preloaded: preloadedGov });
   const pathsToEntrypoints = walkReverseImports(edges, requested);
   const byPath = recordsByPath(snapshot);
   const byCommand = new Map();
   for (const [file, command] of routes) {
-    const rows = (byPath.get(file) ?? []).filter(({ kind, supersededBy }) => kind === 'decision' && !supersededBy);
+    const rows = (byPath.get(file) ?? []).filter((record) => record.kind === 'decision' && currentRecord(record));
     byCommand.set(file, rows.map((record) => ({ record, command })));
   }
   for (const { kind, src, dst } of snapshot.edges) {
     if (kind !== 'governs_command') continue;
     const record = snapshot.nodes.get(src);
-    if (record.supersededBy) continue;
+    if (!currentRecord(record)) continue;
     for (const file of entrypoints(dst, ctx)) {
       const rows = byCommand.get(file) ?? [];
       rows.push({ record, command: dst });
@@ -121,8 +125,8 @@ export async function explainGovernance(root, paths, ctx, { tree, graph, inputSt
   const historical = new Map();
   for (const path of requested) {
     const records = byPath.get(path) ?? [];
-    const items = records.filter(({ supersededBy }) => !supersededBy);
-    const retired = records.filter(({ supersededBy }) => supersededBy);
+    const items = records.filter(currentRecord);
+    const retired = records.filter((record) => !currentRecord(record));
     current.set(path, sortHits(items).map(({ kind, id, detail }) => ({ kind, id, detail })));
     historical.set(path, sortHits(retired).map(({ kind, id, detail, supersededBy }) => ({ kind, id, detail, supersededBy })));
     for (const record of items) result.direct.push({ kind: record.kind, id: record.id, detail: record.detail, path, witness: [path] });
@@ -137,7 +141,7 @@ export async function explainGovernance(root, paths, ctx, { tree, graph, inputSt
   const inherited = new Map();
   for (const { src, dst } of dependencies.sort((a, b) => cmp(a.dst, b.dst))) {
     for (const record of byPath.get(dst) ?? []) {
-      if (record.kind === 'decision' && !record.supersededBy) addWitness(inherited, record, src, [src, dst]);
+      if (record.kind === 'decision' && currentRecord(record)) addWitness(inherited, record, src, [src, dst]);
     }
   }
   result.inherited = [...inherited.values()];

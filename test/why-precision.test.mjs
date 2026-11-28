@@ -46,8 +46,8 @@ test('why filters registry skills, explains supersession and refreshes stale gov
   assert.equal(cold.basis, 'worktree');
   assert.deepEqual(cold.items.filter(({ kind }) => kind === 'skill').map(({ id }) => id), ['native-node']);
   assert.ok(cold.items.some(({ id }) => id === '@subject-owners'));
-  assert.deepEqual(cold.historical, [{ kind: 'decision', id: 'ADR-001', detail: 'Old policy', supersededBy: 'ADR-002' }]);
-  assert.deepEqual(cold.items.filter(({ kind }) => kind === 'decision').map(({ id }) => id), ['ADR-002']);
+  assert.deepEqual(cold.historical, [{ kind: 'decision', id: 'repo:ADR-001', detail: 'Old policy', supersededBy: 'repo:ADR-002' }]);
+  assert.deepEqual(cold.items.filter(({ kind }) => kind === 'decision').map(({ id }) => id), ['repo:ADR-002']);
 
   await reindex(root);
   const warm = await why();

@@ -48,11 +48,13 @@ test('why finds shortest command, import and Git witnesses across file, symbol, 
   const path = await why(target);
   assert.equal(path.basis, 'sqlite');
   assert.equal(path.graphBasis, 'staged');
-  assert.deepEqual(path.items.filter(({ kind }) => kind === 'decision').map(({ id }) => id), ['ADR-001']);
-  assert.deepEqual(path.witnesses.command.filter(({ id }) => id === 'ADR-002').map(({ witness }) => witness),
+  const decisionIds = path.items.filter(({ kind }) => kind === 'decision').map(({ id }) => id);
+  assert.deepEqual(decisionIds.filter((id) => id.startsWith('repo:')), ['repo:ADR-001']);
+  assert.ok(decisionIds.some((id) => id.startsWith('simt:')), 'the package baseline travels with repository decisions');
+  assert.deepEqual(path.witnesses.command.filter(({ id }) => id === 'repo:ADR-002').map(({ witness }) => witness),
     [['simt brief', dispatcher, target]]);
-  assert.ok(path.witnesses.command.some(({ id }) => id === 'ADR-005'));
-  assert.deepEqual(path.witnesses.inherited.map(({ id, witness }) => [id, witness]), [['ADR-003', [target, schema]]]);
+  assert.ok(path.witnesses.command.some(({ id }) => id === 'repo:ADR-005'));
+  assert.deepEqual(path.witnesses.inherited.map(({ id, witness }) => [id, witness]), [['repo:ADR-003', [target, schema]]]);
   assert.equal(path.witnesses.historical[0].id, 'ADR-004');
   assert.match(path.witnesses.historical[0].sha, /^[a-f0-9]{40}$/u);
 
@@ -63,7 +65,7 @@ test('why finds shortest command, import and Git witnesses across file, symbol, 
   }
   const directory = await why('src/brief/');
   assert.deepEqual(directory.files, [target, schema]);
-  assert.equal(directory.counts.find(({ id }) => id === 'ADR-001').fileCount, 1);
+  assert.equal(directory.counts.find(({ id }) => id === 'repo:ADR-001').fileCount, 1);
   assert.deepEqual((await why(target, schema)).files, [target, schema]);
   await writeFile(join(root, target), original.replace('return contract', 'return contract + 1'));
   assert.deepEqual((await why('--changed')).files, [target]);

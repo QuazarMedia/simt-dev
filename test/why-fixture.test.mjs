@@ -46,7 +46,7 @@ test('a fixture repository lists every governor and reports an unresolved token'
 
   const listed = await capture(() => whyCommand(['src/keep.mjs'], { root }, []));
   assert.equal(listed.code, 0);
-  assert.match(listed.stdout, /decision {2}ADR-001 {2}Keep the file/);
+  assert.match(listed.stdout, /decision {2}repo:ADR-001 {2}Keep the file/);
   assert.match(listed.stdout, /rule {6}toy {2}Toy/);
   assert.match(listed.stdout, /skill {5}keep {2}Keep a file/);
   assert.match(listed.stdout, /gate {6}memory /);
@@ -68,14 +68,14 @@ test('a fixture repository lists every governor and reports an unresolved token'
   // the file is in. All three are the same tracked file.
   const absolute = await capture(() => whyCommand([join(root, 'src', 'keep.mjs')], { root }, []));
   assert.equal(absolute.code, 0, absolute.stderr);
-  assert.match(absolute.stdout, /decision {2}ADR-001/);
+  assert.match(absolute.stdout, /decision {2}repo:ADR-001/);
 
   const here = process.cwd();
   process.chdir(join(root, 'src'));
   try {
     const fromBelow = await capture(() => whyCommand(['keep.mjs'], { root }, []));
     assert.equal(fromBelow.code, 0, fromBelow.stderr);
-    assert.match(fromBelow.stdout, /decision {2}ADR-001/);
+    assert.match(fromBelow.stdout, /decision {2}repo:ADR-001/);
   } finally {
     process.chdir(here);
   }

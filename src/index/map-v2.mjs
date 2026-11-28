@@ -262,7 +262,7 @@ function fastPathTokens(segment) {
   return tokens;
 }
 
-function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false } = {}) {
+function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false, isMetaDoc = isMetaDocPath } = {}) {
   const raw = String(task ?? '');
   const scopeMatch = raw.trim().match(/^[a-z]+\(([^)]+)\):/i);
   const scopeTokens = scopeMatch
@@ -341,7 +341,7 @@ function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false } =
       }
     }
     if (!baseMayHit && !dirCanScore && !numMayHit) continue;
-    if (excludeMetaDocs && isMetaDocPath(path)) continue;
+    if (excludeMetaDocs && isMetaDoc(path)) continue;
     if (allowPath && !allowPath(path)) continue;
 
     let stemMatches = null;
@@ -467,6 +467,17 @@ export async function rankMapV2(root, graph, task, {
   qppFusion = false, sdm = false, hitsWalk = false,
 } = {}) {
   const allPaths = new Set(graph.files.map(({ path }) => path));
+  const decisions = new Map();
+  for (const file of graph.files) {
+    if (!file.decision) continue;
+    try {
+      const decision = typeof file.decision === 'string' ? JSON.parse(file.decision) : file.decision;
+      if (decision?.key) decisions.set(file.path, decision);
+    } catch {
+      // A malformed cache fact is not evidence that an ordinary file is a decision.
+    }
+  }
+  const isMeta = (path) => decisions.has(path) || isMetaDocPath(path);
   if (!task.trim()) {
     const nonTestPaths = new Set([...allPaths].filter((path) => includeTests === true || !isTestPath(path, root)));
     const structural = centrality(nonTestPaths, graph.edges);
@@ -494,10 +505,10 @@ export async function rankMapV2(root, graph, task, {
     : (path) => allPaths.has(path) && !isTestPath(path, root);
   const paths = { has: allowPath, size: allPaths.size };
 
-  const stems = stemBoosts(task, allPaths, allowPath, { excludeMetaDocs: intent !== 'docs' });
+  const stems = stemBoosts(task, allPaths, allowPath, { excludeMetaDocs: intent !== 'docs', isMetaDoc: isMeta });
   const fileGraphAllow = intent === 'docs'
     ? allowPath
-    : (path) => allowPath(path) && !isMetaDocPath(path);
+    : (path) => allowPath(path) && !isMeta(path);
   const fileGraph = rankByFileGraph({
     files: graph.files,
     edges: graph.edges,
@@ -509,7 +520,7 @@ export async function rankMapV2(root, graph, task, {
   const changed = new Set(overlayRows.map(({ ref }) => ref));
   const valid = ({ path }) => allowPath(path) && !changed.has(path);
   const ranking = graph.nativeLexical ? original.filter(valid) : original.filter(({ path }) => allowPath(path));
-  const nonMetaRanking = intent === 'docs' ? ranking : ranking.filter(({ path }) => !isMetaDocPath(path));
+  const nonMetaRanking = intent === 'docs' ? ranking : ranking.filter(({ path }) => !isMeta(path));
   const feedbackInput = nonMetaRanking.length ? nonMetaRanking : ranking;
   const hasScope = /^[a-z]+\([^)]+\):/i.test(String(task ?? '').trim());
   const topLexPaths = new Set(feedbackInput.slice(0, 5).map(({ path }) => path));
@@ -541,7 +552,7 @@ export async function rankMapV2(root, graph, task, {
   const local = scoreFtsBm25F(overlayRows, task).filter(({ path }) => allowPath(path));
   const weightedRaw = [primary, local].flatMap((rows) =>
     rows.map((row) => {
-      const prior = kindPriorFor(row.path, intent, isTestPath(row.path, root));
+      const prior = kindPriorFor(row.path, intent, isTestPath(row.path, root), decisions.get(row.path));
       return { row, prior, weighted: row.score * prior };
     }));
   const globalHigh = Math.max(
@@ -563,7 +574,7 @@ export async function rankMapV2(root, graph, task, {
   const tier1 = exact.filter(({ tier: value }) => value === 1);
   const tier2 = exact.filter(({ tier: value }) => value === 2);
   const nonMeta = (rows) => {
-    const kept = rows.filter(({ path }) => !isMetaDocPath(path));
+    const kept = rows.filter(({ path }) => !isMeta(path));
     return kept.length ? kept : rows;
   };
   const couplingAnchors = nonMeta(exact.length ? exact : lexical);

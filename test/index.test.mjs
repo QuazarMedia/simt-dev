@@ -166,7 +166,7 @@ test('a v3 database is migrated in place through v4 and v5 to v6 (Q44, Q76)', as
     db.close();
     await reindex(root);
     const after = new DatabaseSync(file);
-    assert.equal(Number(after.prepare('pragma user_version').get().user_version), 7, 'the chain ended at the current schema');
+    assert.equal(Number(after.prepare('pragma user_version').get().user_version), 8, 'the chain ended at the current schema');
     const sql = after.prepare(`select sql from sqlite_master where name = 'fts'`).get().sql;
     assert.ok(sql.includes('node_id'), 'the FTS table is keyed by node');
     assert.ok(after.prepare('select count(*) as n from fts_legacy').get().n > 0, 'the FTS rows survived the ordered migration chain');
@@ -326,10 +326,10 @@ test('a fresh build is the v6 entity layout, and the read shapes are SQL (Q76)',
       .prepare(`select name from sqlite_master where type in ('table', 'view') and name not like 'sqlite_%'`)
       .all()
       .map((row) => row.name);
-    for (const name of ['sources', 'nodes', 'edges', 'vectors', 'meta', 'fts', 'commit_fts']) {
+    for (const name of ['sources', 'nodes', 'edges', 'vectors', 'meta', 'fts', 'commit_fts', 'decision_sources', 'decision_records', 'decision_edges', 'decision_conflicts', 'decision_fts']) {
       assert.ok(names.includes(name), `the ${name} table is present`);
     }
-    assert.equal(Number(db.prepare('pragma user_version').get().user_version), 7, 'the schema is stamped v7');
+    assert.equal(Number(db.prepare('pragma user_version').get().user_version), 8, 'the schema is stamped v8');
     const ftsSql = db.prepare(`select sql from sqlite_master where name = 'fts'`).get().sql;
     assert.ok(ftsSql.includes('node_id'), 'fts rows point at the file node, not a path string');
     const kinds = db.prepare(`select distinct kind from nodes`).all().map((row) => row.kind);

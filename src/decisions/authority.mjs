@@ -717,6 +717,7 @@ export function resolveDecisionAuthority(catalog) {
     proposals,
     conflicts: publicConflicts,
     findings: findings.map(({ signature, ...finding }) => finding),
+    edges,
     sources,
     basis: {
       rule: 'Accepted structured edges select authority; number, recency, repetition and retrieval score do not.',

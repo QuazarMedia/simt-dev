@@ -132,6 +132,21 @@ test('status reports the repository as not ok', async () => {
   assert.match(payload.gitHooks.gatesError, /gates\.preCommit must be a list/);
 });
 
+test('check reports invalid decision configuration as a finding instead of throwing', async () => {
+  const root = await repo({ id: 'fixture', decisions: { sources: [], dir: 'docs/adr' } });
+  const run = await simt(['check', '--root', root, '--json']);
+  assert.notEqual(run.code, 0, `${run.stdout}${run.stderr}`);
+  const payload = JSON.parse(run.stdout);
+  const schemaFinding = payload.findings.find((f) => f.status === 'manifest-invalid');
+  assert.ok(schemaFinding, 'the schema names the mixed forms');
+  assert.match(schemaFinding.detail, /decisions\.sources cannot be combined/);
+  const resolverFinding = payload.findings.find((f) => f.status === 'manifest-invalid' && /invalid decision configuration/.test(f.detail));
+  assert.ok(resolverFinding, 'the authority reader fails closed in the same result');
+  const checked = await tool(TOOLS, 'check').run({ root });
+  assert.equal(checked.ok, false);
+  assert.ok(checked.findings.some((f) => f.status === 'manifest-invalid' && /invalid decision configuration/.test(f.detail)));
+});
+
 test('the MCP check and doctor tools answer with the same finding', async () => {
   const root = await repo({ id: 'fixture', gates: { preCommit: { lint: true } } });
   const checked = await tool(TOOLS, 'check').run({ root });

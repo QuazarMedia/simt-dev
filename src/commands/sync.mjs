@@ -662,18 +662,30 @@ export async function checkRepo(root, opts = {}) {
 
   // one resolution shared with `decide --check`, so the two commands
   // cannot disagree about whose records these are or which are historical.
-  const relDecisionsDir = await decisionsDir(root);
-  const decisionLint = await lintDecisions(join(root, relDecisionsDir), {
-    historicalCutoff: await decisionsCutoff(root),
-  });
-  findings.push(
-    ...decisionLint.findings.map((f) => ({
-      file: [relDecisionsDir, f.file].join('/'),
-      status: f.status,
-      detail: f.detail,
-      remedy: f.remedy,
-    })),
-  );
+  let relDecisionsDir = null;
+  try {
+    relDecisionsDir = await decisionsDir(root);
+  } catch (error) {
+    findings.push({
+      file: MANIFEST_FILE,
+      status: 'manifest-invalid',
+      detail: error.message,
+      remedy: error.remedy,
+    });
+  }
+  if (relDecisionsDir !== null) {
+    const decisionLint = await lintDecisions(join(root, relDecisionsDir), {
+      historicalCutoff: await decisionsCutoff(root),
+    });
+    findings.push(
+      ...decisionLint.findings.map((f) => ({
+        file: [relDecisionsDir, f.file].join('/'),
+        status: f.status,
+        detail: f.detail,
+        remedy: f.remedy,
+      })),
+    );
+  }
 
   // The knowledge doors read their inputs from `.simt/knowledge/`, and a door that
   // crashes on the repository's own input is a red state nobody sees until an agent

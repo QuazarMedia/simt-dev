@@ -71,16 +71,16 @@ A decision has a canonical key:
 <source-id>:ADR-<number>
 ```
 
-Examples: `simt-dev:ADR-151`, `repo:ADR-001`, `platform:ADR-004`.
+Examples: `simt:ADR-151`, `repo:ADR-001`, `platform:ADR-004`.
 
 | Source | Kind | Authority | Mutability |
 | --- | --- | --- | --- |
-| `simt-dev` | implicit package | ecosystem baseline | read-only at consumer runtime |
+| `simt` | implicit package | ecosystem baseline | read-only at consumer runtime |
 | configured repository source | repository | repository policy | accepted records are immutable; changes supersede them |
 
 Rules:
 
-1. `simt-dev` is reserved and cannot name a repository source.
+1. `simt` is reserved and cannot name a repository source.
 2. Repository source IDs are unique lowercase slugs matching
    `^[a-z][a-z0-9-]{0,63}$`; `repo` is the default.
 3. Local IDs normalize to `ADR-NNN`, with at least three digits. Four-digit and
@@ -98,7 +98,7 @@ Bare `ADR-NNN` remains a compatibility lookup, not authoritative cross-source
 syntax. Direct CLI lookup is repository-first when exactly one repository source
 contains the ID; otherwise it reports ambiguity. A bare supersession target inside
 a record means a target in that record's own source. Package rule citations are
-always bound to `simt-dev`, regardless of same-number repository records.
+always bound to `simt`, regardless of same-number repository records.
 
 ### 2. Explicit supersession and effective authority
 
@@ -106,7 +106,7 @@ Structured frontmatter is the authority-bearing form:
 
 ```yaml
 simt-supersedes:
-  - { adr: "ADR-151", source: "simt-dev", digest: "sha256:…", ruling: null, kind: "superseded" }
+  - { adr: "ADR-151", source: "simt", digest: "sha256:…", ruling: null, kind: "superseded" }
   - { adr: "ADR-004", ruling: 2, kind: "narrowed" }
 ```
 
@@ -119,8 +119,8 @@ CLI target syntax is:
 Examples:
 
 ```text
-simt-dev:ADR-151
-simt-dev:ADR-151:2:narrowed
+simt:ADR-151
+simt:ADR-151:2:narrowed
 ADR-004:1:withdrawn
 ```
 
@@ -446,7 +446,7 @@ simt://decisions/{source}/{adr}
 Examples:
 
 ```text
-simt://decisions/simt-dev/ADR-151
+simt://decisions/simt/ADR-151
 simt://decisions/repo/ADR-001
 simt://decisions/platform/ADR-004
 ```

@@ -542,7 +542,7 @@ Compatibility and migration:
 | --- | --- | --- | --- | --- |
 | RA01 | Complete | File authority, migration and resource-identity ADRs | none | pending — d14f1cf3 · test: node --test test/decisions-index.test.mjs test/decisions.test.mjs |
 | RA02 | Complete | Typed decision configuration and canonical source resolver | RA01 | pending — 3827b5bb · test: node --test test/decisions-config.test.mjs test/decisions.test.mjs test/manifest-config.test.mjs test/manifest-schema.test.mjs |
-| RA03 | Queued | `simt conf` show, set, unset and lint | RA02 | pending |
+| RA03 | Complete | `simt conf` show, set, unset and lint | RA02 | pending — ca7e3490 · test: node --test test/conf.test.mjs test/decisions-config.test.mjs test/decisions.test.mjs test/manifest-config.test.mjs test/manifest-schema.test.mjs |
 | RA04 | Queued | Source-qualified identity, parser profiles and shared catalog | RA02 | pending |
 | RA05 | Queued | Effective-authority graph, digest pinning and lint | RA04 | pending |
 | RA06 | Queued | Custom templates and source-aware scaffolding | RA04 | pending |

@@ -63,7 +63,7 @@ in [architecture/history.md](architecture/history.md).
 | [050](decisions/ADR-050-a-byte-count-is-not-a-region-and-updated-is-not-a-change-of-rules.md) | a byte count is not a region, and `updated` is not a change of rules | accepted · 2026-10-09 |
 | [051](decisions/ADR-051-a-pointer-is-the-readers-only-route-so-it-is-not-a-convenience.md) | a pointer is the reader's only route, so it is not a convenience | accepted · 2026-10-09 |
 | [052](decisions/ADR-052-a-dependency-is-counted-against-the-budget-and-there-is-one-budget.md) | a dependency is counted against the budget, and there is one budget | superseded by ADR-226 · 2026-10-09 |
-| [053](decisions/ADR-053-the-node-floor-is-22-20-0.md) | The Node floor is 22.20.0 | accepted · 2026-10-10 |
+| [053](decisions/ADR-053-the-node-floor-is-22-20-0.md) | The Node floor is 22.20.0 | accepted · 2026-10-10 · ruling 1 superseded by ADR-271 |
 | [054](decisions/ADR-054-the-digest-covers-every-byte-that-leaves-the-package.md) | The digest covers every byte that leaves the package, and a cause is read off the body | accepted · 2026-10-10 · amends ADR-032 |
 | [055](decisions/ADR-055-a-status-line-travels-so-it-may-not-name-a-location.md) | A status line travels, so it may not name a location; prose is the record's own argument | accepted · 2026-10-10 · filed as S54 · affects a file in this tool |
 | [056](decisions/ADR-056-three-names-one-of-which-is-cheap-to-move.md) | The command, the package and the project are three names, and only one of them is cheap to move | accepted · 2026-10-10 · filed as S18 · amends ADR-023 · affects a file in this tool, package.json, a file in this tool, a file in this tool |
@@ -278,3 +278,4 @@ in [architecture/history.md](architecture/history.md).
 | [268](decisions/ADR-268-retrieval-v3-is-the-default.md) | Retrieval v3 is the default | accepted · 2026-11-27 |
 | [269](decisions/ADR-269-decision-authority-is-source-qualified-and-explicitly-superseded.md) | decision authority is source-qualified and explicitly superseded | accepted · 2026-11-28 |
 | [270](decisions/ADR-270-repository-decision-configuration-is-typed-data.md) | repository decision configuration is typed data | accepted · 2026-11-28 |
+| [271](decisions/ADR-271-the-node-floor-is-24-0-0.md) | The Node floor is 24.0.0 | accepted · 2026-11-29 |

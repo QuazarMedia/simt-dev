@@ -454,14 +454,14 @@ test('the own copy explains the exception in its own bytes', async () => {
 
 test('the node floor is the same number in engines and both templates (S47)', async () => {
   const pkg = JSON.parse(await readFile(join(PACKAGE_ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.engines.node, '>=22.20.0');
-  assert.equal(nodeFloor(), '22.20.0');
+  assert.equal(pkg.engines.node, '>=24.0.0');
+  assert.equal(nodeFloor(), '24.0.0');
   const consumer = renderWorkflow();
   const own = renderWorkflow({ own: true });
-  assert.match(consumer, /node-version: '22\.20\.0'/);
-  assert.match(own, /node: \['22\.20\.0', '24', '26'\]/);
+  assert.match(consumer, /node-version: '24\.0\.0'/);
+  assert.match(own, /node: \['24\.0\.0', '26'\]/);
   assert.match(own, /node-version: '\$\{\{ matrix\.node \}\}'/);
-  assert.match(await readFile(join(PACKAGE_ROOT, 'README.md'), 'utf8'), /Node >= 22\.20\.0/);
+  assert.match(await readFile(join(PACKAGE_ROOT, 'README.md'), 'utf8'), /Node >= 24\.0\.0/);
 });
 
 test('every action is pinned to the commit that runs it, with the release beside it (S48)', () => {

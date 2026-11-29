@@ -160,6 +160,9 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // `warning` field went with it, and the status line states the supersession.
     'ADR-035',
     'ADR-042',
+    // ADR-053 joined when ADR-271 landed: its status line states that ruling 1 is
+    // superseded, and the parser reads the claim on the changed record.
+    'ADR-053',
     'ADR-058',
     'ADR-059',
     'ADR-073',
@@ -420,6 +423,9 @@ assert.deepEqual(leaking, [
     // ADR-261 names the rule file its ruling lives in and the rendered surface it
     // projects into; both are package paths, so it leaks like the others.
     'ADR-261',
+    // ADR-271 names the launcher, the SEA build script and the PyPI entry its floor
+    // ruling is carried by; all are package paths, so it leaks like the others.
+    'ADR-271',
   ]);
 });
 

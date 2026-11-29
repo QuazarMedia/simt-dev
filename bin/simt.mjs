@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The entry point, and the one place the runtime floor is enforced.
 //
-// `package.json` declares `engines.node >= 22.20.0`, and npm only warns: an older
+// `package.json` declares `engines.node >= 24.0.0`, and npm only warns: an older
 // runtime used to reach the CLI and fail somewhere inside the module graph — a syntax
 // error or a missing API — instead of the one sentence that says what to install
 // (review 0003 Q54). Nothing but this tiny module is imported before the check, so the

@@ -82,7 +82,7 @@ function langTable(root) {
   return langByRoot.get(key);
 }
 
-const INDEX_NODE_FLOOR = '22.20.0';
+const INDEX_NODE_FLOOR = '24.0.0';
 
 /**
  * Fail, naming the floor, when this Node cannot open the index's tables.

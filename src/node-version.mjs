@@ -7,16 +7,16 @@
 // imports: the bootstrap that calls it must not load the tool that cannot run.
 
 /** The oldest Node this package runs on. Mirrors `package.json` `engines.node`. */
-export const MIN_NODE = '22.20.0';
+export const MIN_NODE = '24.0.0';
 
 /**
  * Whether `current` is at least `minimum`, compared component by component.
  *
- * A string compare is wrong ("9.0.0" > "22.20.0"), and `process.versions.node` may
+ * A string compare is wrong ("9.0.0" > "24.0.0"), and `process.versions.node` may
  * carry a pre-release suffix that `Number()` would turn into NaN, so the numeric
  * prefix of each component is what counts.
  *
- * @param {string} current a version such as `22.20.0` or `23.1.0-rc.1`
+ * @param {string} current a version such as `24.0.0` or `25.1.0-rc.1`
  * @param {string} [minimum]
  * @returns {boolean}
  */

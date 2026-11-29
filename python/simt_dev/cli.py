@@ -42,7 +42,7 @@ ENV_NODE = "SIMT_DEV_NODE"
 
 # The oldest node this package runs on. Mirrors package.json `engines.node` and
 # src/node-version.mjs; the launcher checks it because pip, like npm, only warns.
-MIN_NODE = (22, 20, 0)
+MIN_NODE = (24, 0, 0)
 
 # The env var that names the program to run instead of the one this wheel ships.
 # Same meaning it has in the shim: a path to a .mjs entry point, so somebody
@@ -72,7 +72,11 @@ def vendored_root():
 
 def _executable(candidate):
     """Whether `candidate` names a file this user may execute."""
-    return candidate is not None and os.path.isfile(candidate) and os.access(candidate, os.X_OK)
+    return (
+        candidate is not None
+        and os.path.isfile(candidate)
+        and os.access(candidate, os.X_OK)
+    )
 
 
 def _from_env():
@@ -240,8 +244,7 @@ def main(argv=None):
         saw = ".".join(str(part) for part in version)
         want = ".".join(str(part) for part in MIN_NODE)
         sys.stderr.write(
-            f"simt: node {saw} is older than the minimum {want}.\n"
-            f"{_remedy()}\n"
+            f"simt: node {saw} is older than the minimum {want}.\n{_remedy()}\n"
         )
         return 2
 

@@ -338,7 +338,7 @@ test('shim: a .mjs entry point without node on PATH says what to install', async
   }).catch((error) => ({ stderr: error.stderr, code: error.code }));
 
   assert.match(result.stderr, /cannot find node/);
-  assert.match(result.stderr, /install Node >= 22\.20\.0/);
+  assert.match(result.stderr, /install Node >= 24\.0\.0/);
   assert.equal(result.code, 1);
 });
 

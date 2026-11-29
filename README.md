@@ -33,7 +33,7 @@ can actually run are installed. [See the full ecosystem and stack support matrix
 
 ## Try it on one repository
 
-Requires **Node >= 22.20.0** for npm and PyPI. **macOS and Linux**; use **WSL2** on Windows.
+Requires **Node >= 24.0.0** for npm and PyPI. **macOS and Linux**; use **WSL2** on Windows.
 Homebrew and the release binary carry their own Node runtime; the binary is published for
 macOS arm64/x64 and Linux x64, and every other host installs with npm or pip.
 [Full support matrix and fallbacks →](docs/reference/support.md)

@@ -276,11 +276,11 @@ test('packaging: the brew channel lands on the tap main and one tap name', async
   assert.match(readme, /brew install QuazarMedia\/homebrew-tap\/simt-dev/, 'the README install line must name the same tap');
 });
 
-test('packaging: the release builds, stages and verifies the optional bench (ADR-211)', async () => {
+test('packaging: the release builds, publishes and verifies the optional bench (ADR-211)', async () => {
   // The core deliberately does not carry the bench, so the only thing that can
-  // make `npm install simt-dev @simt-dev/bench` work is the release staging the
-  // second package. These are the three points that have to stay connected:
-  // build it at the released version, stage it as its own package, and install
+  // make `npm install simt-dev @simt-dev/bench` work is the release publishing
+  // the second package. These are the three points that have to stay connected:
+  // build it at the released version, publish it as its own package, and install
   // the published pair to run a command through the core's dynamic import.
   const publish = await readFile(new URL('../.github/workflows/publish.yml', import.meta.url), 'utf8');
   const built = publish.indexOf('node scripts/build-bench-package.mjs dist/bench');
@@ -288,9 +288,9 @@ test('packaging: the release builds, stages and verifies the optional bench (ADR
   assert.ok(publish.includes('BENCH_SKIP'), 'publish.yml has no independent bench idempotency check');
   assert.match(publish, /npm view "\$\{bench_name\}@\$\{version\}"/, 'publish.yml does not check the bench registry version');
   assert.match(publish, /pkg\.version !== version/, 'publish.yml does not check the built bench version');
-  const staged = publish.indexOf('working-directory: dist/bench');
-  assert.ok(staged > built, 'publish.yml stages the bench before building it');
-  assert.ok(publish.indexOf('npm stage publish', staged) > staged, 'publish.yml does not stage from dist/bench');
+  const fromBench = publish.indexOf('working-directory: dist/bench');
+  assert.ok(fromBench > built, 'publish.yml publishes the bench before building it');
+  assert.ok(publish.indexOf('npm publish', fromBench) > fromBench, 'publish.yml does not publish from dist/bench');
 
   const channels = await readFile(new URL('../.github/workflows/publish-channels.yml', import.meta.url), 'utf8');
   assert.match(channels, /^  verify-bench:/m, 'publish-channels.yml has no released-pair check');

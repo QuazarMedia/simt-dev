@@ -111,12 +111,12 @@ test('descriptor: a missing tag names the tag and the workflow that creates it',
   assert.match(errors.join('\n'), /publish\.yml/);
 });
 
-test('descriptor: a staged npm version is refused with the approval it needs', async () => {
+test('descriptor: an unpublished npm version is refused with the remedy that names the workflow', async () => {
   const { probe } = estate({ npmHas: async () => false });
   const { descriptor, errors } = await resolveRelease(VERSION, probe);
   assert.equal(descriptor, null);
   assert.match(errors.join('\n'), /not on the npm registry/);
-  assert.match(errors.join('\n'), /npm stage approve/);
+  assert.match(errors.join('\n'), /publish\.yml/);
 });
 
 test('descriptor: an undownloadable asset is a partial release, named per target', async () => {
@@ -299,16 +299,16 @@ test('script: a moving latest fails the recheck instead of promoting two release
   }
 });
 
-test('script: staged npm, a missing asset and a tap mismatch all fail with their remedy', async () => {
-  const staged = await fixture({ versions: ['0.6.0'] });
+test('script: an unpublished npm version, a missing asset and a tap mismatch all fail with their remedy', async () => {
+  const unpublished = await fixture({ versions: ['0.6.0'] });
   const missing = await fixture({ missing: 'linux-x64' });
   const tap = await fixture({
     tap: `    url "${releaseUrl(VERSION, 'linux-x64')}"\n    sha256 "${'f'.repeat(64)}"`,
   });
   try {
-    const a = await script(staged, [`--simulate=${staged}`, `--request=${VERSION}`]);
+    const a = await script(unpublished, [`--simulate=${unpublished}`, `--request=${VERSION}`]);
     assert.equal(a.code, 1);
-    assert.match(a.stderr, /npm stage approve/);
+    assert.match(a.stderr, /publish\.yml/);
 
     const b = await script(missing, [`--simulate=${missing}`, `--request=${VERSION}`]);
     assert.equal(b.code, 1);
@@ -318,7 +318,7 @@ test('script: staged npm, a missing asset and a tap mismatch all fail with their
     assert.equal(c.code, 1);
     assert.match(c.stderr, /formula and the asset disagree/);
   } finally {
-    for (const dir of [staged, missing, tap]) await rm(dir, { recursive: true, force: true });
+    for (const dir of [unpublished, missing, tap]) await rm(dir, { recursive: true, force: true });
   }
 });
 

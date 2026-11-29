@@ -102,8 +102,8 @@ export function formulaChecksums(text, version) {
  * Resolve and validate one release.
  *
  * Returns `{descriptor, errors}` and never throws for a probe's absence: a missing tag,
- * a staged npm version and an undownloadable asset are the three ways this run is not
- * ready, and each one has a different remedy that belongs in the message.
+ * an unpublished npm version and an undownloadable asset are the three ways this run is
+ * not ready, and each one has a different remedy that belongs in the message.
  *
  * @param {string} raw the dispatch value
  * @param {{latestVersion: Function, npmHas: Function, tagCommit: Function, asset: Function, tapFormula?: Function}} probe
@@ -149,7 +149,7 @@ export async function resolveRelease(raw, probe) {
   }
   if (!npmPresent && errors.length === 0) {
     errors.push(
-      `simt-dev@${version} is not on the npm registry; the npm channel publishes by STAGING, so approve the stage first (npm stage list, npm stage approve <stage-id>) and run this workflow again`,
+      `simt-dev@${version} is not on the npm registry; publish.yml publishes it when the tag is pushed, so push the tag or re-run publish.yml first`,
     );
   }
 

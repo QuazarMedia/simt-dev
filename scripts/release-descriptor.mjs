@@ -11,8 +11,9 @@
 // resolving them again.
 //
 // `--simulate` is the release rehearsal: it answers every probe from a directory
-// instead of from npm, git, GitHub and the tap, so staged, latest, explicit, moving,
-// mismatched and partially published releases are all things a test can produce. The
+// instead of from npm, git, GitHub and the tap, so unpublished, latest, explicit,
+// moving, mismatched and partially published releases are all things a test can
+// produce. The
 // layout is `<dir>/npm-version.txt`, `<dir>/npm.json` (`{"versions": [...]}`),
 // `<dir>/tags.json` (`{"0.7.0": "<40 hex>"}`), `<dir>/tap.rb`, `<dir>/assets/<asset>`.
 //

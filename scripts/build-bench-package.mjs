@@ -58,8 +58,8 @@ await writeFile(
       private: false,
       version: core.version,
       // A scoped package is restricted by default. Without this, the first
-      // `npm stage publish` publishes it to a private scope instead of the
-      // public registry the documented install route names.
+      // `npm publish` publishes it to a private scope instead of the public
+      // registry the documented install route names.
       publishConfig: { access: 'public' },
       // Provenance cross-checks this field against the OIDC repository claim.
       // The source lives in the core's repository under packages/bench; the

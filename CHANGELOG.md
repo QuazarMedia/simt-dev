@@ -4,6 +4,43 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] — 2026-11-29
+
+Retrieval v3 becomes the default: a field-weighted SQLite index with calibrated
+fusion, a repository-mined concept map for zero-overlap queries, and 50k-file scale
+qualification (ADR-263 to ADR-268). The brief decomposes a task into scoped clauses
+and subtasks and packs evidence by marginal utility per byte. Repository decision
+authority lands: source-qualified ADRs persisted in SQLite, wired into brief, impact
+and the MCP surface (ADR-269, ADR-270). MCP servers are declared like skills and
+installed per harness, the release fast lane classifies content-only releases, and
+`publish.yml` ships npm with trusted publishing.
+
+### Added
+
+- Retrieval v3, now the default (ADR-268): field-weighted SQLite retrieval with per-field BM25F normalization and whole-identifier tokenization, a bilingual PPMI concept map mined from the repository for zero-overlap queries (ADR-263), a v7 commit-history IR FTS5 channel, QPP-weighted adaptive fusion (ADR-264), precomputed HITS hub/authority scores with intent-aware walks (ADR-265), and an SDM bigram reranker. `--retrieval v1|v2|v3` selects the channel, and the opt-in upgrade path rolls back to v2 without a rebuild (ADR-267).
+- The brief's scoped decomposition (ADR-266): a prompt is decomposed into scoped clauses with planned intent and task dependencies, anchors bound to individual subtasks, and guards and excluded targets extracted. Composite packets assemble with fair budget accounting and a round-robin subtask floor; evidence is packed by marginal utility per byte and rendered compact with tags. `--seen <session>` gives deterministic anti-redundancy, and line-scoped spans overlay the live worktree.
+- `@simt-dev/bench` grows its qualification suite: a stratified retrieval corpus, grading of retrieval, coverage and impact, deterministic ablations with v2/v3 arms and promotion gates, a map-phase profiler, v3 adversarial strata, and the 50k-candidate scale suite with isolated incremental-index timings.
+- `simt impact` traces dependents of a bound export, reports change-set evidence on the CLI and over MCP, joins code changes with knowledge evidence, and gains `--only <section>` and `--max-hops` to bound the answer. `simt why` materializes current governance facts and explains them with typed witness paths.
+- The gate selects tests from bound diff hunks, and the focused pre-push run answers what a push carries: at or below `gates.prePushFocusedCommits` it runs the focused set (ADR-258), a failed run records the failing test ids, and a test-only push re-runs exactly those (ADR-259).
+- `simt check` enforces repository import direction, adds opt-in structural graph invariants, and reuses staged line counts with checks scoped to the changed files.
+- MCP servers are declared like skills (Plan 0009): `graph/mcp.json` is the registry, the brief's MCP section lists them in the packet, `simt mcp status` renders the dialect table with entry-level drift, and `simt mcp install` merges the configuration per harness — opencode in the V2 shape it reads, copilot in the VS Code editor-managed shape — pinning absolute node and script paths.
+- The release fast lane (Plan 0008, ADR-260): a tag push is classified as content-only or full from the diff since the previous tag. A content-only release publishes npm and PyPI but skips the three binary builds and the formula sync, which lag stated rather than hidden; the Actions variable `SIMT_RELEASE_KIND=full` forces a full release.
+- Repository decision authority (Plan 0012): the decision catalog is source-qualified and explicitly superseded (ADR-269), repository decision configuration is typed data validated against the sources (ADR-270), and the source-aware authority persists in SQLite. The source-qualified rule and why surfaces are exposed, the authority is wired into brief and impact, diagnostics and projected rules read it, and the MCP surface serves decision resources with a repo-aware `rules_why`.
+- The generic stack support expands (ADR-262): the root threads through every non-MCP harness view, and `mcpconfig` install and status see repo-local harness records.
+- The `harness-records` skill ships and is registered.
+
+### Changed
+
+- `publish.yml` publishes npm with trusted publishing: `npm publish` against the `release` GitHub environment replaces `npm stage publish` and the 2FA approval step, and the `NPM_TOKEN` repository secret is removed.
+- The `simt` tagline names what the tool is now, and the command reference names only commands that exist.
+- Plans 0008 through 0012 are archived complete.
+
+### Fixed
+
+- The opencode MCP entry renders in the V2 shape opencode reads, and copilot entries render in the VS Code editor-managed shape; a cursor agent-hook allow now answers with the explicit decision document.
+- `simt impact --json` keeps stdout to one document when a workspace sibling fails, and the index falls back to the slow snapshot when the git-index stamp is unsafe.
+- npm 12's object shape for `pack --json` is accepted by the retrieval tests, and the four modules the bench package deep-imports are exported from the core.
+
 ## [0.13.0] — 2026-11-22
 
 Plan 0006's local work and knowledge flow is complete (WK06–WK15): the scoped impact

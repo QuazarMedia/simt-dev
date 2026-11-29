@@ -52,7 +52,7 @@ export function renderLocator(
 run_node() {
   if ! command -v node >/dev/null 2>&1; then
     echo "${CLI}: cannot find node to run ${D}1." >&2
-    echo "  the hook runs a .mjs entry point through node; install Node >= 22.20.0," >&2
+    echo "  the hook runs a .mjs entry point through node; install Node >= 24.0.0," >&2
     echo "  or set ${BIN_ENV} to an executable ${CLI}" >&2
     exit 1
   fi

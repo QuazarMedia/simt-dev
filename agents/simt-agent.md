@@ -143,6 +143,7 @@ the scenario-to-command mapping — read the `simt-commands` skill.
   you did not make.
 - Commit locally and report the SHA. Pushing is a separate decision that needs
   its own approval; a finished slice is not a reason to push.
-- Never use `--no-verify`, and never amend, rebase, reset or rewrite history
-  unless explicitly asked.
+- Never use `--no-verify`. Rebase, reset and history rewrites need explicit approval.
+  Amend needs it too, except when a commit missed a change that belongs with it, or the
+  test fix for a failure that commit caused must go into the same commit.
 - A gate that cannot run blocks the commit; do not skip it to get a green line.

@@ -16,7 +16,7 @@ pair by name and runs `simt bench replay`. The core does not carry or import the
 bench, and the bench declares `simt-dev` as a peer, so installing both by name is
 the supported route (ADR-211).
 
-The Node floor is 22.20.0 for the npm and PyPI channels, because the index needs
+The Node floor is 24.0.0 for the npm and PyPI channels, because the index needs
 `node:sqlite` with FTS5. The binary carries its own runtime, so it has no such floor.
 
 ## Qualification

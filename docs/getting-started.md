@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Node **>= 22.20.0** for the npm and PyPI channels. That floor is not a preference: the
+Node **>= 24.0.0** for the npm and PyPI channels. That floor is not a preference: the
 index needs `node:sqlite` with FTS5, and a Node that cannot build those tables is refused
 by name rather than given a second format to read. The release binary carries its own
 runtime, so a machine with no Node can still run the command.
@@ -70,7 +70,7 @@ Both the snippet above and the generated CI workflow verify the asset against th
 published `.sha256` before it runs: a digest that does not match stops the copy, so a
 truncated or substituted download never becomes the command.
 
-No binary for your host (Linux arm64, Windows)? Use npm or PyPI there with Node 22.20.0,
+No binary for your host (Linux arm64, Windows)? Use npm or PyPI there with Node 24.0.0,
 or WSL2 on Windows. The full matrix, floors and fallbacks are in
 [platform and channel support](reference/support.md).
 

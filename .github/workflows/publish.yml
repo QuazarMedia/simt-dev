@@ -133,7 +133,7 @@ jobs:
           # The floor in this package's `engines.node`. The version that
           # publishes is the version that runs, so it is started on the floor
           # rather than on whatever the runner happens to ship.
-          node-version: '22.20.0'
+          node-version: '24.0.0'
           registry-url: https://registry.npmjs.org
 
       - name: neither package version is already published

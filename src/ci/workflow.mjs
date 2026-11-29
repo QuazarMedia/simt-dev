@@ -365,7 +365,7 @@ export function renderWorkflow({ own = false, npm = true, manager = null, versio
       //
       // `gateMain` because this repository merges locally: `pull_request` alone left
       // the one commit that reached `main` ungated.
-      { matrix: { os: ['ubuntu-latest', 'macos-latest'], node: [floor, '24', '26'] }, timeoutMinutes: 15, gateMain: true },
+      { matrix: { os: ['ubuntu-latest', 'macos-latest'], node: [floor, '26'] }, timeoutMinutes: 15, gateMain: true },
     )}\n`;
   }
 

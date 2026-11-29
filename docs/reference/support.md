@@ -6,14 +6,14 @@ and that module disagree, so the two cannot drift the way four hand-written para
 
 | Channel | Install | Needs | Platforms | If yours is missing |
 | --- | --- | --- | --- | --- |
-| npm | `npm i -D simt-dev` | Node >= 22.20.0 | macOS, Linux | install Node from nodejs.org, or use the release binary |
-| PyPI | `pip install simt-dev` | Python >= 3.9; Node >= 22.20.0 on PATH, or the `[node]` extra | macOS, Linux | `pip install "simt-dev[node]"` brings a node with the wheel |
+| npm | `npm i -D simt-dev` | Node >= 24.0.0 | macOS, Linux | install Node from nodejs.org, or use the release binary |
+| PyPI | `pip install simt-dev` | Python >= 3.9; Node >= 24.0.0 on PATH, or the `[node]` extra | macOS, Linux | `pip install "simt-dev[node]"` brings a node with the wheel |
 | Homebrew | `brew install QuazarMedia/homebrew-tap/simt-dev` | no runtime (the formula downloads the binary) | macOS, Linux | use npm or PyPI where brew is unavailable |
-| release binary | the one-line download into `.simt/bin` | no runtime | darwin-arm64, darwin-x64, linux-x64 | use npm or PyPI with Node >= 22.20.0 on another platform |
+| release binary | the one-line download into `.simt/bin` | no runtime | darwin-arm64, darwin-x64, linux-x64 | use npm or PyPI with Node >= 24.0.0 on another platform |
 
 ## Runtime floors
 
-- **Node 22.20.0** is the floor for npm and PyPI. It is not a preference: the index needs
+- **Node 24.0.0** is the floor for npm and PyPI. It is not a preference: the index needs
   `node:sqlite` with FTS5, and an older runtime is refused by name instead of being given a
   second index format to read. `package.json` `engines.node`, `src/node-version.mjs`, the SEA
   base that `scripts/build-sea.mjs` downloads, and the PyPI launcher all carry this number,

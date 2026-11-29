@@ -97,5 +97,5 @@ command a reader runs, never a place they read.
 
 | Combination | Reason | Exit | Remedy |
 | --- | --- | --- | --- |
-| the release binary on linux-arm64 | no native arm64 runner in the publish matrix; a binary for it would need an arm64 build job and a fourth formula pair carrying a real checksum | `UNSUPPORTED` | `npm i -D simt-dev`, or `pip install simt-dev` with Node ≥ 22.20.0 |
+| the release binary on linux-arm64 | no native arm64 runner in the publish matrix; a binary for it would need an arm64 build job and a fourth formula pair carrying a real checksum | `UNSUPPORTED` | `npm i -D simt-dev`, or `pip install simt-dev` with Node ≥ 24.0.0 |
 | a native Windows build | a different executable format, and none is planned | `UNSUPPORTED` | run the tool under WSL2 with npm, pip or the binary |

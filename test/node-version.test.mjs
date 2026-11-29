@@ -18,15 +18,16 @@ const BIN = new URL('../bin/simt.mjs', import.meta.url).pathname;
 const PY = new URL('../python/simt_dev/cli.py', import.meta.url).pathname;
 
 test('the Node floor is compared numerically, not as a string', () => {
-  assert.equal(MIN_NODE, '22.20.0');
-  assert.equal(satisfiesMinimum('22.20.0'), true);
-  assert.equal(satisfiesMinimum('22.20.1'), true);
-  assert.equal(satisfiesMinimum('23.0.0'), true);
-  assert.equal(satisfiesMinimum('22.19.9'), false);
-  assert.equal(satisfiesMinimum('20.11.0'), false);
+  assert.equal(MIN_NODE, '24.0.0');
+  assert.equal(satisfiesMinimum('24.0.0'), true);
+  assert.equal(satisfiesMinimum('24.0.1'), true);
+  assert.equal(satisfiesMinimum('25.0.0'), true);
+  assert.equal(satisfiesMinimum('23.9.0'), false);
+  // The old floor (ADR-053) is now below the new one.
+  assert.equal(satisfiesMinimum('22.20.0'), false);
   // A pre-release suffix is not NaN: the numeric prefix is what runs.
-  assert.equal(satisfiesMinimum('22.20.0-rc.1'), true);
-  assert.equal(satisfiesMinimum('22.9.0'), false);
+  assert.equal(satisfiesMinimum('24.0.0-rc.1'), true);
+  assert.equal(satisfiesMinimum('23.9.9'), false);
 });
 
 test('the floor is one number across every artefact that states it (ADR-206)', async () => {
@@ -61,7 +62,7 @@ test('the entry point checks the floor before it loads the CLI, and the launcher
   assert.doesNotMatch(bin, /from '\.\.\/src\/commands\//, 'the bootstrap loads no command module');
 
   const py = await readFile(PY, 'utf8');
-  assert.match(py, /MIN_NODE = \(22, 20, 0\)/);
+  assert.match(py, /MIN_NODE = \(24, 0, 0\)/);
   assert.match(py, /version < MIN_NODE/);
 
   // The bootstrap still runs the CLI on a supported runtime.

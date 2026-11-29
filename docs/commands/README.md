@@ -221,9 +221,9 @@ simt pack publish [dir] --yes                                                   
 
 # plan
 simt plan archive <id>                                                                                                                    # close a finished plan or review and move it to its archive/ directory
-simt plan done <id> [<sha>] --yes                                                                                                         # mark one tracker row complete, with its SHA and its evidence
+simt plan done <id> [<sha>] [--doc <name>] --yes                                                                                          # mark one tracker row complete, with its SHA and its evidence
 simt plan labels                                                                                                                          # the header each tracker column matched, and the labels this repository configured
-simt plan next [<id>] [--tier <name>] [--wave <name>] [--lane <name>]                                                                     # one ready slice's section, or the one named, inside a tier, a wave or a lane
+simt plan next [<id>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>]                                                      # one ready slice's section, or the one named, inside a tier, a wave or a lane
 simt plan status                                                                                                                          # count the tracker rows, the share of the plan done, and its tiers, waves and lanes
 
 # plugin

@@ -138,9 +138,9 @@ export const SPEC = [
   // the declaration leaves the manifest, and the directory stays as provenance (ADR-208).
   { path: 'pack migrate', usage: '<name> --yes', summary: 'move a pinned pack onto local profiles byte for byte, keeping the pin auditable', stability: 'experimental', flags: ["diff","require-measured","source","yes","dry-run"], writes: 'repo' },
   { path: 'pack publish', usage: '[dir] --yes', summary: 'publish a rule pack', stability: 'experimental', flags: ["diff","require-measured","source","yes"], writes: 'registry' },
-  { path: 'plan done', usage: '<id> [<sha>] --yes', mcp: { name: 'plan_done', flags: [] }, summary: 'mark one tracker row complete, with its SHA and its evidence', flags: ["diff","state","test","yes","dry-run"], writes: 'repo' },
+  { path: 'plan done', usage: '<id> [<sha>] [--doc <name>] --yes', mcp: { name: 'plan_done', flags: [] }, summary: 'mark one tracker row complete, with its SHA and its evidence', flags: ["diff","state","test","doc","yes","dry-run"], writes: 'repo' },
   { path: 'plan labels', summary: 'the header each tracker column matched, and the labels this repository configured', flags: [] },
-  { path: 'plan next', usage: '[<id>] [--tier <name>] [--wave <name>] [--lane <name>]', mcp: { name: 'plan_next', flags: [] }, summary: "one ready slice's section, or the one named, inside a tier, a wave or a lane", flags: ["diff","state","test","tier","wave","lane"], },
+  { path: 'plan next', usage: '[<id>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>]', mcp: { name: 'plan_next', flags: [] }, summary: "one ready slice's section, or the one named, inside a tier, a wave or a lane", flags: ["diff","state","test","tier","wave","lane","doc"], },
   { path: 'plan status', summary: 'count the tracker rows, the share of the plan done, and its tiers, waves and lanes', defaultFor: 'plan', flags: ["diff","state","test"], },
   { path: 'plan archive', usage: '<id>', summary: 'close a finished plan or review and move it to its archive/ directory', writes: 'repo', flags: ["force","yes"], },
   { path: 'plugin', usage: '<claude|gemini|cursor|opencode>', summary: 'generate a harness package from the same tables the hooks use', aliases: ['harness plugin'], flags: ["diff","out","yes"], writes: 'repo' },

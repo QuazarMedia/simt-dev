@@ -218,6 +218,8 @@ export const VALUE_FLAGS = new Set([
   'lane',
   // plan next: a subsystem with a file set of its own, so two lanes can run at once.
   'wave',
+  // plan next|done: disambiguate a slice id shared across two tracked documents.
+  'doc',
   'workspace',
   'root',
   // skills/graph: which registry to read. A value rather than a boolean because

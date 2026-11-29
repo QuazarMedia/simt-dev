@@ -119,7 +119,12 @@ function awaitingLines(result) {
 }
 
 async function runNext(root, id, flags) {
-  const result = await planNext(root, id, { tier: flags.tier ?? null, wave: flags.wave ?? null, lane: flags.lane ?? null });
+  const result = await planNext(root, id, {
+    tier: flags.tier ?? null,
+    wave: flags.wave ?? null,
+    lane: flags.lane ?? null,
+    doc: flags.doc ?? null,
+  });
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
   if (isJson(flags)) {
     emitJson({ ok: true, command: 'plan next', ...result });
@@ -185,6 +190,7 @@ async function runDone(root, id, sha, flags) {
     sha,
     test: flags.test ?? null,
     state: flags.state ?? null,
+    doc: flags.doc ?? null,
     dryRun: !mode.apply,
   });
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);

@@ -174,13 +174,15 @@ export const TOOLS_FACTS = [
       properties: {
         root: { type: 'string', description: 'repository root; defaults to the editor cwd' },
         id: { type: 'string', description: 'slice id; when given, return that slice' },
+        doc: { type: 'string', description: 'optional document name or prefix to disambiguate shared ids' },
       },
       required: [],
     },
     async run(args) {
       const root = rootOf(args);
       const id = typeof args?.id === 'string' && args.id.length > 0 ? args.id : null;
-      const result = await planNext(root, id);
+      const doc = typeof args?.doc === 'string' && args.doc.length > 0 ? args.doc : null;
+      const result = await planNext(root, id, { doc });
       if (result.error) throw Object.assign(new Error(result.error), { remedy: result.remedy ?? null });
       return { root: result.root, next: result.next, reason: result.reason };
     },
@@ -199,6 +201,7 @@ export const TOOLS_FACTS = [
         sha: { type: 'string', description: 'commit sha that closed the slice' },
         test: { type: 'string', description: 'test command that closed it' },
         state: { type: 'string', description: 'target state; omitted means the completed state of the repository template (Complete for tracker)' },
+        doc: { type: 'string', description: 'optional document name or prefix to disambiguate shared ids' },
       },
       required: ['id'],
     },
@@ -208,6 +211,7 @@ export const TOOLS_FACTS = [
         sha: args?.sha ?? null,
         test: args?.test ?? null,
         state: args?.state ?? null,
+        doc: typeof args?.doc === 'string' && args.doc.length > 0 ? args.doc : null,
         dryRun: true,
       });
       if (result.error) throw Object.assign(new Error(result.error), { remedy: result.remedy ?? null });

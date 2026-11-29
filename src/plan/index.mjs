@@ -518,12 +518,24 @@ export async function loadPlanState(root) {
   return { root, docs, slices, format: loaded.format };
 }
 
-function hitsFor(slices, id) {
-  return slices.filter((slice) => slice.id === id);
+function matchesDoc(slice, doc) {
+  if (doc === null || doc === undefined || String(doc).trim() === '') return true;
+  const want = String(doc).trim();
+  return slice.docName === want || slice.docName.startsWith(want);
 }
 
-function missing(id) {
-  return { error: `no tracked slice named ${id}`, remedy: `run: ${CLI} plan status` };
+function hitsFor(slices, id, doc = null) {
+  const byId = slices.filter((slice) => slice.id === id);
+  if (doc === null || doc === undefined || String(doc).trim() === '') return byId;
+  const want = String(doc).trim();
+  const exact = byId.filter((slice) => slice.docName === want);
+  if (exact.length > 0) return exact;
+  return byId.filter((slice) => slice.docName.startsWith(want));
+}
+
+function missing(id, doc = null) {
+  const where = doc ? ` in ${doc}` : '';
+  return { error: `no tracked slice named ${id}${where}`, remedy: `run: ${CLI} plan status` };
 }
 
 function ambiguous(id, hits) {
@@ -761,25 +773,26 @@ function inWave(slice, wave) {
   return slice.waves.some((key) => want.includes(key));
 }
 
-function scopeNote({ tier, wave, lane }) {
+function scopeNote({ tier, wave, lane, doc }) {
   const parts = [];
   if (tier !== null && tier !== undefined && String(tier).trim() !== '') parts.push(`tier ${tier}`);
   if (wave !== null && wave !== undefined && String(wave).trim() !== '') parts.push(`wave ${wave}`);
   if (lane !== null && lane !== undefined && String(lane).trim() !== '') parts.push(`lane ${lane}`);
+  if (doc !== null && doc !== undefined && String(doc).trim() !== '') parts.push(`doc ${doc}`);
   return parts.length === 0 ? '' : ` in ${parts.join(' and ')}`;
 }
 
-export async function planNext(root, id = null, { tier = null, wave = null, lane = null } = {}) {
+export async function planNext(root, id = null, { tier = null, wave = null, lane = null, doc = null } = {}) {
   const loaded = await loadPlanState(root);
   if (loaded.error) return loaded;
   const { slices, format } = loaded;
   if (id) {
-    const hits = hitsFor(slices, id);
-    if (hits.length === 0) return { root, ...missing(id) };
+    const hits = hitsFor(slices, id, doc);
+    if (hits.length === 0) return { root, ...missing(id, doc) };
     if (hits.length > 1) return { root, ...ambiguous(id, hits) };
     return { root, next: publicSlice(hits[0]), reason: null };
   }
-  const scope = (slice) => inTier(slice, tier) && inWave(slice, wave) && inLane(slice, lane);
+  const scope = (slice) => inTier(slice, tier) && inWave(slice, wave) && inLane(slice, lane) && matchesDoc(slice, doc);
   // Slices whose implementation is finished and whose review is not: not ready work, and
   // not complete either - which is why a slice depending on one stays blocked. Reported
   // beside the answer, because "nothing ready" and "nothing ready, one waiting on a
@@ -795,7 +808,7 @@ export async function planNext(root, id = null, { tier = null, wave = null, lane
   if (ready.length > 0) return { root, next: publicSlice(ready[0]), reason: null, awaitingReview: awaitingReview() };
   const waiting = slices.filter((slice) => slice.state === format.ready && scope(slice)).sort(compareSlice);
   const label = (format.stateNames[format.order.indexOf(format.ready)] ?? format.ready).toLowerCase();
-  const where = scopeNote({ tier, wave, lane });
+  const where = scopeNote({ tier, wave, lane, doc });
   const reason = waiting.length === 0 ? `no ${label} slices${where}` : `no ${label} slice has its dependencies complete${where}`;
   return {
     root,
@@ -852,7 +865,7 @@ function locate(text, slice) {
   return null;
 }
 
-export async function planDone(root, id, { sha = null, test = null, state = null, dryRun = false } = {}) {
+export async function planDone(root, id, { sha = null, test = null, state = null, doc = null, dryRun = false } = {}) {
   if (!id) return { root, error: 'plan done needs a slice id', remedy: `run: ${CLI} plan next` };
   const shaError = badCell(sha, 'sha');
   if (shaError) return { root, id, error: shaError, remedy: `run: ${CLI} plan done ${id} --yes` };
@@ -877,8 +890,8 @@ export async function planDone(root, id, { sha = null, test = null, state = null
       remedy: `states: ${format.stateNames.join(', ')}`,
     };
   }
-  const hits = hitsFor(slices, id);
-  if (hits.length === 0) return { root, id, ...missing(id) };
+  const hits = hitsFor(slices, id, doc);
+  if (hits.length === 0) return { root, id, ...missing(id, doc) };
   if (hits.length > 1) return { root, id, ...ambiguous(id, hits) };
   const slice = hits[0];
   const found = locate(slice.doc.text, slice);

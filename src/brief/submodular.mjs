@@ -1,4 +1,5 @@
 import { cmp } from '../util/sort.mjs';
+import { packExactLeximin } from './exact-pack.mjs';
 import { DEFAULT_BRIEF_BYTES, SECTIONS } from './packet.mjs';
 
 const DEFAULT_WEIGHTS = Object.freeze({
@@ -308,7 +309,7 @@ export function packSubmodular(items, { budget = DEFAULT_BRIEF_BYTES, algorithm 
   let result;
   let method;
   if (budget === 0 || floor > budget) {
-    const makeObj = algorithm === 'nash' ? nashObjective : objective;
+    const makeObj = algorithm === 'nash' || algorithm === 'exact' ? nashObjective : objective;
     const delta = makeObj(model);
     const rows = budget === 0 ? model.rows : hard;
     const trace = rows.map((row) => record(row, delta(row, true)));
@@ -318,6 +319,20 @@ export function packSubmodular(items, { budget = DEFAULT_BRIEF_BYTES, algorithm 
       utility: trace.reduce((sum, row) => sum + row.gain, 0),
     };
     method = budget === 0 ? 'unlimited' : 'floor';
+  } else if (algorithm === 'exact') {
+    const exactResult = packExactLeximin(model, hard, soft, budget);
+    if (exactResult) {
+      result = exactResult;
+      method = 'exact';
+    } else {
+      result = greedy(model, hard, soft, budget, {
+        regularizer: Math.max(1, (budget - floor) / Math.max(1, soft.length)),
+        augment: true,
+        power: 0.75,
+        makeObjective: nashObjective,
+      });
+      method = 'nash';
+    }
   } else if (algorithm === 'nash') {
     result = greedy(model, hard, soft, budget, {
       regularizer: Math.max(1, (budget - floor) / Math.max(1, soft.length)),

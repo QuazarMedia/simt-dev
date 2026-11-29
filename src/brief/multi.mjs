@@ -388,7 +388,7 @@ export async function assembleCompositeBrief({
   const packed = buildCompactPacket(items, {
     budget,
     footer: drillFooter(tasks, drillDown, footerBytes),
-    algorithm: nash ? 'nash' : 'auto',
+    algorithm: retrieval === 'v4' ? 'exact' : (nash ? 'nash' : 'auto'),
   });
   const cut = new Set(packed.cut);
   await saveSeenLedger(seenState, items.filter((item) => !cut.has(item.id)));

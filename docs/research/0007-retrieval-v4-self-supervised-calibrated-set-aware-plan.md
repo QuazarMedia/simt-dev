@@ -403,7 +403,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 | R05 | Hunk-aligned IBM Model 1 translation channel | 1 | history | L | R02, R25 | L | P2 | identifier-masked MRR superior; fit ≤1.5 s | Complete | a32b2fb0 · test: node --test test/index-translation.test.mjs |
 | R06 | Commit click-graph walk with restart | 1 | history | M | R05, R17 | M | P2 | held-out Recall@10 superior; ≤4 ms at 10k | Complete | b162f5ea · test: node --test test/index-commit-walk.test.mjs |
 | R07 | Role-level change-set grammar | 1 | graph | M | R02, R25 | M | P2 | held-out Recall@10 superior; MRR non-inferior | Complete | 39768e90 · test: node --test test/index-change-grammar.test.mjs |
-| R08 | Key-concept query term weighting | 1 | query | S | R02, R25 | S | — | verbose-body MRR superior | Queued | — |
+| R08 | Key-concept query term weighting | 1 | query | S | R02, R25 | S | — | verbose-body MRR superior | Complete | eff73bf9 · test: node --test test/index-query-terms.test.mjs |
 | R09 | `history_terms` & `anchor_terms` expansion fields | 1 | index | M | R02, R25 | M | P2 | held-out Recall@10 superior; incr ≤2.0 s at 50k | Queued | — |
 | R17 | Typed-array CSR graph snapshot & lazy hydration | 1 | perf | L | R01 | L | P2 | 50k map ≤180 ms, brief ≤260 ms; freeze bytes equal | Complete | f55ce585 · test: node --test test/index-csr-snapshot.test.mjs test/scale-latency-regression.test.mjs |
 | R18 | SQLite entity directory & MaxScore top-k | 1 | perf | M | R17 | M | — | 50k entity phase ≤120 ms; identical candidates | Complete | 6f232ed0 · test: node --test test/index-entity-directory.test.mjs test/index-bm25f.test.mjs |

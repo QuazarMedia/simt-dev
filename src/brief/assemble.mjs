@@ -46,7 +46,8 @@ import { applySeenWeights, loadSeenState, saveSeenLedger } from './session.mjs';
 import { classifyTask, cardVerbs } from './kind.mjs';
 import { briefAdvice } from '../advice/advice.mjs';
 import { commandCard } from '../kernel/card.mjs';
-import { decisionHits, scopeHits, sourceRoots } from '../index/govern.mjs';
+import { scopeHits } from '../index/govern.mjs';
+import { selectDecisions } from '../decisions/select.mjs';
 import { rankFiles, renderMap, spelledPaths } from '../index/map.mjs';
 import { embedTaskQuery } from '../index/vectors.mjs';
 import { isModernRetrieval } from '../index/retrieval-mode.mjs';
@@ -59,7 +60,7 @@ import { closure, rankSkills } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { dirtyPaths, parsePathList } from '../commands/skills.mjs';
-import { decisionRecords, lessonScopes } from '../commands/why.mjs';
+import { lessonScopes } from '../commands/why.mjs';
 import { readFederation } from '../federation/config.mjs';
 import { consult } from '../federation/query.mjs';
 import { gitText } from '../sys/git.mjs';
@@ -509,32 +510,39 @@ export async function assembleBrief({
     }
   }
 
+  let selectedDecisions;
   if (need(['DECISIONS', 'CAUTIONS'])) {
-    const records = await decisionRecords(root);
-    const ctx = {
+    const selected = await selectDecisions(root, {
+      paths: likely,
       files: filePaths,
       // The card's lines are shell commands (`npm run test`); a decision's Affects token is
       // a command of this tool. Passing only the card's list made every `simt …` token
       // unresolved — 47 false cautions on this repository.
       commands: new Set([...card.lines.map((line) => line.command), ...commands]),
-      roots: sourceRoots([...filePaths]),
-    };
-    const decisions = new Map();
-    const unresolved = new Set();
-    for (const path of likely) {
-      const hit = decisionHits(records, path, ctx);
-      for (const entry of hit.hits) if (!decisions.has(entry.id)) decisions.set(entry.id, { ...entry, path });
-      for (const entry of hit.unresolved) unresolved.add(entry.token);
+      task,
+    });
+    selectedDecisions = selected.decisions;
+    for (const entry of selected.decisions) {
+      if (entry.effective) {
+        packet.add('DECISIONS', `${entry.key} — ${entry.title}`, {
+          key: `DECISIONS:${entry.key}`,
+          why: [entry.witness ? `names ${entry.witness}` : 'matches task text'],
+        });
+      } else if (entry.authority === 'proposal') {
+        packet.add('CAUTIONS', `proposal ${entry.key} (${entry.status}) — ${entry.title}`, {
+          key: `CAUTIONS:proposal:${entry.key}`,
+          why: [`draft/proposed record names ${entry.witness}`],
+        });
+      }
     }
-    for (const id of [...decisions.keys()].sort()) {
-      const entry = decisions.get(id);
-      packet.add('DECISIONS', `${entry.id} — ${entry.detail}`, {
-        key: `DECISIONS:${entry.id}`,
-        why: [`names ${entry.path}`],
+    for (const conflict of selected.conflicts) {
+      packet.add('CAUTIONS', `decision conflict (${conflict.code}): ${conflict.detail}`, {
+        key: `CAUTIONS:conflict:${conflict.code}:${conflict.keys.join(',')}`,
+        why: ['unresolved decision authority conflict'],
       });
     }
-    if (unresolved.size > 0) {
-      packet.add('CAUTIONS', `decisions name tokens nothing resolves: ${[...unresolved].sort().join(', ')}`, {
+    if (selected.unresolved.length > 0) {
+      packet.add('CAUTIONS', `decisions name tokens nothing resolves: ${selected.unresolved.join(', ')}`, {
         why: [`\`${CLI} why\` reports them`],
       });
     }
@@ -700,6 +708,7 @@ export async function assembleBrief({
 
   return {
     root, kind, basis, task, scope, budget, items, packed, sections, proof: proofSummary,
+    ...(selectedDecisions ? { decisions: selectedDecisions } : {}),
     ...(isV3 ? { retrieval: 'v3' } : {}),
     ...(singleScopes ? { scopes: singleScopes } : {}),
     ...(seenSummary ? { seen: seenSummary } : {}),

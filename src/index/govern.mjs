@@ -186,7 +186,7 @@ export function governs(file, corpus) {
 
 export function sortHits(hits) {
   const order = { decision: 0, rule: 1, skill: 2, gate: 3, lesson: 4, owner: 5 };
-  return [...hits].sort((a, b) => (order[a.kind] - order[b.kind]) || cmp(a.id, b.id));
+  return [...hits].sort((a, b) => (order[a.kind] - order[b.kind]) || cmp(a.key ?? a.id, b.key ?? b.id));
 }
 
 /** Path globs from a `simt-scope` list, plus an applies entry that is itself a path. */

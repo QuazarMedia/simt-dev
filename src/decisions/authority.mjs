@@ -703,6 +703,10 @@ export function resolveDecisionAuthority(catalog) {
       };
     });
     record.effective = eligible && (record.rulings.length === 0 || record.rulings.some((ruling) => ruling.effective));
+    record.supersededBy = [...new Set([
+      ...record.supersededBy,
+      ...wholeReplacements.filter((edge) => edge.kind !== 'narrowed').map((edge) => edge.from),
+    ])].sort();
     if (proposal(record)) proposals.push(record);
     else if (record.effective) effective.push(record);
     else historical.push(record);

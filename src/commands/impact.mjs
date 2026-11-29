@@ -25,8 +25,9 @@ import {
 import { targetsForHunks, targetsForTask } from '../index/impact-targets.mjs';
 import { conceptualPartners } from '../index/lexical.mjs';
 import { isModernRetrieval, retrievalMode } from '../index/retrieval-mode.mjs';
-import { governs, sourceRoots } from '../index/govern.mjs';
-import { decisionRecords, ruleScopes } from './why.mjs';
+import { scopeHits, sortHits } from '../index/govern.mjs';
+import { selectDecisions } from '../decisions/select.mjs';
+import { ruleScopes } from './why.mjs';
 import { resolveWorkspace } from '../workspace.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { gitPaths } from '../sys/git.mjs';
@@ -125,12 +126,12 @@ export async function impactFacts(root, args, flags = {}, commands = []) {
   const focus = targets[0];
   const sources = new Set(targets.map(({ file }) => file));
   const reach = precise ? traceImpact(impactTopology(graph, gone), targets, { root, maxHop }) : dependents(focus.file, graph.edges, undefined, maxHop);
-  const [governanceItems, owners, consumers, extra] = targets.length ? await Promise.all([
+  const [governanceResult, owners, consumers, extra] = targets.length ? await Promise.all([
     governance(root, sources, files, commands),
     readOwners(root, sources),
     consumersFor(root, flags, files, targets, reach.importers),
     precise ? impactChannels(root, graph, reach, sources, flags.all === true) : {},
-  ]) : [[], [], { references: [], truncated: false }, impactChannelsEmpty()];
+  ]) : [{ items: [], conflicts: [] }, [], { references: [], truncated: false }, impactChannelsEmpty()];
   const knowledge = flags.withKnowledge === true
     ? await (await import('../index/unified-impact.mjs')).knowledgeForImpact(root, { files: [...sources], graph, gone, changed })
     : null;
@@ -141,7 +142,8 @@ export async function impactFacts(root, args, flags = {}, commands = []) {
     file: focus?.file ?? '',
     symbol: focus?.symbol ?? '',
     ...reach,
-    governs: governanceItems,
+    governs: governanceResult.items,
+    conflicts: governanceResult.conflicts,
     owners,
     consumers: consumers.references,
     truncated: reach.truncated || consumers.truncated || (extra.cochangeTruncated ?? false),
@@ -152,6 +154,7 @@ export async function impactFacts(root, args, flags = {}, commands = []) {
   if (section === null) return payload;
   const out = { ok: payload.ok, command: 'impact', root, file: payload.file, symbol: payload.symbol };
   for (const key of SECTION_KEYS[section]) if (payload[key] !== undefined) out[key] = payload[key];
+  if (section === 'governs' && payload.conflicts !== undefined) out.conflicts = payload.conflicts;
   // The MCP output schema requires the five sections on every answer; an unselected one
   // is present and empty, so a filtered document still validates against it.
   for (const key of ['importers', 'tests', 'governs', 'owners', 'consumers']) if (!(key in out)) out[key] = [];
@@ -218,10 +221,28 @@ function resolveTarget(target, files, symbols, precise) {
 }
 
 async function governance(root, paths, files, commands) {
-  const [records, rules] = await Promise.all([decisionRecords(root), ruleScopes(root)]);
-  const ctx = { files, commands: new Set(commands), roots: sourceRoots(files) };
-  return unique([...paths].flatMap((file) => governs(file, { records, rules, ctx })),
-    ({ kind, id, detail }) => JSON.stringify([kind, id, detail]));
+  const [selected, rules] = await Promise.all([
+    selectDecisions(root, { paths, files, commands, includeFts: false }),
+    ruleScopes(root),
+  ]);
+  const decisionRows = selected.decisions
+    .filter((decision) => decision.effective)
+    .map((decision) => ({
+      kind: 'decision',
+      id: decision.localId,
+      key: decision.key,
+      source: decision.source,
+      authority: decision.source === 'simt' ? 'baseline' : 'repository',
+      status: decision.status,
+      effective: true,
+      conflicts: decision.conflicts,
+      detail: decision.title,
+    }));
+  const ruleRows = [...paths].flatMap((file) => scopeHits(file, { rules }));
+  return {
+    items: sortHits(unique([...decisionRows, ...ruleRows], ({ kind, key, id, detail }) => JSON.stringify([kind, key ?? id, detail]))),
+    conflicts: selected.conflicts,
+  };
 }
 
 async function readOwners(root, paths) {
@@ -301,7 +322,13 @@ function render(payload, knowledge) {
   for (const { path, score } of payload.conceptual ?? []) lines.push(`concept   ${path}  (${score.toFixed(3)})`);
   if (payload.conservativeFallback) lines.push('fallback  unresolved bindings; file-level edges used where available');
   if (payload.suppressedHubMediated) lines.push(`hub paths omitted  ${payload.suppressedHubMediated}`);
-  for (const hit of payload.governs) lines.push(`${hit.kind.padEnd(10)}${hit.id}  ${hit.detail}`);
+  for (const hit of payload.governs) {
+    const tag = hit.kind === 'decision' && hit.source ? `  [${hit.source}]` : '';
+    lines.push(`${hit.kind.padEnd(10)}${hit.id}  ${hit.detail}${tag}`);
+  }
+  for (const conflict of payload.conflicts ?? []) {
+    lines.push(`conflict  ${conflict.keys?.join(', ') || conflict.key || ''}  ${conflict.code}: ${conflict.detail}`);
+  }
   for (const owner of payload.owners) lines.push(`owner     ${owner}`);
   for (const consumer of payload.consumers) lines.push(`consumer  ${consumer.repo}/${consumer.path}  ${consumer.contract}`);
   lines.push(...knowledge);

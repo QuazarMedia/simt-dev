@@ -110,6 +110,7 @@ export async function briefCommand(args, flags, commands = []) {
         floorHeld: packed.floorHeld,
         cut: packed.cut,
         sections,
+        ...(result.decisions ? { decisions: result.decisions } : {}),
         explain: explanation,
         proof: result.proof,
         ...(result.scopes ? { scopes: result.scopes } : {}),

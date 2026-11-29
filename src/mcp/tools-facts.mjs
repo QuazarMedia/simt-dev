@@ -7,6 +7,7 @@ import { GATES } from '../hooks/gates.mjs';
 import { checkRepo } from '../commands/sync.mjs';
 import { parseSubtaskId } from '../brief/drilldown.mjs';
 import { retrievalMode } from '../index/retrieval-mode.mjs';
+import { SPEC_PATHS } from '../commands/spec.mjs';
 import { assembleBrief } from '../brief/assemble.mjs';
 import { SECTIONS, DEFAULT_BRIEF_BYTES } from '../brief/packet.mjs';
 import { federationAccess, readFederation } from '../federation/config.mjs';
@@ -47,6 +48,7 @@ export async function briefPayload(args, { only = null } = {}) {
     retrieval,
     subtask,
     build: false,
+    commands: SPEC_PATHS,
     only,
     scopeSpans: args?.scopes === true,
     nash: args?.nash === true,
@@ -92,6 +94,7 @@ export async function briefPayload(args, { only = null } = {}) {
     floorHeld: result.packed.floorHeld,
     cut: result.packed.cut,
     sections: result.sections,
+    ...(result.decisions ? { decisions: result.decisions } : {}),
     ...(result.scopes ? { scopes: result.scopes } : {}),
     ...(result.seen ? { seen: result.seen } : {}),
     ...result.composite,

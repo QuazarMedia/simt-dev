@@ -1,7 +1,8 @@
 import { parsePathList } from '../argv.mjs';
-import { decisionRecords, lessonScopes } from '../commands/why.mjs';
+import { lessonScopes } from '../commands/why.mjs';
+import { selectDecisions } from '../decisions/select.mjs';
 import { loadRegistry } from '../graph/load.mjs';
-import { decisionPaths, scopeHits, sourceRoots } from '../index/govern.mjs';
+import { scopeHits } from '../index/govern.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { rankMapV2 } from '../index/map-v2.mjs';
 import { testEdges, testsFor } from '../index/tests.mjs';
@@ -234,11 +235,10 @@ export async function assembleCompositeBrief({
 }) {
   const isV3 = retrieval === 'v3';
   const need = (facets) => section === null || facets.includes(section);
-  const [graph, repo, registry, records, lessons] = await Promise.all([
+  const [graph, repo, registry, lessons] = await Promise.all([
     loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true }),
     fingerprint(root),
     need(['SKILLS', 'CAUTIONS']) ? loadRegistry(null, { ...flags, root }) : null,
-    need(['DECISIONS']) ? decisionRecords(root) : [],
     need(['LESSONS']) ? lessonScopes(root) : [],
   ]);
   if (graph.cold) return graph;
@@ -281,9 +281,38 @@ export async function assembleCompositeBrief({
   const likelyPaths = new Set(tasks.flatMap(({ files }) => files.map(({ path }) => path)));
   const liveScopes = scopeSpans ? await resolveLiveScopes(root, [...likelyPaths], graph) : new Map();
   const pathScopes = new Map();
-  const decisionContext = { files: likelyPaths, commands: new Set(commands), roots: sourceRoots(filePaths) };
-  const recordById = new Map(records.map((record) => [record.id, record]));
-  const governed = decisionPaths(records, decisionContext);
+  const selected = need(['DECISIONS', 'CAUTIONS'])
+    ? await selectDecisions(root, {
+      paths: likelyPaths,
+      files: filePaths,
+      commands: new Set([...card.lines.map((line) => line.command), ...commands]),
+      task,
+    })
+    : null;
+  const recordById = new Map();
+  const governed = new Map();
+  if (selected) {
+    for (const entry of selected.decisions) {
+      if (!entry.effective) continue;
+      if (!recordById.has(entry.key)) recordById.set(entry.key, entry);
+      if (!recordById.has(entry.localId)) recordById.set(entry.localId, entry);
+      if (entry.witness) {
+        const rows = governed.get(entry.witness) ?? [];
+        rows.push(entry);
+        governed.set(entry.witness, rows);
+      }
+    }
+    for (const entry of selected.decisions) {
+      if (entry.effective && entry.relevance === 'fts') {
+        add('DECISIONS', entry.key, entry.key + ' — ' + compact(entry.title, 60), 0, 0.6);
+      } else if (entry.authority === 'proposal') {
+        add('CAUTIONS', 'proposal:' + entry.key, 'proposal ' + entry.key + ' (' + entry.status + ') — ' + compact(entry.title, 60), 0, 0.8);
+      }
+    }
+    for (const conflict of selected.conflicts) {
+      add('CAUTIONS', 'conflict:' + conflict.code + ':' + conflict.keys.join(','), 'decision conflict (' + conflict.code + '): ' + compact(conflict.detail, 100), 0, 1, true);
+    }
+  }
   const byId = new Map(tasks.map((row) => [row.id, row]));
 
   const sortedFilePaths = [...filePaths].sort(cmp);
@@ -319,9 +348,9 @@ export async function assembleCompositeBrief({
       if (reachable.length) add('TESTS', path, (ids) => compactTestLine(path, reachable, { subtasks: ids }), id, weight);
       else if (index === 0) add('CAUTIONS', 'test:' + path, 'No direct test recorded for ' + path, id, 0.5);
 
-      if (records.length) {
+      if (selected) {
         for (const decision of governed.get(path) ?? []) {
-          add('DECISIONS', decision.id, decision.id + ' — ' + compact(decision.detail, 60), id, weight);
+          add('DECISIONS', decision.key, decision.key + ' — ' + compact(decision.title, 60), id, weight);
         }
       }
     }
@@ -369,6 +398,7 @@ export async function assembleCompositeBrief({
   return {
     root, kind, basis, task, scope, budget, items, packed,
     sections: keptSections(items, packed.cut),
+    ...(selected ? { decisions: selected.decisions } : {}),
     ...(seenSummary ? { seen: seenSummary } : {}),
     composite: {
       retrieval: isV3 ? 'v3' : 'v2', subtasks: tasks, lanes, overlaps, taskOrder: { ...plan, obligations },

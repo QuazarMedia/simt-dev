@@ -6,7 +6,8 @@ import { BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from './bm25f.mjs';
 import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
 import { directionalGraph, expandDirectional } from './directional.mjs';
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
-import { readFileHits, searchCommitIr } from './graph-read.mjs';
+import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-read.mjs';
+import { searchCommitWalk } from './commit-walk.mjs';
 import { computeHitsScores } from './hits.mjs';
 import { conceptualPartners } from './lexical.mjs';
 import { rankByFileGraph } from './map.mjs';
@@ -653,7 +654,19 @@ export async function rankMapV2(root, graph, task, {
     ? nativeConceptualPartners(root, couplingSources)
     : null;
   const commitIrPromise = commitIr
-    ? searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') })
+    ? (twoStage
+      ? searchCommitIrWithSeeds(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') })
+      : searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') }))
+    : null;
+  const commitWalkPromise = twoStage && commitIr
+    ? commitIrPromise.then(({ seeds }) => (seeds.length
+      ? searchCommitWalk(root, task, {
+        seeds,
+        expectedBuild: graph.csrView?.meta?.build ?? null,
+        allowPath,
+        limit: stage1Limit('commit_walk'),
+      })
+      : []))
     : null;
   const translationPromise = twoStage
     ? searchTranslationChannel(root, task, {
@@ -673,12 +686,14 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitHits, translationHits, rawHits] = await Promise.all([
+  const [nativePartners, commitIrResult, commitWalkHits, translationHits, rawHits] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
-    commitIrPromise ?? Promise.resolve([]),
+    commitIrPromise ?? Promise.resolve(twoStage ? { hits: [], seeds: [] } : []),
+    commitWalkPromise ?? Promise.resolve([]),
     translationPromise ?? Promise.resolve([]),
     hitsPromise ?? Promise.resolve(null),
   ]);
+  const commitHits = twoStage ? (commitIrResult?.hits ?? []) : commitIrResult;
   let hitsMap = rawHits;
   if (hitsWalk && (!hitsMap || !hitsMap.size) && graph.files?.length) {
     hitsMap = computeHitsScores(graph.files, graph.edges ?? [], { root });
@@ -722,6 +737,7 @@ export async function rankMapV2(root, graph, task, {
       directional,
       directionalHits,
       commitHits,
+      commitWalkHits,
       translationHits,
       couplingHits: couplingList,
       embeddingHits,

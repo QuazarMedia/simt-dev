@@ -7,6 +7,7 @@
 export const STAGE1_CAPS = Object.freeze({
   bm25f: 200,
   commit_ir: 80,
+  commit_walk: 80,
   translation: 80,
   stem: 80,
   resolver: 80,
@@ -101,6 +102,11 @@ export const CORE_V4_CHANNELS = Object.freeze([
     id: 'commit_ir',
     weight: 0.70,
     produce: (ctx) => ctx.commitHits,
+  },
+  {
+    id: 'commit_walk',
+    weight: 0.65,
+    produce: (ctx) => ctx.commitWalkHits ?? [],
   },
   {
     id: 'translation',

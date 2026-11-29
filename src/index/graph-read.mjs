@@ -248,10 +248,13 @@ export async function readCochange(root) {
   return withReadError(rows, error?.message?.includes('no such table: cochange') ? null : error);
 }
 
-export async function searchCommitIr(root, task, { rows = null, allowPath = null, limit = 30 } = {}) {
-  if (Array.isArray(rows)) return scoreCommitRows(rows, task, { allowPath, limit });
+export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPath = null, limit = 30 } = {}) {
+  if (Array.isArray(rows)) {
+    const hits = scoreCommitRows(rows, task, { allowPath, limit });
+    return { hits, seeds: [] };
+  }
   const match = commitIrQuery(task);
-  if (!match) return [];
+  if (!match) return { hits: [], seeds: [] };
   const { rows: matched, error } = await readSqliteRows(
     root,
     `select sha, age, file_count, files_json, -bm25(commit_fts, 0, 0, 0, 0, 2.0, 1.0) as score
@@ -261,8 +264,16 @@ export async function searchCommitIr(root, task, { rows = null, allowPath = null
      limit ?`,
     [match, COMMIT_FTS_LIMIT],
   );
-  if (error) return [];
-  return scoreCommitMatches(matched, { allowPath, limit });
+  if (error) return { hits: [], seeds: [] };
+  return {
+    hits: scoreCommitMatches(matched, { allowPath, limit }),
+    seeds: matched.slice(0, 20).map(({ sha, score }) => ({ sha, score })),
+  };
+}
+
+export async function searchCommitIr(root, task, opts = {}) {
+  const { hits } = await searchCommitIrWithSeeds(root, task, opts);
+  return hits;
 }
 
 export async function readConceptExpansions(root, queryTerms, { rows = null, maxPerTerm = 3 } = {}) {

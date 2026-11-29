@@ -13,6 +13,9 @@ import { foldIdentifierText } from '../text/identifiers.mjs';
 import { cmp } from '../util/sort.mjs';
 import { writeCochange } from './cochange.mjs';
 import { COMMIT_FTS_DDL } from './commit-ir.mjs';
+import {
+  buildCommitCsr, COMMIT_GRAPH_DDL, encodeCommitCsrBuffer, writeCommitCsr,
+} from './commit-walk.mjs';
 import { TRANSLATION_MODEL_DDL } from './translation.mjs';
 import {
   CONCEPT_MAP_DDL, CONCEPT_SOURCES_DDL, rebuildConceptMapTable, writeConceptSources,
@@ -472,6 +475,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     db.exec(FTS_SCHEMA);
     db.exec(FTS_LEGACY_SCHEMA);
     db.exec(COMMIT_FTS_DDL);
+    db.exec(COMMIT_GRAPH_DDL);
     db.exec(TRANSLATION_MODEL_DDL);
     db.exec(CONCEPT_MAP_DDL);
     db.exec(CONCEPT_SOURCES_DDL);
@@ -673,13 +677,20 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     throw asIndexError(error);
   }
   let csrBuffer = null;
+  let commitCsrBuffer = null;
   try {
     csrBuffer = buildCsrBufferFromDb(db);
+    if (meta.cochange?.commitGraphRows) {
+      commitCsrBuffer = encodeCommitCsrBuffer(
+        buildCommitCsr(meta.cochange.commitGraphRows, { build: meta.build ?? '' }),
+      );
+    }
   } finally {
     db.close();
   }
   if (cold) await rename(target, file);
   if (csrBuffer) await writeCsrBuffer(root, csrBuffer);
+  if (commitCsrBuffer) await writeCommitCsr(root, commitCsrBuffer);
 }
 
 /**

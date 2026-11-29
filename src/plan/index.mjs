@@ -20,12 +20,12 @@
 // the file was read. Status and dependency checks never touch it: a 1 MB
 // section that belongs to a later slice is not copied into the index.
 
-import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 
 import { CLI } from '../name.mjs';
 import { commitJournal, journaledWriteFile } from '../journal.mjs';
 import { withWriteLock } from '../write/lock.mjs';
+import { readDocuments } from './documents.mjs';
 import { loadFormat } from './template.mjs';
 
 function clean(cell) {
@@ -96,11 +96,6 @@ function keysOf(label) {
 function idsOf(fmt, cell) {
   const stripped = fmt.notes ? stripNotes(cell) : clean(cell);
   return splitList(stripped, fmt.separators).filter((part) => fmt.idRe.test(part));
-}
-
-function docNumber(name) {
-  const match = name.match(/(\d+)/);
-  return match ? Number(match[1]) : null;
 }
 
 /**
@@ -330,44 +325,12 @@ function sectionFor(doc, id) {
   return doc.text.slice(best.pos, next ? next.pos : doc.text.length).replace(/\s+$/, '');
 }
 
-async function readKind(root, dir, fmt) {
-  let names;
-  try {
-    // Recursive: a finished plan or review lives in `archive/`, and a tracker that stops
-    // reading it reports a smaller repository rather than a finished one (ADR-136).
-    names = (await readdir(join(root, dir.path), { recursive: true })).filter((name) => name.endsWith('.md')).sort();
-  } catch {
-    return [];
-  }
-  const loaded = await Promise.all(names.map(async (name) => {
-    try {
-      return [name, await readFile(join(root, dir.path, name), 'utf8')];
-    } catch {
-      return null;
-    }
-  }));
-  const docs = [];
-  for (const entry of loaded) {
-    if (!entry) continue;
-    const [rel, text] = entry;
-    const name = rel.split('/').pop();
-    const parsed = parseDocument(fmt, text);
-    if (parsed.rows.length === 0) continue;
-    docs.push({
-      kind: dir.kind,
-      name,
-      path: join(root, dir.path, rel),
-      number: docNumber(name),
-      text,
-      ...parsed,
-    });
-  }
-  return docs;
-}
-
 async function readDocs(root, fmt) {
-  const groups = await Promise.all(fmt.directories.map((dir) => readKind(root, dir, fmt)));
-  return groups.flat();
+  const docs = await readDocuments(root, fmt.directories);
+  return docs.flatMap((doc) => {
+    const parsed = parseDocument(fmt, doc.text);
+    return parsed.rows.length === 0 ? [] : [{ ...doc, ...parsed }];
+  });
 }
 
 function findDoc(docs, word, number, fmt) {

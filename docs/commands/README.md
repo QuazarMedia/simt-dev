@@ -39,7 +39,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [map](map.md) | 1 |
 | [mcp](mcp.md) | 3 |
 | [pack](pack.md) | 4 |
-| [plan](plan.md) | 5 |
+| [plan](plan.md) | 6 |
 | [plugin](plugin.md) | 1 |
 | [pr-body](pr-body.md) | 1 |
 | [review](review.md) | 1 |
@@ -223,6 +223,7 @@ simt pack publish [dir] --yes                                                   
 simt plan archive <id>                                                                                                                    # close a finished plan or review and move it to its archive/ directory
 simt plan done <id> [<sha>] --yes                                                                                                         # mark one tracker row complete, with its SHA and its evidence
 simt plan labels                                                                                                                          # the header each tracker column matched, and the labels this repository configured
+simt plan list [--all | --archived]                                                                                                       # list available plans, research and reviews, with archives counted unless requested
 simt plan next [<id>] [--tier <name>] [--wave <name>] [--lane <name>]                                                                     # one ready slice's section, or the one named, inside a tier, a wave or a lane
 simt plan status                                                                                                                          # count the tracker rows, the share of the plan done, and its tiers, waves and lanes
 

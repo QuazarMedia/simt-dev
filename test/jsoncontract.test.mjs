@@ -96,6 +96,7 @@ const JSON_COMMANDS = {
   mcp: ['--list'],
   'plan status': [],
   'plan next': [],
+  'plan list': [],
   'plan done': ['no-such-slice'],
   // The refusal is the contract: an id the tracker does not carry fails as one
   // document before any worktree or commit is touched (R53).

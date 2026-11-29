@@ -1,8 +1,8 @@
 // Archiving a finished plan or review.
 //
 // A tracker that stays in the directory it was written in keeps answering `plan next` and
-// keeps being counted as live work; the recursive read in `plan/index.mjs` exists so a
-// finished document is still counted, which is a different thing from being unfinished.
+// keeps being counted as live work; recursive Markdown discovery in `plan/documents.mjs`
+// keeps a finished document counted, which is a different thing from being unfinished.
 // The move is a command rather than a hand `git mv` because the status line beside it is
 // part of the same claim: "every row is done" written by hand drifts from the rows the
 // moment one is reopened.
@@ -21,10 +21,6 @@ const PLAN_OR_REVIEW = /^#\s+(Plan|Review)\s+\d+/i;
 
 function rel(root, path) {
   return relative(root, path).split(sep).join('/');
-}
-
-function isArchived(path) {
-  return path.split(sep).includes('archive');
 }
 
 function exists(path) {
@@ -63,14 +59,6 @@ function countsOf(rows, format) {
     if (!display.has(id)) parts.push(`${count} ${id}`);
   }
   return { counts, text: parts.join(', ') };
-}
-
-/** The document's own first heading, which is what says whether it is a plan or research. */
-function titleOf(text) {
-  for (const line of text.split('\n')) {
-    if (/^#\s+/.test(line)) return line.trim();
-  }
-  return '';
 }
 
 /**
@@ -132,7 +120,7 @@ export async function planArchive(root, id, { dryRun = true, force = false, at =
   }
   const doc = hits[0].doc ?? hits[0];
 
-  if (isArchived(doc.path)) {
+  if (doc.archived) {
     return {
       root,
       id,
@@ -141,12 +129,12 @@ export async function planArchive(root, id, { dryRun = true, force = false, at =
       remedy: 'nothing to do: an archived document is already closed',
     };
   }
-  if (!PLAN_OR_REVIEW.test(titleOf(doc.text))) {
+  if (!PLAN_OR_REVIEW.test(doc.heading)) {
     return {
       root,
       id,
       doc: doc.name,
-      error: `${doc.name} is neither a plan nor a review (title: ${titleOf(doc.text) || '(none)'})`,
+      error: `${doc.name} is neither a plan nor a review (title: ${doc.heading || '(none)'})`,
       remedy: 'nothing to do: research documents are not tracked work and are not archived',
     };
   }

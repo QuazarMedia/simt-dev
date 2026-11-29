@@ -1,0 +1,66 @@
+[
+  {
+    "code": "broad-changeset",
+    "label": "Broad change-set (gold >= 5 files)",
+    "priority": 1,
+    "when": [
+      { "fact": "goldCount", "op": ">=", "value": 5 }
+    ]
+  },
+  {
+    "code": "gold-outside-top30",
+    "label": "Gold outside the top 30 or unranked",
+    "priority": 2,
+    "when": [
+      { "fact": "allGoldPast30", "op": "==", "value": true }
+    ]
+  },
+  {
+    "code": "non-code-gold",
+    "label": "Gold is non-code (md, yml, json, css)",
+    "priority": 3,
+    "when": [
+      { "fact": "hasMissedNonCodeGold", "op": "==", "value": true }
+    ]
+  },
+  {
+    "code": "commit-ir-pull",
+    "label": "commit_ir lifts an unrelated file above the gold",
+    "priority": 4,
+    "when": [
+      { "fact": "commitIrTop1Pull", "op": "==", "value": true }
+    ]
+  },
+  {
+    "code": "hub-noise",
+    "label": "Top-1 is a hub with more importers than the gold",
+    "priority": 5,
+    "when": [
+      { "fact": "top1MoreImporters", "op": "==", "value": true }
+    ]
+  },
+  {
+    "code": "vocabulary-absent",
+    "label": "Query vocabulary absent from the gold's path and content",
+    "priority": 6,
+    "when": [
+      { "fact": "goldSharesQueryToken", "op": "==", "value": false }
+    ]
+  },
+  {
+    "code": "entity-hijack",
+    "label": "Entity hijack by a common word",
+    "priority": 7,
+    "when": [
+      { "fact": "top1EntityHijack", "op": "==", "value": true }
+    ]
+  },
+  {
+    "code": "docs-top1",
+    "label": "Docs file at top-1",
+    "priority": 8,
+    "when": [
+      { "fact": "top1IsMarkdown", "op": "==", "value": true }
+    ]
+  }
+]

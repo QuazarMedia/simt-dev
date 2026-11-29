@@ -13,6 +13,7 @@ import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { run } from '../src/run.mjs';
 import { git, gitText } from '../src/sys/git.mjs';
+import { runForensics } from '../packages/bench/src/forensics.mjs';
 import {
   buildRetrievalCorpus, loadV4Corpus, scaleFiles50k,
 } from '../packages/bench/src/multitask-corpus.mjs';
@@ -356,6 +357,7 @@ async function hookEvaluation(count, prior, next, baseline, prompt) {
 async function main(argv) {
   let suite = 'v2';
   let corpusRepo = null;
+  let strataArg = null;
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--suite' && argv[i + 1]) {
@@ -368,18 +370,48 @@ async function main(argv) {
       i += 1;
     } else if (argv[i].startsWith('--corpus-repo=')) {
       corpusRepo = resolve(argv[i].slice('--corpus-repo='.length));
+    } else if (argv[i] === '--strata' && argv[i + 1]) {
+      strataArg = argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean);
+      i += 1;
+    } else if (argv[i].startsWith('--strata=')) {
+      strataArg = argv[i].slice('--strata='.length).split(',').map((s) => s.trim()).filter(Boolean);
     } else {
       positional.push(argv[i]);
     }
   }
   const [baselinePath, directory, mode = 'all'] = positional;
-  if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks'].includes(mode) || !['v2', 'v3', 'v4'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks] [--suite v2|v3|v4] [--corpus-repo <path>]');
+  if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4'].includes(suite)) {
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4] [--corpus-repo <path>] [--strata <csv>]');
   }
   const baselineRoot = resolve(baselinePath);
   const output = resolve(directory);
   await mkdir(output, { recursive: true });
   process.env.SIMT_DEV_WORKSPACE = 'off';
+  if (mode === 'forensics') {
+    const targetRepo = corpusRepo ?? baselineRoot;
+    const defaultStrata = corpusRepo ? ['lexical-heldout'] : ['lexical-legacy-30', 'lexical-120'];
+    const strata = strataArg ?? defaultStrata;
+    const corpus = await loadV4Corpus({ corpusRepo, strata });
+    const rankingTasks = corpus.tasks.filter((t) => t.stratum !== 'real-composite');
+    const workdir = join(output, 'forensics-worktree');
+    await git(output, ['clone', '-q', '--shared', '--no-checkout', targetRepo, workdir]);
+    const report = await runForensics({
+      repoRoot: targetRepo,
+      workdir,
+      tasks: rankingTasks,
+      gold: corpus.gold,
+      onProgress: ({ index, total, task }) => process.stderr.write(`forensics ${index}/${total} ${task.stratum} ${task.id}\n`),
+    });
+    const payload = {
+      baseline: await gitText(baselineRoot, ['rev-parse', 'HEAD']),
+      node: process.version,
+      platform: process.platform,
+      suite,
+      ...report,
+    };
+    await writeFile(join(output, 'forensics.json'), JSON.stringify(payload, null, 2) + '\n');
+    return;
+  }
   const atBaseline = (path) => import(pathToFileURL(join(baselineRoot, path)).href);
   const baseline = Object.assign({}, ...await Promise.all([
     atBaseline('src/run.mjs'), atBaseline('src/brief/assemble.mjs'), atBaseline('src/index/store.mjs'),

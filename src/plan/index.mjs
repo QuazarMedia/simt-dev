@@ -518,24 +518,23 @@ export async function loadPlanState(root) {
   return { root, docs, slices, format: loaded.format };
 }
 
+const trimmed = (v) => (v == null ? '' : String(v).trim());
+
 function matchesDoc(slice, doc) {
-  if (doc === null || doc === undefined || String(doc).trim() === '') return true;
-  const want = String(doc).trim();
-  return slice.docName === want || slice.docName.startsWith(want);
+  const want = trimmed(doc);
+  return !want || slice.docName === want || slice.docName.startsWith(want);
 }
 
 function hitsFor(slices, id, doc = null) {
   const byId = slices.filter((slice) => slice.id === id);
-  if (doc === null || doc === undefined || String(doc).trim() === '') return byId;
-  const want = String(doc).trim();
+  const want = trimmed(doc);
+  if (!want) return byId;
   const exact = byId.filter((slice) => slice.docName === want);
-  if (exact.length > 0) return exact;
-  return byId.filter((slice) => slice.docName.startsWith(want));
+  return exact.length > 0 ? exact : byId.filter((slice) => slice.docName.startsWith(want));
 }
 
 function missing(id, doc = null) {
-  const where = doc ? ` in ${doc}` : '';
-  return { error: `no tracked slice named ${id}${where}`, remedy: `run: ${CLI} plan status` };
+  return { error: `no tracked slice named ${id}${doc ? ` in ${doc}` : ''}`, remedy: `run: ${CLI} plan status` };
 }
 
 function ambiguous(id, hits) {
@@ -752,33 +751,27 @@ export async function planBoardSlices(root) {
 }
 
 function inTier(slice, tier) {
-  if (tier === null || tier === undefined || String(tier).trim() === '') return true;
-  const want = keyOf(String(tier));
+  const raw = trimmed(tier);
+  if (!raw) return true;
+  const want = keyOf(raw);
   return want !== '' && slice.tierKey === want;
 }
 
-/**
- * A lane is a subsystem with a file set of its own, so two slices in different lanes can
- * run at once: the filter exists to hand one agent a lane without handing it a conflict.
- */
+/** A lane is a subsystem with its own file set, so two lanes can run concurrently. */
 function inLane(slice, lane) {
-  if (lane === null || lane === undefined || String(lane).trim() === '') return true;
-  const want = keyOf(String(lane));
+  const raw = trimmed(lane);
+  if (!raw) return true;
+  const want = keyOf(raw);
   return want !== '' && slice.laneKey === want;
 }
 
 function inWave(slice, wave) {
-  if (wave === null || wave === undefined || String(wave).trim() === '') return true;
-  const want = keysOf(String(wave));
-  return slice.waves.some((key) => want.includes(key));
+  const raw = trimmed(wave);
+  return !raw || slice.waves.some((key) => keysOf(raw).includes(key));
 }
 
-function scopeNote({ tier, wave, lane, doc }) {
-  const parts = [];
-  if (tier !== null && tier !== undefined && String(tier).trim() !== '') parts.push(`tier ${tier}`);
-  if (wave !== null && wave !== undefined && String(wave).trim() !== '') parts.push(`wave ${wave}`);
-  if (lane !== null && lane !== undefined && String(lane).trim() !== '') parts.push(`lane ${lane}`);
-  if (doc !== null && doc !== undefined && String(doc).trim() !== '') parts.push(`doc ${doc}`);
+function scopeNote(opts) {
+  const parts = ['tier', 'wave', 'lane', 'doc'].filter((k) => trimmed(opts[k])).map((k) => `${k} ${opts[k]}`);
   return parts.length === 0 ? '' : ` in ${parts.join(' and ')}`;
 }
 
@@ -799,11 +792,7 @@ export async function planNext(root, id = null, { tier = null, wave = null, lane
   // reviewer" are different states for the reader deciding what to do next.
   const reviewState = format.roleIds.get('review') ?? null;
   const awaiting = reviewState === null ? [] : slices.filter((slice) => slice.state === reviewState && scope(slice));
-  const awaitingReview = () => awaiting.map((slice) => ({
-    id: slice.id,
-    doc: slice.docName,
-    reviewer: slice.reviewer === '' ? null : slice.reviewer,
-  }));
+  const awaitingReview = () => awaiting.map((s) => ({ id: s.id, doc: s.docName, reviewer: s.reviewer === '' ? null : s.reviewer }));
   const ready = slices.filter((slice) => slice.ready && scope(slice)).sort(compareSlice);
   if (ready.length > 0) return { root, next: publicSlice(ready[0]), reason: null, awaitingReview: awaitingReview() };
   const waiting = slices.filter((slice) => slice.state === format.ready && scope(slice)).sort(compareSlice);
@@ -811,19 +800,9 @@ export async function planNext(root, id = null, { tier = null, wave = null, lane
   const where = scopeNote({ tier, wave, lane, doc });
   const reason = waiting.length === 0 ? `no ${label} slices${where}` : `no ${label} slice has its dependencies complete${where}`;
   return {
-    root,
-    next: null,
-    reason,
-    tier: tier ?? null,
-    wave: wave ?? null,
-    lane: lane ?? null,
+    root, next: null, reason, tier: tier ?? null, wave: wave ?? null, lane: lane ?? null,
     awaitingReview: awaitingReview(),
-    blocked: waiting.map((slice) => ({
-      id: slice.id,
-      doc: slice.docName,
-      dependsOn: slice.dependsOn,
-      unknownDependencies: slice.unknownDeps,
-    })),
+    blocked: waiting.map((s) => ({ id: s.id, doc: s.docName, dependsOn: s.dependsOn, unknownDependencies: s.unknownDeps })),
   };
 }
 

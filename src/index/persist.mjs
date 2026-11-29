@@ -9,6 +9,7 @@ import { mkdir, readFile, rename, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 import { LOCAL_DIR } from '../state.mjs';
+import { foldIdentifierText } from '../text/identifiers.mjs';
 import { cmp } from '../util/sort.mjs';
 import { writeCochange } from './cochange.mjs';
 import { COMMIT_FTS_DDL } from './commit-ir.mjs';
@@ -262,7 +263,28 @@ create index if not exists idx_edges_owner on edges(owner_source_id);
 create index if not exists idx_nodes_source on nodes(source_id);
 create index if not exists idx_nodes_kind_name on nodes(kind, name);
 create index if not exists idx_symbols_folded_name on nodes(lower(name)) where kind = 'symbol';
+create table if not exists path_suffixes(
+  suffix text not null,
+  source_id integer not null,
+  path text not null,
+  primary key (suffix, source_id)
+) without rowid;
+create index if not exists idx_path_suffixes_source on path_suffixes(source_id);
 `;
+
+export function pathSuffixesFor(path) {
+  const parts = foldIdentifierText(path).toLowerCase().split('/');
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const suffix = parts.slice(i).join('/');
+    if (!seen.has(suffix)) {
+      seen.add(suffix);
+      out.push(suffix);
+    }
+  }
+  return out;
+}
 
 const SCHEMA = `${TABLES}\n${EDGES_DDL}\n`;
 
@@ -487,6 +509,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       db.prepare('delete from fts_legacy where node_id in (select id from nodes where source_id = ?)'),
       ...(meta.fielded ? [db.prepare('delete from fts where node_id in (select id from nodes where source_id = ?)')] : []),
       db.prepare('delete from edges where owner_source_id = ?'),
+      db.prepare('delete from path_suffixes where source_id = ?'),
       db.prepare('delete from nodes where source_id = ?'),
     ];
     function removeDependents(sourceId) {
@@ -494,6 +517,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       for (const statement of dropDependents) statement.run(sourceId);
     }
     const addFileNode = db.prepare(`insert into nodes(key, kind, source_id, trust) values('file:' || ?, 'file', ?, 'observed')`);
+    const addSuffix = db.prepare('insert or ignore into path_suffixes(suffix, source_id, path) values (?, ?, ?)');
     const addSymbol = db.prepare(`insert into nodes(key, kind, source_id, name, line, props)
       values('sym:' || ? || '#' || ? || '@' || ?, 'symbol', ?, ?, ?, ?)`);
     const addEdge = db.prepare(`insert into edges(src_id, kind, dst_key, dst_id, weight, owner_source_id, trust)
@@ -551,6 +575,18 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       from sources s join nodes n on n.source_id = s.id and n.kind = 'file'
       where s.kind = 'blob'`).all()) {
       ids.set(r.path, { sourceId: r.source_id, nodeId: r.node_id });
+    }
+    const hasSuffixes = db.prepare('select 1 as ok from path_suffixes limit 1').get();
+    if (!hasSuffixes && ids.size > 0) {
+      for (const [path, entry] of ids) {
+        for (const suffix of pathSuffixesFor(path)) addSuffix.run(suffix, entry.sourceId, path);
+      }
+    } else {
+      for (const row of next) {
+        const entry = ids.get(row.path);
+        if (!entry) continue;
+        for (const suffix of pathSuffixesFor(row.path)) addSuffix.run(suffix, entry.sourceId, row.path);
+      }
     }
     for (const row of symbols) {
       const entry = ids.get(row.path);

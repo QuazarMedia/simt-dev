@@ -217,20 +217,24 @@ export async function loadLiveGraph(root, options = {}) {
       if (!hasUnsafe && !addedCode) {
         const baseGraph = csr.materializeGraph({ includeHits: true });
         if (csrOverlayNodes.size === 0) {
-          return {
-            ...baseGraph,
-            embeddings: embed ? embeddings : [],
-            cochange: cochange ? baseGraph.cochange : [],
-            freshness: { state: 'current', base: 'current' },
-            basis: {
-              index: { build: csr.meta.build ?? null, tree: csr.meta.tree ?? null },
-              overlay: { applied: false, revision: csrOverlay.revision, readPaths: [], unreadable: [] },
-            },
+          if (embed) baseGraph.embeddings = embeddings;
+          if (!cochange) {
+            Object.defineProperty(baseGraph, 'cochange', { value: [], enumerable: true, configurable: true, writable: true });
+          }
+          baseGraph._dirtyPathSet = null;
+          baseGraph._sqliteSynced = true;
+          baseGraph.freshness = { state: 'current', base: 'current' };
+          baseGraph.basis = {
+            index: { build: csr.meta.build ?? null, tree: csr.meta.tree ?? null },
+            overlay: { applied: false, revision: csrOverlay.revision, readPaths: [], unreadable: [] },
           };
+          return baseGraph;
         }
         const packageCache = new Map();
         const parsedDirty = new Map();
         const dirtyCodePaths = [];
+        const overlayFiles = [];
+        const overlaySymbols = [];
         const files = [...baseGraph.files];
         for (const [path, node] of csrOverlayNodes) {
           const fid = csrView.fileId(path);
@@ -244,6 +248,8 @@ export async function loadLiveGraph(root, options = {}) {
           };
           const parsed = parseFile(root, path, body, file, { text: false, fielded, binding });
           parsedDirty.set(path, { file, parsed });
+          overlayFiles.push(file);
+          if (parsed.symbols.length) overlaySymbols.push(...parsed.symbols);
           if (fid >= 0) files[fid] = file;
           else {
             let lo = 0;
@@ -331,23 +337,35 @@ export async function loadLiveGraph(root, options = {}) {
             owner.edges.map((edge) => ({ path, ...edge, provenance: csrReads.has(path) ? 'worktree' : 'committed' })));
           symbolGraph = { ...symbolGraph, edges: [...keptEdges, ...updatedEdges] };
         }
-        return {
+        const out = {
           files, symbols, edges, fts: [], fieldedRows,
           embeddings: embed ? embeddings.filter(({ path }) => !csrReads.has(path)) : [],
           symbolGraph, stale: false, ranges: new Map(),
-          cochange: cochange ? baseGraph.cochange : [],
           nativeLexical: csr.meta.ftsFields === '1',
-          hits: baseGraph.hits,
           csrView,
           _dirtySymbols: parsedDirty.size > 0,
           _dirtyEdges: dirtyCodePaths.length > 0,
           _dirtyBinding: binding && dirtyCodePaths.length > 0,
+          _dirtyPathSet: new Set(parsedDirty.keys()),
+          _overlayFiles: overlayFiles,
+          _overlaySymbols: overlaySymbols,
+          _sqliteSynced: true,
           freshness: { state: 'current', base: 'current' },
           basis: {
             index: { build: csr.meta.build ?? null, tree: csr.meta.tree ?? null },
             overlay: { applied: csrOverlay.nodes.length > 0, revision: csrOverlay.revision, readPaths: csrOverlay.readPaths, unreadable: [] },
           },
         };
+        if (cochange) {
+          const desc = Object.getOwnPropertyDescriptor(baseGraph, 'cochange');
+          if (desc) Object.defineProperty(out, 'cochange', desc);
+          else out.cochange = [];
+        } else {
+          out.cochange = [];
+        }
+        const hitsDesc = Object.getOwnPropertyDescriptor(baseGraph, 'hits');
+        if (hitsDesc) Object.defineProperty(out, 'hits', hitsDesc);
+        return out;
       }
     }
     // CSR ineligible due to unsafe/added/deleted/overflow overlay: fetch snapshot from SQLite.
@@ -678,6 +696,7 @@ export async function loadLiveGraph(root, options = {}) {
   return {
     ...result, symbolGraph, stale, ranges,
     ...(checkScope ? { previousEdges: snapshot.edges } : {}),
+    ...(!mismatched && !changedPathSet && !problems.size && overlay.nodes.length === 0 && tombstones.size === 0 ? { _sqliteSynced: true } : {}),
     cochange: changesets.filter(({ src, dst }) => paths.has(src) && paths.has(dst)),
     nativeLexical: nativeLexical && snapshot.meta.fts_fields === '1',
     freshness: { state: stale ? 'stale' : 'current', base: snapshot.meta.build ? mismatched ? 'stale' : 'current' : 'cold' },

@@ -527,6 +527,10 @@ export async function rankMapV2(root, graph, task, {
       csrView: entityCsr,
       fts: entityRows,
       stats: bundle.stats,
+      _sqliteSynced: graph._sqliteSynced,
+      _dirtyPathSet: graph._dirtyPathSet,
+      _overlayFiles: graph._overlayFiles,
+      _overlaySymbols: graph._overlaySymbols,
     });
   const explicitTestAnchor = entities.candidates.some(({ tier, path }) => tier === 1 && isTestPath(path, root));
   const intent = inferRetrievalIntent(task, { includeTests: includeTests === true || explicitTestAnchor });

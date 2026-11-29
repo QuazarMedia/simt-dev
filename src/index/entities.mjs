@@ -213,13 +213,83 @@ function fuseEntitySignals(anchors, metadata, body, proximity, pairs) {
   }).sort((a, b) => a.tier - b.tier || b.score - a.score || cmp(a.path, b.path));
 }
 
-async function nativeProximity(root, pairs) {
-  if (!pairs.length) return { hits: new Map(), error: null };
-  const pairTerms = [...new Set(pairs.flat())];
-  const [sql, params] = fieldCandidateStatement(pairTerms, BM25F_FIELDS, 96);
-  const { results, error } = await readSqliteBatch(root, [[sql, params]], { legacySql: null });
-  const rows = results?.[0] ?? [];
-  return { hits: fieldProximity(rows, pairs), error };
+const ASCII_ONLY = /^[\x00-\x7f]+$/;
+
+async function sqliteDirectoryAndProximity(root, terms, pairs, {
+  dirtyPathSet = null, overlayFiles = null, overlaySymbols = null, useDirectory = true, includeProximity = false,
+} = {}) {
+  const paths = new Map();
+  const names = new Map();
+  const wanted = [...new Set(terms.map(({ raw }) => entityKey(raw)))];
+  const wantedSymbols = [...new Set(wanted.map((k) => k.replaceAll('::', '.')))];
+  const allAsciiSymbols = wantedSymbols.every((k) => ASCII_ONLY.test(k));
+  const doDir = useDirectory && terms.length > 0 && allAsciiSymbols;
+  const doProx = includeProximity && pairs.length > 0;
+  if (!doDir && !doProx) {
+    return {
+      directory: terms.length === 0 ? { paths, names, ok: true } : { ok: false },
+      proximity: { hits: new Map(), error: null },
+    };
+  }
+  const batch = [];
+  let dirIdx = -1;
+  let proxIdx = -1;
+  if (doDir) {
+    dirIdx = batch.length;
+    batch.push(
+      ['select 1 as ok from path_suffixes limit 1'],
+      ["select 1 as ok from sources where kind = 'blob' limit 1"],
+      ['select suffix, path from path_suffixes where suffix in (select value from json_each(?))', [JSON.stringify(wanted)]],
+      [
+        `select s.path as path, n.name as name, json_extract(n.props, '$.exported') as exported
+         from nodes n join sources s on s.id = n.source_id
+         where s.kind = 'blob' and n.kind = 'symbol' and lower(n.name) in (select value from json_each(?))`,
+        [JSON.stringify(wantedSymbols)],
+      ],
+    );
+  }
+  if (doProx) {
+    proxIdx = batch.length;
+    const pairTerms = [...new Set(pairs.flat())];
+    const [sql, params] = fieldCandidateStatement(pairTerms, BM25F_FIELDS, 96);
+    batch.push([sql, params]);
+  }
+  const { results, error } = await readSqliteBatch(root, batch, { legacySql: null });
+  let directory = { ok: false };
+  if (doDir && !error) {
+    const hasSuffixes = (results?.[dirIdx]?.length ?? 0) > 0;
+    const hasSources = (results?.[dirIdx + 1]?.length ?? 0) > 0;
+    if (hasSuffixes || !hasSources) {
+      for (const row of results?.[dirIdx + 2] ?? []) {
+        if (dirtyPathSet?.has(row.path)) continue;
+        add(paths, row.suffix, row.path);
+      }
+      for (const row of results?.[dirIdx + 3] ?? []) {
+        if (dirtyPathSet?.has(row.path)) continue;
+        add(names, entityKey(row.name), {
+          path: row.path,
+          name: row.name,
+          qualified: false,
+          exported: row.exported === 1 || row.exported === true,
+        });
+      }
+      if (dirtyPathSet?.size && (overlayFiles?.length || overlaySymbols?.length)) {
+        const over = filteredDirectory(overlayFiles ?? [], overlaySymbols ?? [], terms);
+        for (const [k, vals] of over.paths) {
+          for (const v of vals) add(paths, k, v);
+        }
+        for (const [k, vals] of over.names) {
+          for (const v of vals) add(names, k, v);
+        }
+      }
+      directory = { paths, names, ok: true };
+    }
+  }
+  const proxRows = doProx ? (results?.[proxIdx] ?? []) : [];
+  return {
+    directory,
+    proximity: { hits: doProx ? fieldProximity(proxRows, pairs) : new Map(), error: doProx ? (error ?? null) : null },
+  };
 }
 
 export function exactEntityCandidates(task, graph) {
@@ -229,18 +299,36 @@ export function exactEntityCandidates(task, graph) {
 }
 
 /** Rank from an already-built index, or from explicit fielded rows for live overlays. */
-export async function searchEntityCandidates(root, task, { files, symbols, csrView = null, fts, stats = null } = {}) {
+export async function searchEntityCandidates(root, task, {
+  files, symbols, csrView = null, fts, stats = null,
+  _sqliteSynced = false, _dirtyPathSet = null, _overlayFiles = null, _overlaySymbols = null,
+} = {}) {
   const pairs = queryPairs(task);
-  const [graph, metadata, body, proximity] = await Promise.all([
-    files && (symbols || csrView) ? { files, symbols: symbols ?? [], csrView } : readGraph(root),
+  const terms = queryEntities(task);
+  const canUseSqliteDir = Boolean(root && (files === undefined || _sqliteSynced === true));
+  const [sqliteRes, metadata, body] = await Promise.all([
+    sqliteDirectoryAndProximity(root, terms, pairs, {
+      dirtyPathSet: _dirtyPathSet,
+      overlayFiles: _overlayFiles,
+      overlaySymbols: _overlaySymbols,
+      useDirectory: canUseSqliteDir,
+      includeProximity: fts === undefined,
+    }),
     searchFtsBm25F(root, task, { fts, fields: METADATA, stats }),
     searchFtsBm25F(root, task, { fts, fields: BODY, stats }),
-    fts === undefined ? nativeProximity(root, pairs) : { hits: fieldProximity(fts, pairs), error: fts.error },
   ]);
-  const anchors = resolveEntityAnchors(task, graph);
+  const proximity = fts === undefined ? sqliteRes.proximity : { hits: fieldProximity(fts, pairs), error: fts.error };
+  let dir = sqliteRes.directory;
+  let graphError = null;
+  if (!dir.ok) {
+    const graph = files && (symbols || csrView) ? { files, symbols: symbols ?? [], csrView } : await readGraph(root);
+    graphError = graph.files?.error ?? graph.symbols?.error ?? null;
+    dir = filteredDirectory(graph.files, graph.symbols ?? [], terms, graph.csrView ?? null);
+  }
+  const anchors = resolveAnchors(task, dir, '', terms);
   return {
     anchors,
     candidates: fuseEntitySignals(anchors, metadata, body, proximity.hits, pairs),
-    error: graph.files.error ?? graph.symbols?.error ?? metadata.error ?? body.error ?? proximity.error ?? null,
+    error: graphError ?? metadata.error ?? body.error ?? proximity.error ?? null,
   };
 }

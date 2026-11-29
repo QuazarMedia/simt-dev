@@ -606,6 +606,7 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = BM25F_FIE
   let columns = BM25F_FIELDS;
   let weights = BM25F_WEIGHTS;
   let activeFields = fields;
+  let includeTermStats = true;
   const runBatch = () => {
     const prefix = activeFields.length === columns.length ? '' : `{${activeFields.join(' ')}} : `;
     const dfQueries = terms.map((term) => [
@@ -616,9 +617,16 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = BM25F_FIE
       ["select key, value from meta where key in ('fts_fields', 'fts_field_stats')"],
       fieldCandidateStatement(terms, activeFields, limit, { columns, weights }),
       ...dfQueries,
+      ...(includeTermStats
+        ? [['select term, cf from term_stats where term in (select value from json_each(?))', [JSON.stringify(terms)]]]
+        : []),
     ], { legacySql: null });
   };
   let { results, error } = await runBatch();
+  if (error && String(error.message ?? error).includes('no such table')) {
+    includeTermStats = false;
+    ({ results, error } = await runBatch());
+  }
   if (error && String(error.message ?? error).includes('no such column')) {
     columns = LEGACY_BM25F_FIELDS;
     weights = LEGACY_BM25F_WEIGHTS;
@@ -644,7 +652,12 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = BM25F_FIE
     return { hits: withReadError(bestFieldHits(fallback.rows), fallback.error), rows: candidateRows, stats: null, error: fallback.error ?? null };
   }
   const df = terms.map((_, index) => results?.[2 + index]?.[0]?.df ?? 0);
-  const fullStats = { N: parsedStats.N, avgdl: parsedStats.avgdl, df };
+  const cfRows = includeTermStats ? (results?.[2 + terms.length] ?? []) : [];
+  const cfMap = new Map(cfRows.map((row) => [row.term, row.cf]));
+  const cf = includeTermStats && cfMap.size > 0
+    ? terms.map((term, index) => (cfMap.has(term) ? cfMap.get(term) : (df[index] === 0 ? 0 : undefined)))
+    : undefined;
+  const fullStats = { N: parsedStats.N, avgdl: parsedStats.avgdl, df, ...(cf ? { cf } : {}) };
   return {
     hits: scoreFtsBm25F(candidateRows, task, { fields: activeFields, stats: fullStats }),
     rows: candidateRows,

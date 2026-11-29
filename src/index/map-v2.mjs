@@ -9,6 +9,7 @@ import {
 import { applyGamRanker, readRankerState } from './ranker.mjs';
 import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
 import { directionalGraph, expandDirectional } from './directional.mjs';
+import { diversifyRankedList } from './diversify.mjs';
 import { applySetCompletion, completeChangeSet, readChangeGrammar } from './change-grammar.mjs';
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
 import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-read.mjs';
@@ -824,10 +825,11 @@ export async function rankMapV2(root, graph, task, {
     : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null });
   let sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
-  if (twoStage && loadedRanker?.adopted && loadedRanker?.model) {
-    const filesByPath = new Map((graph.files ?? []).map((f) => [f.path, f]));
-    const qTerms = new Set(fieldQueryTerms(task));
-    const docTokensByPath = new Map();
+  let docTokensByPath = null;
+  let qTerms = null;
+  if (twoStage) {
+    qTerms = new Set(fieldQueryTerms(task));
+    docTokensByPath = new Map();
     for (const r of entityRows ?? overlayRows ?? []) {
       const p = r.ref ?? r.path;
       if (!p) continue;
@@ -841,6 +843,9 @@ export async function rankMapV2(root, graph, task, {
         for (const t of r[f].split(' ')) if (t) set.add(t);
       }
     }
+  }
+  if (twoStage && loadedRanker?.adopted && loadedRanker?.model) {
+    const filesByPath = new Map((graph.files ?? []).map((f) => [f.path, f]));
     sorted = applyGamRanker(sorted, {
       rankerModel: loadedRanker.model,
       calibratedContribs: calibrated?.contributions ?? null,
@@ -862,8 +867,15 @@ export async function rankMapV2(root, graph, task, {
       { protectedHead: 3 },
     )
     : { ranked: sorted, applied: [] };
+  const diversifyResult = twoStage
+    ? diversifyRankedList(completionResult.ranked, {
+      queryTerms: [...(qTerms ?? [])],
+      termWeights,
+      docTokensByPath,
+    })
+    : { ranked: completionResult.ranked, diversified: [] };
   const ranked = twoStage
-    ? completionResult.ranked.slice(0, outputLimit ?? STAGE1_CAPS.output)
+    ? diversifyResult.ranked.slice(0, outputLimit ?? STAGE1_CAPS.output)
     : sorted;
   const evidence = explain
     ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path)), activeBm25Fields), effectiveFeedback, fusion.qpp, activeBm25Fields)

@@ -90,6 +90,12 @@ async function addCommitHistory(root, commits = []) {
   }
 }
 
+function armRetrievalMode(arm) {
+  if (arm === 'full-v4') return 'v4';
+  if (arm === 'full-v3') return 'v3';
+  return 'v2';
+}
+
 async function corpusEvaluation(baseline, baselinePath, directory, corpus, { selected } = {}) {
   const before = join(directory, 'fixture-baseline');
   const after = join(directory, 'fixture-candidate');
@@ -142,11 +148,12 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, { sel
     }
 
     if (task.stratum === 'composite') {
+      const retrieval = armRetrievalMode(arm);
       const split = arm === '+decompose' || arm === 'full-v2' || arm === 'v2-candidate'
-        || arm === '+nash-pack' || arm === 'full-v3' || (arm.startsWith('+') && arm in lexOptions);
+        || arm === '+nash-pack' || arm === 'full-v3' || arm === 'full-v4' || (arm.startsWith('+') && arm in lexOptions);
       const repack = arm === '+submodular-pack' || arm === '+decompose';
-      const nash = arm === '+nash-pack' || arm === 'full-v3';
-      const scopeSpans = arm === 'full-v3';
+      const nash = arm === '+nash-pack' || arm === 'full-v3' || arm === 'full-v4';
+      const scopeSpans = arm === 'full-v3' || arm === 'full-v4';
       if (!split && !repack) return replay('legacy-packet', async () => {
         const packets = {};
         for (const budget of budgets) {
@@ -155,17 +162,17 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, { sel
         }
         return { packets };
       });
-      const compositeKey = `composite:${split}:${repack}:${nash}:${scopeSpans}`;
+      const compositeKey = `composite:${retrieval}:${split}:${repack}:${nash}:${scopeSpans}`;
       return replay(compositeKey, async () => {
         const packets = {};
         if (repack) {
           const args = { root: split ? after : before, task: task.prompt, budget: 0, build: false, federate: false };
-          const result = split ? await assembleBrief({ ...args, retrieval: 'v2' }) : await baseline.assembleBrief(args);
+          const result = split ? await assembleBrief({ ...args, retrieval }) : await baseline.assembleBrief(args);
           const pack = split ? buildPacket : buildCompactPacket;
           for (const budget of budgets) packets[budget] = observation(result.items, pack(result.items, { budget }));
         } else {
           for (const budget of budgets) {
-            const result = await assembleBrief({ root: after, task: task.prompt, budget, build: false, federate: false, retrieval: 'v2', nash, scopeSpans });
+            const result = await assembleBrief({ root: after, task: task.prompt, budget, build: false, federate: false, retrieval, nash, scopeSpans });
             packets[budget] = observation(result.items, result.packed);
           }
         }
@@ -174,18 +181,19 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, { sel
     }
 
     const [impact, why] = task.requests;
-    const symbol = arm === '+symbol-bind' || arm === 'full-v2' || arm === 'v2-candidate' || arm === 'full-v3';
-    const coupled = arm === '+cochange' || arm === 'full-v2' || arm === 'v2-candidate' || arm === 'full-v3';
-    const governs = arm === '+governance' || arm === 'full-v2' || arm === 'v2-candidate' || arm === 'full-v3';
-    return replay(`structural:${symbol}:${coupled}:${governs}`, async () => {
+    const retrieval = armRetrievalMode(arm);
+    const symbol = arm === '+symbol-bind' || arm === 'full-v2' || arm === 'v2-candidate' || arm === 'full-v3' || arm === 'full-v4';
+    const coupled = arm === '+cochange' || arm === 'full-v2' || arm === 'v2-candidate' || arm === 'full-v3' || arm === 'full-v4';
+    const governs = arm === '+governance' || arm === 'full-v2' || arm === 'v2-candidate' || arm === 'full-v3' || arm === 'full-v4';
+    return replay(`structural:${retrieval}:${symbol}:${coupled}:${governs}`, async () => {
       const legacy = await replay('legacy-structural', async () => ({
         impact: await document(baseline.run, before, 'impact', [why.target]),
         why: await document(baseline.run, before, 'why', [why.target]),
       }));
       const precise = symbol || coupled
-        ? await document(run, after, 'impact', [`${why.target}#${impact.target}`], { retrieval: 'v2' }) : null;
+        ? await document(run, after, 'impact', [`${why.target}#${impact.target}`], { retrieval }) : null;
       const reach = symbol ? precise : legacy.impact;
-      const policy = governs ? await document(run, after, 'why', [why.target], { retrieval: 'v2' }) : legacy.why;
+      const policy = governs ? await document(run, after, 'why', [why.target], { retrieval }) : legacy.why;
       return {
         impact: [...reach.importers, ...reach.tests, ...(coupled ? precise.cochange.map(({ dst }) => dst) : [])],
         governance: policy.items.filter(({ kind }) => ['decision', 'rule', 'skill'].includes(kind)).map(({ id }) => id),
@@ -285,7 +293,7 @@ async function scaleEvaluation(baseline, directory, count, { v3 = false } = {}) 
       start = performance.now();
       await assembleBrief({
         root: next, task: prompt, budget: 2048, build: false, federate: false,
-        retrieval: 'v2', nash: true, scopeSpans: true,
+        retrieval: 'v3', nash: true, scopeSpans: true,
       });
       if (index >= 0) v3Brief.push(performance.now() - start);
     }

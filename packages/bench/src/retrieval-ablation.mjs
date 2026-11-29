@@ -47,12 +47,13 @@ const v4Arms = new Map([
   ['full-v3', [...FEATURES, ...TRACK_A, ...TRACK_B]],
   ...V4_LEVERS.map((lever) => [`+${lever}`, [...FEATURES, ...TRACK_A, ...TRACK_B, lever]]),
   ['full-v4', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_LEVERS.filter((l) => l !== 'dense-calibrated')]],
+  ['full-v4-unconditional', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_LEVERS.filter((l) => l !== 'dense-calibrated')]],
   ...V4_LEVERS.filter((l) => l !== 'dense-calibrated').map((lever) => [
     `full-v4-no-${lever}`,
     [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_LEVERS.filter((l) => l !== 'dense-calibrated' && l !== lever)],
   ]),
 ]);
-export const V4_RETRIEVAL_ARMS = Object.freeze([...v4Arms.keys()]);
+export const V4_RETRIEVAL_ARMS = Object.freeze([...v4Arms.keys()].filter((name) => name !== 'full-v4-unconditional'));
 
 function createBootstrapRng(seed = DEFAULT_BOOTSTRAP_SEED) {
   let state = seed >>> 0;
@@ -65,7 +66,7 @@ function createBootstrapRng(seed = DEFAULT_BOOTSTRAP_SEED) {
 }
 
 /**
- * Deterministic paired bootstrap non-inferiority & superiority check (R03, ADR-271).
+ * Deterministic paired bootstrap non-inferiority & superiority check (R03, ADR-273).
  */
 export function nonInferior(deltas, {
   margin = V4_NON_INFERIORITY_MARGIN,
@@ -108,7 +109,7 @@ export function nonInferior(deltas, {
 }
 
 /**
- * Benjamini-Hochberg step-up FDR control at level `q` (R03, ADR-271).
+ * Benjamini-Hochberg step-up FDR control at level `q` (R03, ADR-273).
  */
 export function benjaminiHochberg(pValues, { q = V4_BH_Q } = {}) {
   if (!Array.isArray(pValues)) throw new Error('pValues must be an array');
@@ -428,7 +429,7 @@ export async function runRetrievalAblation({
   }
   if (!Number.isSafeInteger(samples) || samples < 1) throw new Error('bootstrap samples must be a positive integer');
   const armRegistry = suite === 'v4' ? v4Arms : arms;
-  const armList = suite === 'v4' ? V4_RETRIEVAL_ARMS : RETRIEVAL_ARMS;
+  const armList = suite === 'v4' ? [...v4Arms.keys()] : RETRIEVAL_ARMS;
   for (const name of selected) if (!armRegistry.has(name)) throw new Error(`unknown retrieval arm: ${name}`);
   const taskOrder = [...tasks].sort((a, b) => cmp(a.id, b.id));
   const ids = new Set();
@@ -516,7 +517,7 @@ export function renderRetrievalAblation(report, scale = null) {
       lines.push(`| ${arm.name} | ${stratum} | ${metric} | ${paired} | ${number(favorableDelta)} | ${interval} | ${verdict} |`);
     }
   }
-  const baseline = report.arms.find(({ name }) => name === BASELINE);
+  const baseline = report.arms.find(({ name }) => name === (report.baselineArm ?? BASELINE));
   if (baseline?.summary.length) lines.push('', 'Baseline scores', '', renderRetrievalSummary(baseline.summary));
   const { gates, cleared } = evaluateRetrievalGates(report, scale);
   if (gates.length) {

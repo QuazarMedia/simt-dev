@@ -229,9 +229,10 @@ function projectWithGrammar(role, anchors, rankedPaths, grammarRules, eligible, 
   return { projected, grammarMatches };
 }
 
-async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false } = {}) {
+async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, v4Levers = null } = {}) {
   const queries = new Map();
-  const grammarRules = retrieval === 'v4' ? await readChangeGrammar(root) : [];
+  const useRoleProjection = retrieval === 'v4' && (!v4Levers || v4Levers.includes('role-projection'));
+  const grammarRules = useRoleProjection ? await readChangeGrammar(root) : [];
   const v3Options = v3
     ? {
       commitIr: true,
@@ -240,6 +241,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       sdm: true,
       hitsWalk: true,
       ...(retrieval ? { retrieval } : {}),
+      ...(v4Levers ? { v4Levers } : {}),
       ...(retrieval === 'v4' && embed ? { embed: true, allowRemote } : {}),
     }
     : {};
@@ -256,7 +258,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       };
     }
     const role = classifyArtifactRole(task.query);
-    const key = JSON.stringify([task.query, task.excludedPaths, role, v3, retrieval]);
+    const key = JSON.stringify([task.query, task.excludedPaths, role, v3, retrieval, v4Levers]);
     const eligibleFiles = graph.files.filter(include);
     const eligible = new Set(eligibleFiles.map(({ path }) => path));
     const anchored = [...new Set(task.anchors.map(({ path }) => path))].filter((path) => eligible.has(path));
@@ -318,15 +320,17 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
 }
 
 export async function assembleCompositeBrief({
-  root, task, parts, paths, budget, flags, build, commands, section, subtask = null, retrieval = 'v3', nash = false, scopeSpans = false, seen = null, recordSeen = true,
+  root, task, parts, paths, budget, flags, build, commands, section, subtask = null, retrieval = 'v3', nash = false, scopeSpans = false, seen = null, recordSeen = true, v4Levers = null,
 }) {
   const isV3 = retrieval === 'v3' || retrieval === 'v4';
+  const effectiveV4Levers = v4Levers ?? flags?.v4Levers ?? null;
   const need = (facets) => section === null || facets.includes(section);
+  const pre = flags?._preloaded;
   const [graph, repo, registry, lessons] = await Promise.all([
-    loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true, embed: flags?.embed === true }),
-    fingerprint(root),
-    need(['SKILLS', 'CAUTIONS']) ? loadRegistry(null, { ...flags, root }) : null,
-    need(['LESSONS']) ? lessonScopes(root) : [],
+    pre?.graph ?? loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true, embed: flags?.embed === true }),
+    pre?.repo ?? fingerprint(root),
+    pre?.registry !== undefined ? pre.registry : (need(['SKILLS', 'CAUTIONS']) ? loadRegistry(null, { ...flags, root }) : null),
+    pre?.lessons !== undefined ? pre.lessons : (need(['LESSONS']) ? lessonScopes(root) : []),
   ]);
   if (graph.cold) return graph;
   const named = paths === null ? null : parsePathList(paths);
@@ -338,6 +342,7 @@ export async function assembleCompositeBrief({
     retrieval,
     embed: flags?.embed === true,
     allowRemote: flags?.allowRemote === true,
+    v4Levers: effectiveV4Levers,
   });
   const { kind, tasks, obligations } = classifySubtaskIntents(clusterSubtasks(ranked));
   const basis = tasks.length > 1 ? 'the widest kind across ' + tasks.length + ' subtasks' : tasks[0]?.intent?.basis ?? 'no positive action';
@@ -474,15 +479,17 @@ export async function assembleCompositeBrief({
   const { items, summary: seenSummary } = await applySeenWeights(rawItems, seenState);
   const drillDown = detailCommands(task, tasks, { paths: named, selected: subtask, retrieval: isV3 ? retrieval : 'v2' });
   const footerBytes = Math.min(350, Math.floor(budget / 4));
+  const useExactPack = retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('exact-pack'));
+  const useConformal = retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
   const packed = buildCompactPacket(items, {
     budget,
     footer: drillFooter(tasks, drillDown, footerBytes),
-    algorithm: retrieval === 'v4' ? 'exact' : (nash ? 'nash' : 'auto'),
+    algorithm: useExactPack ? 'exact' : (nash ? 'nash' : 'auto'),
   });
   const cut = new Set(packed.cut);
   await saveSeenLedger(seenState, items.filter((item) => !cut.has(item.id)));
   let confidence = null;
-  if (retrieval === 'v4') {
+  if (useConformal) {
     const confState = await readConformalState(root);
     if (confState) {
       const merged = new Map();

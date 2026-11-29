@@ -36,17 +36,17 @@ export const GAM_FEATURES = Object.freeze([
 ]);
 
 export const SHIPPED_GAM_PRIOR = Object.freeze({
-  calibratedLogOdds: [-1.5, -1.2, -0.9, -0.6, -0.35, -0.15, -0.05, 0.05, 0.2, 0.4, 0.65, 0.9, 1.2, 1.5, 1.85, 2.2],
-  tier1Anchor: [0, 1.4],
-  tier2Anchor: [0, 0.55],
-  kindPrior: [-0.4, -0.15, 0, 0.1, 0.25, 0.4],
-  pathDepth: [0.05, 0.05, 0, 0, -0.05, -0.1, -0.15, -0.2],
-  fileLength: [-0.05, 0, 0.05, 0.05, 0, -0.05, -0.1, -0.15],
-  hitsAuthority: [-0.05, 0, 0.05, 0.1, 0.1, 0.05, 0, -0.05],
+  calibratedLogOdds: [-4.2, -3.5, -2.8, -2.1, -1.4, -0.7, -0.2, 0.2, 0.7, 1.4, 2.1, 2.8, 3.5, 4.2, 4.9, 5.6],
+  tier1Anchor: [0, 1.8],
+  tier2Anchor: [0, 0.35],
+  kindPrior: [-0.8, -0.35, 0, 0.1, 0.25, 0.4],
+  pathDepth: [0, 0, 0, 0, -0.05, -0.05, -0.1, -0.15],
+  fileLength: [0, 0, 0, 0, 0, 0, -0.05, -0.1],
+  hitsAuthority: [0, 0, 0, 0.05, 0.05, 0.05, 0, 0],
   grammarConf: [0, 0.05, 0.1, 0.18, 0.25, 0.35, 0.45, 0.55],
   recency: [0, 0.05, 0.1, 0.15, 0.2, 0.28, 0.35, 0.45],
   keyConceptCoverage: [-0.2, -0.05, 0.05, 0.15, 0.28, 0.42, 0.58, 0.75],
-  historicalPrecisionPrior: [-0.45, -0.2, -0.05, 0, 0.1, 0.2, 0.32, 0.45],
+  historicalPrecisionPrior: [-0.35, -0.18, -0.05, 0, 0.08, 0.18, 0.28, 0.38],
 });
 
 function binLinear(value, minVal, maxVal, numBins) {
@@ -230,6 +230,7 @@ export function fitMonotoneGam(examples, calibration = null, {
   }
 
   if (numPairs > 0) {
+    const effL2 = l2 * Math.max(1, numPairs / 10);
     for (let round = 0; round < rounds; round += 1) {
       for (let j = 0; j < GAM_FEATURES.length; j += 1) {
         const def = GAM_FEATURES[j];
@@ -260,10 +261,10 @@ export function fitMonotoneGam(examples, calibration = null, {
         const weights = new Array(def.bins);
         for (let b = 0; b < def.bins; b += 1) {
           const p0 = prior[b] ?? 0;
-          const reg = l2 * (tbl[b] - p0);
-          const step = -learningRate * (grad[b] + reg) / (hess[b] + l2 + 1e-6);
+          const reg = effL2 * (tbl[b] - p0);
+          const step = -learningRate * (grad[b] + reg) / (hess[b] + effL2 + 1e-6);
           nextTbl[b] = tbl[b] + step;
-          weights[b] = counts[b] + l2;
+          weights[b] = counts[b] + effL2;
         }
         const projected = projectMonotone(nextTbl, weights, def.monotone);
         // Update cached scores in-place for exact cyclic Gauss-Seidel boosting

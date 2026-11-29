@@ -279,3 +279,5 @@ in [architecture/history.md](architecture/history.md).
 | [269](decisions/ADR-269-decision-authority-is-source-qualified-and-explicitly-superseded.md) | decision authority is source-qualified and explicitly superseded | accepted · 2026-11-28 |
 | [270](decisions/ADR-270-repository-decision-configuration-is-typed-data.md) | repository decision configuration is typed data | accepted · 2026-11-28 |
 | [271](decisions/ADR-271-the-node-floor-is-24-0-0.md) | The Node floor is 24.0.0 | accepted · 2026-11-29 |
+| [272](decisions/ADR-272-retrieval-v4-additive-schema-and-csr-snapshot.md) | Index schema v8 adds retrieval v4 tables, FTS columns, and a graph.csr sidecar | accepted · 2026-11-29 |
+| [273](decisions/ADR-273-retrieval-v4-non-inferiority-and-regression-ledger.md) | Retrieval promotion requires non-inferiority, multiplicity control and a regression ledger | accepted · 2026-11-29 |

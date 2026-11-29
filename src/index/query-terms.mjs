@@ -3,12 +3,12 @@ import { fieldQueryTokenRoles } from './bm25f.mjs';
 import { readSqliteBatch } from './persist.mjs';
 
 export const DEFAULT_QUERY_TERM_BETA = Object.freeze({
-  bias: -2.4,
-  idf: 2.4,
-  ident: 2.2,
-  focus: 0.7,
-  scope: 1.5,
-  pos: 0.6,
+  bias: -1.4,
+  idf: 2.2,
+  ident: 1.4,
+  focus: 0.6,
+  scope: 1.2,
+  pos: 0.4,
 });
 
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
@@ -87,9 +87,10 @@ export function computeQueryTermWeights(task, {
     const fIdf = N > 0 && df !== undefined && maxIdf > 0
       ? Math.min(1, Math.max(0, bm25PlusIdf(N, df) / maxIdf))
       : 0.5;
-    const fIdent = identVocab
+    const rawIdent = identVocab
       ? (identVocab.has(token) ? 1 : 0)
       : (role === 'exact' ? 1 : 0);
+    const fIdent = rawIdent ? round4(0.25 + 0.75 * fIdf) : 0;
     const hNorm = entropyMap.get(token);
     const fFocus = hNorm !== undefined ? 1 - hNorm : 0.5;
     const fScope = scopeSet.has(token) ? 1 : 0;
@@ -102,7 +103,7 @@ export function computeQueryTermWeights(task, {
       + (beta.scope ?? DEFAULT_QUERY_TERM_BETA.scope) * fScope
       + (beta.pos ?? DEFAULT_QUERY_TERM_BETA.pos) * fPos;
 
-    const weight = Math.max(0.05, round4(sigmoid(z)));
+    const weight = Math.max(0.05, round4(0.4 + 0.6 * sigmoid(z)));
     weights.set(token, weight);
     terms.push({
       token,

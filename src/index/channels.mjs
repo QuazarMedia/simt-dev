@@ -68,7 +68,7 @@ export const CORE_V4_CHANNELS = Object.freeze([
   {
     id: 'entity',
     qppId: 'entity_tier2',
-    weight: (ctx) => (ctx.tier1.length ? 0.35 : 3),
+    weight: 0.35,
     produce: (ctx) => ctx.tier2,
   },
   {

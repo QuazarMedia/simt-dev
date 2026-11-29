@@ -179,6 +179,22 @@ export function buildStaticTrainingContext({
     }
     termDf.set(term, uniqueDocs.size);
   }
+  const docPathList = [...docTokensByPath.keys()].sort(cmp);
+  const pathToDocId = new Map(docPathList.map((p, id) => [p, id]));
+  const termPathIds = new Map();
+  for (let id = 0; id < docPathList.length; id += 1) {
+    for (const tok of docTokensByPath.get(docPathList[id])) {
+      let arr = termPathIds.get(tok);
+      if (!arr) {
+        arr = [];
+        termPathIds.set(tok, arr);
+      }
+      arr.push(id);
+    }
+  }
+  for (const [tok, arr] of termPathIds) {
+    termPathIds.set(tok, Int32Array.from(arr));
+  }
 
   const symbolsByName = new Map();
   for (const sym of symbols ?? []) {
@@ -296,10 +312,29 @@ export function buildStaticTrainingContext({
     termDf,
     docCount: N,
     docTokensByPath,
+    docPathList,
+    pathToDocId,
+    termPathIds,
     identVocab: new Set(symbolsByName.keys()),
     hitsMap: hitsMap ?? new Map(),
     scoreStatic,
   };
+}
+
+function prepareCommitHistory(commitRecords, root) {
+  if (!Array.isArray(commitRecords) || !commitRecords.length) return [];
+  return commitRecords.map((rec) => {
+    const unique = [...new Set(rec.paths ?? [])].sort(cmp);
+    if (!isUntangledCommit(unique, root)) return null;
+    const subjToks = fieldQueryTerms(rec.subject ?? '');
+    const subjSet = new Set(subjToks);
+    const msgToks = fieldQueryTerms(`${rec.subject ?? ''} ${rec.body ?? ''}`);
+    const msgSet = new Set(msgToks);
+    const hunks = Array.isArray(rec.hunks) && rec.hunks.length
+      ? rec.hunks.map((h) => [...new Set(fieldQueryTerms(`${h.symbol ?? ''} ${h.text ?? ''}`))])
+      : null;
+    return { unique, subjSet, msgSet, hunks };
+  });
 }
 
 /**
@@ -310,12 +345,17 @@ export function scoreHistoryPrefix(query, olderCommits, {
   root = null,
   allowedSet = null,
   docTokensByPath = null,
+  docPathList = null,
+  termPathIds = null,
   termDf = null,
   docCount = 1,
+  preparedCommits = null,
+  startIndex = 0,
 } = {}) {
   const qTerms = fieldQueryTerms(query);
   const qSet = new Set(qTerms);
-  if (!qTerms.length || !olderCommits?.length) {
+  const totalLen = preparedCommits ? preparedCommits.length - startIndex : (olderCommits?.length ?? 0);
+  if (!qTerms.length || totalLen <= 0) {
     return {
       commit_ir: [],
       commit_walk: [],
@@ -328,53 +368,63 @@ export function scoreHistoryPrefix(query, olderCommits, {
 
   const commitHits = [];
   const commitPaths = [];
-  const cochangeCounts = new Map();
-  const fileHistTokens = new Map();
+  const fileHistCommits = new Map();
+  const fileHistMatched = new Map();
   const transPairs = new Map();
   const proseTotals = new Map();
   const fileFreq = new Map();
-  const pairSupport = new Map();
 
-  for (let idx = 0; idx < olderCommits.length; idx += 1) {
-    const rec = olderCommits[idx];
-    const unique = [...new Set(rec.paths ?? [])].sort(cmp);
-    if (!isUntangledCommit(unique, root)) continue;
-    const live = allowedSet ? unique.filter((p) => allowedSet.has(p)) : unique;
+  for (let idx = 0; idx < totalLen; idx += 1) {
+    let prep;
+    if (preparedCommits) {
+      prep = preparedCommits[startIndex + idx];
+      if (!prep) continue;
+    } else {
+      const rec = olderCommits[idx];
+      const unique = [...new Set(rec.paths ?? [])].sort(cmp);
+      if (!isUntangledCommit(unique, root)) continue;
+      const subjToks = fieldQueryTerms(rec.subject ?? '');
+      const msgToks = fieldQueryTerms(`${rec.subject ?? ''} ${rec.body ?? ''}`);
+      prep = {
+        unique,
+        subjSet: new Set(subjToks),
+        msgSet: new Set(msgToks),
+        hunks: Array.isArray(rec.hunks) && rec.hunks.length
+          ? rec.hunks.map((h) => [...new Set(fieldQueryTerms(`${h.symbol ?? ''} ${h.text ?? ''}`))])
+          : null,
+      };
+    }
+
+    const live = allowedSet ? prep.unique.filter((p) => allowedSet.has(p)) : prep.unique;
     if (!live.length) continue;
 
-    // 1. history_terms (last 20 commits per file)
-    const subjToks = fieldQueryTerms(rec.subject ?? '');
-    for (const p of live) {
-      let hist = fileHistTokens.get(p);
-      if (!hist) {
-        hist = { commits: 0, tokens: new Set() };
-        fileHistTokens.set(p, hist);
+    let subjHits = null;
+    for (const t of qSet) {
+      if (prep.subjSet.has(t)) {
+        if (!subjHits) subjHits = [];
+        subjHits.push(t);
       }
-      if (hist.commits < 20) {
-        hist.commits += 1;
-        for (const t of subjToks) hist.tokens.add(t);
+    }
+
+    for (const p of live) {
+      const prevCnt = fileHistCommits.get(p) ?? 0;
+      if (prevCnt < 20) {
+        fileHistCommits.set(p, prevCnt + 1);
+        if (subjHits) {
+          let tokSet = fileHistMatched.get(p);
+          if (!tokSet) {
+            tokSet = new Set();
+            fileHistMatched.set(p, tokSet);
+          }
+          for (const t of subjHits) tokSet.add(t);
+        }
       }
       fileFreq.set(p, (fileFreq.get(p) ?? 0) + 1);
     }
 
-    // 2. cochange & template support
-    for (let a = 0; a < live.length; a += 1) {
-      for (let b = a + 1; b < live.length; b += 1) {
-        const k1 = `${live[a]}\0${live[b]}`;
-        const k2 = `${live[b]}\0${live[a]}`;
-        cochangeCounts.set(k1, (cochangeCounts.get(k1) ?? 0) + 1);
-        cochangeCounts.set(k2, (cochangeCounts.get(k2) ?? 0) + 1);
-        pairSupport.set(k1, (pairSupport.get(k1) ?? 0) + 1);
-        pairSupport.set(k2, (pairSupport.get(k2) ?? 0) + 1);
-      }
-    }
-
-    // 3. commit_ir + commit_walk preparation
-    const msgToks = fieldQueryTerms(`${rec.subject ?? ''} ${rec.body ?? ''}`);
     let overlap = 0;
-    const seenMsg = new Set(msgToks);
     for (const t of qSet) {
-      if (seenMsg.has(t)) overlap += 1;
+      if (prep.msgSet.has(t)) overlap += 1;
     }
     if (overlap > 0) {
       const decay = 2 ** (-idx / 100);
@@ -383,22 +433,17 @@ export function scoreHistoryPrefix(query, olderCommits, {
     }
     commitPaths.push(live);
 
-    // 4. hunk translation pair counts
-    if (Array.isArray(rec.hunks) && rec.hunks.length) {
-      const prose = subjToks.filter((t) => qSet.has(t));
-      if (prose.length) {
-        for (const h of rec.hunks) {
-          const codeToks = fieldQueryTerms(`${h.symbol ?? ''} ${h.text ?? ''}`);
-          for (const w of new Set(prose)) {
-            proseTotals.set(w, (proseTotals.get(w) ?? 0) + 1);
-            let map = transPairs.get(w);
-            if (!map) {
-              map = new Map();
-              transPairs.set(w, map);
-            }
-            for (const c of new Set(codeToks)) {
-              map.set(c, (map.get(c) ?? 0) + 1);
-            }
+    if (prep.hunks && subjHits) {
+      for (const codeToks of prep.hunks) {
+        for (const w of subjHits) {
+          proseTotals.set(w, (proseTotals.get(w) ?? 0) + 1);
+          let map = transPairs.get(w);
+          if (!map) {
+            map = new Map();
+            transPairs.set(w, map);
+          }
+          for (const c of codeToks) {
+            map.set(c, (map.get(c) ?? 0) + 1);
           }
         }
       }
@@ -416,6 +461,38 @@ export function scoreHistoryPrefix(query, olderCommits, {
     .map(([path, score]) => ({ path, score: round6(score) }))
     .sort(byScore)
     .slice(0, 80);
+
+  // Cochange & template support only needed for the <= 5 commit_ir seed paths
+  const seedPaths5 = new Set(commit_ir.slice(0, 5).map((s) => s.path));
+  const cochangeCounts = new Map();
+  if (seedPaths5.size > 0) {
+    for (const live of commitPaths) {
+      if (live.length < 2) continue;
+      let hasSeed = false;
+      for (const p of live) {
+        if (seedPaths5.has(p)) {
+          hasSeed = true;
+          break;
+        }
+      }
+      if (!hasSeed) continue;
+      for (let a = 0; a < live.length; a += 1) {
+        const pa = live[a];
+        const aSeed = seedPaths5.has(pa);
+        for (let b = a + 1; b < live.length; b += 1) {
+          const pb = live[b];
+          if (aSeed) {
+            const k1 = `${pa}\0${pb}`;
+            cochangeCounts.set(k1, (cochangeCounts.get(k1) ?? 0) + 1);
+          }
+          if (seedPaths5.has(pb)) {
+            const k2 = `${pb}\0${pa}`;
+            cochangeCounts.set(k2, (cochangeCounts.get(k2) ?? 0) + 1);
+          }
+        }
+      }
+    }
+  }
 
   // Bipartite commit walk (2 hops from top-20 commit seeds with restart r = 0.3)
   const seeds = [...commitHits].sort((a, b) => b.score - a.score).slice(0, 20);
@@ -445,25 +522,61 @@ export function scoreHistoryPrefix(query, olderCommits, {
   // Translation LM scores over files with matching code tokens or self-matches
   const transScores = new Map();
   if (docTokensByPath && transPairs.size) {
-    for (const [path, codeSet] of docTokensByPath) {
-      if (allowedSet && !allowedSet.has(path)) continue;
-      let logP = 0;
-      let hits = 0;
+    if (docPathList && termPathIds) {
+      const nDocs = docPathList.length;
+      const logP = new Float64Array(nDocs);
+      const hits = new Uint16Array(nDocs);
+      const sumT = new Float64Array(nDocs);
       for (const w of qSet) {
+        sumT.fill(0);
+        const selfIds = termPathIds.get(w);
+        if (selfIds) {
+          for (let i = 0; i < selfIds.length; i += 1) sumT[selfIds[i]] += 0.5;
+        }
         const totalW = proseTotals.get(w) ?? 0;
         const tMap = transPairs.get(w);
-        let sumT = codeSet.has(w) ? 0.5 : 0;
         if (tMap && totalW > 0) {
           for (const [c, cnt] of tMap) {
-            if (codeSet.has(c)) sumT += cnt / totalW;
+            const ids = termPathIds.get(c);
+            if (!ids) continue;
+            const delta = cnt / totalW;
+            for (let i = 0; i < ids.length; i += 1) sumT[ids[i]] += delta;
           }
         }
-        if (sumT > 0) {
-          hits += 1;
-          logP += Math.log(1 + sumT);
+        for (let i = 0; i < nDocs; i += 1) {
+          if (sumT[i] > 0) {
+            hits[i] += 1;
+            logP[i] += Math.log(1 + sumT[i]);
+          }
         }
       }
-      if (hits > 0) transScores.set(path, round6(logP));
+      for (let i = 0; i < nDocs; i += 1) {
+        if (hits[i] === 0) continue;
+        const path = docPathList[i];
+        if (allowedSet && !allowedSet.has(path)) continue;
+        transScores.set(path, round6(logP[i]));
+      }
+    } else {
+      for (const [path, codeSet] of docTokensByPath) {
+        if (allowedSet && !allowedSet.has(path)) continue;
+        let logP = 0;
+        let hits = 0;
+        for (const w of qSet) {
+          const totalW = proseTotals.get(w) ?? 0;
+          const tMap = transPairs.get(w);
+          let sumT = codeSet.has(w) ? 0.5 : 0;
+          if (tMap && totalW > 0) {
+            for (const [c, cnt] of tMap) {
+              if (codeSet.has(c)) sumT += cnt / totalW;
+            }
+          }
+          if (sumT > 0) {
+            hits += 1;
+            logP += Math.log(1 + sumT);
+          }
+        }
+        if (hits > 0) transScores.set(path, round6(logP));
+      }
     }
   }
   const translation = [...transScores.entries()]
@@ -488,10 +601,9 @@ export function scoreHistoryPrefix(query, olderCommits, {
 
   // History-terms overlap score
   const history_terms = new Map();
-  for (const [p, hist] of fileHistTokens) {
+  for (const [p, matchedToks] of fileHistMatched) {
     let score = 0;
-    for (const t of qSet) {
-      if (!hist.tokens.has(t)) continue;
+    for (const t of matchedToks) {
       const df = termDf?.get(t) ?? 0;
       const idf = Math.log(1 + (docCount - df + 0.5) / (df + 0.5));
       if (idf > 0) score += idf;
@@ -505,7 +617,7 @@ export function scoreHistoryPrefix(query, olderCommits, {
     const fSrc = fileFreq.get(seed.path) ?? 0;
     if (fSrc < 3) continue;
     const prefix = `${seed.path}\0`;
-    for (const [key, sup] of pairSupport) {
+    for (const [key, sup] of cochangeCounts) {
       if (!key.startsWith(prefix) || sup < 3) continue;
       const conf = sup / fSrc;
       if (conf >= 0.4) {
@@ -571,9 +683,9 @@ export function buildTrainingSet({
     futureAddedByHistoryIdx.set(i, new Set(accumAdded));
   }
 
+  const preparedCommits = prepareCommitHistory(commitRecords, root);
   const examples = [];
   for (const commit of folded) {
-    const olderCommits = commitRecords.slice(commit.historyIndex + 1);
     const futureAdded = futureAddedByHistoryIdx.get(commit.historyIndex);
     const allowedSet = futureAdded?.size
       ? new Set([...baseEligible].filter((p) => !futureAdded.has(p)))
@@ -582,12 +694,16 @@ export function buildTrainingSet({
 
     for (const { view, query } of queryViewsForCommit(commit)) {
       const staticHits = staticCtx.scoreStatic(query, allowedSet);
-      const historyHits = scoreHistoryPrefix(query, olderCommits, {
+      const historyHits = scoreHistoryPrefix(query, null, {
         root,
         allowedSet,
         docTokensByPath: staticCtx.docTokensByPath,
+        docPathList: staticCtx.docPathList,
+        termPathIds: staticCtx.termPathIds,
         termDf: staticCtx.termDf,
         docCount: staticCtx.docCount,
+        preparedCommits,
+        startIndex: commit.historyIndex + 1,
       });
 
       const v3Lists = [

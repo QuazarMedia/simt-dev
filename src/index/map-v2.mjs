@@ -497,12 +497,14 @@ export async function rankMapV2(root, graph, task, {
   qppFusion = false, sdm = false, hitsWalk = false,
   retrieval = null, channels = null, outputLimit = null, top1Probability = null,
   grammarRows = null, calibration = undefined, ranker = undefined,
-  embed = false, allowRemote = false,
+  embed = false, allowRemote = false, v4Levers = null,
 } = {}) {
   const twoStage = retrieval === 'v4';
-  if (twoStage && !(calibration?.adopted)) {
+  const leverSet = twoStage && v4Levers ? new Set(v4Levers) : null;
+  const leverOn = (name) => twoStage && (leverSet === null || leverSet.has(name));
+  if (twoStage && leverSet === null && !(calibration?.adopted)) {
     const preRanker = ranker !== undefined ? ranker : await readRankerState(root);
-    if (preRanker && !preRanker.adopted) {
+    if (preRanker && !preRanker.adopted && preRanker.adoption?.reason !== 'insufficient-holdout') {
       return rankMapV2(root, graph, task, {
         explain, queryVector, coupling, structure, exactOnly, feedbackEnabled, directional,
         includeTests, preloadedBundle, commitIr, commitRows, conceptMap, conceptRows,
@@ -510,7 +512,7 @@ export async function rankMapV2(root, graph, task, {
       });
     }
   }
-  const stage1Limit = (key) => (twoStage ? STAGE1_CAPS[key] : LIMIT);
+  const stage1Limit = (key) => (leverOn('two-stage') ? STAGE1_CAPS[key] : LIMIT);
   const allPaths = new Set(graph.files.map(({ path }) => path));
   const decisions = new Map();
   for (const file of graph.files) {
@@ -532,11 +534,11 @@ export async function rankMapV2(root, graph, task, {
   }
   const fts = graph.nativeLexical ? undefined : graph.fieldedRows;
   const overlayRows = graph.nativeLexical ? (graph.fieldedRows ?? []) : [];
-  const activeBm25Fields = twoStage ? BM25F_FIELDS : V3_BM25F_FIELDS;
+  const activeBm25Fields = leverOn('doc-expansion') ? BM25F_FIELDS : V3_BM25F_FIELDS;
   const bundle = graph.nativeLexical && preloadedBundle
     ? preloadedBundle
     : await searchFtsBm25FBundle(root, task, { fts, fields: activeBm25Fields });
-  const queryWeightInfo = twoStage
+  const queryWeightInfo = leverOn('query-terms')
     ? await resolveQueryTermWeights(root, task, {
       stats: bundle.stats,
       symbols: graph.csrView && !graph._dirtySymbols ? null : graph.symbols,
@@ -604,10 +606,10 @@ export async function rankMapV2(root, graph, task, {
   ));
   const exactAnchor = hasExactAnchor(entities.anchors);
   const bareSymbolQuery = entities.anchors.size > 0 && fieldQueryTerms(task).length <= 1;
-  const expansionSchedule = twoStage
+  const expansionSchedule = leverOn('selective-expansion')
     ? selectiveExpansionWeights(lexicalNqc(feedbackInput), { top1Probability })
     : null;
-  const feedback = twoStage
+  const feedback = leverOn('selective-expansion')
     ? (feedbackEnabled && !exactOnly && !exactAnchor && expansionSchedule.prfWeight > 0
       ? await searchWithFeedback(root, task, {
         ranking: feedbackInput,
@@ -625,7 +627,7 @@ export async function rankMapV2(root, graph, task, {
     : (feedbackEnabled && !directLexMatch
       ? await searchWithFeedback(root, task, { ranking: feedbackInput, graph, anchors: entities.anchors, fts })
       : { ranking, reason: directLexMatch ? 'direct-lexical' : 'disabled', expansion: [] });
-  const conceptEligible = twoStage
+  const conceptEligible = leverOn('selective-expansion')
     ? (conceptMap && !exactOnly && !bareSymbolQuery && !exactAnchor && expansionSchedule.conceptWeight > 0)
     : (conceptMap
       && !exactOnly
@@ -640,7 +642,7 @@ export async function rankMapV2(root, graph, task, {
       fts,
       conceptRows,
       fields: activeBm25Fields,
-      ...(twoStage ? { expansionWeight: expansionSchedule.conceptWeight } : {}),
+      ...(leverOn('selective-expansion') ? { expansionWeight: expansionSchedule.conceptWeight } : {}),
     })
     : { ranking: feedback.ranking, conceptExpansions: [] };
   const effectiveFeedback = conceptResult.conceptExpansions.length
@@ -686,12 +688,13 @@ export async function rankMapV2(root, graph, task, {
   const nativePartnersPromise = coupling && graph.nativeLexical && couplingSources.size
     ? nativeConceptualPartners(root, couplingSources)
     : null;
+  const useCommitSeeds = leverOn('commit-walk') || leverOn('query-terms');
   const commitIrPromise = commitIr
-    ? (twoStage
+    ? (useCommitSeeds
       ? searchCommitIrWithSeeds(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir'), termWeights })
       : searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') }))
     : null;
-  const commitWalkPromise = twoStage && commitIr
+  const commitWalkPromise = leverOn('commit-walk') && commitIr
     ? commitIrPromise.then(({ seeds }) => (seeds.length
       ? searchCommitWalk(root, task, {
         seeds,
@@ -701,7 +704,7 @@ export async function rankMapV2(root, graph, task, {
       })
       : []))
     : null;
-  const translationPromise = twoStage
+  const translationPromise = leverOn('translation')
     ? searchTranslationChannel(root, task, {
       bm25fCandidates: lexical,
       allowPath,
@@ -709,7 +712,7 @@ export async function rankMapV2(root, graph, task, {
       ...(graph.nativeLexical ? {} : { rows: entityRows ?? overlayRows }),
     })
     : null;
-  const grammarPromise = twoStage
+  const grammarPromise = leverOn('change-grammar')
     ? (Array.isArray(grammarRows) ? Promise.resolve(grammarRows) : readChangeGrammar(root))
     : null;
   const hitsPromise = hitsWalk
@@ -724,19 +727,19 @@ export async function rankMapV2(root, graph, task, {
     : null;
   const [nativePartners, commitIrResult, commitWalkHits, translationHits, loadedGrammar, rawHits, loadedCalibration, loadedRanker] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
-    commitIrPromise ?? Promise.resolve(twoStage ? { hits: [], seeds: [] } : []),
+    commitIrPromise ?? Promise.resolve(useCommitSeeds ? { hits: [], seeds: [] } : []),
     commitWalkPromise ?? Promise.resolve([]),
     translationPromise ?? Promise.resolve([]),
     grammarPromise ?? Promise.resolve([]),
     hitsPromise ?? Promise.resolve(null),
-    twoStage
+    leverOn('calibrated-fusion')
       ? (calibration !== undefined ? Promise.resolve(calibration) : readCalibrationState(root))
       : Promise.resolve(null),
-    twoStage
+    leverOn('gam-ranker')
       ? (ranker !== undefined ? Promise.resolve(ranker) : readRankerState(root))
       : Promise.resolve(null),
   ]);
-  const commitHits = twoStage ? (commitIrResult?.hits ?? []) : commitIrResult;
+  const commitHits = Array.isArray(commitIrResult) ? commitIrResult : (commitIrResult?.hits ?? []);
   let hitsMap = rawHits;
   if (hitsWalk && (!hitsMap || !hitsMap.size) && graph.files?.length) {
     hitsMap = computeHitsScores(graph.files, graph.edges ?? [], { root });
@@ -758,7 +761,7 @@ export async function rankMapV2(root, graph, task, {
     ? couplingHits(fts ?? overlayRows, changes, couplingAnchors, paths, nativePartners, stage1Limit('coupling'))
     : [];
   const effectiveQueryVector = queryVector ?? (
-    twoStage && embed && graph.embeddings?.length > 0
+    leverOn('dense-calibrated') && embed && graph.embeddings?.length > 0
       ? await embedTaskQuery(root, task, { embed: true, allowRemote })
       : null
   );
@@ -768,7 +771,7 @@ export async function rankMapV2(root, graph, task, {
   const stemWeight = hasScope ? 1.6 : 0.70;
   let lists;
   let stage1Count = null;
-  if (twoStage) {
+  if (leverOn('two-stage') || leverOn('translation') || leverOn('commit-walk')) {
     const registry = Array.isArray(channels) ? buildV4ChannelRegistry(channels) : (channels ?? buildV4ChannelRegistry());
     const evaluated = await registry.evaluate({
       root,
@@ -822,7 +825,7 @@ export async function rankMapV2(root, graph, task, {
     lists.push({ id: 'centrality', weight: 1, items: centrality(allowedSet, graph.edges) });
   }
   const tier = new Map(exact.map(({ path, tier: value }) => [path, value]));
-  const calState = twoStage && loadedCalibration?.adopted ? loadedCalibration : null;
+  const calState = leverOn('calibrated-fusion') && loadedCalibration?.adopted ? loadedCalibration : null;
   const calibrated = calState
     ? fuseCalibratedChannels(lists, calState.model, { adopted: true })
     : null;
@@ -833,7 +836,7 @@ export async function rankMapV2(root, graph, task, {
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
   let docTokensByPath = null;
   let qTerms = null;
-  if (twoStage) {
+  if (leverOn('gam-ranker') || leverOn('diversify')) {
     qTerms = new Set(fieldQueryTerms(task));
     docTokensByPath = new Map();
     for (const r of entityRows ?? overlayRows ?? []) {
@@ -850,14 +853,21 @@ export async function rankMapV2(root, graph, task, {
       }
     }
   }
-  if (twoStage && loadedRanker?.adopted && loadedRanker?.model) {
+  if (leverOn('gam-ranker') && loadedRanker?.adopted && loadedRanker?.model) {
     const filesByPath = new Map((graph.files ?? []).map((f) => [f.path, f]));
+    const preCompletions = loadedGrammar.length > 0
+      ? completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3 })
+      : [];
+    const grammarConfMap = preCompletions.length
+      ? new Map(preCompletions.map((c) => [c.path, c.confidence]))
+      : null;
     sorted = applyGamRanker(sorted, {
       rankerModel: loadedRanker.model,
       calibratedContribs: calibrated?.contributions ?? null,
       entities,
       filesByPath,
       hitsMap,
+      grammarConfMap,
       qTermsCount: qTerms.size,
       docTokensByPath,
       queryTerms: qTerms,
@@ -866,23 +876,23 @@ export async function rankMapV2(root, graph, task, {
       kindPriorFn: kindPriorFor,
     }).sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
   }
-  const completionResult = twoStage && loadedGrammar.length > 0
+  const completionResult = leverOn('change-grammar') && loadedGrammar.length > 0
     ? applySetCompletion(
       sorted,
       completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3 }),
       { protectedHead: 3 },
     )
     : { ranked: sorted, applied: [] };
-  const diversifyResult = twoStage
+  const diversifyResult = leverOn('diversify')
     ? diversifyRankedList(completionResult.ranked, {
       queryTerms: [...(qTerms ?? [])],
       termWeights,
       docTokensByPath,
     })
     : { ranked: completionResult.ranked, diversified: [] };
-  const ranked = (twoStage
+  const ranked = (leverOn('two-stage')
     ? diversifyResult.ranked.slice(0, outputLimit ?? STAGE1_CAPS.output)
-    : sorted).map((row) => {
+    : diversifyResult.ranked).map((row) => {
     if (!twoStage || !calibrated?.contributions) return row;
     const contrib = calibrated.contributions.get(row.path);
     return contrib ? { ...row, prob: contrib.prob } : row;

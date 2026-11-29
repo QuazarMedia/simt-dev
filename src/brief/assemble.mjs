@@ -231,7 +231,10 @@ export async function assembleBrief({
   scopeSpans = false,
   seen = null,
   recordSeen = true,
+  v4Levers = null,
 } = {}) {
+  const effectiveV4Levers = v4Levers ?? flags?.v4Levers ?? null;
+  const useConformal = retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
   if (workScope !== null) return assembleScopedBrief({ root, task, budget, workScope, retrieval });
   const effectiveSeen = seen ?? flags?.seen ?? null;
   const isV3 = isV3OrHigher(retrieval);
@@ -255,7 +258,7 @@ export async function assembleBrief({
     if (selected || parts.length > 1 || constrained) {
       const { assembleCompositeBrief } = await import('./multi.mjs');
       const result = await assembleCompositeBrief({ root, task, parts: selected ? [selected] : parts,
-        paths, budget, flags, build, commands, section, subtask, retrieval, nash, scopeSpans: effectiveScopeSpans, seen: effectiveSeen, recordSeen });
+        paths, budget, flags, build, commands, section, subtask, retrieval, nash, scopeSpans: effectiveScopeSpans, seen: effectiveSeen, recordSeen, v4Levers: effectiveV4Levers });
       if (proof && !result.cold) result.proof = await summarizeProof(root, result.items, result.packed, budget, true);
       return result;
     }
@@ -403,10 +406,11 @@ export async function assembleBrief({
         sdm: true,
         hitsWalk: true,
         retrieval,
+        v4Levers: effectiveV4Levers,
       })
       : null;
     const ranked = v3Result?.ranked ?? rankFiles({ files, symbols: graph.symbols, edges: graph.edges, fts, bm25, embeddings, queryVector, task });
-    const confSet = retrieval === 'v4' && conformalState && ranked.length > 0
+    const confSet = useConformal && conformalState && ranked.length > 0
       ? conformalPredictionSet(ranked, conformalState)
       : null;
     if (confSet) {

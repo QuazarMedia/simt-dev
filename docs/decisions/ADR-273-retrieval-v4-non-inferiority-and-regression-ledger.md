@@ -1,7 +1,7 @@
 ---
 simt-affects: ["packages/bench/src/retrieval-ablation.mjs", "scripts/qualify-retrieval.mjs"]
 ---
-# ADR-271 — Retrieval promotion requires non-inferiority, multiplicity control and a regression ledger
+# ADR-273 — Retrieval promotion requires non-inferiority, multiplicity control and a regression ledger
 
 Status: accepted · 2026-11-29
 

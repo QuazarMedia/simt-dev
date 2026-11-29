@@ -427,6 +427,7 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
 
   // Merge duplicate channel ids (e.g. entity tier1 + tier2) keeping best rank per path
   const channelRanks = new Map();
+  const channelWeights = new Map();
   const channelQpp = {};
   const allPaths = new Set();
 
@@ -438,6 +439,8 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
       map = new Map();
       channelRanks.set(id, map);
     }
+    const w = Number(ch.weight ?? 1);
+    if (w > (channelWeights.get(id) ?? 0)) channelWeights.set(id, w);
     const qpp = computeQppMetrics(ch.items, ch.weight ?? 1);
     if (!channelQpp[id] || qpp.phi > channelQpp[id].phi) channelQpp[id] = qpp;
     for (let idx = 0; idx < ch.items.length; idx += 1) {
@@ -456,10 +459,15 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
 
   const contributions = new Map();
   const scored = [];
+  const calibratedSet = new Set(CALIBRATED_CHANNELS);
   const evalChannels = [...calibration.channels];
   const fallbackDense = !evalChannels.includes('embedding') && channelRanks.has('embedding');
   if (fallbackDense) evalChannels.push('embedding');
-  const fallbackDenseCurve = fallbackDense
+  const customChannels = [...channelRanks.keys()].filter(
+    (id) => !evalChannels.includes(id) && !calibratedSet.has(id) && (channelWeights.get(id) ?? 0) > 0,
+  ).sort(cmp);
+  for (const id of customChannels) evalChannels.push(id);
+  const fallbackDenseCurve = fallbackDense || customChannels.length
     ? [
       Math.min(0.95, baseRate * 4),
       Math.min(0.9, baseRate * 2.5),
@@ -474,14 +482,18 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
     const chContrib = {};
     for (const id of evalChannels) {
       const curveSet = calibration.curves[id];
-      if (!curveSet && id !== 'embedding') continue;
+      const isCustom = !curveSet && id !== 'embedding';
+      if (!curveSet && id !== 'embedding' && !customChannels.includes(id)) continue;
+      const rank = channelRanks.get(id)?.get(path) ?? null;
+      if (isCustom && rank === null) continue;
       const phi = channelQpp[id]?.phi ?? 0;
       const bucket = curveSet ? qppBucketFor(phi, calibration.thresholds?.[id]) : 1;
       const curve = curveSet ? (curveSet[bucket] ?? curveSet[1]) : fallbackDenseCurve;
-      const rank = channelRanks.get(id)?.get(path) ?? null;
       const bin = rankToBin(rank);
-      const p = curve[bin] ?? baseRate;
-      const lam = calibration.shrinkage?.[id] ?? 0.5;
+      const p = curve[bin] ?? (isCustom ? Math.min(0.95, baseRate * 1.2) : baseRate);
+      const lam = curveSet
+        ? (calibration.shrinkage?.[id] ?? 0.5)
+        : (isCustom ? (channelWeights.get(id) ?? 1) : (calibration.shrinkage?.[id] ?? 0.5));
       const nats = round6(lam * (logit(p) - baseLogit));
       totalLogit += nats;
       chContrib[id] = {

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
-import { ensureGit, git, simt as simtCli, tempDir } from './fixture.mjs';
+import { git, simt as simtCli, tempDir } from './fixture.mjs';
 
 const SNAPSHOT_URL = new URL('./fixtures/retrieval-v3/freeze.json', import.meta.url);
 const V3_OPTIONS = Object.freeze({

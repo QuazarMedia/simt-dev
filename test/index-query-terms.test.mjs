@@ -10,7 +10,7 @@ import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { computeQueryTermWeights, resolveQueryTermWeights, translationEntropyByTerm } from '../src/index/query-terms.mjs';
 import { rerankWithSdm } from '../src/index/sdm.mjs';
 import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
-import { ensureGit, git, tempDir } from './fixture.mjs';
+import { ensureGit, tempDir } from './fixture.mjs';
 
 test('computeQueryTermWeights ranks domain concepts, scope terms, and identifiers above boilerplate verbs', () => {
   const prompt = 'fix(backoff): please carefully inspect and verify whether retryJitterWindow behaves properly';

@@ -17,7 +17,7 @@ import { decomposePrompt } from '../src/brief/decompose.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
-import { BIN, ensureGit, git, simt, tempDir } from './fixture.mjs';
+import { BIN, ensureGit, simt, tempDir } from './fixture.mjs';
 
 function makeCalibrationDataset(count = 160) {
   const examples = [];

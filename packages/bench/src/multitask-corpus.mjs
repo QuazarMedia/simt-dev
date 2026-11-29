@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { basename, dirname, extname } from 'node:path';
+import { basename, extname } from 'node:path';
 
 import { languageExts } from '../../../src/ecosystem/records.mjs';
 import { truncateUtf8 } from '../../../src/index/commit-ir.mjs';

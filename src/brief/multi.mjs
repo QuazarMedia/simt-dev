@@ -13,6 +13,7 @@ import { rankSkills } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
 import { bindSubtaskAnchors } from './anchors.mjs';
+import { conformalPredictionSet, readConformalState } from './conformal.mjs';
 import { detailCommands, drillFooter, subtaskCoverage } from './drilldown.mjs';
 import { classifySubtaskIntents, isConfigPath, isDocPath, subtaskCommands } from './kind.mjs';
 import { keptSections } from './packet.mjs';
@@ -391,6 +392,24 @@ export async function assembleCompositeBrief({
   });
   const cut = new Set(packed.cut);
   await saveSeenLedger(seenState, items.filter((item) => !cut.has(item.id)));
+  let confidence = null;
+  if (retrieval === 'v4') {
+    const confState = await readConformalState(root);
+    if (confState) {
+      const merged = new Map();
+      for (const t of tasks) {
+        for (const f of t.files) {
+          const prev = merged.get(f.path);
+          if (!prev || (f.score ?? 0) > (prev.score ?? 0)) merged.set(f.path, f);
+        }
+      }
+      const rankedRows = [...merged.values()].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.path, b.path));
+      if (rankedRows.length > 0) {
+        const cs = conformalPredictionSet(rankedRows, confState);
+        confidence = { setSize: cs.setSize, alpha: cs.alpha, topProbability: cs.topProbability };
+      }
+    }
+  }
   const constraints = tasks.flatMap(({ id, constraints: rows }) => rows.map((row) => ({ subtaskId: id, ...row })));
   const structuredScopes = scopeSpans && pathScopes.size
     ? [...pathScopes.entries()]
@@ -402,6 +421,7 @@ export async function assembleCompositeBrief({
     sections: keptSections(items, packed.cut),
     ...(selected ? { decisions: selected.decisions } : {}),
     ...(seenSummary ? { seen: seenSummary } : {}),
+    ...(confidence ? { confidence } : {}),
     composite: {
       retrieval: isV3 ? retrieval : 'v2', subtasks: tasks, lanes, overlaps, taskOrder: { ...plan, obligations },
       constraints, subtaskCoverage: subtaskCoverage(tasks, items, packed.cut), drillDown,

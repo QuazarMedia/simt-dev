@@ -1,9 +1,10 @@
+import { CONFORMAL_STATE_KEY, fitConformalThreshold } from '../brief/conformal.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import { V3_BM25F_FIELDS } from './bm25f.mjs';
 import {
   CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY, fitChannelCalibration,
-  fuseCalibratedChannels, logit, qppBucketFor, rankToBin,
+  fuseCalibratedChannels, logit, qppBucketFor, rankToBin, sigmoid,
 } from './calibrate.mjs';
 import { readSqliteRows } from './persist.mjs';
 import {
@@ -464,16 +465,32 @@ export function fitAndPersistLearning(db, {
   const calibration = fitChannelCalibration(built.examples);
   const ranker = fitMonotoneGam(built.examples, calibration);
   const adoption = evaluateGamAdoption(built.examples, ranker, calibration);
+  const holdoutEx = built.examples.filter((ex) => ex.fold === 'holdout');
+  const conformal = fitConformalThreshold(holdoutEx.length ? holdoutEx : built.examples, {
+    getCandidateProb: (cand, ex) => {
+      const z = calibratedLogOddsForCandidate(cand, ex, calibration);
+      if (Array.isArray(calibration.candidateCalib) && calibration.candidateCalib.length) {
+        for (const bin of calibration.candidateCalib) {
+          if (z <= bin.maxScore) return bin.p;
+        }
+        return calibration.candidateCalib[calibration.candidateCalib.length - 1].p;
+      }
+      return sigmoid(z);
+    },
+  });
   const summary = {
     ...adoption,
     holdoutEce: calibration.metrics.holdoutEce,
     holdoutTop1Ece: calibration.metrics.holdoutTop1Ece,
+    conformalTau: conformal.tau,
+    conformalCoverage: conformal.coverage,
   };
 
   writeLearningState(db, 'training_meta', built.state);
   writeLearningState(db, CALIBRATION_STATE_KEY, calibration);
   writeLearningState(db, RANKER_STATE_KEY, ranker);
   writeLearningState(db, RANKER_ADOPTION_KEY, summary);
+  writeLearningState(db, CONFORMAL_STATE_KEY, conformal);
 
   return {
     reused: false,

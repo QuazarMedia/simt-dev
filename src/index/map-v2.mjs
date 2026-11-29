@@ -874,9 +874,13 @@ export async function rankMapV2(root, graph, task, {
       docTokensByPath,
     })
     : { ranked: completionResult.ranked, diversified: [] };
-  const ranked = twoStage
+  const ranked = (twoStage
     ? diversifyResult.ranked.slice(0, outputLimit ?? STAGE1_CAPS.output)
-    : sorted;
+    : sorted).map((row) => {
+    if (!twoStage || !calibrated?.contributions) return row;
+    const contrib = calibrated.contributions.get(row.path);
+    return contrib ? { ...row, prob: contrib.prob } : row;
+  });
   const evidence = explain
     ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path)), activeBm25Fields), effectiveFeedback, fusion.qpp, activeBm25Fields)
     : [];

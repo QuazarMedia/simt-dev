@@ -114,6 +114,7 @@ export async function briefCommand(args, flags, commands = []) {
         explain: explanation,
         proof: result.proof,
         ...(result.scopes ? { scopes: result.scopes } : {}),
+        ...(result.confidence ? { confidence: result.confidence } : {}),
         ...(result.seen ? { seen: result.seen } : {}),
         ...result.composite,
         text: packed.text,

@@ -39,6 +39,7 @@ import { join } from 'node:path';
 
 import { CLI, STATE_DIR } from '../name.mjs';
 import { parse as parseRegion } from '../projection/markers.mjs';
+import { conformalPredictionSet, readConformalState } from './conformal.mjs';
 import { assembleScopedBrief } from './local-work.mjs';
 import { DEFAULT_BRIEF_BYTES, PROMPT_CAP_BYTES, buildPacket, collect, keptSections } from './packet.mjs';
 import { buildProofPacket } from './proof.mjs';
@@ -234,7 +235,7 @@ export async function assembleBrief({
   if (workScope !== null) return assembleScopedBrief({ root, task, budget, workScope, retrieval });
   const effectiveSeen = seen ?? flags?.seen ?? null;
   const isV3 = isV3OrHigher(retrieval);
-  const effectiveScopeSpans = scopeSpans || isV3;
+  let effectiveScopeSpans = scopeSpans || isV3;
   // A view is the same packet with the other sections never collected, so it shares the
   // packer, the budget and the cut line rather than a second arithmetic (ADR-226).
   const section = only === null ? null : String(only).toUpperCase();
@@ -275,7 +276,7 @@ export async function assembleBrief({
   const pending = named ? parsePathList(paths) : null;
 
   const searching = task.trim().length > 0;
-  const [graph, preloadedBundle] = await Promise.all([
+  const [graph, preloadedBundle, conformalState] = await Promise.all([
     loadLiveGraph(root, {
       build,
       text: !isV3 && searching,
@@ -288,6 +289,7 @@ export async function assembleBrief({
     isV3 && searching ? searchFtsBm25FBundle(root, task, {
       fields: retrieval === 'v4' ? BM25F_FIELDS : V3_BM25F_FIELDS,
     }).catch(() => null) : null,
+    retrieval === 'v4' && searching ? readConformalState(root) : null,
   ]);
   if (graph.cold) {
     return { cold: true, broken: graph.broken === true, indexError: graph.indexError ?? null };
@@ -380,6 +382,8 @@ export async function assembleBrief({
   // for the ranking that produces it.
   let focused = [];
   let singleScopes = null;
+  let confidence = null;
+  let likelyLimit = LIKELY_FILES;
   if (need(['FILES', 'TESTS', 'DECISIONS', 'LESSONS', 'FEDERATION', 'CAUTIONS'])) {
     const bm25 = !isV3 && searching ? await searchFtsBm25(root, task, { fts }) : [];
     const queryVector =
@@ -402,6 +406,26 @@ export async function assembleBrief({
       })
       : null;
     const ranked = v3Result?.ranked ?? rankFiles({ files, symbols: graph.symbols, edges: graph.edges, fts, bm25, embeddings, queryVector, task });
+    const confSet = retrieval === 'v4' && conformalState && ranked.length > 0
+      ? conformalPredictionSet(ranked, conformalState)
+      : null;
+    if (confSet) {
+      confidence = {
+        setSize: confSet.setSize,
+        alpha: confSet.alpha,
+        topProbability: confSet.topProbability,
+      };
+      if (confSet.mode === 'deep') {
+        effectiveScopeSpans = true;
+        likelyLimit = confSet.setSize;
+      } else if (confSet.mode === 'breadth') {
+        effectiveScopeSpans = false;
+        likelyLimit = Math.min(12, confSet.setSize);
+        packet.add('ADVICE', `broad conformal set (${confSet.setSize} files) — run \`${CLI} map --task "${task.slice(0, 60)}"\` to narrow`, {
+          why: ['conformal prediction set exceeded 6 files at alpha=0.1'],
+        });
+      }
+    }
     // A resolver hit is the task's own words against a path or symbol; a fused score is
     // positive for graph neighbours and BM25 body hits too. When nothing resolves, those
     // rows stay as context and the caution below says so. When something does resolve, keep
@@ -412,6 +436,11 @@ export async function assembleBrief({
     focused = spelledMatched.length > 0
       ? spelledMatched
       : matched > 0 ? ranked.filter((row) => row.resolver > 0) : ranked;
+    if (confSet?.mode === 'deep' && confSet.set.length > 0 && spelledMatched.length === 0) {
+      const confPaths = new Set(confSet.set.map((r) => r.path));
+      const narrowed = focused.filter((r) => confPaths.has(r.path));
+      if (narrowed.length > 0) focused = narrowed;
+    }
     if (task.trim().length > 0 && matched === 0) {
       packet.add('CAUTIONS', 'matched 0: no path or symbol matches this task’s words, so FILES is context rather than a match', {
         hard: true,
@@ -426,7 +455,7 @@ export async function assembleBrief({
         import('./render.mjs'),
       ]);
       const renderedPaths = rendered.files.map(({ path }) => path);
-      const liveScopes = await resolveLiveScopes(root, renderedPaths.slice(0, LIKELY_FILES), graph);
+      const liveScopes = await resolveLiveScopes(root, renderedPaths.slice(0, likelyLimit), graph);
       const entrypoints = graph.csrView && !graph._dirtyBinding
         ? graph.csrView.symbolEntrypointsForPaths(renderedPaths)
         : symbolEntrypoints(graph.symbolGraph?.edges ?? []);
@@ -499,7 +528,7 @@ export async function assembleBrief({
     });
   }
 
-  const likely = focused.slice(0, LIKELY_FILES).map((row) => row.path);
+  const likely = focused.slice(0, likelyLimit).map((row) => row.path);
   const untested = [];
   if (need(['TESTS', 'CAUTIONS'])) {
     packet.add('TESTS', `the index knows direct importers; \`${CLI} tests <path>\` is the authority for multi-line and dynamic imports`, {
@@ -722,6 +751,7 @@ export async function assembleBrief({
     root, kind, basis, task, scope, budget, items, packed, sections, proof: proofSummary,
     ...(selectedDecisions ? { decisions: selectedDecisions } : {}),
     ...(isV3 ? { retrieval } : {}),
+    ...(confidence ? { confidence } : {}),
     ...(singleScopes ? { scopes: singleScopes } : {}),
     ...(seenSummary ? { seen: seenSummary } : {}),
   };

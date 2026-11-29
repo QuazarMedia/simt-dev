@@ -1,0 +1,147 @@
+import { readSqliteRows } from '../index/persist.mjs';
+import { cmp } from '../util/sort.mjs';
+
+export const CONFORMAL_STATE_KEY = 'conformal_v4';
+export const DEFAULT_CONFORMAL_ALPHA = 0.1;
+
+const round4 = (v) => Math.round(v * 1e4) / 1e4;
+const round6 = (v) => Math.round(v * 1e6) / 1e6;
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+/**
+ * Split-conformal calibration over held-out examples:
+ * non-conformity score s_i = 1 - max_{d in positives} P_hat(d).
+ * Threshold tau_hat is the ceil((n + 1) * (1 - alpha)) / n quantile.
+ */
+export function fitConformalThreshold(holdoutExamples, {
+  alpha = DEFAULT_CONFORMAL_ALPHA,
+  getCandidateProb = null,
+} = {}) {
+  const scores = [];
+  for (const ex of holdoutExamples ?? []) {
+    const posSet = new Set(ex.positives ?? []);
+    if (!posSet.size) continue;
+    let bestGold = 0;
+    for (const cand of ex.candidates ?? []) {
+      if (!posSet.has(cand.path)) continue;
+      const p = getCandidateProb ? getCandidateProb(cand, ex) : (cand.prob ?? 0);
+      if (p > bestGold) bestGold = p;
+    }
+    scores.push(round6(clamp01(1 - bestGold)));
+  }
+  const n = scores.length;
+  if (n === 0) {
+    return {
+      version: 1,
+      alpha,
+      tau: 1,
+      threshold: 0,
+      sampleCount: 0,
+      coverage: 1,
+    };
+  }
+  scores.sort((a, b) => a - b);
+  const rank = Math.min(n, Math.max(1, Math.ceil((n + 1) * (1 - alpha))));
+  const tau = round6(scores[rank - 1]);
+  const covered = scores.filter((s) => s <= tau).length;
+
+  return {
+    version: 1,
+    alpha,
+    tau,
+    threshold: round6(clamp01(1 - tau)),
+    sampleCount: n,
+    coverage: round4(covered / n),
+  };
+}
+
+/** Measure empirical split-conformal coverage on an evaluation fold. */
+export function evaluateConformalCoverage(examples, tau, getCandidateProb = null) {
+  let total = 0;
+  let covered = 0;
+  const threshold = clamp01(1 - tau);
+  for (const ex of examples ?? []) {
+    const posSet = new Set(ex.positives ?? []);
+    if (!posSet.size) continue;
+    total += 1;
+    const hit = (ex.candidates ?? []).some((cand) => {
+      if (!posSet.has(cand.path)) return false;
+      const p = getCandidateProb ? getCandidateProb(cand, ex) : (cand.prob ?? 0);
+      return p >= threshold - 1e-12;
+    });
+    if (hit) covered += 1;
+  }
+  return {
+    total,
+    covered,
+    coverage: total > 0 ? round4(covered / total) : 1,
+  };
+}
+
+function calibratedProbForRow(row, maxScore) {
+  if (typeof row?.prob === 'number' && Number.isFinite(row.prob)) return clamp01(row.prob);
+  if (typeof row?.calibratedProbability === 'number' && Number.isFinite(row.calibratedProbability)) {
+    return clamp01(row.calibratedProbability);
+  }
+  const s = typeof row?.rank === 'number' ? row.rank : (row?.score ?? 0);
+  if (!(maxScore > 0)) return 0;
+  return clamp01(s / maxScore);
+}
+
+/**
+ * Form the conformal prediction set `{ d : P_hat(d) >= 1 - tau }` and select the
+ * confidence-adaptive brief mode (`deep` for 1-2 files, `breadth` for > 6, else `balanced`).
+ */
+export function conformalPredictionSet(ranked, conformalState) {
+  const list = Array.isArray(ranked) ? ranked : [];
+  const alpha = conformalState?.alpha ?? DEFAULT_CONFORMAL_ALPHA;
+  const tau = conformalState?.tau ?? 1;
+  const threshold = clamp01(1 - tau);
+
+  const maxScore = list.reduce((m, r) => Math.max(m, r?.rank ?? r?.score ?? 0), 0);
+  const scored = list.map((row) => ({
+    ...row,
+    prob: round4(calibratedProbForRow(row, maxScore)),
+  }));
+
+  const set = scored
+    .filter((row) => row.prob >= threshold - 1e-12)
+    .sort((a, b) => b.prob - a.prob || (b.rank ?? 0) - (a.rank ?? 0) || cmp(a.path, b.path));
+
+  const setSize = set.length;
+  const topProbability = round4(scored[0]?.prob ?? 0);
+  const mode = setSize >= 1 && setSize <= 2 ? 'deep' : (setSize > 6 ? 'breadth' : 'balanced');
+
+  return {
+    set,
+    setSize,
+    alpha,
+    tau,
+    threshold: round6(threshold),
+    topProbability,
+    mode,
+  };
+}
+
+export async function readConformalState(root) {
+  if (!root) return null;
+  const { rows, error } = await readSqliteRows(
+    root,
+    'select key, value from learning_state where key in (?, ?)',
+    [CONFORMAL_STATE_KEY, 'ranker_adoption_v4'],
+    { legacySql: null },
+  );
+  if (error || !rows?.length) return null;
+  const byKey = new Map(rows.map((r) => [r.key, r.value]));
+  const rawConf = byKey.get(CONFORMAL_STATE_KEY);
+  const rawAdopt = byKey.get('ranker_adoption_v4');
+  if (!rawConf) return null;
+  try {
+    const conf = JSON.parse(rawConf);
+    const adopt = rawAdopt ? JSON.parse(rawAdopt) : null;
+    if (adopt && adopt.adopted !== 1 && adopt.adopted !== true) return null;
+    return conf;
+  } catch {
+    return null;
+  }
+}

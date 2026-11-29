@@ -419,7 +419,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 | R21 | Isolated compat, v7→v8 migration & CLI/MCP parity | 5 | rollout | M | R20 | M | — | v3 on v8 byte-identical; isolated suite 100% | Complete | 1f72f6bc · test: node --test --test-concurrency=4 test/retrieval-v3-compat.test.mjs test/parity.test.mjs test/mcp-spec.test.mjs test/index-decisions.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R22 | Learned-artefact determinism audit | 5 | rollout | S | R20 | S | — | byte-identical v8 tables across runs/orders | Complete | 376a949b · test: node --test --test-concurrency=4 test/retrieval-v4-determinism.test.mjs test/index-doc-expansion.test.mjs test/index-ranker.test.mjs test/index-calibrate.test.mjs test/index-training.test.mjs test/index-translation.test.mjs test/index-change-grammar.test.mjs test/brief-conformal.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R23 | Ratify ADRs; promote v4 only through the gate | 6 | rollout | S | R21, R22 | S | P1 | ADRs landed; rollback on same cache | Complete | d314a148 · test: node --test --test-concurrency=4 test/decisions-index.test.mjs test/shipped-decisions.test.mjs test/index-decisions.test.mjs test/retrieval-v3-freeze.test.mjs |
-| R24 | Docs, explain codes & receiver-clean guide | 6 | rollout | S | R23 | S | — | docs/spec/genericity/shipped tests 100% | Queued | — |
+| R24 | Docs, explain codes & receiver-clean guide | 6 | rollout | S | R23 | S | — | docs/spec/genericity/shipped tests 100% | Complete | 95411086 · test: node --test --test-concurrency=4 test/docs.test.mjs test/spec.test.mjs test/genericity.test.mjs test/shipped.test.mjs test/shipped-decisions.test.mjs |
 
 ## 12. Risks and how determinism and no-regression survive
 

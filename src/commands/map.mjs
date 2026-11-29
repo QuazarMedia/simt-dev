@@ -73,7 +73,8 @@ export async function mapCommand(args, flags) {
     })
     : null;
   const ranked = result?.ranked ?? rankFiles({ ...loaded, bm25, queryVector, task });
-  const rendered = renderMap(ranked, loaded.symbols, { level, budget });
+  const symbolSource = loaded.csrView && !loaded._dirtySymbols ? loaded.csrView : loaded.symbols;
+  const rendered = renderMap(ranked, symbolSource, { level, budget });
   // What the ranking is an answer to. `unmatched` says no path or symbol mentioned the
   // task; the list can then be the graph hub or BM25 body hits, both context rather than
   // a match. Reading a fused score as a hit is how `map --task zebracorn` looked useful,

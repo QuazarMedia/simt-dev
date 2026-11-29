@@ -168,7 +168,8 @@ export function rankFiles({
  * Prefiltered symbol+path resolver and bounded 1-hop personalized file-import PageRank.
  * Shares the v1 resolver and PageRank mechanics while staying sub-millisecond at 10k files.
  */
-export function rankByFileGraph({ files, edges, symbols, task, allowPath = null, limit = 60 } = {}) {
+export function rankByFileGraph({ files, edges, symbols, task, allowPath = null, limit = 60, csrView = null } = {}) {
+  if (csrView) return csrView.rankByFileGraph({ task, allowPath, limit });
   const { text, terms } = termsOf(task);
   const scopeMatch = String(task ?? '').trim().match(/^[a-z]+\(([^)]+)\):/i);
   const scopeTokens = new Set(
@@ -298,10 +299,30 @@ export function rankByFileGraph({ files, edges, symbols, task, allowPath = null,
  * @param {{level?: string, budget?: number}} [opts]
  */
 export function renderMap(ranked, symbols, { level = 'outline', budget = DEFAULT_BUDGET } = {}) {
-  const byPath = groupSymbols(symbols);
+  const csrView = symbols && typeof symbols.symbolsForPaths === 'function' ? symbols : null;
+  let byPath;
+  if (level === 'outline') {
+    byPath = new Map();
+  } else if (csrView) {
+    const paths = new Set();
+    const step = 64;
+    for (let i = 0; i < Math.min(ranked.length, step); i += 1) paths.add(ranked[i].path);
+    if (ranked.length > step && budget === 0) {
+      for (let i = step; i < ranked.length; i += 1) paths.add(ranked[i].path);
+    }
+    byPath = groupSymbols(csrView.symbolsForPaths(paths));
+  } else {
+    byPath = groupSymbols(symbols);
+  }
   const blocks = [];
   let used = 0;
-  for (const row of ranked) {
+  for (let idx = 0; idx < ranked.length; idx += 1) {
+    const row = ranked[idx];
+    if (csrView && level !== 'outline' && !byPath.has(row.path) && idx >= 64) {
+      const nextPaths = new Set();
+      for (let j = idx; j < Math.min(ranked.length, idx + 64); j += 1) nextPaths.add(ranked[j].path);
+      for (const [p, list] of groupSymbols(csrView.symbolsForPaths(nextPaths))) byPath.set(p, list);
+    }
     const block = renderEntry(row.path, byPath.get(row.path) ?? [], level);
     const gap = blocks.length === 0 ? 0 : 1;
     const bytes = Buffer.byteLength(block);
@@ -498,7 +519,7 @@ export function formatRecall(result) {
   return `${line}\nembeddings ${verdict} the ${EMBED_RECALL_GAIN_LABEL} bar (${delta}); ${EMBEDDINGS_DEFAULT_REASON}${tree}`;
 }
 
-function pageRank(nodes, links, scores) {
+export function pageRank(nodes, links, scores) {
   const n = nodes.length;
   const pers = new Array(n).fill(0);
   let mass = 0;
@@ -538,7 +559,7 @@ function pageRank(nodes, links, scores) {
   return rank;
 }
 
-function buildLinks(nodes, edges, index) {
+export function buildLinks(nodes, edges, index) {
   const weight = new Map();
   const usable = edges.filter(
     (edge) =>
@@ -699,7 +720,7 @@ function directoryOf(path) {
   return slash < 0 ? '' : path.slice(0, slash);
 }
 
-function mentions(text, term) {
+export function mentions(text, term) {
   let count = 0;
   let from = 0;
   while (from < text.length) {
@@ -711,7 +732,7 @@ function mentions(text, term) {
   return count;
 }
 
-function termsOf(task) {
+export function termsOf(task) {
   const text = String(task ?? '').toLowerCase();
   const terms = new Set();
   for (const word of text.split(/[^a-z0-9./-]+/)) {
@@ -724,7 +745,7 @@ function termsOf(task) {
   return { text, terms };
 }
 
-function segments(path) {
+export function segments(path) {
   const lower = path.toLowerCase();
   const out = [];
   for (const part of lower.split('/')) {
@@ -734,7 +755,7 @@ function segments(path) {
   return out;
 }
 
-function stemOf(path) {
+export function stemOf(path) {
   const base = path.slice(path.lastIndexOf('/') + 1);
   const dot = base.lastIndexOf('.');
   return dot > 0 ? base.slice(0, dot) : base;

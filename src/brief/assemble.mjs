@@ -290,7 +290,7 @@ export async function assembleBrief({
     return { cold: true, broken: graph.broken === true, indexError: graph.indexError ?? null };
   }
   const graphStale = graph.stale === true;
-  const { files, symbols, edges, fts = [], embeddings = [] } = graph;
+  const { files, fts = [], embeddings = [] } = graph;
   const filePaths = new Set(files.map((file) => file.path));
   // A path the task spells is its scope, and the strongest evidence any section has: it
   // is what the reader already decided to touch. Emptying the scope for every task left
@@ -398,7 +398,7 @@ export async function assembleBrief({
         retrieval,
       })
       : null;
-    const ranked = v3Result?.ranked ?? rankFiles({ files, symbols, edges, fts, bm25, embeddings, queryVector, task });
+    const ranked = v3Result?.ranked ?? rankFiles({ files, symbols: graph.symbols, edges: graph.edges, fts, bm25, embeddings, queryVector, task });
     // A resolver hit is the task's own words against a path or symbol; a fused score is
     // positive for graph neighbours and BM25 body hits too. When nothing resolves, those
     // rows stay as context and the caution below says so. When something does resolve, keep
@@ -415,16 +415,21 @@ export async function assembleBrief({
         why: ['a body hit or a graph neighbour is not path or symbol evidence about this task'],
       });
     }
-    const rendered = renderMap(focused, symbols, { level: 'names', budget: budget > 0 ? budget * MAP_FACTOR : 0 });
+    const useCsrSyms = Boolean(graph.csrView && !graph._dirtySymbols);
+    const rendered = renderMap(focused, useCsrSyms ? graph.csrView : graph.symbols, { level: 'names', budget: budget > 0 ? budget * MAP_FACTOR : 0 });
     if (effectiveScopeSpans && rendered.files.length) {
       const [{ resolveLiveScopes, selectFileScopes }, { compactScopedFileLine, symbolEntrypoints }] = await Promise.all([
         import('./scopes.mjs'),
         import('./render.mjs'),
       ]);
-      const liveScopes = await resolveLiveScopes(root, rendered.files.slice(0, LIKELY_FILES).map(({ path }) => path), graph);
-      const entrypoints = symbolEntrypoints(graph.symbolGraph?.edges ?? []);
+      const renderedPaths = rendered.files.map(({ path }) => path);
+      const liveScopes = await resolveLiveScopes(root, renderedPaths.slice(0, LIKELY_FILES), graph);
+      const entrypoints = graph.csrView && !graph._dirtyBinding
+        ? graph.csrView.symbolEntrypointsForPaths(renderedPaths)
+        : symbolEntrypoints(graph.symbolGraph?.edges ?? []);
+      const scopedSymbols = useCsrSyms ? graph.csrView.symbolsForPaths(renderedPaths) : graph.symbols;
       const symbolsByPath = new Map();
-      for (const sym of symbols) {
+      for (const sym of scopedSymbols) {
         const bucket = symbolsByPath.get(sym.path) ?? [];
         bucket.push(sym);
         symbolsByPath.set(sym.path, bucket);
@@ -497,9 +502,12 @@ export async function assembleBrief({
     packet.add('TESTS', `the index knows direct importers; \`${CLI} tests <path>\` is the authority for multi-line and dynamic imports`, {
       why: ['a cheap packet and an exact answer are different questions'],
     });
+    const importEdges = graph.csrView && !graph._dirtyBinding
+      ? graph.csrView.importEdgesToTargets(likely)
+      : graph.edges.filter((edge) => edge.kind === 'import');
     for (const path of likely) {
       // The packet's own edges, walked by the same function `tests` uses .
-      const found = coverage({ files, imports: edges.filter((edge) => edge.kind === 'import') }, [path], {
+      const found = coverage({ files, imports: importEdges }, [path], {
         transitive: false,
       });
       if (found.length === 0) untested.push(path);

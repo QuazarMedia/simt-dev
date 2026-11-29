@@ -1,12 +1,14 @@
-import { realpath } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { gitPaths } from '../sys/git.mjs';
 import { cmp } from '../util/sort.mjs';
 import { bindSymbols, BINDING_VERSION, symbolNodePaths } from './bind.mjs';
+import { readCsrSnapshot } from './csr-snapshot.mjs';
 import { createImportResolver, extract, resolveImports } from './extract.mjs';
 import { readCochange, readLiveSnapshot, readNarrowBindings } from './graph-read.mjs';
 import { buildOverlay, filterAllowed, readWorktreeFile, revisionOf } from './overlay.mjs';
-import { gitIndexStamp, treeDigest } from './persist.mjs';
+import { gitIndexStamp, readSqliteRows, treeDigest } from './persist.mjs';
 import {
   BLOB_CAP, blobSizes, blobTexts, buildFieldedFtsBodies, buildFtsBodies,
   langOf, lsFiles, packageOf, readEmbeddings,
@@ -99,35 +101,271 @@ export async function loadLiveGraph(root, options = {}) {
   // crashes node:sqlite. Unsafe (or absent) stamps take the slow path that computes one.
   const stamp = useStampFast ? await gitIndexStamp(root) : null;
   const fastStamp = stamp?.safe ? stamp.stamp : null;
+  const csrEligible = Boolean(useStampFast && !text && !policy && retainTargets.length === 0 && rangePaths.length === 0 && !checkScope);
+  let csr = null;
+  let csrMetaMap = null;
 
   if (fastStamp !== null) {
-    [snapshot, changes, embeddings, changesets] = await Promise.all([
+    if (csrEligible) {
+      const [csrRes, metaRes, chgRes, embRes] = await Promise.all([
+        readCsrSnapshot(root),
+        readSqliteRows(root, "select key, value from meta where key in ('tree','build','fts_fields','git_index_stat','binding_version')"),
+        worktreeChanges(root),
+        embed ? readEmbeddings(root) : [],
+      ]);
+      changes = chgRes;
+      embeddings = embRes;
+      if (!metaRes.error && metaRes.rows?.length) {
+        csrMetaMap = Object.fromEntries(metaRes.rows.map(({ key, value }) => [key, value]));
+        if (csrRes && csrMetaMap.build && csrRes.meta.build === csrMetaMap.build
+          && csrRes.meta.tree === csrMetaMap.tree && csrMetaMap.git_index_stat === fastStamp
+          && (!fielded || csrRes.meta.ftsFields === '1')
+          && (!binding || csrRes.meta.bindingVersion === BINDING_VERSION)) {
+          csr = csrRes;
+        }
+      }
+    }
+    if (!csr) {
+      [snapshot, changes, embeddings, changesets] = await Promise.all([
+        readLiveSnapshot(root, {
+          text, fielded: false, binding, indexStat: fastStamp,
+          bindingEdits: false, lightweight: true, rangePaths,
+        }),
+        changes ?? worktreeChanges(root),
+        embeddings ?? (embed ? readEmbeddings(root) : []),
+        cochange ? readCochange(root) : [],
+      ]);
+      stampMatched = Boolean(fastStamp && !snapshot.error && snapshot.meta.build && snapshot.meta.git_index_stat === fastStamp);
+    }
+  } else {
+    const gitState = options.gitState ?? readWorktreeState(root);
+    if (csrEligible) {
+      const [csrRes, metaRes, gitPair, embRes] = await Promise.all([
+        readCsrSnapshot(root),
+        readSqliteRows(root, "select key, value from meta where key in ('tree','build','fts_fields','git_index_stat','binding_version')"),
+        gitState,
+        embed ? readEmbeddings(root) : [],
+      ]);
+      [listed, changes] = gitPair;
+      embeddings = embRes;
+      if (!metaRes.error && metaRes.rows?.length) {
+        csrMetaMap = Object.fromEntries(metaRes.rows.map(({ key, value }) => [key, value]));
+        if (csrRes && csrMetaMap.build && csrRes.meta.build === csrMetaMap.build
+          && csrRes.meta.tree === csrMetaMap.tree && treeDigest(listed) === csrMetaMap.tree
+          && (!fielded || csrRes.meta.ftsFields === '1')
+          && (!binding || csrRes.meta.bindingVersion === BINDING_VERSION)) {
+          csr = csrRes;
+        }
+      }
+      if (!csr) {
+        const dirtyCodeList = changes.filter(({ path, status }) => status !== 'deleted' && langOf(path, root) !== '').map(({ path }) => path);
+        const hasDeletedCode = changes.some(({ path, status }) => status === 'deleted' && langOf(path, root) !== '');
+        [snapshot, changesets] = await Promise.all([
+          readLiveSnapshot(root, {
+            text, fielded: false, binding, tree: treeDigest(listed),
+            bindingEdits: dirtyCodeList.length > 0 || hasDeletedCode,
+            dirtyPaths: hasDeletedCode ? [] : dirtyCodeList,
+            lightweight: true, rangePaths,
+          }),
+          cochange ? readCochange(root) : [],
+        ]);
+      }
+    } else {
+      const snapshotState = binding || nativeLexical ? Promise.resolve(gitState).then(([l, dirty]) => {
+        const dirtyCodeList = dirty.filter(({ path, status }) => status !== 'deleted' && langOf(path, root) !== '').map(({ path }) => path);
+        const hasDeletedCode = dirty.some(({ path, status }) => status === 'deleted' && langOf(path, root) !== '');
+        return readLiveSnapshot(root, {
+          text, fielded: fielded && !nativeLexical, binding, tree: treeDigest(l),
+          bindingEdits: dirtyCodeList.length > 0 || hasDeletedCode,
+          dirtyPaths: hasDeletedCode ? [] : dirtyCodeList,
+          lightweight: nativeLexical, rangePaths,
+        });
+      }) : readLiveSnapshot(root, { text, fielded });
+      let gitPair;
+      [snapshot, gitPair, embeddings, changesets] = await Promise.all([
+        snapshotState, gitState, embed ? readEmbeddings(root) : [], cochange ? readCochange(root) : [],
+      ]);
+      [listed, changes] = gitPair;
+    }
+  }
+
+  if (csr) {
+    const allowedCsr = candidatePaths(changes, policy);
+    const csrReads = new Map();
+    let csrCanonical;
+    const csrOverlay = await buildOverlay({
+      changes: allowedCsr,
+      read: async (path) => {
+        csrCanonical ??= await realpath(root);
+        const bytes = await readWorktreeFile(csrCanonical, path, BLOB_CAP);
+        if (bytes === null) return null;
+        const body = bytes.toString('utf8');
+        csrReads.set(path, body);
+        return body;
+      },
+    });
+    const csrTombstones = new Set(csrOverlay.tombstones.map(({ path }) => path));
+    const csrOverlayNodes = new Map(csrOverlay.nodes.map((node) => [node.source, node]));
+    const csrProblems = new Set(csrOverlay.unreadable);
+    if (csrTombstones.size === 0 && csrProblems.size === 0 && csrOverlayNodes.size <= 16) {
+      let hasUnsafe = false;
+      const csrView = csr.csrView;
+      for (const path of csrOverlayNodes.keys()) {
+        if (FAST_UNSAFE.test(path)) { hasUnsafe = true; break; }
+      }
+      const addedCode = [...csrOverlayNodes.keys()].some((path) => csrView.fileId(path) < 0 && langOf(path, root) !== '');
+      if (!hasUnsafe && !addedCode) {
+        const baseGraph = csr.materializeGraph({ includeHits: true });
+        if (csrOverlayNodes.size === 0) {
+          return {
+            ...baseGraph,
+            embeddings: embed ? embeddings : [],
+            cochange: cochange ? baseGraph.cochange : [],
+            freshness: { state: 'current', base: 'current' },
+            basis: {
+              index: { build: csr.meta.build ?? null, tree: csr.meta.tree ?? null },
+              overlay: { applied: false, revision: csrOverlay.revision, readPaths: [], unreadable: [] },
+            },
+          };
+        }
+        const packageCache = new Map();
+        const parsedDirty = new Map();
+        const dirtyCodePaths = [];
+        const files = [...baseGraph.files];
+        for (const [path, node] of csrOverlayNodes) {
+          const fid = csrView.fileId(path);
+          const old = fid >= 0 ? files[fid] : null;
+          const body = csrReads.get(path);
+          const lang = old?.lang || langOf(path, root);
+          const file = {
+            path, lang, blob: null, bytes: Buffer.byteLength(body),
+            pkg: old?.pkg ?? await packageOf(root, path, packageCache),
+            provenance: 'worktree', revision: node.revision,
+          };
+          const parsed = parseFile(root, path, body, file, { text: false, fielded, binding });
+          parsedDirty.set(path, { file, parsed });
+          if (fid >= 0) files[fid] = file;
+          else {
+            let lo = 0;
+            let hi = files.length;
+            while (lo < hi) {
+              const mid = (lo + hi) >>> 1;
+              if (cmp(files[mid].path, path) < 0) lo = mid + 1;
+              else hi = mid;
+            }
+            files.splice(lo, 0, file);
+          }
+          if (lang) dirtyCodePaths.push(path);
+        }
+        let symbols = baseGraph.symbols;
+        let edges = baseGraph.edges;
+        const fieldedRows = [];
+        symbols = symbols.filter(({ path }) => !parsedDirty.has(path));
+        for (const { parsed } of parsedDirty.values()) {
+          if (parsed.symbols.length) symbols.push(...parsed.symbols);
+          if (parsed.fielded.length) fieldedRows.push(...parsed.fielded);
+        }
+        if (dirtyCodePaths.length > 0) {
+          const pathSet = new Set(files.map(({ path }) => path));
+          const resolveImport = createImportResolver(pathSet);
+          edges = edges.filter(({ src }) => !parsedDirty.has(src));
+          for (const path of dirtyCodePaths) {
+            const { file, parsed } = parsedDirty.get(path);
+            for (const edge of resolveImports(path, parsed.file.imports ?? [], pathSet, file.lang, resolveImport)) {
+              edges.push({ ...edge, provenance: 'worktree' });
+            }
+          }
+        }
+        let symbolGraph = baseGraph.symbolGraph;
+        if (binding && dirtyCodePaths.length > 0 && symbolGraph) {
+          const narrowScope = new Set(dirtyCodePaths);
+          for (const { src, dst, kind } of baseGraph.edges) {
+            if (kind && kind !== 'import') continue;
+            if (narrowScope.has(dst)) narrowScope.add(src);
+            else if (narrowScope.has(src)) narrowScope.add(dst);
+          }
+          const needFromDb = [...narrowScope].filter((path) => !parsedDirty.has(path));
+          const byPath = new Map();
+          if (needFromDb.length > 0) {
+            const needSet = new Set(needFromDb);
+            for (const row of files) {
+              if (needSet.has(row.path)) {
+                byPath.set(row.path, row);
+                if (byPath.size === needSet.size) break;
+              }
+            }
+          }
+          let dbBindings = null;
+          const parsedNeighbours = new Map();
+          if (needFromDb.length > 0 && needFromDb.length <= 8) {
+            try {
+              const bodies = await Promise.all(needFromDb.map((path) => readFile(join(root, path), 'utf8')));
+              for (let i = 0; i < needFromDb.length; i += 1) {
+                const path = needFromDb[i];
+                const row = byPath.get(path);
+                if (!row) continue;
+                parsedNeighbours.set(path, parseFile(root, path, bodies[i], row, { text: false, fielded: false, binding: true }).file);
+              }
+            } catch {
+              parsedNeighbours.clear();
+            }
+          }
+          if (needFromDb.length > 0 && parsedNeighbours.size < needFromDb.length) {
+            dbBindings = await readNarrowBindings(root, needFromDb);
+          }
+          const evidence = [];
+          for (const path of narrowScope) {
+            const dirtyEntry = parsedDirty.get(path);
+            if (dirtyEntry) evidence.push(dirtyEntry.parsed.file);
+            else if (parsedNeighbours.has(path)) evidence.push(parsedNeighbours.get(path));
+            else {
+              const extra = dbBindings?.get(path);
+              const row = byPath.get(path);
+              if (row && extra) evidence.push({ ...row, ...extra });
+            }
+          }
+          const scopeSymbols = symbols.filter(({ path }) => narrowScope.has(path));
+          const { ownerRows } = bindSymbols(evidence, scopeSymbols);
+          const keptEdges = symbolGraph.edges.filter(({ path }) => !narrowScope.has(path));
+          const updatedEdges = [...ownerRows].flatMap(([path, owner]) =>
+            owner.edges.map((edge) => ({ path, ...edge, provenance: csrReads.has(path) ? 'worktree' : 'committed' })));
+          symbolGraph = { ...symbolGraph, edges: [...keptEdges, ...updatedEdges] };
+        }
+        return {
+          files, symbols, edges, fts: [], fieldedRows,
+          embeddings: embed ? embeddings.filter(({ path }) => !csrReads.has(path)) : [],
+          symbolGraph, stale: false, ranges: new Map(),
+          cochange: cochange ? baseGraph.cochange : [],
+          nativeLexical: csr.meta.ftsFields === '1',
+          hits: baseGraph.hits,
+          csrView,
+          _dirtySymbols: parsedDirty.size > 0,
+          _dirtyEdges: dirtyCodePaths.length > 0,
+          _dirtyBinding: binding && dirtyCodePaths.length > 0,
+          freshness: { state: 'current', base: 'current' },
+          basis: {
+            index: { build: csr.meta.build ?? null, tree: csr.meta.tree ?? null },
+            overlay: { applied: csrOverlay.nodes.length > 0, revision: csrOverlay.revision, readPaths: csrOverlay.readPaths, unreadable: [] },
+          },
+        };
+      }
+    }
+    // CSR ineligible due to unsafe/added/deleted/overflow overlay: fetch snapshot from SQLite.
+    const dirtyCodeList = changes.filter(({ path, status }) => status !== 'deleted' && langOf(path, root) !== '').map(({ path }) => path);
+    const hasDeletedCode = changes.some(({ path, status }) => status === 'deleted' && langOf(path, root) !== '');
+    [snapshot, changesets] = await Promise.all([
       readLiveSnapshot(root, {
-        text, fielded: false, binding, indexStat: fastStamp,
-        bindingEdits: false, lightweight: true, rangePaths,
+        text, fielded: false, binding,
+        ...(fastStamp !== null ? { indexStat: fastStamp, bindingEdits: false } : {
+          tree: treeDigest(listed),
+          bindingEdits: dirtyCodeList.length > 0 || hasDeletedCode,
+          dirtyPaths: hasDeletedCode ? [] : dirtyCodeList,
+        }),
+        lightweight: true, rangePaths,
       }),
-      worktreeChanges(root),
-      embed ? readEmbeddings(root) : [],
       cochange ? readCochange(root) : [],
     ]);
     stampMatched = Boolean(fastStamp && !snapshot.error && snapshot.meta.build && snapshot.meta.git_index_stat === fastStamp);
-  } else {
-    const gitState = options.gitState ?? readWorktreeState(root);
-    const snapshotState = binding || nativeLexical ? Promise.resolve(gitState).then(([l, dirty]) => {
-      const dirtyCodeList = dirty.filter(({ path, status }) => status !== 'deleted' && langOf(path, root) !== '').map(({ path }) => path);
-      const hasDeletedCode = dirty.some(({ path, status }) => status === 'deleted' && langOf(path, root) !== '');
-      return readLiveSnapshot(root, {
-        text, fielded: fielded && !nativeLexical, binding, tree: treeDigest(l),
-        bindingEdits: dirtyCodeList.length > 0 || hasDeletedCode,
-        dirtyPaths: hasDeletedCode ? [] : dirtyCodeList,
-        lightweight: nativeLexical, rangePaths,
-      });
-    }) : readLiveSnapshot(root, { text, fielded });
-    let gitPair;
-    [snapshot, gitPair, embeddings, changesets] = await Promise.all([
-      snapshotState, gitState, embed ? readEmbeddings(root) : [], cochange ? readCochange(root) : [],
-    ]);
-    [listed, changes] = gitPair;
   }
 
   const result = { files: [], symbols: [], edges: [], fts: [], fieldedRows: [], embeddings: [] };

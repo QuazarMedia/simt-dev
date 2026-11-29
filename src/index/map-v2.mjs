@@ -61,6 +61,9 @@ export function prepareMapStructure(graph) {
 }
 
 function prepareSeededStructure(graph, seedPaths) {
+  if (graph.csrView && !graph._dirtyBinding) {
+    return graph.csrView.seededSymbolStructure(seedPaths);
+  }
   const edges = graph.symbolGraph?.edges ?? [];
   const cochange = [...(graph.cochange ?? []), ...graph.edges.filter(({ kind }) => kind === 'cochange')]
     .map(({ src, dst, weight }) => ({ src: 'file:' + src, dst: 'file:' + dst, kind: 'cochange', weight }));
@@ -515,9 +518,16 @@ export async function rankMapV2(root, graph, task, {
   const entityRows = graph.nativeLexical || fts === undefined
     ? (overlayRows.length ? [...bundle.rows, ...overlayRows] : bundle.rows)
     : fts;
+  const entityCsr = graph.csrView && !graph._dirtySymbols ? graph.csrView : null;
   const entities = exactOnly
-    ? exactEntityCandidates(task, graph)
-    : await searchEntityCandidates(root, task, { ...graph, fts: entityRows, stats: bundle.stats });
+    ? exactEntityCandidates(task, entityCsr ? { files: graph.files, csrView: entityCsr } : graph)
+    : await searchEntityCandidates(root, task, {
+      files: graph.files,
+      symbols: entityCsr ? undefined : graph.symbols,
+      csrView: entityCsr,
+      fts: entityRows,
+      stats: bundle.stats,
+    });
   const explicitTestAnchor = entities.candidates.some(({ tier, path }) => tier === 1 && isTestPath(path, root));
   const intent = inferRetrievalIntent(task, { includeTests: includeTests === true || explicitTestAnchor });
   const allowTests = includeTests !== undefined ? Boolean(includeTests) : (intent === 'tests' || explicitTestAnchor);
@@ -534,13 +544,15 @@ export async function rankMapV2(root, graph, task, {
   const fileGraphAllow = intent === 'docs'
     ? allowPath
     : (path) => allowPath(path) && !isMeta(path);
+  const useFileGraphCsr = Boolean(graph.csrView && !graph._dirtyEdges && !graph._dirtySymbols);
   const fileGraph = rankByFileGraph({
     files: graph.files,
-    edges: graph.edges,
-    symbols: graph.symbols,
+    edges: useFileGraphCsr ? [] : graph.edges,
+    symbols: useFileGraphCsr ? [] : graph.symbols,
     task,
     allowPath: fileGraphAllow,
     limit: stage1Limit('resolver'),
+    csrView: useFileGraphCsr ? graph.csrView : null,
   });
   const changed = new Set(overlayRows.map(({ ref }) => ref));
   const valid = ({ path }) => allowPath(path) && !changed.has(path);
@@ -620,7 +632,10 @@ export async function rankMapV2(root, graph, task, {
   const lexical = sdm
     ? rerankWithSdm(baseLexical, entityRows ?? overlayRows, task, { topK: 32 })
     : baseLexical;
-  const changes = [...(graph.cochange ?? []), ...graph.edges.filter(({ kind }) => kind === 'cochange')].sort((a, b) => cmp(a.src, b.src) || cmp(a.dst, b.dst));
+  const edgeCochange = graph.csrView && !graph._dirtyEdges && !graph.csrView.hasEdgeKind('cochange')
+    ? []
+    : graph.edges.filter(({ kind }) => kind === 'cochange');
+  const changes = [...(graph.cochange ?? []), ...edgeCochange].sort((a, b) => cmp(a.src, b.src) || cmp(a.dst, b.dst));
   const tier1 = exact.filter(({ tier: value }) => value === 1);
   const tier2 = exact.filter(({ tier: value }) => value === 2);
   const nonMeta = (rows) => {

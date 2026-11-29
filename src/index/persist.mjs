@@ -23,6 +23,7 @@ import { BINDING_VERSION } from './bind.mjs';
 import { BM25F_FIELDS } from './bm25f.mjs';
 import { lexicalWriter } from './lexical-store.mjs';
 import { persistSymbolGraph } from './symbol-persist.mjs';
+import { buildCsrBufferFromDb, writeCsrBuffer } from './csr-snapshot.mjs';
 
 export const SQLITE_FILE = join(LOCAL_DIR, 'index.sqlite');
 const SQLITE_FILE_LEGACY = '.simt/index.sqlite';
@@ -632,10 +633,15 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   } catch (error) {
     try { db.exec('rollback'); } catch { /* a failed begin has nothing to undo */ }
     throw asIndexError(error);
+  }
+  let csrBuffer = null;
+  try {
+    csrBuffer = buildCsrBufferFromDb(db);
   } finally {
     db.close();
   }
   if (cold) await rename(target, file);
+  if (csrBuffer) await writeCsrBuffer(root, csrBuffer);
 }
 
 /**

@@ -79,7 +79,7 @@ export function createEntityResolver({ files = [], symbols = [] } = {}) {
   return (task, { context = '' } = {}) => resolveAnchors(task, directory, context);
 }
 
-function filteredDirectory(files, symbols, terms) {
+function filteredDirectory(files, symbols, terms, csrView = null) {
   const paths = new Map();
   const names = new Map();
   if (!terms.length) return { paths, names };
@@ -103,6 +103,10 @@ function filteredDirectory(files, symbols, terms) {
   }
   const wantedLengths = new Set();
   for (const sym of wantedSymbols) wantedLengths.add(sym.length);
+  if (csrView) {
+    csrView.scanEntitySymbols(wantedSymbols, wantedLengths, asciiOnly, entityKey, (k, hit) => add(names, k, hit));
+    return { paths, names };
+  }
   for (const symbol of symbols) {
     const name = symbol.name;
     if (!name || !symbol.path) continue;
@@ -126,9 +130,9 @@ function filteredDirectory(files, symbols, terms) {
   return { paths, names };
 }
 
-export function resolveEntityAnchors(task, { files = [], symbols = [] } = {}) {
+export function resolveEntityAnchors(task, { files = [], symbols = [], csrView = null } = {}) {
   const terms = queryEntities(task);
-  return resolveAnchors(task, filteredDirectory(files, symbols, terms), '', terms);
+  return resolveAnchors(task, filteredDirectory(files, symbols, terms, csrView), '', terms);
 }
 
 function resolveAnchors(task, { paths, names }, shared, precomputedTerms = null) {
@@ -225,10 +229,10 @@ export function exactEntityCandidates(task, graph) {
 }
 
 /** Rank from an already-built index, or from explicit fielded rows for live overlays. */
-export async function searchEntityCandidates(root, task, { files, symbols, fts, stats = null } = {}) {
+export async function searchEntityCandidates(root, task, { files, symbols, csrView = null, fts, stats = null } = {}) {
   const pairs = queryPairs(task);
   const [graph, metadata, body, proximity] = await Promise.all([
-    files && symbols ? { files, symbols } : readGraph(root),
+    files && (symbols || csrView) ? { files, symbols: symbols ?? [], csrView } : readGraph(root),
     searchFtsBm25F(root, task, { fts, fields: METADATA, stats }),
     searchFtsBm25F(root, task, { fts, fields: BODY, stats }),
     fts === undefined ? nativeProximity(root, pairs) : { hits: fieldProximity(fts, pairs), error: fts.error },
@@ -237,6 +241,6 @@ export async function searchEntityCandidates(root, task, { files, symbols, fts, 
   return {
     anchors,
     candidates: fuseEntitySignals(anchors, metadata, body, proximity.hits, pairs),
-    error: graph.files.error ?? graph.symbols.error ?? metadata.error ?? body.error ?? proximity.error ?? null,
+    error: graph.files.error ?? graph.symbols?.error ?? metadata.error ?? body.error ?? proximity.error ?? null,
   };
 }

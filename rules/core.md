@@ -34,7 +34,10 @@ rule; follow it for every commit and push.
   when you already ran that suite green on the current state and changed nothing since: cite
   the already-passing run as the pass, and the gate recognizes the evidence and skips the
   re-run rather than paying for it again. (ADR-120)
-- Never use `--no-verify`, amend, rebase, reset or rewrite history unless explicitly asked.
+- Never use `--no-verify`. Rebase, reset and history rewrites need explicit approval.
+  Amend needs it too, with one exception that runs without asking: a commit that missed
+  a change that belongs with it, or the test fix for a failure that commit caused, is
+  amended into that same commit.
 - Never commit failing, partial, secret-bearing or unrelated work.
 
 ## Refactoring

@@ -135,7 +135,7 @@ agent, and confirm every instruction in it is one that agent can act on.
 
 <!-- simt:begin -->
 <!-- simt:generated -->
-<!-- simt:sha=5885a9caee677ed4d8e204c5ad82e3c88dae9365 -->
+<!-- simt:sha=1b4bec5abf7b7b61a26a396192e91aa8aa7f940e -->
 <!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/work/decisions.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
 <!-- Generated content. Do not edit by hand - your changes are overwritten.
      Run `simt sync --yes` to regenerate, or `simt check` to see what is stale. -->
@@ -169,7 +169,10 @@ rule; follow it for every commit and push.
   when you already ran that suite green on the current state and changed nothing since: cite
   the already-passing run as the pass, and the gate recognizes the evidence and skips the
   re-run rather than paying for it again. (ADR-120)
-- Never use `--no-verify`, amend, rebase, reset or rewrite history unless explicitly asked.
+- Never use `--no-verify`. Rebase, reset and history rewrites need explicit approval.
+  Amend needs it too, with one exception that runs without asking: a commit that missed
+  a change that belongs with it, or the test fix for a failure that commit caused, is
+  amended into that same commit.
 - Never commit failing, partial, secret-bearing or unrelated work.
 
 ### Refactoring
@@ -495,7 +498,7 @@ misses half of the failure they exist to catch.
 
 ## Disclosure
 
-- release-process — Use when releasing simt-dev: cutting a version, writing the changelog, bumping the version, tagging, the publish and publish-channels workflows, npm staging, the PyPI and Homebrew channels, or deprecating a version.
+- release-process — Use when releasing simt-dev: cutting a version, writing the changelog, bumping the version, tagging, the publish and publish-channels workflows, npm publishing with trusted publishing, the PyPI and Homebrew channels, or deprecating a version.
 - simt-commands — Command reference for simt-dev: which commands are mutating vs read-only, and a scenario-to-command mapping for the agent.
 
 <!-- simt:end -->

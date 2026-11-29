@@ -19,9 +19,9 @@ never be reused, and any `^1` range resolves to the unusable `1.0.0`.
 
 ## The three channels
 
-A release is three artefacts, staged and promoted in order: npm (`publish.yml`,
-triggered by the tag, staged until a maintainer approves it), then PyPI and
-Homebrew (`publish-channels.yml`, run by hand after that approval).
+A release is three artefacts, promoted in order: npm (`publish.yml`, triggered by
+the tag, published with trusted publishing), then PyPI and Homebrew
+(`publish-channels.yml`, run by hand once the npm channel serves the version).
 
 ```sh
 gh workflow run publish-channels.yml                    # newest on npm

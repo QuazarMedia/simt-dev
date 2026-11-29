@@ -1,19 +1,17 @@
 # Publish the two downstream channels of this package, by hand, once the npm
-# stage has been approved by a human.
+# channel serves the version.
 #
 # There are three channels and they are three DIFFERENT artefacts, not three
 # deployments of one:
 #
-#   npm     the original. A tarball of `.mjs` files - staged by publish.yml.
+#   npm     the original. A tarball of `.mjs` files - published by publish.yml.
 #   PyPI    a wheel carrying those same bytes, plus a Python entry point.
 #   Homebrew a formula that downloads the release binary at install time.
 #
-# npm is the channel a human has to approve - `npm stage publish` leaves the
-# version in a staging area nothing installs until `npm stage approve`, a 2FA
-# decision that belongs to a maintainer and cannot ride along on a CI run. A job
-# designed to fail until that decision is made would be a release run that is
-# red for hours when nothing is wrong, so the channels live in their own file
-# and are RUN, not waited on (ADR-097):
+# The downstream channels live in their own file and are RUN, not waited on
+# (ADR-097): publish.yml publishes the npm channel and builds the release
+# binary when the tag is pushed, and a maintainer runs THIS workflow once the
+# npm channel serves the version, with the version as an input:
 #
 #   gh workflow run publish-channels.yml                    # the newest on npm
 #   gh workflow run publish-channels.yml -f version=0.5.0   # a named release
@@ -43,8 +41,8 @@
 # `verify-bench` job installs the pair by name, from the registry, and runs a
 # bench command, so the documented `npm install simt-dev @simt-dev/bench` route
 # is checked in the same release run as the downstream channels. It has no
-# publish step and no checkbox: it is the release check that the pair a
-# maintainer just approved is actually installable.
+# publish step and no checkbox: it is the release check that the pair
+# publish.yml just published is actually installable.
 #
 # The dispatch field never reaches a shell through `${{ }}` interpolation. It is
 # passed as an environment variable to a script whose first act is to refuse
@@ -55,14 +53,11 @@
 # publishing, naming the remedy when it is unmet (ADR-058 ruling 7):
 #
 #   PyPI    the wheel and the tarball carry the same bytes, so the version must
-#           be live on npm - `npm view` serves it, or the stage is still waiting
-#           for a maintainer: approve it first.
+#           be live on npm - `npm view` serves it, or publish.yml has not run
+#           (or finished) for the tag: wait for it to go green first.
 #   Homebrew the formula downloads the release binary, which publish.yml builds
 #           when the tag is pushed - if the assets are not downloadable, the tag
 #           never ran, and the tap's checksums are set from what GitHub serves.
-#
-#   npm stage list
-#   npm stage approve <stage-id>
 #
 # PyPI publishes with **trusted publishing**: an OIDC token exchanged for an
 # upload session at PyPI, with no token stored in this repository's secrets.

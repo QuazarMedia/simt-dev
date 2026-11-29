@@ -1,10 +1,10 @@
 ---
 name: release-process
-description: "Use when releasing simt-dev: cutting a version, writing the changelog, bumping the version, tagging, the publish and publish-channels workflows, npm staging, the PyPI and Homebrew channels, or deprecating a version."
+description: "Use when releasing simt-dev: cutting a version, writing the changelog, bumping the version, tagging, the publish and publish-channels workflows, npm publishing with trusted publishing, the PyPI and Homebrew channels, or deprecating a version."
 ---
 
 The release is one commit, one tag, and two workflows. `publish.yml` runs on the
-tag push and stops at npm staging; a human approves the stage; `publish-channels.yml`
+tag push and publishes the npm channel with trusted publishing; `publish-channels.yml`
 publishes the downstream channels by hand, with the version as an input (ADR-097).
 
 ## 1. Cut the version
@@ -35,17 +35,19 @@ git push origin v0.7.2
 ```
 
 The tag push starts `publish.yml` (trigger `push: tags: ['v*']`). A version that is
-already published *or staged* is skipped quietly for each package, so a re-run is
-idempotent (ADR-117) - including the case where the core is live and only
-`@simt-dev/bench` still needs staging.
+already published is skipped quietly for each package, so a re-run is idempotent
+(ADR-117) - including the case where the core is live and only `@simt-dev/bench`
+still needs publishing.
 
 ## 3. What `publish.yml` does
 
 1. **Version guard** — the tag must equal `package.json` on the tagged tree.
-2. **Stage** — the full suite, the skill-registry lint, the wheel-parity check
-   (`npm run verify:wheel`), then `npm stage publish --tag latest` for the core.
-   It also builds `@simt-dev/bench` at the same version and stages that package
-   as its own stage.
+2. **Publish** — the full suite, the skill-registry lint, the wheel-parity check
+   (`npm run verify:wheel`), then `npm publish --tag latest` for the core, with
+   provenance. It also builds `@simt-dev/bench` at the same version and publishes
+   that package from `dist/bench`. No token: trusted publishing exchanges the run's
+   OIDC identity for a publish grant, matched against the `release` GitHub
+   environment.
 3. **Create the release** — cuts this version's changelog block into the GitHub
    release notes.
 4. **Build the binaries** — the three release targets on native runners, each
@@ -54,48 +56,38 @@ idempotent (ADR-117) - including the case where the core is live and only
 5. **Sync the formula** — re-renders `Formula/simt-dev.rb` from the published
    assets' checksums and commits it to `main`; the tap is a mirror of that file.
 
-A green run means **staged, not published**: nothing is installable until a
-maintainer approves.
+A green run means **published**: the npm channel serves the version.
 
-## 4. Approve the stage — a human step
-
-```sh
-npm stage list                 # needs npm >= 11; prints the ids the "what is now waiting" step showed
-npm stage approve <core-id>    # 2FA; a maintainer decision, never a CI step
-npm stage approve <bench-id>   # the optional package has its own stage
-```
-
-## 5. The downstream channels
+## 4. The downstream channels
 
 ```sh
 gh workflow run publish-channels.yml                  # the newest on npm
 gh workflow run publish-channels.yml -f version=0.7.2 # a named release
 ```
 
-- **PyPI** refuses to run until the npm channel serves the version — approve the
-  stage, then run the workflow. It builds the wheel, verifies it carries the npm
-  bytes, and publishes with trusted publishing.
+- **PyPI** refuses to run until the npm channel serves the version — wait for
+  `publish.yml` to go green, then run the workflow. It builds the wheel, verifies it
+  carries the npm bytes, and publishes with trusted publishing.
 - **Homebrew** verifies the three release assets exist, lints the formula,
   re-renders it from the published checksums, and pushes it to the tap; `verify-brew`
   then proves the tap serves the release.
 - **The bench** is checked by `verify-bench`, which installs
   `simt-dev@<version>` and `@simt-dev/bench@<version>` from npm into an empty
-  prefix and runs `simt bench replay`. A core approved without its bench stage
-  fails this check, which is the intended outcome: the documented pair is not
-  installable yet.
+  prefix and runs `simt bench replay`. A run that published the core without its
+  bench fails this check, which is the intended outcome: the documented pair is
+  not installable yet.
 
-## 6. Verify
+## 5. Verify
 
 ```sh
 npm view simt-dev version             # the channel serves the version
 npm view @simt-dev/bench version      # the optional package serves the same version
-npm stage list                        # nothing left staged
 ```
 
 plus the GitHub release's assets and `.sha256` files, the committed
 `Formula/simt-dev.rb`, and the tap's copy of it.
 
-## 7. Deprecation
+## 6. Deprecation
 
 `npm deprecate simt-dev@<version> "<reason>"` is an **owner action**, not a
 workflow step. The burned versions and their deprecation commands are recorded in
@@ -113,7 +105,7 @@ plus the release bookkeeping files (`package.json`, `simt.json`, `CHANGELOG.md`,
 `README.md`). One path outside it — `src/`, `bin/`, `scripts/`, `.github/` —
 makes the release full, and with no previous tag (the first release) it is full.
 
-**What runs:** the version guard, the npm stage (full suite, bench build, wheel
+**What runs:** the version guard, the npm publish (full suite, bench build, wheel
 parity), the release notes, and the PyPI channel — the wheel carries the npm
 bytes, so Python readers get the new content.
 

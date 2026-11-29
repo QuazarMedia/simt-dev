@@ -88,21 +88,20 @@ test('binary: darwin builds on the supported arm64 and Intel macOS 15 runners', 
   assert.doesNotMatch(workflow, /\bmacos-14\b/, 'macOS 14 is deprecated and its runner image is being retired');
 });
 
-test('binary: a re-run skips a version that is already staged', async () => {
-  // Staged versions are not public, so a registry-only check sends a re-run back
-  // into `npm stage publish` and fails on the duplicate. The queue check has to run
-  // after npm 11 is available and before the stage command it protects.
+test('binary: a re-run skips a version that is already published', async () => {
+  // A published version is visible on the registry, and npm rejects a second
+  // publish of the same version: a re-run that misses the check fails after the
+  // whole suite has run. The registry check therefore has to run before the
+  // publish it protects.
   const workflow = await readFile(new URL('../.github/workflows/publish.yml', import.meta.url), 'utf8');
   const start = workflow.indexOf('publish-npm:');
   const job = workflow.slice(start, workflow.indexOf('create-release:', start));
-  const capability = job.indexOf('npm stage --help >/dev/null 2>&1');
-  const queue = job.indexOf('npm stage list "$pkg" --json');
-  const stage = job.indexOf('npm stage publish --provenance');
-  assert.ok(capability !== -1, 'the workflow never checks that npm supports stage');
-  assert.ok(queue !== -1, 'the workflow never reads the staging queue');
-  assert.ok(capability < queue, 'the queue is read before npm that supports it is installed');
-  assert.ok(queue < stage, 'the queue is read after the stage it is supposed to skip');
-  assert.match(workflow, /already staged; nothing to stage/);
+  const check = job.indexOf('npm view "${name}@${version}" version');
+  const publish = job.indexOf('npm publish --provenance');
+  assert.ok(check !== -1, 'the workflow never checks the registry before publishing');
+  assert.ok(publish !== -1, 'the workflow has no publish step');
+  assert.ok(check < publish, 'the registry check runs after the publish it is supposed to skip');
+  assert.match(workflow, /already published; nothing to publish/);
   assert.match(workflow, /--clobber/, 'a re-run must replace an existing asset, not fail on it');
 });
 

@@ -17,36 +17,29 @@
 # its binary-channel readers keep the previous full release's bytes until the
 # next full release, which the skill states rather than hides (ADR-256).
 #
-# Staging an npm release is the one step of a release that has to wait for a
-# human: `npm stage publish` puts the version in a staging area nothing installs
-# until `npm stage approve` - a 2FA decision that belongs to a maintainer, not
-# to CI. The two downstream channels run from
-# `.github/workflows/publish-channels.yml`, BY HAND, after that approval, and
-# the story of the split plus the reason the version travels into them as an
-# input lives in ADR-097.
+# npm publishes with **trusted publishing**: an OIDC token exchanged for a
+# publish grant at the registry, with no token stored in this repository's
+# secrets. It requires the packages to be registered as trusted publishers on
+# npm, which is done once on npmjs.com and is a property of the packages rather
+# than of the workflow. It also requires the `release` GitHub Environment on
+# the publish-npm job - without an environment, npm has nothing to match the
+# request against. The same pattern PyPI uses in publish-channels.yml, which
+# requires the `pypi` environment for its upload session at pypi.org.
+#
+# The two downstream channels run from `.github/workflows/publish-channels.yml`,
+# BY HAND, once the npm channel serves the version, and the story of the split
+# plus the reason the version travels into them as an input lives in ADR-097.
 #
 #   push tag v0.1.2
-#     -> publish.yml            stages the release, nothing is installable yet
-#     -> (human, 2FA)           npm stage approve <id>
+#     -> publish.yml            publishes the npm channel, builds the release binary
 #     -> publish-channels.yml   run by hand with the version as its input
 #
 # The optional `@simt-dev/bench` package is built from this same tagged tree and
-# staged in the npm job, one stage beside the core's. It is a separate package
-# with a peer dependency on the same core version, so the documented
+# published in the npm job, beside the core's. It is a separate package with a
+# peer dependency on the same core version, so the documented
 # `npm install simt-dev @simt-dev/bench` pair has a released artifact behind it
 # rather than a source-build instruction (ADR-211). Its own idempotency check
-# means a re-run can stage the bench without staging the core again.
-#
-# Nothing here is red in a healthy release. A job designed to fail until a human
-# acts again would be a gate that is red on the day it lands, and a reader learns
-# to ignore red exactly once - ADR-097 holds the argument and the old layout.
-#
-# PyPI publishes with **trusted publishing**: an OIDC token exchanged for an
-# upload session at PyPI, with no token stored in this repository's secrets.
-# It requires the repository to be registered as a trusted publisher on PyPI,
-# which is done once on pypi.org and is a property of the project rather than of
-# the workflow. It also requires the `pypi` GitHub Environment - without an
-# environment, PyPI has nothing to match the request against.
+# means a re-run can publish the bench without publishing the core again.
 #
 # Provenance on npm is requested only when it can exist: npm verifies a sigstore
 # bundle against a PUBLIC source repository and rejects a private one. Making
@@ -113,13 +106,20 @@ jobs:
   # -------------------------------------------------------------------------
   # npm
   publish-npm:
-    name: stage ${{ github.ref_name }}
+    name: publish ${{ github.ref_name }}
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The GitHub Environment that npm's trusted publishing is registered
+    # against. Without it the OIDC request has no environment name to match,
+    # and npm rejects the publish with a 404 that names the resource rather
+    # than the publisher.
+    environment: release
     permissions:
       contents: read
-      # Provenance is an attestation signed by this run's OIDC identity.
+      # Trusted publishing exchanges this run's OIDC identity for a publish
+      # grant; npm rejects the exchange without it. Provenance is an
+      # attestation signed by the same identity.
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,85 +136,38 @@ jobs:
           node-version: '22.20.0'
           registry-url: https://registry.npmjs.org
 
-      - name: staged publishing needs an npm that has it
-        # `npm stage` landed in npm 11.15.0. The node floor in this package's
-        # engines - 22.20.0 - bundles npm 10, which fails with `Unknown command:
-        # "stage"`: an error that says nothing about the package and everything
-        # about the runner, arriving after the tests passed.
-        #
-        # The major is pinned to 11 for the same reason the floor is. npm 12
-        # requires node ^22.22.2, so `npm@latest` cannot be installed on the very
-        # node this package declares it runs on - and bumping the floor to
-        # satisfy the release tool would mean the floor is set by what npm
-        # happens to ship this month rather than by what this package needs.
-        #
-        # Checked rather than assumed: installing unconditionally would fetch an
-        # npm on every release whether or not the one present already stages,
-        # and a release's bytes would depend on a registry fetch it performs.
-        # This runs before the stage check because `npm stage list` is how a
-        # re-run discovers a stage that already succeeded.
-        run: |
-          set -eu
-          if ! npm stage --help >/dev/null 2>&1; then
-            echo "npm $(npm --version) cannot stage; installing one that can"
-            npm install -g npm@11
-          fi
-          npm --version
-          npm stage --help >/dev/null
-
-      - name: neither package version is already published or staged
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: neither package version is already published
+        # Re-running a workflow is normal; publishing the same version twice
+        # is not, and npm rejects the duplicate. A published version is visible
+        # on the registry, so an unauthenticated `npm view` is the whole check:
+        # a re-run that finds it skips the publish rather than failing on it.
+        # Each package is checked on its own: the bench can be missing while
+        # the core is already live, which is exactly the state a first bench
+        # release leaves behind.
         run: |
           set -eu
           version="${{ needs.version.outputs.version }}"
           name="$(node -p "require('./package.json').name")"
           bench_name="$(node -p "require('./packages/bench/package.json').name")"
-          already_staged() {
-            local pkg="$1"
-            local staged
-            staged="$(npm stage list "$pkg" --json 2>/dev/null || true)"
-            printf '%s' "$staged" | node -e '
-              const fs = require("node:fs");
-              const [pkg, version] = process.argv.slice(1);
-              let rows = [];
-              try { rows = JSON.parse(fs.readFileSync(0, "utf8")); } catch {}
-              process.exit(Array.isArray(rows) && rows.some((row) =>
-                row && row.packageName === pkg && row.version === version) ? 0 : 1);
-            ' "$pkg" "$version"
-          }
-          # Re-running a workflow is normal; publishing or staging the same
-          # version twice is not. A published version is visible on the registry;
-          # a staged one is not, so the registry check alone would send a re-run
-          # back into `npm stage publish` and fail on the duplicate. Each package
-          # is checked on its own: the bench can be missing while the core is
-          # already live, which is exactly the state a first bench release
-          # leaves behind.
           skip=false
           if npm view "${name}@${version}" version >/dev/null 2>&1; then
-            echo "::notice::${name}@${version} is already published; nothing to stage"
-            skip=true
-          elif already_staged "$name"; then
-            echo "::notice::${name}@${version} is already staged; nothing to stage"
+            echo "::notice::${name}@${version} is already published; nothing to publish"
             skip=true
           fi
           bench_skip=false
           if npm view "${bench_name}@${version}" version >/dev/null 2>&1; then
-            echo "::notice::${bench_name}@${version} is already published; nothing to stage"
-            bench_skip=true
-          elif already_staged "$bench_name"; then
-            echo "::notice::${bench_name}@${version} is already staged; nothing to stage"
+            echo "::notice::${bench_name}@${version} is already published; nothing to publish"
             bench_skip=true
           fi
           echo "SKIP=${skip}" >> "$GITHUB_ENV"
           echo "BENCH_SKIP=${bench_skip}" >> "$GITHUB_ENV"
 
       - name: tests
-        # Staging is the reversible half of a release, but the bytes still left
-        # the building. A green `main` is no guarantee about this tag: a tag can
-        # point at any commit, including one that never passed the gate. The
-        # bench is tested even when only it still needs staging, because a
-        # release can open with the core already live.
+        # Publishing is irreversible, so the bytes that leave the building get
+        # the full gate first. A green `main` is no guarantee about this tag: a
+        # tag can point at any commit, including one that never passed the
+        # gate. The bench is tested even when only it still needs publishing,
+        # because a release can open with the core already live.
         if: env.SKIP == 'false' || env.BENCH_SKIP == 'false'
         run: npm test
 
@@ -258,56 +211,47 @@ jobs:
           }
           JS
 
-      - name: stage the core for a maintainer to approve
+      - name: publish the core
+        # Trusted publishing: no token in secrets, and no long-lived credential
+        # to rotate when this workflow is ever widened. The `release` environment
+        # on the job is what npm's trusted publisher entry matches against.
         if: env.SKIP == 'false'
         run: |
           set -eu
           if [ "${{ github.event.repository.visibility }}" = "public" ]; then
             echo "repository is public; publishing with provenance"
-            npm stage publish --provenance --tag latest
+            npm publish --provenance --tag latest
           else
-            echo "repository is private; npm provenance requires a public source, staging without it"
-            npm stage publish --tag latest
+            echo "repository is private; npm provenance requires a public source, publishing without it"
+            npm publish --tag latest
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: stage the optional bench package for a maintainer to approve
-        # A separate stage: npm stages one package at a time, and the bench has
-        # its own approval. `publish-channels.yml` verifies the released pair, so
-        # approving only the core fails the release check rather than leaving a
-        # documented install route without an artifact.
+      - name: publish the optional bench package
+        # A separate publish: npm publishes one package at a time, and the bench
+        # has its own registry entry. `publish-channels.yml` verifies the released
+        # pair, so publishing only the core fails the release check rather than
+        # leaving a documented install route without an artifact.
         if: env.BENCH_SKIP == 'false'
         working-directory: dist/bench
         run: |
           set -eu
           if [ "${{ github.event.repository.visibility }}" = "public" ]; then
             echo "repository is public; publishing with provenance"
-            npm stage publish --access public --provenance --tag latest
+            npm publish --access public --provenance --tag latest
           else
-            echo "repository is private; npm provenance requires a public source, staging without it"
-            npm stage publish --access public --tag latest
+            echo "repository is private; npm provenance requires a public source, publishing without it"
+            npm publish --access public --tag latest
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: what is now waiting
-        # The stage ids are what a maintainer passes to `npm stage approve`, and
-        # the job log is not where anyone looks for them hours later.
-        if: env.SKIP == 'false' || env.BENCH_SKIP == 'false'
-        run: npm stage list
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # -------------------------------------------------------------------------
   # GitHub release
   #
-  # The tag is pushed, the version is validated, and the npm channel is staged:
-  # this is the end of what CI is allowed to do, and it is where a release
-  # record belongs. The two downstream channels (PyPI, Homebrew) run by hand from
-  # publish-channels.yml after a maintainer approves the stage, so this job does
-  # not wait on them - it records the version that is now staged, with the notes
-  # for exactly that version cut out of CHANGELOG.md.
+  # The tag is pushed, the version is validated, and the npm channel is
+  # published: this is where a release record belongs. The two downstream
+  # channels (PyPI, Homebrew) run by hand from publish-channels.yml once the npm
+  # channel serves the version, so this job does not wait on them - it records
+  # the version that is now published, with the notes for exactly that version
+  # cut out of CHANGELOG.md.
   create-release:
     name: Create the GitHub release
     needs: [version, publish-npm]

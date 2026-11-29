@@ -6,6 +6,7 @@ import { BM25F_FIELDS, V3_BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from '.
 import {
   formatChannelNatsExplain, fuseCalibratedChannels, readCalibrationState,
 } from './calibrate.mjs';
+import { applyGamRanker, readRankerState } from './ranker.mjs';
 import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
 import { directionalGraph, expandDirectional } from './directional.mjs';
 import { applySetCompletion, completeChangeSet, readChangeGrammar } from './change-grammar.mjs';
@@ -494,9 +495,19 @@ export async function rankMapV2(root, graph, task, {
   preloadedBundle = null, commitIr = false, commitRows = null, conceptMap = false, conceptRows = null,
   qppFusion = false, sdm = false, hitsWalk = false,
   retrieval = null, channels = null, outputLimit = null, top1Probability = null,
-  grammarRows = null, calibration = undefined,
+  grammarRows = null, calibration = undefined, ranker = undefined,
 } = {}) {
   const twoStage = retrieval === 'v4';
+  if (twoStage && !(calibration?.adopted)) {
+    const preRanker = ranker !== undefined ? ranker : await readRankerState(root);
+    if (preRanker && !preRanker.adopted) {
+      return rankMapV2(root, graph, task, {
+        explain, queryVector, coupling, structure, exactOnly, feedbackEnabled, directional,
+        includeTests, preloadedBundle, commitIr, commitRows, conceptMap, conceptRows,
+        qppFusion, sdm, hitsWalk, retrieval: 'v3', outputLimit,
+      });
+    }
+  }
   const stage1Limit = (key) => (twoStage ? STAGE1_CAPS[key] : LIMIT);
   const allPaths = new Set(graph.files.map(({ path }) => path));
   const decisions = new Map();
@@ -709,7 +720,7 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitIrResult, commitWalkHits, translationHits, loadedGrammar, rawHits, loadedCalibration] = await Promise.all([
+  const [nativePartners, commitIrResult, commitWalkHits, translationHits, loadedGrammar, rawHits, loadedCalibration, loadedRanker] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
     commitIrPromise ?? Promise.resolve(twoStage ? { hits: [], seeds: [] } : []),
     commitWalkPromise ?? Promise.resolve([]),
@@ -718,6 +729,9 @@ export async function rankMapV2(root, graph, task, {
     hitsPromise ?? Promise.resolve(null),
     twoStage
       ? (calibration !== undefined ? Promise.resolve(calibration) : readCalibrationState(root))
+      : Promise.resolve(null),
+    twoStage
+      ? (ranker !== undefined ? Promise.resolve(ranker) : readRankerState(root))
       : Promise.resolve(null),
   ]);
   const commitHits = twoStage ? (commitIrResult?.hits ?? []) : commitIrResult;
@@ -808,8 +822,39 @@ export async function rankMapV2(root, graph, task, {
   const fusion = calibrated?.adopted
     ? { ranked: calibrated.ranked, qpp: null }
     : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null });
-  const sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
+  let sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+  if (twoStage && loadedRanker?.adopted && loadedRanker?.model) {
+    const filesByPath = new Map((graph.files ?? []).map((f) => [f.path, f]));
+    const qTerms = new Set(fieldQueryTerms(task));
+    const docTokensByPath = new Map();
+    for (const r of entityRows ?? overlayRows ?? []) {
+      const p = r.ref ?? r.path;
+      if (!p) continue;
+      let set = docTokensByPath.get(p);
+      if (!set) {
+        set = new Set();
+        docTokensByPath.set(p, set);
+      }
+      for (const f of activeBm25Fields) {
+        if (!r[f]) continue;
+        for (const t of r[f].split(' ')) if (t) set.add(t);
+      }
+    }
+    sorted = applyGamRanker(sorted, {
+      rankerModel: loadedRanker.model,
+      calibratedContribs: calibrated?.contributions ?? null,
+      entities,
+      filesByPath,
+      hitsMap,
+      qTermsCount: qTerms.size,
+      docTokensByPath,
+      queryTerms: qTerms,
+      intent,
+      root,
+      kindPriorFn: kindPriorFor,
+    }).sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+  }
   const completionResult = twoStage && loadedGrammar.length > 0
     ? applySetCompletion(
       sorted,
@@ -832,6 +877,15 @@ export async function rankMapV2(root, graph, task, {
       for (const [id, info] of Object.entries(contrib.channels)) {
         if (entry.channels[id]) entry.channels[id].nats = info.nats;
       }
+    }
+  }
+  if (explain && loadedRanker?.adopted) {
+    const byPath = new Map(sorted.map((item) => [item.path, item]));
+    for (const entry of evidence) {
+      const row = byPath.get(entry.path);
+      if (!row || !row.gamContribs) continue;
+      entry.gamScore = row.gamScore;
+      entry.gamContribs = row.gamContribs;
     }
   }
   if (explain && completionResult.applied.length > 0) {

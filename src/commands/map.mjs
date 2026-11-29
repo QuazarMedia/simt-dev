@@ -131,7 +131,10 @@ export async function mapCommand(args, flags) {
         const nats = typeof channel.nats === 'number' ? ` ${channel.nats >= 0 ? '+' : ''}${channel.nats.toFixed(3)} nats` : '';
         return `${name} #${channel.rank} (${channel.score.toFixed(4)}${nats})${path ? ` [${channel.witness.seed} → ${path}]` : ''}${fields ? ` [${fields}]` : ''}${matches ? ` [${matches}]` : ''}`;
       });
-      lines.push(`evidence  ${row.path}  ${channels.join('  ')}`);
+      const gamNote = Array.isArray(row.gamContribs)
+        ? `  gam=${Number(row.gamScore ?? 0).toFixed(3)} [${row.gamContribs.filter((c) => Math.abs(c.value) >= 0.05).map((c) => `${c.feature}:${c.value >= 0 ? '+' : ''}${c.value.toFixed(2)}`).join(' ')}]`
+        : '';
+      lines.push(`evidence  ${row.path}  ${channels.join('  ')}${gamNote}`);
     }
     const expansion = payload.feedback?.expansion ?? [];
     if (expansion.length) lines.push(`feedback  ${expansion.map(({ term, sources }) => `${term} (${sources.join(', ')})`).join(', ')}`);

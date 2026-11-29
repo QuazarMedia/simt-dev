@@ -18,6 +18,7 @@ import {
   buildCommitCsr, COMMIT_GRAPH_DDL, encodeCommitCsrBuffer, writeCommitCsr,
 } from './commit-walk.mjs';
 import { DOC_EXPANSION_STATE_DDL, syncDocExpansionInDb } from './doc-expansion.mjs';
+import { syncLearningFromDb } from './ranker.mjs';
 import { TRANSLATION_MODEL_DDL } from './translation.mjs';
 import {
   CONCEPT_MAP_DDL, CONCEPT_SOURCES_DDL, rebuildConceptMapTable, writeConceptSources,
@@ -701,9 +702,16 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     try { db.exec('rollback'); } catch { /* a failed begin has nothing to undo */ }
     throw asIndexError(error);
   }
+  let learning = null;
   let csrBuffer = null;
   let commitCsrBuffer = null;
   try {
+    if (meta.fielded && meta.trainLearning !== false) {
+      learning = syncLearningFromDb(db, {
+        root,
+        commitRecords: meta.cochange?.commitRecords ?? null,
+      });
+    }
     csrBuffer = buildCsrBufferFromDb(db);
     if (meta.cochange?.commitGraphRows) {
       commitCsrBuffer = encodeCommitCsrBuffer(
@@ -716,6 +724,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   if (cold) await rename(target, file);
   if (csrBuffer) await writeCsrBuffer(root, csrBuffer);
   if (commitCsrBuffer) await writeCommitCsr(root, commitCsrBuffer);
+  return { learning };
 }
 
 /**

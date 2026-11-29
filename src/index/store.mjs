@@ -400,7 +400,7 @@ export async function reindex(root, opts = {}) {
     readSqliteRows(root, CITATIONS_BASIS_SQL).then(({ rows }) => prepareCitations(root, rows[0]?.value)),
   ]);
   const build = digestOfParts(['index-build-v1', tree, inputs, resolution]);
-  await writeSqlite(root, next, removed, symbols, edges, fts, embedBuild.rows, tree, {
+  const persistResult = await writeSqlite(root, next, removed, symbols, edges, fts, embedBuild.rows, tree, {
     inputs,
     resolution,
     build,
@@ -431,6 +431,7 @@ export async function reindex(root, opts = {}) {
     embeddings: counts.embeddings ?? 0,
     embedState: embedBuild.state,
     embedBasis: embedBuild.basis ?? null,
+    ...(persistResult?.learning ? { learning: persistResult.learning } : {}),
     parsers: adapter.state,
     inputs,
     resolution,

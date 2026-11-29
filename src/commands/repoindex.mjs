@@ -125,6 +125,12 @@ export async function indexCommand(args, flags) {
     // that is the problem. `check` carries the finding's own words.
     lines.push('note     index.parsers was not run: the trust policy does not permit it; `simt check` names the reason');
   }
+  if (result.learning) {
+    const l = result.learning;
+    lines.push(
+      `ranker   adopted=${l.adopted ? 1 : 0} dMRR_lb=${Number(l.deltaMrrLower95 ?? 0).toFixed(4)} reg=${((l.regressionRate ?? 0) * 100).toFixed(1)}% ece=${Number(l.holdoutEce ?? 0).toFixed(4)}`,
+    );
+  }
   if (!ignored) lines.push(`note     ${file} is not gitignored, and the cache is not meant to be committed`);
   emit(lines.join('\n'));
   return EXIT.OK;

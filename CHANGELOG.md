@@ -27,6 +27,7 @@ installed per harness, the release fast lane classifies content-only releases, a
 - The release fast lane (Plan 0008, ADR-260): a tag push is classified as content-only or full from the diff since the previous tag. A content-only release publishes npm and PyPI but skips the three binary builds and the formula sync, which lag stated rather than hidden; the Actions variable `SIMT_RELEASE_KIND=full` forces a full release.
 - Repository decision authority (Plan 0012): the decision catalog is source-qualified and explicitly superseded (ADR-269), repository decision configuration is typed data validated against the sources (ADR-270), and the source-aware authority persists in SQLite. The source-qualified rule and why surfaces are exposed, the authority is wired into brief and impact, diagnostics and projected rules read it, and the MCP surface serves decision resources with a repo-aware `rules_why`.
 - The generic stack support expands (ADR-262): the root threads through every non-MCP harness view, and `mcpconfig` install and status see repo-local harness records.
+- `simt plan list` lists active Markdown plans, research, and reviews across configured directories, including documents without tracker rows. Archives are counted by default; `--all` includes them and `--archived` lists only them, with text and JSON output.
 - The `harness-records` skill ships and is registered.
 
 ### Changed

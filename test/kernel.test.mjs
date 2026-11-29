@@ -78,10 +78,10 @@ test('kernel mode packs the hard and command classes and defers the rest', async
   const desired = await desiredRegion(root, {});
 
   assert.equal(desired.mode, 'kernel');
-  // The shipped `python` profile declares `convention` (S50's work gave every stack
-  // profile a class), so it leaves too. Asserted rather than assumed: a kernel that
+  // The shipped `python` and `work/decisions` profiles declare `convention` (S50's work gave
+  // every profile a class), so they leave too. Asserted rather than assumed: a kernel that
   // kept the stack profiles would keep most of the bytes this mode exists to shed.
-  assert.deepEqual(desired.deferred.sort(), ['house-style', 'python']);
+  assert.deepEqual(desired.deferred.sort(), ['house-style', 'python', 'work/decisions']);
 
   const body = desired.body;
   assert.match(body, /Body for house-rule, line 0\./, 'a hard constraint is the whole point of a kernel');

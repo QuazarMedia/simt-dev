@@ -654,7 +654,7 @@ test('rules list: --root marks exactly the rules that repo selects', async () =>
   // and this expected set was written while they were invisible to the catalogue (S13).
   // It was accurate about `loadRules` and wrong about the answer: these rules were in
   // this repository's region the whole time, it just could not say so.
-  assert.deepEqual(marked, ['connectiq', 'core', 'intake-questions', 'slice-commit', 'test-gate']);
+  assert.deepEqual(marked, ['connectiq', 'core', 'intake-questions', 'slice-commit', 'test-gate', 'work/decisions']);
   // `preview-postflight` is opt-in, so no signal selects it — which is the whole reason
   // `simt-opt-in` exists, and the reason the `applies` column now says so.
   assert.ok(!marked.includes('preview-postflight'), 'an opt-in rule must not be marked on a signal alone');
@@ -811,8 +811,9 @@ test('select: the rules a repo receives are exactly those its own signals name',
   const { stack, facts } = await fingerprint(dir);
   const { selected } = select(rules, stack, facts);
   const ids = selected.map((r) => r.id).sort();
-  // container keys on has-dockerfile, python on python: a fact and a tag both select.
-  assert.deepEqual(ids, ['container', 'core', 'python']);
+  // container keys on has-dockerfile, python on python: a fact and a tag both select;
+  // work/decisions is always-applied.
+  assert.deepEqual(ids, ['container', 'core', 'python', 'work/decisions']);
 });
 
 test('select: a repo that carries .simt/knowledge receives the knowledge rule, and no other does', async () => {

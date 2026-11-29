@@ -235,7 +235,7 @@ test("a repository's own rule stays in its region, and says why it was not carri
   const planned = await run(['shared', 'plan', '--root', ws], env);
   assert.match(planned.out, /^left in every region {2}1 rule\(s\) no root can hand over:$/m);
   assert.match(planned.out, /^ {2}house-local {2}is a repository's own profile or pack policy/m);
-  assert.match(planned.out, /^rules {4}5 of 6 ids carried once/m);
+  assert.match(planned.out, /^rules {4}6 of 7 ids carried once/m);
 
   const installed = await run(['shared', 'install', '--yes', '--root', ws], env);
   assert.equal(installed.code, 0, installed.out);
@@ -398,7 +398,7 @@ test('the estate meter counts the copy once, and the single repository counts it
   );
   assert.deepEqual(
     after.json.totals.sharedFiles.map((f) => ({ bytes: f.bytes, rules: f.rules })),
-    [{ bytes: sharedBytes, rules: 5 }],
+    [{ bytes: sharedBytes, rules: 6 }],
     'and the report names the file and how many rules it carries',
   );
 

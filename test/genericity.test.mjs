@@ -417,7 +417,7 @@ test('a profile selects on what the repository runs on, not on what it is writte
     // follow in the order the profile files are read. Sorting would drop that, and the
     // order is what a reader of the region's source list sees.
     assert.deepEqual(
-      selected.map((r) => r.id),
+      selected.map((r) => r.id).filter((id) => id !== 'work/decisions'),
       entry.profiles,
       `${entry.row} selected the wrong profiles`,
     );

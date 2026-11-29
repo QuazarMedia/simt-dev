@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { loadDecisionAuthority } from './authority.mjs';
 import { SPEC_PATHS } from '../commands/spec.mjs';
@@ -9,6 +12,7 @@ import { readSqliteBatch } from '../index/persist.mjs';
 import { cmp } from '../util/sort.mjs';
 
 const DEFAULT_FTS_LIMIT = 3;
+const PACKAGE_ROOT = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 
 function isProposalStatus(status) {
   return /^(?:draft|proposed|proposal)\b/iu.test(String(status ?? ''));
@@ -199,6 +203,11 @@ export async function selectDecisions(root, {
     roots: sourceRoots(fileSet),
   };
 
+  const [resolvedRoot, resolvedPackageRoot] = await Promise.all([
+    realpath(root).catch(() => resolve(String(root))),
+    realpath(PACKAGE_ROOT).catch(() => PACKAGE_ROOT),
+  ]);
+  const isSelfPackage = resolvedRoot === resolvedPackageRoot;
   const state = await loadDecisionState(root, ctx, { task, ftsLimit, includeFts, inputState, authority });
   const byKey = new Map(state.records.map((record) => [record.key, record]));
   const tokenCache = new Map();
@@ -215,6 +224,7 @@ export async function selectDecisions(root, {
   const unresolvedSet = new Set();
 
   for (const record of state.records) {
+    if (record.source === 'simt' && !isSelfPackage) continue;
     let matchedPath = null;
     const dangling = [];
     for (const token of record.affects) {

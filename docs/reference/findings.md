@@ -14,6 +14,22 @@ the command that fixes it, and what a reader sees.
 | `CHECK-UNBUILT` | A selected import-direction marker has no architecture policy in simt.json. |
 | `CURRENT` | Not a defect: the file on disk is byte-for-byte what the tool would write. This is the gate’s passing state for that file. |
 | `DEAD-EXPORT` | A declared export outside the public entrypoints has no observed cross-file binding. |
+| `DECISION-AUTHORITY-AMBIGUOUS-TARGET` | A supersession edge resolves to more than one target. |
+| `DECISION-AUTHORITY-CONFLICT` | Two or more authority declarations conflict without an ordering edge. |
+| `DECISION-AUTHORITY-CYCLE` | Supersession edges form a cycle. |
+| `DECISION-AUTHORITY-DIGEST-DRIFT` | A pinned `simt-supersedes` target’s bytes changed since the edge was recorded. |
+| `DECISION-AUTHORITY-MISSING-PIN` | A cross-source supersession edge does not pin the target’s raw-byte `sha256` digest. |
+| `DECISION-AUTHORITY-MISSING-RULING` | A ruling-level `simt-supersedes` edge names a ruling number absent from the target record. |
+| `DECISION-AUTHORITY-MISSING-TARGET` | A `simt-supersedes` edge points to a decision key that does not exist. |
+| `DECISION-AUTHORITY-WARNING` | An advisory decision-authority finding (such as an unpinned legacy edge, proposal, or stale generated index). |
+| `DECISION-CONFIG-INVALID` | The repository `decisions` configuration in `simt.json` is malformed or names an unknown key. |
+| `DECISION-DUPLICATE-KEY` | Multiple files in one source claim the same `<source>:ADR-NNN` key. |
+| `DECISION-ID-MISMATCH` | A decision record’s filename ID and heading ID disagree. |
+| `DECISION-INCOMPARABLE-REPLACEMENTS` | Multiple accepted records supersede the same target or ruling without an ordering edge between them. |
+| `DECISION-PROFILE-INVALID` | A decision parser profile is missing, malformed, or uses an unsupported vocabulary. |
+| `DECISION-READ-BOUND-EXCEEDED` | A decision record or corpus exceeds the configured byte or record count limit. |
+| `DECISION-SOURCE-ESCAPE` | A configured decision directory, profile, template, or index resolves outside the repository root. |
+| `DECISION-TEMPLATE-INVALID` | A decision scaffold template is missing, unreadable, or contains unknown placeholders. |
 | `DRIFT` | The file on disk differs from what the tool would write: someone edited the generated region, or the rules changed underneath it. |
 | `DUPLICATE-DECISION-ID` | Two decision records claim one number: the index only sees the first, so the second is a record no provenance answer can reach. |
 | `ECOSYSTEM-RECORD-INVALID` | A record under .simt/ecosystems/ did not validate, so it was quarantined and the shipped record with its id (if any) is in force. |

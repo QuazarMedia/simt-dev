@@ -53,6 +53,7 @@
         ]
       },
       "text": "TASK\n  kind bugfix — the task matches /\\bfix(?:es|ed|ing)?\\b/i\n  task Fix the lexical ranking in rank.mjs, add prompt segmentation to brief, update inventory to handle symbol call sites, and fix a typo in README.md\n  scope README.md\nCOMMANDS\n  test  npm run test\n  focused test (Node)  node --test {file}\nFILES\n  README.md\nTESTS\n  the index knows direct importers; `simt tests <path>` is the authority for multi-line and dynamic imports\nSKILLS\n  ranking — 512 B, keyword:ranking name:ranking stack:node\n  session-review — 512 B, keyword:and stack:node\nCAUTIONS\n  the index knows no test for README.md",
+      "decisions": [],
       "exitCode": 0
     }
   },
@@ -68,7 +69,7 @@
       "scope": [],
       "budget": 2048,
       "bytes": 1871,
-      "before": 11008,
+      "before": 11013,
       "floorHeld": false,
       "cut": [
         "35",
@@ -181,7 +182,7 @@
         "     a cheap packet and an exact answer are different questions",
         "cut TESTS 2/2 worth 5: src/authentication-00.mjs -> test/expired-sessions.test.mjs",
         "     the test imports it, or sits beside it",
-        "cut DECISIONS 1/1 worth 4: ADR-002 — Authentication",
+        "cut DECISIONS 1/1 worth 4: repo:ADR-002 — Authentication",
         "     names src/authentication-00.mjs",
         "cut SKILLS 1/1 worth 3: session-review — 512 B, keyword:authentication keyword:middleware keyword:and keyword:refresh keyword:token keyword:rotation summary:authentication summary:middleware summary:refresh summary:token summary:rotation stack:node",
         "     `simt skills show session-review` reads the body",
@@ -191,6 +192,22 @@
         "     `simt tests <path>` reads the blobs and may know one"
       ],
       "text": "TASK\n  kind refactor — the task matches /\\brefactor(?:s|ed|ing)?\\b/i\n  task Refactor the authentication middleware to support refresh token rotation, add unit tests for expired sessions, migrate database schema for audit logs, and document the new rate limits in the API guide\n  scope the whole repository\nCOMMANDS\n  test  npm run test\n  focused test (Node)  node --test {file}\nFILES\n  src/authentication-00.mjs refreshTokenRotationPolicy00Stage0 refreshTokenRotationPolicy00Stage1 refreshTokenRotationPolicy00Stage10 refreshTokenRotationPolicy00Stage11 refreshTokenRotationPolicy00Stage2 refreshTokenRotationPolicy00Stage3 refreshTokenRotationPolicy00Stage4 refreshTokenRotationPolicy00Stage5 refreshTokenRotationPolicy00Stage6 refreshTokenRotationPolicy00Stage7 refreshTokenRotationPolicy00Stage8 refreshTokenRotationPolicy00Stage9\n  src/authentication-01.mjs refreshTokenRotationPolicy01Stage0 refreshTokenRotationPolicy01Stage1 refreshTokenRotationPolicy01Stage10 refreshTokenRotationPolicy01Stage11 refreshTokenRotationPolicy01Stage2 refreshTokenRotationPolicy01Stage3 refreshTokenRotationPolicy01Stage4 refreshTokenRotationPolicy01Stage5 refreshTokenRotationPolicy01Stage6 refreshTokenRotationPolicy01Stage7 refreshTokenRotationPolicy01Stage8 refreshTokenRotationPolicy01Stage9\n  docs/lessons/0001-expired-sessions.md\n  src/authentication-02.mjs refreshTokenRotationPolicy02Stage0 refreshTokenRotationPolicy02Stage1 refreshTokenRotationPolicy02Stage10 refreshTokenRotationPolicy02Stage11 refreshTokenRotationPolicy02Stage2 refreshTokenRotationPolicy02Stage3 refreshTokenRotationPolicy02Stage4 refreshTokenRotationPolicy02Stage5 refreshTokenRotationPolicy02Stage6 refreshTokenRotationPolicy02Stage7 refreshTokenRotationPolicy02Stage8 refreshTokenRotationPolicy02Stage9\ncut 27 of 36 items to fit 2048: files 21, tests 2, decisions 1, skills 1, lessons 1, cautions 1",
+      "decisions": [
+        {
+          "key": "repo:ADR-002",
+          "source": "repo",
+          "localId": "ADR-002",
+          "path": "docs/decisions/ADR-002-auth.md",
+          "title": "Authentication",
+          "status": "accepted",
+          "accepted": true,
+          "effective": true,
+          "authority": "effective",
+          "relevance": "direct",
+          "witness": "src/authentication-00.mjs",
+          "conflicts": []
+        }
+      ],
       "exitCode": 0
     }
   },
@@ -262,9 +279,16 @@
         {
           "kind": "decision",
           "id": "ADR-001",
+          "key": "repo:ADR-001",
+          "source": "repo",
+          "authority": "repository",
+          "status": "accepted",
+          "effective": true,
+          "conflicts": [],
           "detail": "Ranking"
         }
       ],
+      "conflicts": [],
       "owners": [],
       "consumers": [],
       "truncated": false,

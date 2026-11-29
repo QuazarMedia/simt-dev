@@ -281,3 +281,8 @@ in [architecture/history.md](architecture/history.md).
 | [271](decisions/ADR-271-the-node-floor-is-24-0-0.md) | The Node floor is 24.0.0 | accepted · 2026-11-29 |
 | [272](decisions/ADR-272-retrieval-v4-additive-schema-and-csr-snapshot.md) | Index schema v8 adds retrieval v4 tables, FTS columns, and a graph.csr sidecar | accepted · 2026-11-29 |
 | [273](decisions/ADR-273-retrieval-v4-non-inferiority-and-regression-ledger.md) | Retrieval promotion requires non-inferiority, multiplicity control and a regression ledger | accepted · 2026-11-29 |
+| [274](decisions/ADR-274-retrieval-v4-opt-in-and-zero-rebuild-rollback.md) | Retrieval v4 opt-in, default-v3 retention, and zero-rebuild rollback | accepted · 2026-11-29 |
+| [275](decisions/ADR-275-guarded-deterministic-per-repo-learning.md) | Per-repository history learning is deterministic, quantised, and adoption-guarded | accepted · 2026-11-29 |
+| [276](decisions/ADR-276-calibrated-log-odds-fusion.md) | Retrieval v4 fusion is calibrated log-odds with QPP as a calibration covariate | accepted · 2026-11-29 |
+| [277](decisions/ADR-277-conformal-sets-and-exact-leximin-packing.md) | Conformal retrieval sets, confidence reporting, and exact leximin brief packing | accepted · 2026-11-29 |
+| [278](decisions/ADR-278-opt-in-local-dense-channel.md) | Dense embedding channel stays opt-in behind the named local adapter | accepted · 2026-11-29 |

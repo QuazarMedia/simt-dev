@@ -32,7 +32,7 @@ function buildAspects(pool, {
 } = {}) {
   const aspects = [];
 
-  // 1. Query key concepts (R08)
+  // 1. Query key concepts
   for (const term of queryTerms) {
     if (!term) continue;
     const w = termWeights?.get(term) ?? 1;
@@ -62,7 +62,7 @@ function buildAspects(pool, {
     aspects.push({ id: `sub:${sub}`, weight: subWeight, coveredBy });
   }
 
-  // 3. Change-grammar roles (R07)
+  // 3. Change-grammar roles
   const byRole = new Map();
   for (const row of pool) {
     const role = grammarRoles?.get(row.path) ?? roleTemplateOf(row.path);

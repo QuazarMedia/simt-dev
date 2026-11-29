@@ -1,4 +1,4 @@
-// Stage-1 recall caps and channel registry for retrieval v4 (R25).
+// Stage-1 recall caps and channel registry for retrieval v4 (ADR-274).
 //
 // Each channel is a declarative record `{ id, qppId?, weight, maxPhi?, produce(context) }`.
 // Later v4 slices register additional channels (translation, commit_walk, dense) here

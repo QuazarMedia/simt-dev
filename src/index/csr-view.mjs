@@ -1,4 +1,4 @@
-// Lazy typed-array view over a decoded CSR graph snapshot (R17, ADR-272).
+// Lazy typed-array view over a decoded CSR graph snapshot (ADR-272).
 
 import { cmp } from '../util/sort.mjs';
 import { symbolKey, symbolNodePaths } from './bind.mjs';

@@ -166,7 +166,7 @@ function buildFeatureVector(cand, ex, calibration, precisionPriors, recencyMap =
 
 /**
  * Fit the glass-box monotone GAM by cyclic coordinate boosting on pairwise
- * logistic loss over (positive, negative) pairs from R10 training folds.
+ * logistic loss over (positive, negative) pairs from rolling-origin training folds.
  * 200 rounds, learning rate 0.05, L2 0.1, fixed feature order, 1e-4 quantised.
  */
 export function fitMonotoneGam(examples, calibration = null, {
@@ -424,7 +424,7 @@ export async function readRankerState(root) {
 }
 
 /**
- * Orchestrate R10 -> R11 -> R12 inside `reindex()` under the 25-commit refit gate.
+ * Orchestrate training-set construction, calibrated fusion, and guarded GAM fitting inside `reindex()` under the 25-commit refit gate (ADR-275).
  */
 export function fitAndPersistLearning(db, {
   root = null,

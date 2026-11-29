@@ -1,4 +1,4 @@
-// Typed-array CSR graph snapshot codec and reader (R17, ADR-272).
+// Typed-array CSR graph snapshot codec and reader (ADR-272).
 //
 // Binary layout (little-endian, 8-byte aligned sections):
 //   [0..8)   "SIMTCSR1"

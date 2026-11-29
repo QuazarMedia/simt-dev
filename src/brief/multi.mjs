@@ -2,6 +2,7 @@ import { parsePathList } from '../argv.mjs';
 import { lessonScopes } from '../commands/why.mjs';
 import { selectDecisions } from '../decisions/select.mjs';
 import { loadRegistry } from '../graph/load.mjs';
+import { instantiateRule, readChangeGrammar } from '../index/change-grammar.mjs';
 import { scopeHits } from '../index/govern.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { rankMapV2 } from '../index/map-v2.mjs';
@@ -175,9 +176,62 @@ function projectByRole(role, anchors, rankedPaths, { graph, tests, include, root
   return projected;
 }
 
+function matchesProjectedRole(role, path, root) {
+  if (role === 'tests') return isTestPath(path, root);
+  if (role === 'docs') return isDocPath(path);
+  if (role === 'config') return isConfigPath(path);
+  return false;
+}
+
+function projectWithGrammar(role, anchors, rankedPaths, grammarRules, eligible, byPath, { graph, tests, include, root }) {
+  const fallback = projectByRole(role, anchors, rankedPaths, { graph, tests, include, root });
+  if (!grammarRules?.length || role === 'code') {
+    return { projected: fallback, grammarMatches: new Map() };
+  }
+  const anchorRows = anchors.map((path, i) => ({
+    path,
+    i,
+    rank: byPath.get(path)?.rank ?? 0,
+    resolver: byPath.get(path)?.resolver ?? 0,
+  }));
+  const hasResolved = anchorRows.some((r) => r.resolver > 0);
+  const topRank = anchorRows.reduce((m, r) => Math.max(m, r.rank), 0);
+  const strongAnchors = anchorRows.filter((r) => (
+    (!hasResolved || r.resolver > 0) && (topRank <= 0 || r.rank >= topRank * 0.5 || r.i === 0)
+  ));
+  const grammarMatches = new Map();
+  for (const { path: anchor, i, rank } of strongAnchors) {
+    const anchorWeight = topRank > 0 ? Math.max(0.25, rank / topRank) : 1 / (1 + 0.25 * i);
+    for (const rule of grammarRules) {
+      const target = instantiateRule(rule, anchor);
+      if (!target || target === anchor) continue;
+      if (!eligible.has(target) || !include({ path: target })) continue;
+      if (!matchesProjectedRole(role, target, root)) continue;
+      const weight = rule.confidence * anchorWeight;
+      const prev = grammarMatches.get(target);
+      if (!prev || weight > prev.weight) {
+        grammarMatches.set(target, { target, weight, anchor, rule });
+      }
+    }
+  }
+  if (!grammarMatches.size) return { projected: fallback, grammarMatches };
+  const fromGrammar = [...grammarMatches.values()]
+    .sort((a, b) => b.weight - a.weight || b.rule.lift - a.rule.lift || b.rule.support - a.rule.support || cmp(a.target, b.target))
+    .map((m) => m.target);
+  const seen = new Set(fromGrammar);
+  const projected = [...fromGrammar];
+  for (const path of fallback) {
+    if (!seen.has(path)) {
+      seen.add(path);
+      projected.push(path);
+    }
+  }
+  return { projected, grammarMatches };
+}
+
 async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null } = {}) {
   const queries = new Map();
-  let structure;
+  const grammarRules = retrieval === 'v4' ? await readChangeGrammar(root) : [];
   const v3Options = v3
     ? { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, ...(retrieval ? { retrieval } : {}) }
     : {};
@@ -194,7 +248,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       };
     }
     const role = classifyArtifactRole(task.query);
-    const key = JSON.stringify([task.query, task.excludedPaths, role, v3]);
+    const key = JSON.stringify([task.query, task.excludedPaths, role, v3, retrieval]);
     const eligibleFiles = graph.files.filter(include);
     const eligible = new Set(eligibleFiles.map(({ path }) => path));
     const anchored = [...new Set(task.anchors.map(({ path }) => path))].filter((path) => eligible.has(path));
@@ -216,7 +270,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
     const byPath = new Map(rank.ranked.map((row) => [row.path, row]));
     const rankedPaths = [...new Set([...anchored, ...rank.ranked.map(({ path }) => path)])];
     const seedAnchors = rankedPaths.slice(0, TOP_FILES);
-    let projected = projectByRole(role, seedAnchors, rankedPaths, { graph, tests, include, root });
+    let { projected, grammarMatches } = projectWithGrammar(role, seedAnchors, rankedPaths, grammarRules, eligible, byPath, { graph, tests, include, root });
     if (role === 'tests' && !projected.some((path) => isTestPath(path, root))) {
       const withTests = await rankMapV2(root, local, task.query, {
         explain: true,
@@ -224,12 +278,34 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
         includeTests: true,
         ...v3Options,
       });
-      projected = projectByRole(role, seedAnchors, withTests.ranked.map(({ path }) => path), { graph, tests, include, root });
+      ({ projected, grammarMatches } = projectWithGrammar(
+        role,
+        seedAnchors,
+        withTests.ranked.map(({ path }) => path),
+        grammarRules,
+        eligible,
+        byPath,
+        { graph, tests, include, root },
+      ));
     }
     const candidates = projected.slice(0, TOP_FILES).map((path) =>
-      byPath.get(path) ?? { path, rank: 0, resolver: Number(anchored.includes(path)) });
+      byPath.get(path) ?? { path, rank: grammarMatches.get(path)?.weight ?? 0, resolver: Number(anchored.includes(path)) });
     const selected = new Set(candidates.map(({ path }) => path));
-    return { ...task, files: candidates, feedback: rank.feedback, evidence: rank.evidence.filter(({ path }) => selected.has(path)) };
+    const evidence = rank.evidence.filter(({ path }) => selected.has(path));
+    if (grammarMatches.size) {
+      const evByPath = new Map(evidence.map((e) => [e.path, e]));
+      for (const path of selected) {
+        const gm = grammarMatches.get(path);
+        if (!gm) continue;
+        const entry = evByPath.get(path) ?? { path, channels: {} };
+        entry.channels.change_grammar = { anchor: gm.anchor, lhs: gm.rule.lhs, rhs: gm.rule.rhs, confidence: gm.rule.confidence };
+        if (!evByPath.has(path)) {
+          evidence.push(entry);
+          evByPath.set(path, entry);
+        }
+      }
+    }
+    return { ...task, files: candidates, feedback: rank.feedback, evidence };
   }));
 }
 

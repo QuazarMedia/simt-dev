@@ -407,7 +407,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 | R09 | `history_terms` & `anchor_terms` expansion fields | 1 | index | M | R02, R25 | M | P2 | held-out Recall@10 superior; incr ≤2.0 s at 50k | Complete | 81100147 · test: node --test test/index-doc-expansion.test.mjs test/index-bm25f.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R17 | Typed-array CSR graph snapshot & lazy hydration | 1 | perf | L | R01 | L | P2 | 50k map ≤180 ms, brief ≤260 ms; freeze bytes equal | Complete | f55ce585 · test: node --test test/index-csr-snapshot.test.mjs test/scale-latency-regression.test.mjs |
 | R18 | SQLite entity directory & MaxScore top-k | 1 | perf | M | R17 | M | — | 50k entity phase ≤120 ms; identical candidates | Complete | 6f232ed0 · test: node --test test/index-entity-directory.test.mjs test/index-bm25f.test.mjs |
-| R10 | Leakage-safe self-supervised training set | 2 | learn | M | R05, R07, R09, R25 | M | P3 | leave-one-out leakage proof; pure fold assignment | Queued | — |
+| R10 | Leakage-safe self-supervised training set | 2 | learn | M | R05, R07, R09, R25 | M | P3 | leave-one-out leakage proof; pure fold assignment | Complete | 87bbb981 · test: node --test test/index-training.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R11 | Calibrated log-odds fusion (PAV × QPP bucket) | 2 | learn | M | R10 | M | P4 | held-out ECE ≤0.05; MRR superior on held-out | Queued | — |
 | R12 | Guarded monotone GAM ranker | 2 | learn | L | R11, R08 | L | P3 | lexical ≥0.480/0.600; refuses on noise history | Queued | — |
 | R13 | Protected-head xQuAD diversification | 2 | learn | S | R12 | S | — | Recall@10 superior; MRR unchanged | Queued | — |

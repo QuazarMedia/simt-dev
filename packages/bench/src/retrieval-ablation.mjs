@@ -84,6 +84,11 @@ export function evaluateRetrievalGates(report, scale = null) {
 function gradeObservation(task, label, observation) {
   switch (task.stratum) {
     case 'lexical':
+    case 'lexical-legacy-30':
+    case 'lexical-120':
+    case 'lexical-heldout':
+    case 'identifier-masked':
+    case 'verbose-body':
     case 'vocabulary-gap':
     case 'zero-overlap-symptom':
     case 'error-literal':
@@ -91,6 +96,7 @@ function gradeObservation(task, label, observation) {
       if (!Array.isArray(observation.ranking)) throw new Error(`ranking missing for ${task.id}`);
       return gradeRanking(observation.ranking, label.files);
     case 'composite':
+    case 'real-composite':
       return Object.fromEntries(PACKET_BUDGETS.flatMap((budget) => {
         const grade = gradePacket(observation.packets?.[budget], label, budget);
         return [

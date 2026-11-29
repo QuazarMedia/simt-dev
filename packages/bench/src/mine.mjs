@@ -18,9 +18,12 @@ import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 import { STATE_DIR } from '../../../src/name.mjs';
+import { isUntangledCommit } from '../../../src/index/commit-ir.mjs';
 import { readManifest } from '../../../src/projection/manifest.mjs';
 import { packageVersion } from '../../../src/package-version.mjs';
 import { TASK_SCHEMA_VERSION, normaliseTask } from '../../../src/measure/task-schema.mjs';
+import { gitPaths } from '../../../src/sys/git.mjs';
+import { parseNameLog } from '../../../src/sys/git-history.mjs';
 import { isTestPath } from '../../../src/testing/paths.mjs';
 import { cleanupReports, dedupeSorted, readReports } from '../../../src/testing/parsers.mjs';
 import { detectTestRunner } from '../../../src/testing/runners.mjs';
@@ -56,12 +59,12 @@ export function patchStats(patch, fileCount) {
  * @param {string} root
  * @returns {Promise<{ok: boolean, candidates: object[], error?: string}>}
  */
-export async function listCandidates(root) {
+export async function listCandidates(root, { ref = 'HEAD' } = {}) {
   let stdout;
   try {
     ({ stdout } = await exec(
       'git',
-      ['log', '--no-merges', '--min-parents=1', '--name-only', '--format=%x1e%H%x00%P%x00%s%x00%b%x1f'],
+      ['log', '--no-merges', '--min-parents=1', '--name-only', '--format=%x1e%H%x00%P%x00%s%x00%b%x1f', ref],
       { cwd: root, maxBuffer: 64 << 20 },
     ));
   } catch (error) {
@@ -110,6 +113,47 @@ export async function listCandidates(root) {
   }
 
   return { ok: true, candidates };
+}
+
+/**
+ * List untangled commits whose modified/deleted/type-changed non-test files existed
+ * at their first parent (`base`), preserving newest-first git log order.
+ */
+export async function listUntangledCommits(root, { ref = 'HEAD', limit = 400, firstParent = false } = {}) {
+  let stdout;
+  try {
+    const args = ['log', '--no-merges', '--min-parents=1', ...(firstParent ? ['--first-parent'] : ['--topo-order']),
+      '--format=%x00%H%x00%P%x00%s%x00%b%x00', '--name-only', '--no-renames', '-z', ref, '--'];
+    ({ stdout } = await exec('git', args, { cwd: root, maxBuffer: 64 << 20 }));
+  } catch (error) {
+    return { ok: false, commits: [], error: error.stderr?.trim() || error.message };
+  }
+  const rows = parseNameLog(stdout, ['parents', 'subject', 'body']);
+  const commits = [];
+  for (const row of rows) {
+    const subject = String(row.subject ?? '').trim();
+    if (!subject) continue;
+    const base = String(row.parents ?? '').trim().split(/\s+/)[0];
+    if (!base) continue;
+    const uniquePaths = dedupeSorted(row.paths ?? []);
+    if (!isUntangledCommit(uniquePaths, root)) continue;
+    const testFiles = uniquePaths.filter((p) => isTestPath(p, root));
+    const implFiles = uniquePaths.filter((p) => !isTestPath(p, root));
+    if (implFiles.length === 0) continue;
+    const existingChanged = await gitPaths(root, ['diff', '--no-renames', '--diff-filter=MDT', '--name-only', base, row.sha]);
+    const files = dedupeSorted(existingChanged.filter((p) => !isTestPath(p, root)));
+    if (files.length === 0) continue;
+    commits.push({
+      sha: row.sha,
+      base,
+      subject,
+      body: String(row.body ?? '').trim(),
+      files,
+      testFiles,
+    });
+    if (commits.length >= limit) break;
+  }
+  return { ok: true, commits };
 }
 
 async function executeRunner(runner, worktree, env, timeoutMs) {

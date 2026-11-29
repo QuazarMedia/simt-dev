@@ -1,15 +1,33 @@
-import { basename, extname } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { basename, dirname, extname } from 'node:path';
 
-import { gitPaths } from '../../../src/sys/git.mjs';
+import { languageExts } from '../../../src/ecosystem/records.mjs';
+import { truncateUtf8 } from '../../../src/index/commit-ir.mjs';
+import { extract } from '../../../src/index/extract.mjs';
+import { git, gitPaths, gitText } from '../../../src/sys/git.mjs';
 import { isTestPath } from '../../../src/testing/paths.mjs';
+import { tokenizeIdentifiers } from '../../../src/text/identifiers.mjs';
 import { STOPWORDS, tokenize } from '../../../src/text/tokens.mjs';
 import { cmp } from '../../../src/util/sort.mjs';
-import { listCandidates } from './mine.mjs';
+import { listCandidates, listUntangledCommits } from './mine.mjs';
 
 export const SUBTASK_COUNTS = Object.freeze([2, 3, 4, 6, 8]);
 export const RETRIEVAL_STRATA = Object.freeze(['lexical', 'vocabulary-gap', 'composite', 'impact-governance']);
 export const V3_ADVERSARIAL_STRATA = Object.freeze(['zero-overlap-symptom', 'error-literal', 'scale-50k']);
 export const ALL_V3_STRATA = Object.freeze([...RETRIEVAL_STRATA, ...V3_ADVERSARIAL_STRATA]);
+export const V4_MINED_STRATA = Object.freeze([
+  'lexical-legacy-30',
+  'lexical-120',
+  'lexical-heldout',
+  'identifier-masked',
+  'verbose-body',
+  'real-composite',
+]);
+export const V4_TASK_MANIFEST_URL = new URL('../data/v4-tasks.json', import.meta.url);
+const EXT_TO_LANG = new Map();
+for (const [lang, exts] of Object.entries(languageExts())) {
+  for (const ext of exts) EXT_TO_LANG.set(ext, lang);
+}
 
 const VOCABULARY = [
   ['renewal', 'rotateCredentials', 'People get logged out too early while browsing'],
@@ -56,7 +74,7 @@ const COMPOSITE = [
 ];
 
 const MIN_CASES = Math.max(...SUBTASK_COUNTS);
-const publicFields = new Set(['id', 'stratum', 'prompt', 'requests', 'base']);
+const publicFields = new Set(['id', 'stratum', 'prompt', 'requests', 'base', 'sha', 'split']);
 const retrievalFacets = new Set(['FILES', 'TESTS', 'DECISIONS', 'SKILLS', 'LESSONS', 'CAUTIONS']);
 
 export function publicRetrievalTask(task) {
@@ -460,4 +478,285 @@ export function naiveRetrieval(prompt, paths, { limit = 10 } = {}) {
   }).filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score || cmp(a.path, b.path))
     .slice(0, limit).map(({ path }) => path);
+}
+
+/** Collect lowercase path and symbol tokens for gold files at a baseline tree. */
+export function collectGoldIdentifierTokens(goldFiles, fileTexts = {}) {
+  const tokens = new Set();
+  for (const path of goldFiles) {
+    for (const tok of tokenize(path)) tokens.add(tok);
+    for (const { token } of tokenizeIdentifiers(path)) tokens.add(token);
+    const lang = EXT_TO_LANG.get(extname(path));
+    const text = fileTexts[path];
+    if (!lang || typeof text !== 'string') continue;
+    const { symbols } = extract(path, text, lang);
+    for (const sym of symbols) {
+      for (const tok of tokenize(sym.name)) tokens.add(tok);
+      for (const { token } of tokenizeIdentifiers(sym.name)) tokens.add(token);
+    }
+  }
+  return tokens;
+}
+
+/**
+ * Remove every word from a commit subject that overlaps a gold file's path tokens
+ * or symbol names (R02 `identifier-masked`).
+ */
+export function maskGoldIdentifiers(subject, goldFiles, fileTexts = {}) {
+  const goldTokens = collectGoldIdentifierTokens(goldFiles, fileTexts);
+  const removed = [];
+  const kept = [];
+  for (const word of String(subject ?? '').trim().split(/\s+/)) {
+    if (!word) continue;
+    const low = word.toLowerCase();
+    const hits = goldTokens.has(low)
+      || tokenize(word).some((tok) => goldTokens.has(tok))
+      || tokenizeIdentifiers(word).some(({ token }) => goldTokens.has(token));
+    if (hits) removed.push(word);
+    else kept.push(word);
+  }
+  const prompt = kept
+    .join(' ')
+    .replace(/^([a-z]+)\(\s*\)\s*:/i, '$1:')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { prompt, goldTokens, removed, tokenCount: tokenize(prompt).length };
+}
+
+function subsystemOf(path) {
+  const parts = String(path ?? '').split('/').filter(Boolean);
+  if (parts.length <= 1) return parts[0] ?? 'root';
+  return `${parts[0]}/${parts[1]}`;
+}
+
+function kindFromSubject(subject) {
+  const head = String(subject ?? '').trim().toLowerCase();
+  if (/^test/.test(head)) return 'tests';
+  if (/^docs?/.test(head)) return 'docs';
+  if (/^refactor/.test(head)) return 'refactor';
+  if (/^fix|^bug/.test(head)) return 'bugfix';
+  if (/^(chore|build|ci|config)/.test(head)) return 'config';
+  return 'feature';
+}
+
+export async function buildRealCompositeTasks(root, commits, { count = 40 } = {}) {
+  const tasks = [];
+  const gold = {};
+  const eligible = commits.filter((c) => c.files.length >= 1 && c.files.length <= 4 && c.subject.trim().length >= 12);
+  let cursor = 0;
+  for (let i = 0; i < count && cursor + 1 < eligible.length; i += 1) {
+    const targetSize = 2 + (i % 3); // 2, 3, or 4 disjoint subtasks
+    const picked = [];
+    const usedSubsystems = new Set();
+    const usedFiles = new Set();
+    let scan = cursor;
+    while (picked.length < targetSize && scan < eligible.length) {
+      const cand = eligible[scan];
+      scan += 1;
+      const subs = new Set(cand.files.map(subsystemOf));
+      if ([...subs].some((s) => usedSubsystems.has(s))) continue;
+      if (cand.files.some((f) => usedFiles.has(f))) continue;
+      picked.push(cand);
+      for (const s of subs) usedSubsystems.add(s);
+      for (const f of cand.files) usedFiles.add(f);
+    }
+    cursor += 1;
+    if (picked.length < 2) continue;
+    const base = picked[0].base;
+    const allPresent = await Promise.all(
+      [...usedFiles].map((file) =>
+        git(root, ['cat-file', '-e', `${base}:${file}`], { allowFailure: true }).then((out) => out !== null).catch(() => false),
+      ),
+    );
+    if (allPresent.some((ok) => !ok)) continue;
+    const id = `real-composite-${String(tasks.length + 1).padStart(3, '0')}`;
+    const clauses = picked.map((c) => `- ${c.subject.replace(/\.+$/, '')}.`);
+    tasks.push({ id, stratum: 'real-composite', prompt: clauses.join('\n'), base, sha: picked[0].sha, split: 'heldout' });
+    gold[id] = {
+      subtasks: picked.map((c) => ({ kind: kindFromSubject(c.subject), files: [...c.files], facets: { FILES: [...c.files] } })),
+      excludes: [],
+    };
+  }
+  return { tasks, gold };
+}
+
+async function readGoldTextsAtBase(root, base, files) {
+  const texts = {};
+  await Promise.all(files.map(async (file) => {
+    if (!EXT_TO_LANG.has(extname(file))) return;
+    const text = await gitText(root, ['show', `${base}:${file}`], { allowFailure: true });
+    if (typeof text === 'string') texts[file] = text;
+  }));
+  return texts;
+}
+
+/**
+ * Mine R02 held-out, identifier-masked, verbose-body, and real-composite strata
+ * from any local git checkout (`--corpus-repo`), plus optional legacy/failure snapshots.
+ */
+export async function mineV4Corpus(root, {
+  ref = 'HEAD',
+  heldoutCount = 210,
+  trainWindow = 180,
+  maskedCount = 150,
+  verboseCount = 150,
+  compositeCount = 40,
+  legacyRef = null,
+  failureRef = null,
+} = {}) {
+  const mined = await listUntangledCommits(root, { ref, limit: heldoutCount + trainWindow, firstParent: true });
+  if (!mined.ok) throw new Error(`could not mine v4 history from ${root}: ${mined.error}`);
+  const commits = mined.commits;
+  if (commits.length < heldoutCount + 10) {
+    throw new Error(`v4 corpus needs at least ${heldoutCount + 10} untangled first-parent commits; found ${commits.length}`);
+  }
+  const heldout = commits.slice(0, heldoutCount);
+  const trainingCutSha = commits[heldoutCount]?.sha ?? commits[commits.length - 1].base;
+  const tasks = [];
+  const gold = {};
+
+  if (legacyRef) {
+    const legacyRes = await listCandidates(root, { ref: legacyRef });
+    if (!legacyRes.ok) throw new Error(`legacyRef ${legacyRef} mine failed: ${legacyRes.error}`);
+    for (const entry of await lexicalCases(root, legacyRes.candidates, 30)) {
+      const id = `legacy30-${entry.task.id.slice('lexical-'.length)}`;
+      tasks.push({ id, stratum: 'lexical-legacy-30', prompt: entry.task.prompt, base: entry.task.base, sha: entry.task.id.slice('lexical-'.length), split: 'legacy' });
+      gold[id] = entry.label;
+    }
+  }
+  if (failureRef) {
+    const failRes = await listCandidates(root, { ref: failureRef });
+    if (!failRes.ok) throw new Error(`failureRef ${failureRef} mine failed: ${failRes.error}`);
+    for (const entry of await lexicalCases(root, failRes.candidates, 120)) {
+      const id = `sample120-${entry.task.id.slice('lexical-'.length)}`;
+      tasks.push({ id, stratum: 'lexical-120', prompt: entry.task.prompt, base: entry.task.base, sha: entry.task.id.slice('lexical-'.length), split: 'legacy' });
+      gold[id] = entry.label;
+    }
+  }
+
+  let maskedAdded = 0;
+  let verboseAdded = 0;
+  for (const commit of heldout) {
+    const heldId = `heldout-${commit.sha}`;
+    tasks.push({ id: heldId, stratum: 'lexical-heldout', prompt: commit.subject, base: commit.base, sha: commit.sha, split: 'heldout' });
+    gold[heldId] = { files: [...commit.files] };
+
+    if (maskedAdded < maskedCount) {
+      const fileTexts = await readGoldTextsAtBase(root, commit.base, commit.files);
+      const masked = maskGoldIdentifiers(commit.subject, commit.files, fileTexts);
+      if (masked.tokenCount >= 2) {
+        const maskId = `masked-${commit.sha}`;
+        tasks.push({ id: maskId, stratum: 'identifier-masked', prompt: masked.prompt, base: commit.base, sha: commit.sha, split: 'heldout' });
+        gold[maskId] = { files: [...commit.files] };
+        maskedAdded += 1;
+      }
+    }
+
+    if (verboseAdded < verboseCount && commit.body.trim().length >= 30) {
+      const prompt = truncateUtf8(commit.body.trim(), 512).trim();
+      if (tokenize(prompt).length >= 6) {
+        const verbId = `verbose-${commit.sha}`;
+        tasks.push({ id: verbId, stratum: 'verbose-body', prompt, base: commit.base, sha: commit.sha, split: 'heldout' });
+        gold[verbId] = { files: [...commit.files] };
+        verboseAdded += 1;
+      }
+    }
+  }
+
+  const composite = await buildRealCompositeTasks(root, heldout, { count: compositeCount });
+  tasks.push(...composite.tasks);
+  Object.assign(gold, composite.gold);
+
+  const baseline = await gitText(root, ['rev-parse', ref]);
+  const manifest = {
+    schemaVersion: 1,
+    baseline,
+    trainingCutSha,
+    tasks: tasks.sort((a, b) => cmp(a.stratum, b.stratum) || cmp(a.id, b.id)),
+    gold,
+  };
+  validateV4Corpus(manifest, { requireLegacy: Boolean(legacyRef && failureRef) });
+  return manifest;
+}
+
+export function validateV4Corpus(corpus, { requireLegacy = false } = {}) {
+  const { tasks, gold, trainingCutSha } = corpus ?? {};
+  if (!Array.isArray(tasks) || !gold || typeof gold !== 'object' || Array.isArray(gold)) {
+    throw new Error('v4 corpus requires tasks array and gold object');
+  }
+  if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(trainingCutSha ?? '')) {
+    throw new Error('v4 corpus requires trainingCutSha');
+  }
+  const counts = new Map(V4_MINED_STRATA.map((s) => [s, 0]));
+  const seen = new Set();
+  for (const task of tasks) {
+    if (!counts.has(task.stratum) || seen.has(task.id) || typeof task.prompt !== 'string' || !task.prompt.trim()) {
+      throw new Error(`invalid v4 task: ${task?.id}`);
+    }
+    if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(task.base ?? '')) {
+      throw new Error(`invalid v4 base for ${task.id}`);
+    }
+    const label = gold[task.id];
+    if (!label) throw new Error(`missing v4 gold for ${task.id}`);
+    if (task.stratum === 'real-composite') {
+      if (!Array.isArray(label.subtasks) || label.subtasks.length < 2 || label.subtasks.length > 4) {
+        throw new Error(`invalid real-composite subtasks for ${task.id}`);
+      }
+    } else if (!nonemptyStrings(label.files)) {
+      throw new Error(`invalid v4 gold files for ${task.id}`);
+    }
+    if (task.stratum === 'identifier-masked' && tokenize(task.prompt).length < 2) {
+      throw new Error(`identifier-masked task ${task.id} has < 2 tokens`);
+    }
+    seen.add(task.id);
+    counts.set(task.stratum, counts.get(task.stratum) + 1);
+  }
+  if (counts.get('lexical-heldout') < 200) throw new Error(`lexical-heldout undersized: ${counts.get('lexical-heldout')}`);
+  if (counts.get('identifier-masked') < 50) throw new Error(`identifier-masked undersized: ${counts.get('identifier-masked')}`);
+  if (counts.get('verbose-body') < 50) throw new Error(`verbose-body undersized: ${counts.get('verbose-body')}`);
+  if (counts.get('real-composite') < 20) throw new Error(`real-composite undersized: ${counts.get('real-composite')}`);
+  if (requireLegacy) {
+    if (counts.get('lexical-legacy-30') !== 30) throw new Error(`lexical-legacy-30 expected 30, got ${counts.get('lexical-legacy-30')}`);
+    if (counts.get('lexical-120') !== 120) throw new Error(`lexical-120 expected 120, got ${counts.get('lexical-120')}`);
+  }
+  return Object.fromEntries(counts);
+}
+
+export async function loadV4Corpus({ corpusRepo = null, strata = null, manifestUrl = V4_TASK_MANIFEST_URL } = {}) {
+  let corpus;
+  if (corpusRepo) {
+    corpus = await mineV4Corpus(corpusRepo, { includeLegacy: false });
+  } else {
+    const raw = JSON.parse(await readFile(manifestUrl, 'utf8'));
+    if (Array.isArray(raw.tasks) && !raw.gold) {
+      const gold = {};
+      const tasks = raw.tasks.map(({ gold: rowGold, ...task }) => {
+        gold[task.id] = rowGold;
+        return task;
+      });
+      corpus = { ...raw, tasks, gold };
+    } else {
+      corpus = raw;
+    }
+  }
+  validateV4Corpus(corpus, { requireLegacy: !corpusRepo });
+  if (!strata?.length) return corpus;
+  const allow = new Set(strata);
+  const tasks = corpus.tasks.filter((t) => allow.has(t.stratum));
+  const gold = Object.fromEntries(tasks.map((t) => [t.id, corpus.gold[t.id]]));
+  return { ...corpus, tasks, gold };
+}
+
+export function formatV4Manifest(manifest) {
+  const lines = [
+    '{',
+    `  "schemaVersion": ${JSON.stringify(manifest.schemaVersion)},`,
+    `  "baseline": ${JSON.stringify(manifest.baseline)},`,
+    `  "trainingCutSha": ${JSON.stringify(manifest.trainingCutSha)},`,
+    '  "tasks": [',
+    ...manifest.tasks.map((task, idx) => `    ${JSON.stringify({ ...task, gold: manifest.gold[task.id] })}${idx + 1 < manifest.tasks.length ? ',' : ''}`),
+    '  ]',
+    '}',
+  ];
+  return `${lines.join('\n')}\n`;
 }

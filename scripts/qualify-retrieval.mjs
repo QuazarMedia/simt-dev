@@ -13,7 +13,9 @@ import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { run } from '../src/run.mjs';
 import { git, gitText } from '../src/sys/git.mjs';
-import { buildRetrievalCorpus, scaleFiles50k } from '../packages/bench/src/multitask-corpus.mjs';
+import {
+  buildRetrievalCorpus, loadV4Corpus, scaleFiles50k,
+} from '../packages/bench/src/multitask-corpus.mjs';
 import { evaluateRetrievalGates, runRetrievalAblation } from '../packages/bench/src/ablate.mjs';
 import { measureMapPhases, summarizeLatency } from '../packages/bench/src/retrieval-metrics.mjs';
 
@@ -102,14 +104,17 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, { sel
   const lexicalBefore = join(directory, 'history-baseline');
   const lexicalAfter = join(directory, 'history-candidate');
   const { files, cochanges, commits = [] } = corpus.fixture;
+  const hasFixture = Object.keys(files).length > 0;
   const histories = corpus.tasks.some(({ base }) => base) ? [lexicalBefore, lexicalAfter] : [];
   await Promise.all([
-    stage(before, files), stage(after, files),
+    ...(hasFixture ? [stage(before, files), stage(after, files)] : []),
     ...histories.map((path) => git(directory, ['clone', '-q', '--shared', '--no-checkout', baselinePath, path])),
   ]);
-  await addCochangeHistory(after, cochanges);
-  if (commits.length) await addCommitHistory(after, commits);
-  await Promise.all([baseline.reindex(before), reindex(after, { fielded: true })]);
+  if (hasFixture) {
+    await addCochangeHistory(after, cochanges);
+    if (commits.length) await addCommitHistory(after, commits);
+    await Promise.all([baseline.reindex(before), reindex(after, { fielded: true })]);
+  }
 
   let current;
   let graph;
@@ -136,7 +141,8 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, { sel
       return entry.rows[index];
     }
 
-    if (['lexical', 'vocabulary-gap', 'zero-overlap-symptom', 'error-literal', 'scale-50k'].includes(task.stratum)) {
+    if (['lexical', 'lexical-legacy-30', 'lexical-120', 'lexical-heldout', 'identifier-masked', 'verbose-body',
+      'vocabulary-gap', 'zero-overlap-symptom', 'error-literal', 'scale-50k'].includes(task.stratum)) {
       const legacy = task.base ? lexicalBefore : before;
       const fresh = task.base ? lexicalAfter : after;
       const options = lexOptions[arm];
@@ -147,7 +153,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, { sel
       return { ranking: (await rankMapV2(fresh, graph, task.prompt, options)).ranked.map(({ path }) => path) };
     }
 
-    if (task.stratum === 'composite') {
+    if (task.stratum === 'composite' || task.stratum === 'real-composite') {
       const retrieval = armRetrievalMode(arm);
       const split = arm === '+decompose' || arm === 'full-v2' || arm === 'v2-candidate'
         || arm === '+nash-pack' || arm === 'full-v3' || arm === 'full-v4' || (arm.startsWith('+') && arm in lexOptions);
@@ -349,6 +355,7 @@ async function hookEvaluation(count, prior, next, baseline, prompt) {
 
 async function main(argv) {
   let suite = 'v2';
+  let corpusRepo = null;
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--suite' && argv[i + 1]) {
@@ -356,13 +363,18 @@ async function main(argv) {
       i += 1;
     } else if (argv[i].startsWith('--suite=')) {
       suite = argv[i].slice('--suite='.length);
+    } else if (argv[i] === '--corpus-repo' && argv[i + 1]) {
+      corpusRepo = resolve(argv[i + 1]);
+      i += 1;
+    } else if (argv[i].startsWith('--corpus-repo=')) {
+      corpusRepo = resolve(argv[i].slice('--corpus-repo='.length));
     } else {
       positional.push(argv[i]);
     }
   }
   const [baselinePath, directory, mode = 'all'] = positional;
-  if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks'].includes(mode) || !['v2', 'v3'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks] [--suite v2|v3]');
+  if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks'].includes(mode) || !['v2', 'v3', 'v4'].includes(suite)) {
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks] [--suite v2|v3|v4] [--corpus-repo <path>]');
   }
   const baselineRoot = resolve(baselinePath);
   const output = resolve(directory);
@@ -373,14 +385,37 @@ async function main(argv) {
     atBaseline('src/run.mjs'), atBaseline('src/brief/assemble.mjs'), atBaseline('src/index/store.mjs'),
     atBaseline('src/agenthooks/prompt.mjs'),
   ]));
-  const basis = { baseline: await gitText(baselineRoot, ['rev-parse', 'HEAD']), node: process.version, platform: process.platform, suite };
+  const basis = {
+    baseline: await gitText(baselineRoot, ['rev-parse', 'HEAD']),
+    node: process.version,
+    platform: process.platform,
+    suite,
+    ...(corpusRepo ? { corpusRepo } : {}),
+  };
   if (['all', 'quality', 'structure'].includes(mode)) {
-    const corpus = await buildRetrievalCorpus(baselineRoot, { includeV3: suite === 'v3' });
+    let corpus;
+    if (suite === 'v4') {
+      const v4 = await loadV4Corpus({ corpusRepo });
+      if (corpusRepo) {
+        corpus = { tasks: v4.tasks, gold: v4.gold, fixture: { files: {}, cochanges: [] } };
+      } else {
+        const baseCorpus = await buildRetrievalCorpus(baselineRoot, { includeV3: true });
+        const nonLex = baseCorpus.tasks.filter((t) => t.stratum !== 'lexical');
+        const nonLexGold = Object.fromEntries(nonLex.map((t) => [t.id, baseCorpus.gold[t.id]]));
+        corpus = {
+          tasks: [...v4.tasks, ...nonLex],
+          gold: { ...v4.gold, ...nonLexGold },
+          fixture: baseCorpus.fixture,
+        };
+      }
+    } else {
+      corpus = await buildRetrievalCorpus(baselineRoot, { includeV3: suite === 'v3' });
+    }
     if (mode === 'structure') corpus.tasks = corpus.tasks.filter(({ stratum }) => stratum === 'impact-governance');
     const selected = suite === 'v3'
       ? ['baseline-v1', 'full-v2', 'v2-candidate', '+commit-ir', '+pmi-thesaurus', '+qpp-fusion', '+sdm-constructs', '+hits-walk', '+nash-pack', 'full-v3']
       : undefined;
-    const report = await corpusEvaluation(baseline, baselineRoot, output, corpus, { selected });
+    const report = await corpusEvaluation(baseline, corpusRepo ?? baselineRoot, output, corpus, { selected });
     await writeFile(join(output, 'quality.json'),
       JSON.stringify({ ...basis, ...report, gates: evaluateRetrievalGates(report) }, null, 2) + '\n');
   }

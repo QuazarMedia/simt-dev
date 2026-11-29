@@ -23,7 +23,7 @@ import { resolveQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import { nativeConceptualPartners, searchFtsBm25FBundle } from './store.mjs';
 import { searchTranslationChannel } from './translation.mjs';
-import { rankByCosine } from './vectors.mjs';
+import { embedTaskQuery, rankByCosine } from './vectors.mjs';
 
 const LIMIT = 30;
 const SEED_CAP = 12;
@@ -497,6 +497,7 @@ export async function rankMapV2(root, graph, task, {
   qppFusion = false, sdm = false, hitsWalk = false,
   retrieval = null, channels = null, outputLimit = null, top1Probability = null,
   grammarRows = null, calibration = undefined, ranker = undefined,
+  embed = false, allowRemote = false,
 } = {}) {
   const twoStage = retrieval === 'v4';
   if (twoStage && !(calibration?.adopted)) {
@@ -756,8 +757,13 @@ export async function rankMapV2(root, graph, task, {
   const couplingList = coupling
     ? couplingHits(fts ?? overlayRows, changes, couplingAnchors, paths, nativePartners, stage1Limit('coupling'))
     : [];
-  const embeddingHits = queryVector && graph.embeddings?.length
-    ? rankByCosine(graph.embeddings, queryVector).filter(({ path }) => paths.has(path)).slice(0, stage1Limit('embedding'))
+  const effectiveQueryVector = queryVector ?? (
+    twoStage && embed && graph.embeddings?.length > 0
+      ? await embedTaskQuery(root, task, { embed: true, allowRemote })
+      : null
+  );
+  const embeddingHits = effectiveQueryVector && graph.embeddings?.length
+    ? rankByCosine(graph.embeddings, effectiveQueryVector).filter(({ path }) => paths.has(path)).slice(0, stage1Limit('embedding'))
     : [];
   const stemWeight = hasScope ? 1.6 : 0.70;
   let lists;

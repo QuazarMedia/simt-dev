@@ -270,7 +270,19 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
       }
     }
 
-    curves[ch] = [0, 1, 2].map((b) => fitMonotoneNonIncreasingPav(bucketPos[b], bucketTot[b], baseRate));
+    const pooledPos = new Array(ABSENT_RANK_BIN + 1).fill(0);
+    const pooledTot = new Array(ABSENT_RANK_BIN + 1).fill(0);
+    for (const b of [0, 1, 2]) {
+      for (let bin = 0; bin <= ABSENT_RANK_BIN; bin += 1) {
+        pooledPos[bin] += bucketPos[b][bin];
+        pooledTot[bin] += bucketTot[b][bin];
+      }
+    }
+    const pooledCurve = fitMonotoneNonIncreasingPav(pooledPos, pooledTot, baseRate);
+    curves[ch] = [0, 1, 2].map((b) => {
+      const hasSamples = bucketTot[b].some((t) => t > 0);
+      return hasSamples ? fitMonotoneNonIncreasingPav(bucketPos[b], bucketTot[b], baseRate) : [...pooledCurve];
+    });
     shrinkage[ch] = 0.5;
   }
 
@@ -444,16 +456,28 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
 
   const contributions = new Map();
   const scored = [];
+  const evalChannels = [...calibration.channels];
+  const fallbackDense = !evalChannels.includes('embedding') && channelRanks.has('embedding');
+  if (fallbackDense) evalChannels.push('embedding');
+  const fallbackDenseCurve = fallbackDense
+    ? [
+      Math.min(0.95, baseRate * 4),
+      Math.min(0.9, baseRate * 2.5),
+      Math.min(0.8, baseRate * 1.5),
+      Math.min(0.7, baseRate * 1.1),
+      Math.max(1e-4, baseRate * 0.9),
+    ]
+    : null;
 
   for (const path of allPaths) {
     let totalLogit = baseLogit;
     const chContrib = {};
-    for (const id of calibration.channels) {
+    for (const id of evalChannels) {
       const curveSet = calibration.curves[id];
-      if (!curveSet) continue;
+      if (!curveSet && id !== 'embedding') continue;
       const phi = channelQpp[id]?.phi ?? 0;
-      const bucket = qppBucketFor(phi, calibration.thresholds?.[id]);
-      const curve = curveSet[bucket] ?? curveSet[1];
+      const bucket = curveSet ? qppBucketFor(phi, calibration.thresholds?.[id]) : 1;
+      const curve = curveSet ? (curveSet[bucket] ?? curveSet[1]) : fallbackDenseCurve;
       const rank = channelRanks.get(id)?.get(path) ?? null;
       const bin = rankToBin(rank);
       const p = curve[bin] ?? baseRate;

@@ -229,11 +229,19 @@ function projectWithGrammar(role, anchors, rankedPaths, grammarRules, eligible, 
   return { projected, grammarMatches };
 }
 
-async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null } = {}) {
+async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false } = {}) {
   const queries = new Map();
   const grammarRules = retrieval === 'v4' ? await readChangeGrammar(root) : [];
   const v3Options = v3
-    ? { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, ...(retrieval ? { retrieval } : {}) }
+    ? {
+      commitIr: true,
+      conceptMap: true,
+      qppFusion: true,
+      sdm: true,
+      hitsWalk: true,
+      ...(retrieval ? { retrieval } : {}),
+      ...(retrieval === 'v4' && embed ? { embed: true, allowRemote } : {}),
+    }
     : {};
   return Promise.all(tasks.map(async (task) => {
     if (!task.query) return { ...task, files: [], feedback: null, evidence: [] };
@@ -315,7 +323,7 @@ export async function assembleCompositeBrief({
   const isV3 = retrieval === 'v3' || retrieval === 'v4';
   const need = (facets) => section === null || facets.includes(section);
   const [graph, repo, registry, lessons] = await Promise.all([
-    loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true }),
+    loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true, embed: flags?.embed === true }),
     fingerprint(root),
     need(['SKILLS', 'CAUTIONS']) ? loadRegistry(null, { ...flags, root }) : null,
     need(['LESSONS']) ? lessonScopes(root) : [],
@@ -325,7 +333,12 @@ export async function assembleCompositeBrief({
   const allowed = named === null ? null : new Set(named);
   const tests = testEdges({ files: graph.files, imports: graph.edges }, { root });
   const bound = bindSubtaskAnchors(parts, graph, { paths: named, scopes: repo.manifest?.work?.scopes });
-  const ranked = await retrieveSubtasks(root, graph, bound, allowed, tests, { v3: isV3, retrieval });
+  const ranked = await retrieveSubtasks(root, graph, bound, allowed, tests, {
+    v3: isV3,
+    retrieval,
+    embed: flags?.embed === true,
+    allowRemote: flags?.allowRemote === true,
+  });
   const { kind, tasks, obligations } = classifySubtaskIntents(clusterSubtasks(ranked));
   const basis = tasks.length > 1 ? 'the widest kind across ' + tasks.length + ' subtasks' : tasks[0]?.intent?.basis ?? 'no positive action';
   const plan = orderSubtasks(tasks, graph);

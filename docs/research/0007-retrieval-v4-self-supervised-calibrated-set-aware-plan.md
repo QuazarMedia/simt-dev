@@ -394,7 +394,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 
 | ID | Slice | Phase | Lane | Tier | Depends on | Size | Needs ADR | Success metric | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| R01 | Grade real v3 in composite/impact arms; freeze v3 golden | 0 | bench | S | research 0006 V24 | S | — | composite/impact regraded with v3; freeze test isolated | Queued | — |
+| R01 | Grade real v3 in composite/impact arms; freeze v3 golden | 0 | bench | S | research 0006 V24 | S | — | composite/impact regraded with v3; freeze test isolated | Complete | 4dc5cc4e · test: node --test test/retrieval-v3-freeze.test.mjs |
 | R02 | Held-out, identifier-masked, verbose, real-composite strata | 0 | bench | M | R01 | M | — | ≥200 held-out tasks; leakage + masking proofs | Queued | — |
 | R03 | Non-inferiority, BH correction & per-task regression ledger | 0 | bench | S | R01 | S | P6 | helps-20/breaks-4 arm fails the gate | Queued | — |
 | R04 | Reproducible failure forensics command | 0 | bench | S | R03 | S | — | reproduces §1.2 counts exactly | Queued | — |

@@ -58,11 +58,14 @@ test('a changed decision record is named with its id, title and status', async (
     {
       path: 'docs/decisions/ADR-900-a-fixture-ruling.md',
       id: 'ADR-900',
+      key: 'repo:ADR-900',
+      source: 'repo',
       title: 'the fixture explains itself',
       status: 'accepted',
+      effective: true,
     },
   ]);
-  assert.match(renderPrBody(report), /- ADR-900 — the fixture explains itself \(accepted\)/);
+  assert.match(renderPrBody(report), /- repo:ADR-900 — the fixture explains itself \(accepted\)/);
 });
 
 test('an unknown base is refused, and a known one is the range the body reports', async () => {

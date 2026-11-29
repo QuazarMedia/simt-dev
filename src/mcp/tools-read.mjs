@@ -43,12 +43,13 @@ export const TOOLS_READ = [
     inputSchema: rootArg,
     async run(args) {
       const root = rootOf(args);
-      const { result, ws, shared, findings, failure } = await diagnose(root, args ?? {});
+      const { result, ws, shared, decisions, findings, failure } = await diagnose(root, args ?? {});
       return {
         root,
         ...result,
         workspace: { root: ws.root ?? null, source: ws.source, detail: ws.detail, error: ws.error ?? null },
         shared,
+        decisions,
         findings: serialisedFindings(findings),
         // Read-only here: the command applies fixes behind `--fix`, the tool only reports.
         fix: { requested: false, applied: false, fixed: [], failed: [] },

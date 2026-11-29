@@ -55,7 +55,7 @@
     "opencode"
   ],
   "projection": {
-    "simtDevSha": "eaa389dec064a00dcac8b6d40d5e8f2ade0dfb32",
+    "simtDevSha": "5885a9caee677ed4d8e204c5ad82e3c88dae9365",
     "version": "0.13.0"
   },
   "workspace": "..",

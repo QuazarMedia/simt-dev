@@ -1,4 +1,10 @@
-import { dirname, relative, sep } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { dirname, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { resolveDecisionSources } from './source.mjs';
+
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 // The decisions index document, rendered from the records.
 //
@@ -85,4 +91,42 @@ export function renderRepositoryDecisionsIndex(rows, { indexPath = null } = {}) 
     return `| ${cell(row.source)} | ${recordLink(row, indexPath)} | ${cell(row.title)} | ${cell(row.status)} | ${row.effective ? 'yes' : 'no'} | ${cell(supersedes)} |`;
   });
   return `${REPOSITORY_HEADER}${lines.join('\n')}\n`;
+}
+
+export async function repositoryIndexState(inputRoot, authority) {
+  const root = await realpath(inputRoot).catch(() => resolve(inputRoot));
+  const packageRoot = await realpath(PACKAGE_ROOT).catch(() => PACKAGE_ROOT);
+  if (root === packageRoot) {
+    return { configured: false, stale: false, path: null, relPath: null, before: null, after: null };
+  }
+  const resolved = await resolveDecisionSources(root);
+  if (!resolved.ok || !resolved.indexPath) {
+    return { configured: false, stale: false, path: null, relPath: null, before: null, after: null };
+  }
+  const repoRows = (authority?.records ?? [])
+    .filter((record) => record.sourceKind !== 'package')
+    .map((record) => ({
+      id: record.localId,
+      localId: record.localId,
+      source: record.source,
+      title: record.title,
+      status: record.status,
+      effective: Boolean(record.effective),
+      supersedes: record.supersedes ?? [],
+      absolutePath: record.absolutePath,
+    }));
+  const relPath = relative(root, resolved.indexPath).split(sep).join('/');
+  const before = await readFile(resolved.indexPath, 'utf8').catch(() => null);
+  const after = renderRepositoryDecisionsIndex(repoRows, { indexPath: resolved.indexPath });
+  const explicitIndex = resolved.manifest?.decisions?.index !== undefined;
+  const stale = before !== null ? before !== after : (explicitIndex && repoRows.length > 0);
+  return {
+    configured: true,
+    stale,
+    path: resolved.indexPath,
+    relPath,
+    before,
+    after,
+    count: repoRows.length,
+  };
 }

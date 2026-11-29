@@ -37,6 +37,8 @@ import { computeLock, readLock } from '../projection/lock.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
 import { runDeclaredChecks } from '../kernel/checks.mjs';
 import { lintDecisionCorpus } from '../memory/decide.mjs';
+import { loadDecisionAuthority } from '../decisions/authority.mjs';
+import { repositoryIndexState } from '../decisions/index-doc.mjs';
 import { knowledgeInputFindings } from '../knowledge/inputs.mjs';
 import { commandRoot } from '../repo-root.mjs';
 
@@ -677,6 +679,16 @@ export async function checkRepo(root, opts = {}) {
       remedy: finding.remedy,
     })),
   );
+  const authority = await loadDecisionAuthority(root).catch(() => null);
+  const indexState = await repositoryIndexState(root, authority);
+  if (indexState.stale) {
+    findings.push({
+      file: indexState.relPath,
+      status: DECISION_ADVISORY,
+      detail: `generated repository decision index is stale: ${indexState.relPath}`,
+      remedy: `run: ${CLI} rules decisions --yes`,
+    });
+  }
 
   // The knowledge doors read their inputs from `.simt/knowledge/`, and a door that
   // crashes on the repository's own input is a red state nobody sees until an agent

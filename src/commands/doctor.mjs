@@ -38,6 +38,16 @@ import { unrunnableGates } from '../gates/index.mjs';
 import { readCapability } from '../hooks/capability.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
 import { commandRoot } from '../repo-root.mjs';
+import { loadDecisionAuthority } from '../decisions/authority.mjs';
+import { repositoryIndexState } from '../decisions/index-doc.mjs';
+import { resolveDecisionSources } from '../decisions/source.mjs';
+import { BASIS_SQL, governanceBasis, governanceInputState } from '../index/governance-store.mjs';
+import { candidatePaths } from '../index/live.mjs';
+import { sourceRoots } from '../index/govern.mjs';
+import { readSqliteRows } from '../index/persist.mjs';
+import { gitPaths } from '../sys/git.mjs';
+import { SPEC_PATHS } from './spec.mjs';
+import { applyPlan, change } from '../write/plan.mjs';
 
 /**
  * One config-health finding: what is wrong, how to fix it, and whether
@@ -226,7 +236,94 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
       safe: false,
     });
   }
-  return findings;
+
+  const manifestUnreadable = Boolean(result.error ?? result.manifest?.error) || findings.some((f) => f.id === 'manifest-unreadable');
+  const decisionDiag = await decisionDiagnosis(root, withDiffs, manifestUnreadable);
+  findings.push(...decisionDiag.findings);
+  return { findings, decisions: decisionDiag.summary };
+}
+
+async function decisionDiagnosis(root, withDiffs, manifestError = null) {
+  const authority = await loadDecisionAuthority(root).catch(() => null);
+  const [resolved, inputState] = await Promise.all([
+    resolveDecisionSources(root),
+    governanceInputState(root).catch(() => null),
+  ]);
+  let cacheState = 'cold';
+  if (inputState) {
+    const listed = await gitPaths(root, ['ls-files']).catch(() => []);
+    const files = new Set(candidatePaths(listed.map((path) => ({ path }))).map(({ path }) => path));
+    const ctx = { files, commands: new Set(SPEC_PATHS), roots: sourceRoots(files) };
+    const basis = await governanceBasis(root, ctx, inputState).catch(() => null);
+    const cached = await readSqliteRows(root, BASIS_SQL).catch(() => ({ error: true, rows: [] }));
+    if (!cached.error && cached.rows.length > 0) {
+      cacheState = basis && cached.rows[0]?.value === basis.basis ? 'warm' : 'stale';
+    }
+  }
+  const indexState = await repositoryIndexState(root, authority);
+  const findings = [];
+  const packageCheckout = authority?.sources?.length === 1
+    && authority.sources[0].kind === 'package'
+    && root === authority.sources[0].root;
+  if (authority) {
+    for (const finding of authority.findings ?? []) {
+      const isPackageOnly = !packageCheckout
+        && !finding.blocking
+        && (finding.source === 'simt' || (finding.keys?.length && finding.keys.every((key) => key.startsWith('simt:'))));
+      if (isPackageOnly) continue;
+      if (manifestError && finding.code === 'decision-config-invalid') continue;
+      findings.push({
+        id: finding.code,
+        severity: finding.blocking ? 'error' : 'warning',
+        detail: finding.detail,
+        remedy: finding.remedy ?? `run: ${CLI} decide lint`,
+        why: 'decision authority and configuration belong to a human; doctor never guesses a conflict winner or edits an ADR',
+        safe: false,
+      });
+    }
+  } else if (!resolved.ok && !manifestError) {
+    for (const problem of resolved.problems) {
+      findings.push({
+        id: 'decision-config-invalid',
+        severity: 'error',
+        detail: problem,
+        remedy: `run: ${CLI} conf lint`,
+        why: 'authority configuration fails closed until repaired by a human',
+        safe: false,
+      });
+    }
+  }
+  if (indexState.stale) {
+    const before = withDiffs ? (indexState.before ?? '') : null;
+    findings.push({
+      id: 'decision-index-stale',
+      severity: 'warning',
+      detail: `repository decision index is stale: ${indexState.relPath}`,
+      remedy: `run: ${CLI} rules decisions --yes`,
+      why: null,
+      safe: true,
+      diffs: withDiffs ? [{ path: indexState.relPath, before, after: indexState.after }] : [],
+      apply: async (rt, journal) => {
+        const latest = await repositoryIndexState(rt, await loadDecisionAuthority(rt).catch(() => null));
+        if (!latest.configured || !latest.path) return;
+        await applyPlan(
+          rt,
+          [change({ path: latest.path, before: await readBefore(latest.path), after: latest.after, owner: 'doctor', reason: 'regenerate configured repository decision index' })],
+          { mode: { apply: true }, journal, label: 'doctor --fix' },
+        );
+      },
+    });
+  }
+  return {
+    summary: {
+      ok: resolved.ok && (authority?.ok ?? false),
+      sources: resolved.sources.map((s) => ({ id: s.id, kind: s.kind, dir: s.dir, profile: s.profile })),
+      index: indexState.configured ? { path: indexState.relPath, state: indexState.stale ? 'stale' : 'current' } : null,
+      cache: cacheState,
+      conflicts: authority?.conflicts?.length ?? 0,
+    },
+    findings,
+  };
 }
 
 async function applySafeFixes(root, findings) {
@@ -287,7 +384,7 @@ export async function diagnose(root, args = {}) {
   const shared = await sharedWarning(root, result.manifest ?? null, args);
 
   const withDiffs = args.fix === true && args.diff === true;
-  const findings = await collectFindings(root, { result, ws, shared, withDiffs, ctx });
+  const { findings, decisions } = await collectFindings(root, { result, ws, shared, withDiffs, ctx });
   // Under `--json` the document is the whole report, so it has to carry both
   // failures the text path reports AND the workspace answer the text prints.
   const failure = result.error
@@ -300,9 +397,9 @@ export async function diagnose(root, args = {}) {
       : null;
   // An invalid manifest is a config failure even though the run completed: the finding
   // names it, and the exit code says the repository is not in a state a reader can act on.
-  const invalidConfig = findings.some((f) => f.id === 'manifest-invalid');
+  const invalidConfig = findings.some((f) => f.id === 'manifest-invalid' || f.id === 'decision-config-invalid');
   const code = failure || invalidConfig ? EXIT.CONFIG : EXIT.OK;
-  return { result, ws, shared, findings: withFindingCauses(findings), failure, code };
+  return { result, ws, shared, decisions, findings: withFindingCauses(findings), failure, code };
 }
 
 /** The findings as JSON-safe data: drops the `apply` closures only `--fix` uses. */
@@ -324,7 +421,7 @@ export function serialisedFindings(findings) {
 
 export async function runDoctor(positional, flags) {
   const root = commandRoot(flags, positional);
-  const { result, ws, shared, findings, failure, code: diagnosisCode } = await diagnose(root, flags);
+  const { result, ws, shared, decisions, findings, failure, code: diagnosisCode } = await diagnose(root, flags);
 
   const fixMode = flags.fix === true;
   const mode = writeMode(flags);
@@ -360,6 +457,7 @@ export async function runDoctor(positional, flags) {
         error: ws.error ?? null,
       },
       shared,
+      decisions,
       findings: serialised,
       fix,
       ...diffField(fixMode && flags.diff === true ? findings.flatMap((f) => f.diffs ?? []) : [], flags),
@@ -389,6 +487,9 @@ export async function runDoctor(positional, flags) {
       // every `doctor` is a line in every reader's terminal, and the reader who has
       // nothing to install is not served by one (ADR-084).
       ...(shared.declared ? [`shared    ${shared.state}  ${shared.detail}`] : []),
+      ...(decisions ? [
+        `decisions sources=${decisions.sources.map((s) => `${s.id}(${s.profile}:${s.dir})`).join(', ')}  cache=${decisions.cache}${decisions.index ? `  index=${decisions.index.path}(${decisions.index.state})` : ''}`,
+      ] : []),
       ...findingLines(findings, { fixMode, applying: mode.apply }),
     ].join('\n'),
   );

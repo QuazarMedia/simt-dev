@@ -19,7 +19,9 @@ import { readLedger, treeId } from './ledger/index.mjs';
 import { readCheckCache } from './status.mjs';
 import { readManifest } from './projection/manifest.mjs';
 import { parseFrontmatter } from './text/frontmatter.mjs';
+import { loadDecisionAuthority } from './decisions/authority.mjs';
 import { decisionsDir } from './decisions/dir.mjs';
+import { resolveDecisionSources } from './decisions/source.mjs';
 import { git, gitText } from './sys/git.mjs';
 
 /**
@@ -93,33 +95,56 @@ async function changedPaths(root, base) {
  * reported with what it has rather than dropping the row.
  */
 async function changedDecisions(root, paths) {
-  // the prefix is the repository's own decisions directory, not a literal.
-  const relDir = await decisionsDir(root);
-  const absDir = join(root, relDir);
-  const names = paths.filter((p) => p.startsWith(`${relDir}/`) && p.toLowerCase().endsWith('.md'));
-  try {
-    await readdir(absDir);
-  } catch {
-    return [];
-  }
+  const pathSet = new Set(paths);
   const out = [];
-  for (const name of names.sort()) {
-    const id = /^ADR-\d{3,}/i.exec(name.slice(relDir.length + 1))?.[0].toUpperCase() ?? name;
-    let title = id;
-    let status = 'unknown';
-    try {
-      const text = await readFile(join(root, name), 'utf8');
-      const { body } = parseFrontmatter(text);
-      const heading = /^#\s+(.*)$/m.exec(body)?.[1] ?? id;
-      title = heading.replace(/^ADR-\d{3,}\s*[—–-]\s*/i, '').trim() || id;
-      status = /^Status:\s*(.+)$/im.exec(body)?.[1].trim() ?? 'unknown';
-    } catch {
-      // An unreadable record is still a changed decision; the body says so
-      // rather than silently omitting a file the diff names.
+  const seenPaths = new Set();
+  const authority = await loadDecisionAuthority(root).catch(() => null);
+  if (authority) {
+    for (const record of authority.records ?? []) {
+      if (record.sourceKind === 'package' || !pathSet.has(record.path)) continue;
+      seenPaths.add(record.path);
+      out.push({
+        path: record.path,
+        id: record.localId,
+        key: record.key,
+        source: record.source,
+        title: record.title,
+        status: record.status,
+        effective: Boolean(record.effective),
+      });
     }
-    out.push({ path: name, id, title, status });
   }
-  return out;
+  const resolved = await resolveDecisionSources(root).catch(() => null);
+  const dirs = resolved?.ok
+    ? resolved.sources.filter((s) => s.kind === 'repository').map((s) => s.dir)
+    : [await decisionsDir(root)];
+  for (const relDir of dirs) {
+    const absDir = join(root, relDir);
+    const names = paths.filter((p) => !seenPaths.has(p) && p.startsWith(`${relDir}/`) && p.toLowerCase().endsWith('.md'));
+    if (names.length === 0) continue;
+    try {
+      await readdir(absDir);
+    } catch {
+      continue;
+    }
+    for (const name of names.sort()) {
+      const id = /^ADR-\d{3,}/i.exec(name.slice(relDir.length + 1))?.[0].toUpperCase() ?? name;
+      let title = id;
+      let status = 'unknown';
+      try {
+        const text = await readFile(join(root, name), 'utf8');
+        const { body } = parseFrontmatter(text);
+        const heading = /^#\s+(.*)$/m.exec(body)?.[1] ?? id;
+        title = heading.replace(/^ADR-\d{3,}\s*[—–-]\s*/i, '').trim() || id;
+        status = /^Status:\s*(.+)$/im.exec(body)?.[1].trim() ?? 'unknown';
+      } catch {
+        // An unreadable record is still a changed decision; the body says so
+        // rather than silently omitting a file the diff names.
+      }
+      out.push({ path: name, id, key: null, source: null, title, status, effective: false });
+    }
+  }
+  return out.sort((a, b) => (a.key ?? a.id).localeCompare(b.key ?? b.id) || a.path.localeCompare(b.path));
 }
 
 /**
@@ -223,7 +248,11 @@ export function renderPrBody(report) {
   if (report.decisions.length === 0) {
     lines.push(`None${report.base === null ? ' (worktree diff against HEAD)' : ` (range ${report.base}...HEAD, plus worktree)`}.`);
   } else {
-    for (const d of report.decisions) lines.push(`- ${d.id} — ${d.title} (${d.status})`);
+    for (const d of report.decisions) {
+      const label = d.key ?? d.id;
+      const eff = d.effective === false ? ', not effective' : '';
+      lines.push(`- ${label} — ${d.title} (${d.status}${eff})`);
+    }
   }
   lines.push('');
   lines.push('## Gates');

@@ -95,6 +95,7 @@ export const output = {
         required: ['root', 'source'],
       },
       shared: { type: ['object', 'null'] },
+      decisions: { type: 'object' },
       findings: {
         type: 'array',
         items: {
@@ -390,8 +391,11 @@ export const output = {
           properties: {
             path: { type: 'string' },
             id: { type: 'string' },
+            key: { type: ['string', 'null'] },
+            source: { type: ['string', 'null'] },
             title: { type: 'string' },
             status: { type: 'string' },
+            effective: { type: 'boolean' },
           },
           required: ['path', 'id', 'title', 'status'],
         },

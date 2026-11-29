@@ -135,8 +135,8 @@ agent, and confirm every instruction in it is one that agent can act on.
 
 <!-- simt:begin -->
 <!-- simt:generated -->
-<!-- simt:sha=eaa389dec064a00dcac8b6d40d5e8f2ade0dfb32 -->
-<!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
+<!-- simt:sha=5885a9caee677ed4d8e204c5ad82e3c88dae9365 -->
+<!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/work/decisions.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
 <!-- Generated content. Do not edit by hand - your changes are overwritten.
      Run `simt sync --yes` to regenerate, or `simt check` to see what is stale. -->
 
@@ -266,6 +266,28 @@ environment rules — how to invoke tools, and which lockfile owns them — are 
 - `Awaitable` in annotations, never a bare coroutine where an `Awaitable` is the contract.
 - No blocking I/O on the event loop.
 - No unbounded task creation: a fan-out needs a concurrency limit.
+
+## Stack: work/decisions
+
+Where a decision cites a record, run `simt rules why <source:ADR-NNN>` to read it
+along with its effective status and replacement chain (ADR-269, ADR-270).
+
+### Reading and citing authority
+
+- Run `simt brief "<task>"` or `simt why <path>` before changing governed areas.
+- Treat accepted repository decisions as repository policy and `simt` package decisions
+  as the ecosystem baseline.
+- Follow explicit supersession chains (`simt-supersedes`); never rely on same-number
+  shadowing, file order, or recency.
+- Cite `<source>:ADR-NNN` (for example `repo:ADR-001` or `simt:ADR-151`) when
+  provenance matters.
+- Surface authority conflicts instead of choosing a winner by recency or retrieval rank.
+
+### Authoring and configuring
+
+- Use `simt decide "<title>" --yes` to scaffold a new decision record and `simt conf`
+  to configure decision sources, parser profiles, templates, or generated indexes.
+- Keep runbooks operational; a runbook is not a substitute for an ADR.
 
 Commands for this repository:
 

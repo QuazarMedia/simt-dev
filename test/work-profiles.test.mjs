@@ -48,18 +48,21 @@ const KNOWLEDGE = {
 
 test('the three work profiles exist, carry ids and select only on work facts', async () => {
   const rules = await loadRules();
-  const work = rules.filter((row) => row.source.startsWith('rules/work/'));
+  const work = rules.filter((row) => row.source.startsWith('rules/work/') && row.id !== 'work/decisions');
   assert.deepEqual(work.map((row) => row.id).sort(), ['work/knowledge', 'work/procedures', 'work/remote-operations']);
   for (const rule of work) {
     assert.ok(rule.applies.every((tag) => WORK_FACTS.includes(tag)), `${rule.id} selects on ${rule.applies.join(', ')}`);
   }
+  const decisionRule = rules.find((row) => row.id === 'work/decisions');
+  assert.ok(decisionRule, 'work/decisions rule exists');
+  assert.equal(decisionRule.applies, 'always', 'work/decisions applies to every surface');
   const none = select(rules, ['node'], []);
-  assert.equal(none.selected.some((row) => row.id?.startsWith('work/')), false, 'no declaration, no work profile');
+  assert.equal(none.selected.some((row) => row.id?.startsWith('work/') && row.id !== 'work/decisions'), false, 'no declaration, no gated work profile');
   const scoped = select(rules, [], ['has-work-scopes', 'has-work-validators']);
-  assert.deepEqual(scoped.selected.filter((row) => row.id?.startsWith('work/')).map((row) => row.id).sort(), [
-    'work/knowledge',
-    'work/procedures',
-  ]);
+  assert.deepEqual(
+    scoped.selected.filter((row) => row.id?.startsWith('work/') && row.id !== 'work/decisions').map((row) => row.id).sort(),
+    ['work/knowledge', 'work/procedures'],
+  );
 });
 
 test('a knowledge-only adoption never claims a software test it does not have', async () => {
@@ -101,7 +104,7 @@ test('declared targets add the remote-operations rules with approval, CAS and id
 
 test('a repository that declares no work renders none of these profiles', async () => {
   const text = await region(await repo({ 'README.md': '# plain docs\n', 'docs/note.md': '# note\n' }));
-  assert.doesNotMatch(text, /## Stack: work\//);
+  assert.doesNotMatch(text, /## Stack: work\/(?:knowledge|procedures|remote-operations)/);
   // And the core truth rule survives every fixture above, which is the guarantee that a
   // new profile cannot relax an existing one.
   assert.match(text, /Never claim a test you did not run/);

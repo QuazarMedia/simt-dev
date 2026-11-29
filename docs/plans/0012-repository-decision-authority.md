@@ -551,7 +551,7 @@ Compatibility and migration:
 | RA09 | Complete | Decision-aware brief and impact facts | RA07, RA08 | pending — 5efd583c · test: node --test test/decision-brief-impact.test.mjs test/decision-authority.test.mjs test/brief.test.mjs test/impact.test.mjs test/mcp.test.mjs |
 | RA10 | Complete | Check, doctor, PR-body and projected agent guidance | RA05, RA08 | pending — 64f3b271 · test: node --test test/decision-diagnostics.test.mjs test/work-profiles.test.mjs test/doctor.test.mjs test/prbody.test.mjs test/explain.test.mjs |
 | RA11 | Complete | Read-only MCP tools and source-qualified resources | RA07, RA08 | pending — 9fc78129 · test: node --test test/decision-mcp.test.mjs test/mcp.test.mjs test/resources.test.mjs |
-| RA12 | Queued | Documentation, compatibility fixtures and full validation | RA03, RA06, RA09, RA10, RA11 | pending |
+| RA12 | Complete | Documentation, compatibility fixtures and full validation | RA03, RA06, RA09, RA10, RA11 | pending — 030de8fc · test: isolated node --test --test-concurrency=4 test/*.test.mjs (3239/3240 pass; repo-identity local git.config baseline) |
 
 ## RA01 — file the authority decisions
 

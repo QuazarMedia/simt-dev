@@ -1,6 +1,6 @@
 # Plan 0012 — repository decision authority
 
-Status: **queued** · 2026-11-28
+Status: **closed** — 12 row(s): 12 Complete · 2026-11-29
 
 ## Scope
 

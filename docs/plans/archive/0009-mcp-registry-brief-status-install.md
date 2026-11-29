@@ -1,6 +1,6 @@
 # Plan 0009 — MCP servers declared like skills: registry, brief, status and install
 
-Status: **in progress** · 2026-11-23
+Status: **closed** — 5 row(s): 5 Complete · 2026-11-29
 
 ## Scope
 

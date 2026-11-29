@@ -1,6 +1,6 @@
 # Plan 0010 — pre-push runs the focused tests of a small push
 
-Status: **queued** · 2026-11-23
+Status: **closed** — 6 row(s): 6 Complete · 2026-11-29
 
 ## Scope
 

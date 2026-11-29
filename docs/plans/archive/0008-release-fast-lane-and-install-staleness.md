@@ -1,6 +1,6 @@
 # Plan 0008 — content-only release fast lane, install-time staleness notice
 
-Status: **queued** · 2026-11-23
+Status: **closed** — 3 row(s): 3 Complete · 2026-11-29
 
 ## Scope
 

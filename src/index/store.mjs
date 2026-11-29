@@ -385,7 +385,7 @@ export async function reindex(root, opts = {}) {
       root,
       basis,
       paths,
-      { refresh: force || resolutionChanged || stored.meta.commit_fts !== '1' || !Array.isArray(basis?.commitRecords) },
+      { refresh: force || resolutionChanged || stored.meta.commit_fts !== '1' || stored.meta.translation_model !== '1' || !Array.isArray(basis?.commitRecords) },
     )),
     prepareGovernance(root, listed),
     readSqliteRows(root, CITATIONS_BASIS_SQL).then(({ rows }) => prepareCitations(root, rows[0]?.value)),

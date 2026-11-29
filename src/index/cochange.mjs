@@ -4,8 +4,9 @@ import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import {
   buildCommitFtsRows, COMMIT_BODY_BYTES, COMMIT_SOURCE_CAP, COMMIT_TEST_CAP,
-  truncateUtf8, writeCommitFts,
+  isUntangledCommit, truncateUtf8, writeCommitFts,
 } from './commit-ir.mjs';
+import { parseUnifiedHunks, writeTranslationModel } from './translation.mjs';
 
 export const COCHANGE_WINDOW = 500;
 const HALF_LIFE = 100;
@@ -30,8 +31,54 @@ export function parseCochangeLog(raw) {
   }));
 }
 
-function recordOf({ sha, paths, subject, body }) {
-  return { sha, paths, subject: subject ?? '', body: body ?? '' };
+function recordOf({ sha, paths, subject, body, hunks = null }) {
+  return {
+    sha,
+    paths,
+    subject: subject ?? '',
+    body: body ?? '',
+    ...(Array.isArray(hunks) ? { hunks } : {}),
+  };
+}
+
+const HUNK_HEADER_RE = /(?:^|\n)\0([0-9a-f]{40,64})\0/g;
+
+async function fetchCommitHunks(root, rows) {
+  const shas = [];
+  const seen = new Set();
+  for (const row of rows ?? []) {
+    if (!row?.sha || !GIT_SHA.test(row.sha) || seen.has(row.sha)) continue;
+    if (!isUntangledCommit(row.paths ?? [], root)) continue;
+    seen.add(row.sha);
+    shas.push(row.sha);
+  }
+  const bySha = new Map();
+  if (!shas.length) return bySha;
+  let raw = '';
+  try {
+    raw = await git(
+      root,
+      ['log', '--no-walk=unsorted', '--stdin', '--unified=0', '--no-renames', '--format=%x00%H%x00'],
+      { input: `${shas.join('\n')}\n` },
+    );
+  } catch {
+    return bySha;
+  }
+  const matches = [...raw.matchAll(HUNK_HEADER_RE)];
+  for (let i = 0; i < matches.length; i += 1) {
+    const sha = matches[i][1];
+    const bodyStart = matches[i].index + matches[i][0].length;
+    const bodyEnd = i + 1 < matches.length ? matches[i + 1].index : raw.length;
+    bySha.set(sha, parseUnifiedHunks(raw.slice(bodyStart, bodyEnd)));
+  }
+  return bySha;
+}
+
+function attachHunks(rows, hunksBySha) {
+  return rows.map((row) => ({
+    ...row,
+    hunks: hunksBySha.get(row.sha) ?? (Array.isArray(row.hunks) ? row.hunks : []),
+  }));
 }
 
 async function logRange(root, revision, { merges = false, limit = COCHANGE_WINDOW } = {}) {
@@ -56,10 +103,15 @@ export async function updateCochangeHistory(root, prior = null) {
         const priorRecords = Array.isArray(prior.commitRecords)
           ? prior.commitRecords
           : prior.commits.map((paths) => ({ sha: '', paths, subject: '', body: '' }));
+        const needBackfill = priorRecords.some((r) => isUntangledCommit(r?.paths ?? [], root) && !Array.isArray(r?.hunks));
+        const hunksBySha = await fetchCommitHunks(
+          root,
+          needBackfill ? [...updated, ...priorRecords] : updated,
+        );
         return {
           head: updated[0].sha,
           commits: [...updated.map(({ paths }) => paths), ...prior.commits].slice(0, COCHANGE_WINDOW),
-          commitRecords: [...updated.map(recordOf), ...priorRecords].slice(0, COCHANGE_WINDOW),
+          commitRecords: attachHunks([...updated.map(recordOf), ...priorRecords], hunksBySha).slice(0, COCHANGE_WINDOW),
           scanned: updated.length,
           rebuilt: false,
         };
@@ -71,13 +123,22 @@ export async function updateCochangeHistory(root, prior = null) {
   const head = await gitText(root, ['rev-parse', '--verify', '-q', 'HEAD'], { allowFailure: true });
   if (head === null) return { head: '', commits: [], commitRecords: [], scanned: 0, rebuilt: prior?.head !== '' };
   if (prior?.head === head && Array.isArray(prior.commitRecords)) {
-    return { ...prior, scanned: 0, rebuilt: false };
+    const needBackfill = prior.commitRecords.some((r) => isUntangledCommit(r?.paths ?? [], root) && !Array.isArray(r?.hunks));
+    if (!needBackfill) return { ...prior, scanned: 0, rebuilt: false };
+    const hunksBySha = await fetchCommitHunks(root, prior.commitRecords);
+    return {
+      ...prior,
+      commitRecords: attachHunks(prior.commitRecords, hunksBySha),
+      scanned: 0,
+      rebuilt: false,
+    };
   }
   const rows = await logRange(root, head);
+  const hunksBySha = await fetchCommitHunks(root, rows);
   return {
     head,
     commits: rows.map(({ paths }) => paths),
-    commitRecords: rows.map(recordOf),
+    commitRecords: attachHunks(rows.map(recordOf), hunksBySha),
     scanned: rows.length,
     rebuilt: true,
   };
@@ -129,9 +190,11 @@ export function mineCochange(commits, { root = null, eligible = null } = {}) {
 
 export async function buildCochange(root, prior, paths, { refresh = false } = {}) {
   const history = await updateCochangeHistory(root, prior);
-  if (!refresh && prior?.head === history.head) return null;
+  const hunksUpdated = history.commitRecords.some((r, i) => Array.isArray(r.hunks) && !Array.isArray(prior?.commitRecords?.[i]?.hunks));
+  if (!refresh && !hunksUpdated && prior?.head === history.head) return null;
   return {
     ...history,
+    root,
     rows: mineCochange(history.commits, { root, eligible: paths }),
     commitFtsRows: buildCommitFtsRows(history.commitRecords, { root, eligible: paths }),
   };
@@ -145,6 +208,7 @@ export function writeCochange(db, history) {
     insert.run(src, dst, confidence, lift, support, decayedWeight);
   }
   writeCommitFts(db, history.commitFtsRows ?? []);
+  writeTranslationModel(db, history.commitRecords ?? [], { root: history.root ?? null });
   const meta = db.prepare('insert into meta(key, value) values (?, ?) on conflict(key) do update set value = excluded.value');
   meta.run('last_cochange_sha', history.head);
   meta.run('cochange_commits', JSON.stringify(history.commits));

@@ -14,6 +14,7 @@ import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import { nativeConceptualPartners, searchFtsBm25FBundle } from './store.mjs';
+import { searchTranslationChannel } from './translation.mjs';
 import { rankByCosine } from './vectors.mjs';
 
 const LIMIT = 30;
@@ -654,6 +655,14 @@ export async function rankMapV2(root, graph, task, {
   const commitIrPromise = commitIr
     ? searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') })
     : null;
+  const translationPromise = twoStage
+    ? searchTranslationChannel(root, task, {
+      bm25fCandidates: lexical,
+      allowPath,
+      limit: stage1Limit('translation'),
+      ...(graph.nativeLexical ? {} : { rows: entityRows ?? overlayRows }),
+    })
+    : null;
   const hitsPromise = hitsWalk
     ? (graph.hits ? Promise.resolve(graph.hits) : readFileHits(root))
     : null;
@@ -664,9 +673,10 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitHits, rawHits] = await Promise.all([
+  const [nativePartners, commitHits, translationHits, rawHits] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
     commitIrPromise ?? Promise.resolve([]),
+    translationPromise ?? Promise.resolve([]),
     hitsPromise ?? Promise.resolve(null),
   ]);
   let hitsMap = rawHits;
@@ -712,6 +722,7 @@ export async function rankMapV2(root, graph, task, {
       directional,
       directionalHits,
       commitHits,
+      translationHits,
       couplingHits: couplingList,
       embeddingHits,
       paths,

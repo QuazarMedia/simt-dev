@@ -11,7 +11,7 @@
 // than copied out of sibling repositories.
 
 import { execFile, spawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { cp, mkdir, mkdtemp, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -313,7 +313,7 @@ export async function gitAvailable(root) {
  * and this makes that tree a repository without inventing history.
  */
 export async function ensureGit(root) {
-  if (await gitAvailable(root)) return false;
+  if (existsSync(join(root, '.git'))) return false;
   await git(['init', '-q', root]);
   // A copy can carry state this tool wrote (`.simt/`), and `git add -A` would commit it,
   // changing what every later test sees in `git ls-files`. The tree is what arrived, not

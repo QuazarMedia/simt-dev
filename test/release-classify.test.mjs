@@ -12,6 +12,8 @@
 // function's empty-input answer - content-only, nothing changed - is tested
 // here because the workflow trusts it for a tag range that is empty.
 
+import './isolate.mjs';
+
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';

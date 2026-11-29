@@ -115,7 +115,11 @@ export async function executeFocused(root, { selected, spec = null, timeoutMs = 
       // filename: a path this run created is one it may remove, whatever it is called.
       for (const path of created) await unlink(path).catch(() => {});
     }
-    const parsed = reportText ? runner.parse(stdout, reportText) : undefined;
+    // The result is what the runner wrote: a report file it was told to write wins, and
+    // the stream is the fallback - the only source for a runner like node --test that
+    // parses its own output and writes no report file at all. The second argument is
+    // the report text for a parse that takes it there (the configured JUnit one).
+    const parsed = runner.parse ? runner.parse(reportText || stdout, reportText) : undefined;
     if (result.timedOut) text.push(`timeout  ${runner.displayCmd} exceeded ${timeoutMs / 1000}s`);
     const body = stderr ? `${stdout}\n${stderr}` : stdout;
     rawParts.push(body);
@@ -125,9 +129,12 @@ export async function executeFocused(root, { selected, spec = null, timeoutMs = 
     const compaction = compactReport(reportText || body);
     // Whether the runner was actually asked to run the files: a runner that ignores its
     // selector exits 0 having run nothing, and the old report called that a pass. The
-    // check is only a claim about the output mentioning each file, which is what a
-    // selector-aware reporter prints; it is deliberately not a parse of pass counts.
-    const unproven = files.filter((file) => !body.includes(file) && !body.includes(basename(file)));
+    // proof is the output mentioning each file - what a selector-aware reporter prints.
+    // node --test names its tests, never its files, in no supported Node, so for a
+    // runner that parses its own report the tests having run is the proof instead: it
+    // takes its files as arguments and runs exactly them.
+    const proved = Boolean(parsed) && parsed.passed.length + parsed.failed.length > 0;
+    const unproven = files.filter((file) => !body.includes(file) && !body.includes(basename(file)) && !proved);
     runs.push({
       package: pkg,
       command: runner.displayCmd,

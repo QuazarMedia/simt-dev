@@ -335,6 +335,34 @@ test('gate --strict fails when the runner never mentions the files it was given 
   }
 });
 
+test('gate --strict accepts a node --test run whose report names its tests, not its files (ADR-258)', async () => {
+  // node --test takes the selection as its argv and runs exactly it, but its TAP report
+  // names the tests, never the files - no supported Node prints a file name. The
+  // mention-only proof therefore marked every selected file unproven and blocked every
+  // small push; a parsed report with at least one test is the proof for this runner.
+  const root = await mkdtemp(join(tmpdir(), 'idx-gate-'));
+  try {
+    await git(['init', '-q', root]);
+    await mkdir(join(root, 'src'), { recursive: true });
+    await mkdir(join(root, 'test'), { recursive: true });
+    await writeFile(join(root, 'package.json'), '{ "scripts": { "test": "node --test" } }\n');
+    await writeFile(join(root, 'src', 'keep.mjs'), 'export const keep = 1;\n');
+    await writeFile(
+      join(root, 'test', 'keep.test.mjs'),
+      "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { keep } from '../src/keep.mjs';\ntest('keeps the value', () => { assert.equal(keep, 1); });\n",
+    );
+    await git(['-C', root, 'add', '-A']);
+    await git(['-C', root, 'commit', '-qm', 'initial']);
+
+    const strict = await capture(() => gateCommand(['src/keep.mjs'], { root, strict: true, json: true }));
+    assert.equal(strict.code, 0, strict.stdout);
+    const payload = JSON.parse(strict.stdout);
+    assert.deepEqual(payload.runs[0].unproven, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('focused selection and the full suite deliberately disagree (PR33)', async () => {
   // The focused gate runs the importing test only. The same repository's full test
   // command still runs the unrelated failing test. They must not be made to agree:

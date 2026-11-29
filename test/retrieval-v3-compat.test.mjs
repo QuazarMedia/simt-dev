@@ -120,8 +120,46 @@ test('installed v8 index upgrades v5 and v6 safely and keeps newer schemas byte-
     const cols = upgraded.prepare('pragma table_info(fts)').all().map((row) => row.name);
     assert.ok(cols.includes('invocations'));
     assert.ok(cols.includes('string_literals'));
-    // Downgrade further to v5 and verify v5 -> v8 upgrade also succeeds.
+    // Downgrade to v7 (no decision_* tables, no v8 learning/expansion tables) and verify v7 -> v8 in-place upgrade.
     upgraded.exec(`
+      drop table if exists decision_records;
+      drop table if exists decision_edges;
+      drop table if exists decision_sources;
+      drop table if exists decision_conflicts;
+      drop table if exists translation_model;
+      drop table if exists commit_graph;
+      drop table if exists change_grammar;
+      drop table if exists learning_state;
+      drop table if exists doc_expansion_state;
+      drop table if exists doc_anchor_refs;
+      delete from meta where key in ('decisions_basis', 'decisions_index', 'translation_model', 'commit_graph', 'change_grammar', 'fts_expansion');
+      update meta set value = '7' where key = 'schema';
+      pragma user_version = 7;
+    `);
+  } finally {
+    upgraded.close();
+  }
+
+  const v7Saved = await readFile(dbPath);
+  const v7Map = await cli(root, ['map', '--task', 'extendSession']);
+  assert.equal(v7Map.files[0].path, 'src/session.mjs');
+  assert.deepEqual(await readFile(dbPath), v7Saved);
+
+  await cli(root, ['index']);
+  const upgradedV7 = new DatabaseSync(dbPath);
+  try {
+    assert.equal(upgradedV7.prepare('pragma user_version').get().user_version, 8);
+    assert.equal(upgradedV7.prepare("select value from meta where key = 'schema'").get().value, '8');
+    // Verify same-cache rollback across v1|v2|v3|v4 on v8.
+    const v3Before = await cli(root, ['map', '--task', 'extendSession', '--retrieval', 'v3']);
+    for (const mode of ['v1', 'v2', 'v3', 'v4']) {
+      const res = await cli(root, ['map', '--task', 'extendSession', '--retrieval', mode]);
+      assert.ok(res.files.length > 0);
+    }
+    const v3After = await cli(root, ['map', '--task', 'extendSession', '--retrieval', 'v3']);
+    assert.deepEqual(v3After.files, v3Before.files);
+    // Downgrade further to v5 and verify v5 -> v8 upgrade also succeeds.
+    upgradedV7.exec(`
       drop table if exists commit_fts;
       drop table if exists concept_map;
       drop table if exists concept_sources;
@@ -132,7 +170,7 @@ test('installed v8 index upgrades v5 and v6 safely and keeps newer schemas byte-
       pragma user_version = 5;
     `);
   } finally {
-    upgraded.close();
+    upgradedV7.close();
   }
 
   await cli(root, ['index']);
@@ -199,6 +237,15 @@ test('installed MCP brief enforces cold-index safety and matches CLI across scop
   // Locale invariance (LC_ALL=C) on installed CLI brief and map.
   const lcBrief = await cli(root, ['brief', multiTask, '--scopes', '--nash', '--seen', 'src/large.mjs'], { env: { LC_ALL: 'C' } });
   assert.equal(lcBrief.text, cliSeenNash.text);
+
+  // Retrieval v4 parity across CLI and MCP (including confidence when present).
+  const [mcpV4] = await calls(root, ['brief', { task: singleTask, scopes: true, retrieval: 'v4' }]);
+  const cliV4 = await cli(root, ['brief', singleTask, '--scopes', '--retrieval', 'v4']);
+  const mcpV4Data = unpack(mcpV4);
+  assert.equal(mcpV4Data.retrieval, 'v4');
+  assert.equal(mcpV4Data.text, cliV4.text);
+  assert.deepEqual(mcpV4Data.scopes, cliV4.scopes);
+  assert.deepEqual(mcpV4Data.confidence ?? null, cliV4.confidence ?? null);
 });
 
 test('installed knowledge rank preserves Unicode and proof packets in an isolated consumer', async () => {

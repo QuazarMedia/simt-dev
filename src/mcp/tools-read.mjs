@@ -97,6 +97,7 @@ export const TOOLS_READ = [
         task: { type: 'string', description: 'what you are about to do, in your own words' },
         paths: { type: 'string', description: 'comma-separated paths to scope the packet' },
         budget: { type: 'number', description: 'byte ceiling (default 2048)' },
+        retrieval: { type: 'string', enum: ['v1', 'v2', 'v3', 'v4'], description: 'retrieval pipeline version (default v3)' },
       },
       required: [],
     },

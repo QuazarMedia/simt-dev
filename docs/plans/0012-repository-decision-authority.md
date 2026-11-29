@@ -550,7 +550,7 @@ Compatibility and migration:
 | RA08 | Complete | Rule/why CLI surfaces and repository index generation | RA05, RA07 | pending — b4351f35f2797b7fc72acb65468110b427ef0089 · test: node --test --test-concurrency=4 --test-reporter=tap test/*.test.mjs |
 | RA09 | Complete | Decision-aware brief and impact facts | RA07, RA08 | pending — 5efd583c · test: node --test test/decision-brief-impact.test.mjs test/decision-authority.test.mjs test/brief.test.mjs test/impact.test.mjs test/mcp.test.mjs |
 | RA10 | Complete | Check, doctor, PR-body and projected agent guidance | RA05, RA08 | pending — 64f3b271 · test: node --test test/decision-diagnostics.test.mjs test/work-profiles.test.mjs test/doctor.test.mjs test/prbody.test.mjs test/explain.test.mjs |
-| RA11 | Queued | Read-only MCP tools and source-qualified resources | RA07, RA08 | pending |
+| RA11 | Complete | Read-only MCP tools and source-qualified resources | RA07, RA08 | pending — 9fc78129 · test: node --test test/decision-mcp.test.mjs test/mcp.test.mjs test/resources.test.mjs |
 | RA12 | Queued | Documentation, compatibility fixtures and full validation | RA03, RA06, RA09, RA10, RA11 | pending |
 
 ## RA01 — file the authority decisions

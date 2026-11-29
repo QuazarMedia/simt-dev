@@ -6,6 +6,7 @@ import {
   buildCommitFtsRows, COMMIT_BODY_BYTES, COMMIT_SOURCE_CAP, COMMIT_TEST_CAP,
   isUntangledCommit, truncateUtf8, writeCommitFts,
 } from './commit-ir.mjs';
+import { mineChangeGrammar, writeChangeGrammar } from './change-grammar.mjs';
 import { buildCommitGraphRows, writeCommitGraph } from './commit-walk.mjs';
 import { parseUnifiedHunks, writeTranslationModel } from './translation.mjs';
 
@@ -199,6 +200,7 @@ export async function buildCochange(root, prior, paths, { refresh = false } = {}
     rows: mineCochange(history.commits, { root, eligible: paths }),
     commitFtsRows: buildCommitFtsRows(history.commitRecords, { root, eligible: paths }),
     commitGraphRows: buildCommitGraphRows(history.commitRecords, { root, eligible: paths }),
+    changeGrammarRules: mineChangeGrammar(history.commits, { root, eligible: paths }),
   };
 }
 
@@ -211,6 +213,7 @@ export function writeCochange(db, history) {
   }
   writeCommitFts(db, history.commitFtsRows ?? []);
   writeCommitGraph(db, history.commitGraphRows ?? []);
+  writeChangeGrammar(db, history.changeGrammarRules ?? []);
   writeTranslationModel(db, history.commitRecords ?? [], { root: history.root ?? null });
   const meta = db.prepare('insert into meta(key, value) values (?, ?) on conflict(key) do update set value = excluded.value');
   meta.run('last_cochange_sha', history.head);

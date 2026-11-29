@@ -5,6 +5,7 @@ import { symbolKey, symbolNodePaths } from './bind.mjs';
 import { BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from './bm25f.mjs';
 import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
 import { directionalGraph, expandDirectional } from './directional.mjs';
+import { applySetCompletion, completeChangeSet, readChangeGrammar } from './change-grammar.mjs';
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
 import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-read.mjs';
 import { searchCommitWalk } from './commit-walk.mjs';
@@ -489,6 +490,7 @@ export async function rankMapV2(root, graph, task, {
   preloadedBundle = null, commitIr = false, commitRows = null, conceptMap = false, conceptRows = null,
   qppFusion = false, sdm = false, hitsWalk = false,
   retrieval = null, channels = null, outputLimit = null, top1Probability = null,
+  grammarRows = null,
 } = {}) {
   const twoStage = retrieval === 'v4';
   const stage1Limit = (key) => (twoStage ? STAGE1_CAPS[key] : LIMIT);
@@ -676,6 +678,9 @@ export async function rankMapV2(root, graph, task, {
       ...(graph.nativeLexical ? {} : { rows: entityRows ?? overlayRows }),
     })
     : null;
+  const grammarPromise = twoStage
+    ? (Array.isArray(grammarRows) ? Promise.resolve(grammarRows) : readChangeGrammar(root))
+    : null;
   const hitsPromise = hitsWalk
     ? (graph.hits ? Promise.resolve(graph.hits) : readFileHits(root))
     : null;
@@ -686,11 +691,12 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitIrResult, commitWalkHits, translationHits, rawHits] = await Promise.all([
+  const [nativePartners, commitIrResult, commitWalkHits, translationHits, loadedGrammar, rawHits] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
     commitIrPromise ?? Promise.resolve(twoStage ? { hits: [], seeds: [] } : []),
     commitWalkPromise ?? Promise.resolve([]),
     translationPromise ?? Promise.resolve([]),
+    grammarPromise ?? Promise.resolve([]),
     hitsPromise ?? Promise.resolve(null),
   ]);
   const commitHits = twoStage ? (commitIrResult?.hits ?? []) : commitIrResult;
@@ -777,22 +783,38 @@ export async function rankMapV2(root, graph, task, {
   const fusion = qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null };
   const sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+  const completionResult = twoStage && loadedGrammar.length > 0
+    ? applySetCompletion(
+      sorted,
+      completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3 }),
+      { protectedHead: 3 },
+    )
+    : { ranked: sorted, applied: [] };
   const ranked = twoStage
-    ? sorted.slice(0, outputLimit ?? STAGE1_CAPS.output)
+    ? completionResult.ranked.slice(0, outputLimit ?? STAGE1_CAPS.output)
     : sorted;
+  const evidence = explain
+    ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path))), effectiveFeedback, fusion.qpp)
+    : [];
+  if (explain && completionResult.applied.length > 0) {
+    const byPath = new Map(completionResult.applied.map((item) => [item.path, item]));
+    for (const entry of evidence) {
+      const comp = byPath.get(entry.path);
+      if (comp) entry.channels.change_grammar = comp;
+    }
+  }
   return {
     ranked,
     matched: matched.size,
     ...(stage1Count !== null ? { stage1Count } : {}),
-    evidence: explain
-      ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path))), effectiveFeedback, fusion.qpp)
-      : [],
+    evidence,
     ...(fusion.qpp ? { qpp: fusion.qpp } : {}),
     feedback: {
       reason: effectiveFeedback.reason,
       expansion: effectiveFeedback.expansion,
       conceptExpansions: effectiveFeedback.conceptExpansions,
       ...(expansionSchedule ? { selective: expansionSchedule } : {}),
+      ...(completionResult.applied.length ? { setCompletion: completionResult.applied } : {}),
     },
   };
 }

@@ -12,6 +12,7 @@ import { LOCAL_DIR } from '../state.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { cmp } from '../util/sort.mjs';
 import { writeCochange } from './cochange.mjs';
+import { CHANGE_GRAMMAR_DDL } from './change-grammar.mjs';
 import { COMMIT_FTS_DDL } from './commit-ir.mjs';
 import {
   buildCommitCsr, COMMIT_GRAPH_DDL, encodeCommitCsrBuffer, writeCommitCsr,
@@ -476,6 +477,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     db.exec(FTS_LEGACY_SCHEMA);
     db.exec(COMMIT_FTS_DDL);
     db.exec(COMMIT_GRAPH_DDL);
+    db.exec(CHANGE_GRAMMAR_DDL);
     db.exec(TRANSLATION_MODEL_DDL);
     db.exec(CONCEPT_MAP_DDL);
     db.exec(CONCEPT_SOURCES_DDL);

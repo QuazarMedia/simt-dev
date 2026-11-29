@@ -1,0 +1,131 @@
+// Stage-1 recall caps and channel registry for retrieval v4 (ADR-274).
+//
+// Each channel is a declarative record `{ id, qppId?, weight, maxPhi?, produce(context) }`.
+// Later v4 slices register additional channels (translation, commit_walk, dense) here
+// instead of editing the fusion list in map-v2.mjs.
+
+export const STAGE1_CAPS = Object.freeze({
+  bm25f: 200,
+  commit_ir: 80,
+  commit_walk: 80,
+  translation: 80,
+  stem: 80,
+  resolver: 80,
+  pagerank: 80,
+  directional: 80,
+  coupling: 80,
+  embedding: 80,
+  output: 200,
+});
+
+export function createChannelRegistry(initial = []) {
+  const entries = [];
+  const registry = {
+    register(channel) {
+      if (!channel || typeof channel.id !== 'string' || typeof channel.produce !== 'function') {
+        throw new Error('channel descriptor requires string id and produce(context)');
+      }
+      entries.push(channel);
+      return registry;
+    },
+    list() {
+      return [...entries];
+    },
+    async evaluate(context) {
+      const lists = [];
+      const stage1Pool = new Set();
+      for (const channel of entries) {
+        const items = (await channel.produce(context)) ?? [];
+        if (!Array.isArray(items) || items.length === 0) continue;
+        const weight = typeof channel.weight === 'function' ? channel.weight(context) : channel.weight;
+        if (!(weight > 0)) continue;
+        for (const item of items) {
+          const path = typeof item === 'string' ? item : item?.path;
+          if (path) stage1Pool.add(path);
+        }
+        lists.push({
+          id: channel.id,
+          ...(channel.qppId ? { qppId: channel.qppId } : {}),
+          weight,
+          ...(channel.maxPhi !== undefined ? { maxPhi: channel.maxPhi } : {}),
+          items,
+        });
+      }
+      return { lists, stage1Pool };
+    },
+  };
+  for (const channel of initial) registry.register(channel);
+  return registry;
+}
+
+export const CORE_V4_CHANNELS = Object.freeze([
+  {
+    id: 'entity',
+    qppId: 'entity',
+    weight: 3,
+    produce: (ctx) => ctx.tier1,
+  },
+  {
+    id: 'entity',
+    qppId: 'entity_tier2',
+    weight: 0.35,
+    produce: (ctx) => ctx.tier2,
+  },
+  {
+    id: 'bm25f',
+    weight: 2.35,
+    produce: (ctx) => ctx.effectiveLexical,
+  },
+  {
+    id: 'stem',
+    weight: (ctx) => (ctx.hasScope ? 1.6 : 0.70),
+    produce: (ctx) => ctx.stems,
+  },
+  {
+    id: 'resolver',
+    weight: 0.65,
+    produce: (ctx) => ctx.fileGraph.resolver,
+  },
+  {
+    id: 'pagerank',
+    weight: 0.30,
+    maxPhi: 1.0,
+    produce: (ctx) => (ctx.directional ? ctx.fileGraph.pagerank : []),
+  },
+  {
+    id: 'directional',
+    weight: 0.9,
+    maxPhi: 1.0,
+    produce: (ctx) => ctx.directionalHits,
+  },
+  {
+    id: 'commit_ir',
+    weight: 0.70,
+    produce: (ctx) => ctx.commitHits,
+  },
+  {
+    id: 'commit_walk',
+    weight: 0.65,
+    produce: (ctx) => ctx.commitWalkHits ?? [],
+  },
+  {
+    id: 'translation',
+    weight: 0.85,
+    produce: (ctx) => ctx.translationHits ?? [],
+  },
+  {
+    id: 'coupling',
+    weight: 0.15,
+    maxPhi: 1.0,
+    produce: (ctx) => ctx.couplingHits,
+  },
+  {
+    id: 'embedding',
+    weight: 1.5,
+    produce: (ctx) => ctx.embeddingHits,
+  },
+]);
+
+export function buildV4ChannelRegistry(extraChannels = []) {
+  return createChannelRegistry([...CORE_V4_CHANNELS, ...extraChannels]);
+}

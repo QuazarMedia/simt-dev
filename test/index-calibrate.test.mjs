@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+
+import {
+  ABSENT_RANK_BIN,
+  CALIBRATION_STATE_KEY,
+  RANKER_ADOPTION_KEY,
+  expectedCalibrationError,
+  fitChannelCalibration,
+  fitMonotoneNonIncreasingPav,
+  formatChannelNatsExplain,
+  fuseCalibratedChannels,
+  rankToBin,
+  readCalibrationState,
+} from '../src/index/calibrate.mjs';
+import { rankMapV2 } from '../src/index/map-v2.mjs';
+import { SQLITE_FILE } from '../src/index/persist.mjs';
+import { fuseQppChannels } from '../src/index/qpp.mjs';
+import { loadLiveGraph } from '../src/index/live.mjs';
+import { reindex } from '../src/index/store.mjs';
+import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
+import { ensureGit, tempDir } from './fixture.mjs';
+
+test('fitMonotoneNonIncreasingPav enforces monotone non-increasing probabilities with Laplace (1, 1)', () => {
+  const pos = [5, 8, 2, 1, 0, 0, 0, 0, 0, 0, 1];
+  const tot = [10, 10, 10, 10, 0, 10, 10, 10, 10, 10, 50];
+  const curve = fitMonotoneNonIncreasingPav(pos, tot, 0.05);
+  assert.equal(curve.length, ABSENT_RANK_BIN + 1);
+  // Bins 0 and 1 (5/10 < 8/10) must pool together to (13 + 1)/(20 + 2) = 0.6364
+  assert.equal(curve[0], curve[1]);
+  assert.ok(curve[0] > 0.6 && curve[0] < 0.65);
+  for (let i = 1; i < curve.length; i += 1) {
+    assert.ok(curve[i] <= curve[i - 1], `non-increasing violated at ${i}: ${curve[i]} > ${curve[i - 1]}`);
+  }
+  assert.equal(rankToBin(null), ABSENT_RANK_BIN);
+  assert.equal(rankToBin(1), 0);
+  assert.equal(rankToBin(4), 3);
+});
+
+function makeSyntheticExamples(count, seed = 17) {
+  let rng = seed;
+  const nextRand = () => {
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    return rng / 0xffffffff;
+  };
+  const examples = [];
+  for (let i = 0; i < count; i += 1) {
+    const fold = i < Math.floor(count * 0.7) ? 'train' : 'holdout';
+    const phiBm = 0.4 + nextRand() * 1.4;
+    const phiStem = 0.3 + nextRand() * 1.1;
+    const candidates = [];
+    // Gold file at index 0: strongly ranks high in bm25f and commit_ir, weakly in noisy stem
+    for (let c = 0; c < 12; c += 1) {
+      const isGold = c === 0;
+      const bmRank = isGold ? (nextRand() < 0.75 ? 1 : 2) : (c + 1);
+      const cirRank = isGold ? (nextRand() < 0.6 ? 1 : 3) : ((c % 5) + 2);
+      const stemRank = isGold ? null : (c <= 4 ? c : null);
+      candidates.push({
+        path: `src/f-${c}.mjs`,
+        label: isGold ? 1 : 0,
+        channels: {
+          bm25f: { rank: bmRank, score: 1 / bmRank },
+          commit_ir: { rank: cirRank, score: 1 / cirRank },
+          ...(stemRank ? { stem: { rank: stemRank, score: 1 / stemRank } } : {}),
+        },
+      });
+    }
+    examples.push({
+      sha: `s-${i}`,
+      fold,
+      channelQpp: {
+        bm25f: { phi: phiBm },
+        commit_ir: { phi: 0.7 },
+        stem: { phi: phiStem },
+      },
+      candidates,
+    });
+  }
+  return examples;
+}
+
+test('fitChannelCalibration achieves held-out ECE <= 0.05 and non-inferior MRR vs QPP fusion', () => {
+  const examples = makeSyntheticExamples(160);
+  const model = fitChannelCalibration(examples, { channels: ['bm25f', 'commit_ir', 'stem'] });
+  assert.ok(model.metrics.holdoutEce <= 0.05, `expected holdoutEce <= 0.05, got ${model.metrics.holdoutEce}`);
+  assert.ok(model.metrics.holdoutTop1Ece <= 0.05, `expected top1Ece <= 0.05, got ${model.metrics.holdoutTop1Ece}`);
+  for (const ch of model.channels) {
+    assert.ok([0.25, 0.5, 0.75, 1].includes(model.shrinkage[ch]));
+  }
+
+  const holdout = examples.filter((e) => e.fold === 'holdout');
+  let qppMrr = 0;
+  let calMrr = 0;
+  for (const ex of holdout) {
+    const lists = ['bm25f', 'commit_ir', 'stem'].map((id) => ({
+      id,
+      weight: id === 'bm25f' ? 2.35 : 0.7,
+      items: ex.candidates
+        .filter((c) => c.channels[id])
+        .sort((a, b) => a.channels[id].rank - b.channels[id].rank)
+        .map((c) => ({ path: c.path, score: c.channels[id].score })),
+    }));
+    const qppTop = fuseQppChannels(lists).ranked;
+    const cal = fuseCalibratedChannels(lists, model, { adopted: true });
+    const qppPos = qppTop.findIndex((r) => r.path === 'src/f-0.mjs');
+    const calPos = cal.ranked.findIndex((r) => r.path === 'src/f-0.mjs');
+    qppMrr += qppPos >= 0 ? 1 / (qppPos + 1) : 0;
+    calMrr += calPos >= 0 ? 1 / (calPos + 1) : 0;
+
+    // Absent channel ('stem' for src/f-0.mjs) still records calibrated absent nats
+    const contrib = cal.contributions.get('src/f-0.mjs');
+    assert.equal(contrib.channels.stem.absent, true);
+    assert.ok(formatChannelNatsExplain(contrib).includes('nats'));
+  }
+  assert.ok(calMrr / holdout.length >= qppMrr / holdout.length - 0.01);
+  assert.equal(expectedCalibrationError([0.9, 0.1], [1, 0], 10), 0.1);
+});
+
+test('unadopted calibration falls back identically to QPP fusion and SQLite state loads cleanly', async () => {
+  const root = await tempDir('index-calibrate-');
+  await mkdir(join(root, 'src'), { recursive: true });
+  await writeFile(join(root, 'src', 'auth.mjs'), 'export function verifyToken(t) { return Boolean(t); }\n');
+  await writeFile(join(root, 'src', 'billing.mjs'), 'export function invoiceTotal(a) { return a; }\n');
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+
+  const model = fitChannelCalibration(makeSyntheticExamples(40), { channels: ['bm25f'] });
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    db.exec(LEARNING_STATE_DDL);
+    writeLearningState(db, CALIBRATION_STATE_KEY, model);
+    writeLearningState(db, RANKER_ADOPTION_KEY, { adopted: 0 });
+  } finally {
+    db.close();
+  }
+
+  const loaded = await readCalibrationState(root);
+  assert.equal(loaded.adopted, false);
+
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, cochange: true });
+  const baseline = await rankMapV2(root, graph, 'verifyToken', {
+    retrieval: 'v4', qppFusion: true, commitIr: true, conceptMap: true, sdm: true, hitsWalk: true, explain: true,
+    calibration: null,
+  });
+  const unadopted = await rankMapV2(root, graph, 'verifyToken', {
+    retrieval: 'v4', qppFusion: true, commitIr: true, conceptMap: true, sdm: true, hitsWalk: true, explain: true,
+  });
+  assert.deepEqual(unadopted.ranked, baseline.ranked);
+  assert.equal(unadopted.evidence[0].natsExplain, undefined);
+
+  const adoptedRes = await rankMapV2(root, graph, 'verifyToken', {
+    retrieval: 'v4', qppFusion: true, commitIr: true, conceptMap: true, sdm: true, hitsWalk: true, explain: true,
+    calibration: { model, adopted: true },
+  });
+  assert.ok(adoptedRes.evidence[0].natsExplain.includes('nats'));
+});

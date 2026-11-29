@@ -1,5 +1,5 @@
 import { cmp } from '../util/sort.mjs';
-import { BM25F_FIELDS, LEGACY_BM25F_FIELDS } from './bm25f.mjs';
+import { BM25F_FIELDS, LEGACY_BM25F_FIELDS, ftsQuote } from './bm25f.mjs';
 import { BINDING_VERSION } from './bind.mjs';
 import {
   COMMIT_FTS_LIMIT, commitIrQuery, scoreCommitMatches, scoreCommitRows,
@@ -248,10 +248,61 @@ export async function readCochange(root) {
   return withReadError(rows, error?.message?.includes('no such table: cochange') ? null : error);
 }
 
-export async function searchCommitIr(root, task, { rows = null, allowPath = null, limit = 30 } = {}) {
-  if (Array.isArray(rows)) return scoreCommitRows(rows, task, { allowPath, limit });
+export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPath = null, limit = 30, termWeights = null } = {}) {
+  if (Array.isArray(rows)) {
+    const hits = scoreCommitRows(rows, task, { allowPath, limit, termWeights });
+    return { hits, seeds: [] };
+  }
   const match = commitIrQuery(task);
-  if (!match) return [];
+  if (!match) return { hits: [], seeds: [] };
+  if (termWeights) {
+    const { fieldQueryTerms, scoreFieldRows } = await import('./bm25f.mjs');
+    const terms = fieldQueryTerms(task);
+    const { results, error } = await readSqliteBatch(root, [
+      [
+        `select sha, age, file_count, files_json, subject, body, -bm25(commit_fts, 0, 0, 0, 0, 2.0, 1.0) as score
+         from commit_fts
+         where commit_fts match ?
+         order by score desc, age asc, sha asc
+         limit ?`,
+        [match, COMMIT_FTS_LIMIT],
+      ],
+      ['select count(*) as n from commit_fts'],
+      ...terms.map((t) => ['select count(*) as df from commit_fts where commit_fts match ?', [ftsQuote(t)]]),
+    ], { legacySql: null });
+    if (error || !results?.[0]?.length) return { hits: [], seeds: [] };
+    const matched = results[0];
+    const docCount = Math.max(matched.length, results[1]?.[0]?.n ?? matched.length);
+    const df = terms.map((_, i) => results[2 + i]?.[0]?.df ?? 0);
+    let subjSum = 0;
+    let bodySum = 0;
+    for (const r of matched) {
+      if (r.subject) subjSum += r.subject.split(' ').length;
+      if (r.body) bodySum += r.body.split(' ').length;
+    }
+    const stats = {
+      N: docCount,
+      avgdl: {
+        subject: subjSum / matched.length || 8,
+        body: bodySum / matched.length || 24,
+      },
+      df,
+    };
+    const hits = scoreCommitRows(matched, task, { allowPath, limit, termWeights, stats });
+    const scores = scoreFieldRows(matched, terms, {
+      columns: ['subject', 'body'],
+      weights: [2.0, 1.0],
+      bParams: { subject: 0.40, body: 0.65 },
+      stats,
+      termWeights,
+    });
+    const weightedSeeds = matched
+      .map((r, i) => ({ sha: r.sha, score: scores[i] ?? r.score }))
+      .filter((r) => r.score > 0)
+      .sort((a, b) => b.score - a.score || cmp(a.sha, b.sha))
+      .slice(0, 20);
+    return { hits, seeds: weightedSeeds };
+  }
   const { rows: matched, error } = await readSqliteRows(
     root,
     `select sha, age, file_count, files_json, -bm25(commit_fts, 0, 0, 0, 0, 2.0, 1.0) as score
@@ -261,8 +312,16 @@ export async function searchCommitIr(root, task, { rows = null, allowPath = null
      limit ?`,
     [match, COMMIT_FTS_LIMIT],
   );
-  if (error) return [];
-  return scoreCommitMatches(matched, { allowPath, limit });
+  if (error) return { hits: [], seeds: [] };
+  return {
+    hits: scoreCommitMatches(matched, { allowPath, limit }),
+    seeds: matched.slice(0, 20).map(({ sha, score }) => ({ sha, score })),
+  };
+}
+
+export async function searchCommitIr(root, task, opts = {}) {
+  const { hits } = await searchCommitIrWithSeeds(root, task, opts);
+  return hits;
 }
 
 export async function readConceptExpansions(root, queryTerms, { rows = null, maxPerTerm = 3 } = {}) {

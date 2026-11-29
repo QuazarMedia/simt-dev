@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+
+import { fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
+import { loadLiveGraph } from '../src/index/live.mjs';
+import { rankMapV2 } from '../src/index/map-v2.mjs';
+import { reindex } from '../src/index/store.mjs';
+import { ensureGit, tempDir } from './fixture.mjs';
+
+function makeDenseTrainingExamples(count = 120) {
+  const examples = [];
+  for (let i = 0; i < count; i += 1) {
+    const fold = i < 84 ? 'train' : 'holdout';
+    const candidates = [
+      {
+        path: `src/a-${i}.mjs`,
+        label: 1,
+        channels: {
+          bm25f: { rank: (i % 5) + 1 },
+          embedding: { rank: (i % 3) + 1 },
+        },
+      },
+      {
+        path: `src/b-${i}.mjs`,
+        label: 0,
+        channels: {
+          bm25f: { rank: 2 },
+          embedding: { rank: 18 },
+        },
+      },
+      {
+        path: `src/c-${i}.mjs`,
+        label: 0,
+        channels: {
+          bm25f: { rank: null },
+          embedding: { rank: 30 },
+        },
+      },
+    ];
+    examples.push({
+      id: `dense-${i}`,
+      fold,
+      positives: [`src/a-${i}.mjs`],
+      channelQpp: {
+        bm25f: { phi: 0.5 },
+        embedding: { phi: 0.7 },
+      },
+      candidates,
+    });
+  }
+  return examples;
+}
+
+describe('index/dense-calibrated (R19)', () => {
+  it('fits calibrated PAV curves for the embedding channel and fuses cosine hits in log-odds', () => {
+    const examples = makeDenseTrainingExamples(120);
+    const calibration = fitChannelCalibration(examples);
+    assert.ok(calibration.channels.includes('embedding'));
+    assert.ok(calibration.curves.embedding);
+
+    const fused = fuseCalibratedChannels(
+      [
+        { id: 'bm25f', weight: 2.35, items: [{ path: 'src/decoy.mjs', score: 2 }, { path: 'src/target.mjs', score: 1 }] },
+        {
+          id: 'embedding',
+          weight: 1.5,
+          items: [
+            { path: 'src/target.mjs', score: 0.94 },
+            { path: 'src/other1.mjs', score: 0.5 },
+            { path: 'src/other2.mjs', score: 0.4 },
+            { path: 'src/other3.mjs', score: 0.3 },
+            { path: 'src/decoy.mjs', score: 0.12 },
+          ],
+        },
+      ],
+      calibration,
+      { adopted: true },
+    );
+
+    assert.equal(fused.adopted, true);
+    assert.equal(fused.ranked[0].path, 'src/target.mjs');
+    const targetContrib = fused.contributions.get('src/target.mjs');
+    assert.ok(targetContrib.channels.embedding);
+    assert.ok(targetContrib.channels.embedding.nats > 0);
+  });
+
+  it('leaves default v4 output unchanged without embed adapter and activates dense calibrated channel when named', async () => {
+    const root = await tempDir('dense-calib-');
+    await mkdir(join(root, 'src'), { recursive: true });
+    await writeFile(join(root, 'src/alpha.mjs'), 'export function processOrderAlpha(x) { return x + 1; }\n');
+    await writeFile(join(root, 'src/beta.mjs'), 'export function verifyReceiptBeta(y) { return y * 2; }\n');
+    await writeFile(join(root, 'src/gamma.mjs'), 'export function reconcileLedgerGamma(z) { return z; }\n');
+    await ensureGit(root);
+    await reindex(root, { fielded: true });
+
+    const graphNoEmbed = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true, cochange: true });
+    assert.equal(graphNoEmbed.embeddings.length, 0);
+
+    const calibration = fitChannelCalibration(makeDenseTrainingExamples(120));
+    const calWrap = { adopted: true, model: calibration };
+    const rankerOff = { adopted: false, model: null };
+
+    // Default without adapter: identical whether embeddings exist or not
+    const defaultA = await rankMapV2(root, graphNoEmbed, 'abstract symptom with zero lexical overlap', {
+      retrieval: 'v4',
+      explain: true,
+      calibration: calWrap,
+      ranker: rankerOff,
+    });
+
+    // Attach synthetic stored embeddings directly to graph (without embed: true flag, still untouched!)
+    const graphWithVectors = {
+      ...graphNoEmbed,
+      embeddings: [
+        { path: 'src/alpha.mjs', vec: new Float32Array([1, 0, 0]) },
+        { path: 'src/beta.mjs', vec: new Float32Array([0, 1, 0]) },
+        { path: 'src/gamma.mjs', vec: new Float32Array([0, 0, 1]) },
+      ],
+    };
+    const defaultWithStoredVectors = await rankMapV2(root, graphWithVectors, 'abstract symptom with zero lexical overlap', {
+      retrieval: 'v4',
+      explain: true,
+      calibration: calWrap,
+      ranker: rankerOff,
+      embed: false,
+    });
+    assert.deepEqual(defaultWithStoredVectors.ranked, defaultA.ranked);
+
+    // Now start a local loopback embedding server and configure local.embed in .simt/local.json
+    let requests = 0;
+    const server = http.createServer((req, res) => {
+      requests += 1;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ embedding: [0, 0.99, 0.05] }] }));
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    try {
+      await writeFile(
+        join(root, 'simt.json'),
+        JSON.stringify({ local: { embed: { url: `http://127.0.0.1:${port}/v1`, model: 'test-embed' } } }),
+      );
+
+      // Even with local.embed configured in simt.json, embed: false makes ZERO HTTP calls
+      await rankMapV2(root, graphWithVectors, 'abstract symptom with zero lexical overlap', {
+        retrieval: 'v4',
+        calibration: calWrap,
+        ranker: rankerOff,
+        embed: false,
+      });
+      assert.equal(requests, 0);
+
+      // With embed: true, dense cosine hits feed calibrated log-odds fusion and lift src/beta.mjs
+      const denseRes = await rankMapV2(root, graphWithVectors, 'abstract symptom with zero lexical overlap', {
+        retrieval: 'v4',
+        explain: true,
+        calibration: calWrap,
+        ranker: rankerOff,
+        embed: true,
+      });
+      assert.equal(requests, 1);
+      assert.equal(denseRes.ranked[0].path, 'src/beta.mjs');
+      const ev = denseRes.evidence.find((e) => e.path === 'src/beta.mjs');
+      assert.ok(ev?.channels?.embedding);
+      assert.ok(ev.channels.embedding.nats > 0);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});

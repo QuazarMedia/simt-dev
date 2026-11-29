@@ -372,6 +372,11 @@ test('the same id in two documents is not a guess', async () => {
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /appears in 2 documents/);
   assert.match(await readFile(join(root, 'docs', 'plans', '0001.md'), 'utf8'), /Queued/);
+
+  const disambiguated = cli(['plan', 'done', 'A1', '--doc', '0002', '--root', root, '--yes']);
+  assert.equal(disambiguated.code, 0, disambiguated.stderr);
+  assert.match(await readFile(join(root, 'docs', 'reviews', '0002.md'), 'utf8'), /Complete/);
+  assert.match(await readFile(join(root, 'docs', 'plans', '0001.md'), 'utf8'), /Queued/);
 });
 
 test('mcp exposes the same two calls, and plan_done does not write', async () => {

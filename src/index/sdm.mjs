@@ -109,10 +109,17 @@ function hasUnorderedPair(words, left, right) {
   return false;
 }
 
-export function rerankWithSdm(ranking, rows, task, { topK = 32 } = {}) {
+export function rerankWithSdm(ranking, rows, task, { topK = 32, termWeights = null } = {}) {
   if (!Array.isArray(ranking) || !ranking.length || !Array.isArray(rows) || !rows.length) return ranking;
   const bigrams = sdmQueryBigrams(task);
   if (!bigrams.length) return ranking;
+  const getTermWeight = (term) => (termWeights instanceof Map ? (termWeights.get(term) ?? 1) : 1);
+  const bigramWeights = termWeights
+    ? bigrams.map(([left, right]) => 0.5 * (getTermWeight(left) + getTermWeight(right)))
+    : null;
+  const totalBigramWeight = bigramWeights
+    ? Math.max(1e-9, bigramWeights.reduce((sum, w) => sum + w, 0))
+    : bigrams.length;
 
   const head = ranking.slice(0, topK);
   const tail = ranking.slice(topK);
@@ -142,16 +149,18 @@ export function rerankWithSdm(ranking, rows, task, { topK = 32 } = {}) {
     if (!fieldMap) return { ...entry, score: round(0.78 * entry.score) };
     let orderedHits = 0;
     let windowHits = 0;
-    for (const [left, right] of bigrams) {
+    for (let i = 0; i < bigrams.length; i += 1) {
+      const [left, right] = bigrams[i];
+      const bw = bigramWeights ? bigramWeights[i] : 1;
       if (ORDERED_FIELDS.some((f) => (fieldMap.get(f) ?? []).some((words) => hasOrderedPair(words, left, right)))) {
-        orderedHits += 1;
+        orderedHits += bw;
       }
       if (WINDOW_FIELDS.some((f) => (fieldMap.get(f) ?? []).some((words) => hasUnorderedPair(words, left, right)))) {
-        windowHits += 1;
+        windowHits += bw;
       }
     }
-    const orderedScore = (orderedHits / bigrams.length) * maxBm25;
-    const windowScore = (windowHits / bigrams.length) * maxBm25;
+    const orderedScore = (orderedHits / totalBigramWeight) * maxBm25;
+    const windowScore = (windowHits / totalBigramWeight) * maxBm25;
     const score = round(0.78 * entry.score + 0.14 * orderedScore + 0.08 * windowScore);
     return {
       ...entry,

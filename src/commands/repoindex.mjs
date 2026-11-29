@@ -84,7 +84,7 @@ export async function indexCommand(args, flags) {
     }
   }
   const retrieval = retrievalMode(flags.retrieval);
-  if (retrieval === null) return fail('unknown retrieval mode', EXIT.USAGE, 'pass --retrieval v1, v2 or v3');
+  if (retrieval === null) return fail('unknown retrieval mode', EXIT.USAGE, 'pass --retrieval v1, v2, v3 or v4');
   let result;
   try {
     result = await reindex(root, {
@@ -124,6 +124,12 @@ export async function indexCommand(args, flags) {
     // missing entry would send a repository with `trust: []` to add a line to a value
     // that is the problem. `check` carries the finding's own words.
     lines.push('note     index.parsers was not run: the trust policy does not permit it; `simt check` names the reason');
+  }
+  if (result.learning) {
+    const l = result.learning;
+    lines.push(
+      `ranker   adopted=${l.adopted ? 1 : 0} dMRR_lb=${Number(l.deltaMrrLower95 ?? 0).toFixed(4)} reg=${((l.regressionRate ?? 0) * 100).toFixed(1)}% ece=${Number(l.holdoutEce ?? 0).toFixed(4)}`,
+    );
   }
   if (!ignored) lines.push(`note     ${file} is not gitignored, and the cache is not meant to be committed`);
   emit(lines.join('\n'));

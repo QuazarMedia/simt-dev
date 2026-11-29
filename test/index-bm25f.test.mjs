@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import { ensureGit, git, tempDir } from './fixture.mjs';
-import { BM25F_FIELDS } from '../src/index/bm25f.mjs';
+import { bestFieldHits, BM25F_FIELDS, maxScoreTermBounds, scoreFieldRows, V3_BM25F_FIELDS } from '../src/index/bm25f.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import {
   BM25F_WEIGHTS, buildFieldedFtsBodies, readFieldedFts, readFts, readGraph,
@@ -28,10 +28,10 @@ test('native weighted FTS5 and in-memory BM25F agree on ordered section scores',
   await reindex(root, { fielded: true });
   const rows = await readFieldedFts(root);
   assert.equal(rows.error, undefined);
-  assert.deepEqual(BM25F_WEIGHTS, [3, 10, 6, 3.5, 2.5, 1, 1.8, 2.2]);
+  assert.deepEqual(BM25F_WEIGHTS, [3, 10, 6, 3.5, 2.5, 1, 1.8, 2.2, 1.2, 1.5]);
   for (const query of ['refresh token rotation', 'refresh token', 'refreshTokenRotation', '検索言語', 'dos-not-exist']) {
     const native = await searchFtsBm25F(root, query);
-    const local = scoreFtsBm25F(rows, query);
+    const local = scoreFtsBm25F(rows, query, { fields: V3_BM25F_FIELDS });
     assert.equal(native.error, undefined);
     assert.deepEqual(native.map(({ path }) => path), local.map(({ path }) => path), query);
     for (const [index, row] of native.entries()) assert.ok(Math.abs(row.score - local[index].score) < 1e-12, query);
@@ -104,4 +104,48 @@ test('field metadata appears once and content deep in a long file still matches'
   assert.equal(rows.filter(({ path_tokens: tokens }) => tokens.length > 0).length, 1);
   assert.equal(rows.filter(({ headings }) => headings.includes('deep')).length, 1);
   assert.equal(scoreFtsBm25F(rows, 'rare keyword')[0].path, 'docs/manual.md');
+});
+
+test('MaxScore pruning matches exact top-k scores while pruning non-competitive rows', () => {
+  const rows = [];
+  for (let i = 0; i < 60; i += 1) {
+    const isTop = i < 8;
+    const isMid = i >= 8 && i < 25;
+    rows.push({
+      path: `src/unit-${String(i).padStart(2, '0')}.mjs`,
+      kind: 'code',
+      path_tokens: isTop ? 'auth token verify mjs' : 'unit mjs',
+      symbol_names: isTop ? 'verify signature' : '',
+      qual_names: '',
+      signatures: '',
+      headings: '',
+      body: isTop
+        ? 'verify signature token auth ledger check'
+        : isMid
+          ? 'verify helper token check'
+          : 'check helper utility',
+      invocations: '',
+      string_literals: '',
+    });
+  }
+  const terms = ['verify', 'signature', 'check'];
+  const stats = {
+    N: 60,
+    avgdl: Object.fromEntries(BM25F_FIELDS.map((f) => [f, f === 'body' ? 6 : 2])),
+    df: [25, 8, 60],
+    cf: [25, 8, 60],
+  };
+  const bounds = maxScoreTermBounds(terms, { stats });
+  assert.ok(bounds[1] > bounds[0] && bounds[0] > bounds[2]);
+
+  const unprunedScores = scoreFieldRows(rows, terms, { roles: ['exact', 'exact', 'exact'], stats, topK: 0 });
+  const unprunedTop = bestFieldHits(
+    rows.flatMap((row, idx) => (unprunedScores[idx] > 0 ? [{ kind: row.kind, path: row.path, score: unprunedScores[idx] }] : [])),
+    5,
+  );
+  const pruneStats = {};
+  const prunedTop = scoreFtsBm25F(rows, 'verify signature check', { limit: 5, stats, pruneStats });
+  assert.equal(prunedTop.length, 5);
+  assert.deepEqual(prunedTop, unprunedTop);
+  assert.ok(pruneStats.prunedRows > 0 || pruneStats.earlyTermExits > 0, `expected MaxScore pruning: ${JSON.stringify(pruneStats)}`);
 });

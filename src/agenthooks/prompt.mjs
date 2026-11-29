@@ -25,6 +25,7 @@
 import { readManifest } from '../projection/manifest.mjs';
 import { DEFAULT_BRIEF_BYTES, PROMPT_CAP_BYTES } from '../brief/packet.mjs';
 import { assembleBrief } from '../brief/assemble.mjs';
+import { retrievalMode } from '../index/retrieval-mode.mjs';
 import { deliveryJson, factsFrom, promptText } from './render.mjs';
 import { repoRoot } from '../repo-root.mjs';
 
@@ -49,7 +50,7 @@ export async function promptOptIn(root) {
   const declared = manifest.brief?.bytes;
   const asked = Number.isFinite(declared) && declared > 0 ? declared : PROMPT_CAP_BYTES;
   return { optedIn: true, bytes: Math.min(Math.max(1, Math.floor(asked)), PROMPT_CAP_BYTES),
-    retrieval: manifest.brief.retrieval === 'v1' ? 'v1' : manifest.brief.retrieval === 'v2' ? 'v2' : 'v3',
+    retrieval: retrievalMode(manifest.brief.retrieval) ?? 'v3',
     seen: manifest.brief.session === true || manifest.brief.seen === true,
   };
 }

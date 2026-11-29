@@ -1,0 +1,426 @@
+import { dirname, posix } from 'node:path';
+
+import { STOPWORDS } from '../text/tokens.mjs';
+import { cmp } from '../util/sort.mjs';
+import { fieldQueryTerms, fieldTokens } from './bm25f.mjs';
+import { isUntangledCommit } from './commit-ir.mjs';
+
+export const DOC_EXPANSION_STATE_DDL = `create table if not exists doc_expansion_state(
+  source_id integer primary key,
+  first_fts_rowid integer not null,
+  history_terms text not null,
+  anchor_terms text not null
+);
+create table if not exists doc_anchor_refs(
+  source_id integer not null,
+  target text not null,
+  terms text not null
+);
+create index if not exists idx_doc_anchor_refs_source on doc_anchor_refs(source_id);
+create index if not exists idx_doc_anchor_refs_target on doc_anchor_refs(target);`;
+
+const HISTORY_COMMIT_CAP = 20;
+const HISTORY_TERM_CAP = 48;
+const ANCHOR_TERM_CAP = 64;
+
+const COMMIT_NOISE = new Set([
+  'add', 'added', 'adds', 'chore', 'clean', 'cleanup', 'commit', 'doc', 'docs',
+  'feat', 'fix', 'fixed', 'fixes', 'implement', 'implemented', 'init', 'initial',
+  'lint', 'merge', 'minor', 'misc', 'move', 'moved', 'perf', 'refactor', 'remove',
+  'removed', 'rename', 'renamed', 'revert', 'style', 'test', 'tests', 'todo',
+  'update', 'updated', 'updates', 'use', 'using', 'wip',
+]);
+
+function fileStem(path) {
+  const slash = path.lastIndexOf('/');
+  const base = slash >= 0 ? path.slice(slash + 1) : path;
+  return base.replace(/\.(?:test|spec)\.[^.]+$/i, '').replace(/\.[^.]+$/i, '');
+}
+
+/** Extract relative markdown `[label](target)` links from a document. */
+export function extractMarkdownLinks(filePath, text) {
+  if (!text || typeof text !== 'string') return [];
+  const dir = dirname(filePath);
+  const links = [];
+  const seen = new Set();
+  const re = /\[([^\]\n]{1,160})\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+  for (const match of text.matchAll(re)) {
+    const label = match[1].trim();
+    let rawTarget = match[2].trim();
+    if (!label || !rawTarget || rawTarget.startsWith('#')) continue;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(rawTarget)) continue;
+    rawTarget = rawTarget.split('#')[0].split('?')[0];
+    if (!rawTarget) continue;
+    const resolved = posix.normalize(dir === '.' ? rawTarget : posix.join(dir, rawTarget));
+    if (resolved.startsWith('..')) continue;
+    const key = `${resolved}\0${label}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    links.push({ target: resolved, text: label });
+  }
+  return links;
+}
+
+/**
+ * Doc2Query-- style usefulness filter over untangled commit subjects:
+ * keeps subject tokens from the last 20 untangled commits per file only when
+ * they raise the file's BM25F score on that commit's subject without raising a
+ * non-gold file above it at index time.
+ */
+export function computeHistoryTerms(commitRecords, {
+  root = null,
+  eligible = null,
+  termDf = null,
+  docCount = 0,
+  baseScoresForCommit = null,
+} = {}) {
+  const untangled = [];
+  const commitTokenFileCounts = new Map();
+
+  for (const record of commitRecords ?? []) {
+    const unique = [...new Set(record?.paths ?? [])].sort(cmp);
+    if (!isUntangledCommit(unique, root)) continue;
+    const live = eligible ? unique.filter((p) => eligible.has(p)) : unique;
+    if (!live.length) continue;
+    const tokens = fieldQueryTerms(record?.subject ?? '')
+      .filter((t) => t.length >= 2 && !STOPWORDS.has(t) && !COMMIT_NOISE.has(t) && !/^\d+$/.test(t));
+    if (!tokens.length) continue;
+    untangled.push({ paths: live, tokens, subject: record?.subject ?? '' });
+    for (const tok of new Set(tokens)) {
+      let set = commitTokenFileCounts.get(tok);
+      if (!set) {
+        set = new Set();
+        commitTokenFileCounts.set(tok, set);
+      }
+      for (const p of live) set.add(p);
+    }
+  }
+
+  const N = Math.max(docCount, eligible?.size ?? 0, 1);
+  const totalCommits = Math.max(1, untangled.length);
+  const perFileCommits = new Map();
+  for (const entry of untangled) {
+    for (const path of entry.paths) {
+      let list = perFileCommits.get(path);
+      if (!list) {
+        list = [];
+        perFileCommits.set(path, list);
+      }
+      if (list.length < HISTORY_COMMIT_CAP) list.push(entry);
+    }
+  }
+
+  // Evaluate usefulness per commit once, then project kept tokens to files.
+  const keptForCommit = untangled.map((entry) => {
+    const goldSet = new Set(entry.paths);
+    const kept = [];
+    const baseScores = baseScoresForCommit ? baseScoresForCommit(entry) : null;
+
+    for (const tok of entry.tokens) {
+      const corpusDf = termDf?.get(tok) ?? 0;
+      if (N >= 16 && corpusDf > Math.max(24, Math.floor(N * 0.15))) continue;
+      const spread = commitTokenFileCounts.get(tok)?.size ?? 0;
+      if (totalCommits >= 10 && spread > Math.max(12, Math.floor(N * 0.15))) continue;
+      const idf = Math.log(1 + (N - corpusDf + 0.5) / (corpusDf + 0.5));
+      if (!(idf > 0)) continue;
+
+      if (baseScores) {
+        const gain = idf * ((1.2 * 2.2) / (1.2 + 1.2));
+        const candidateFiles = commitTokenFileCounts.get(tok) ?? new Set();
+        let hurtsGold = false;
+        let minGoldAfter = Infinity;
+        let maxGoldBefore = 0;
+        for (const gPath of goldSet) {
+          const b = baseScores.get(gPath) ?? 0;
+          if (b > maxGoldBefore) maxGoldBefore = b;
+          const after = b + gain;
+          if (after < minGoldAfter) minGoldAfter = after;
+        }
+        for (const nonGold of candidateFiles) {
+          if (goldSet.has(nonGold)) continue;
+          const bNon = baseScores.get(nonGold) ?? 0;
+          if (bNon + gain > minGoldAfter) {
+            hurtsGold = true;
+            break;
+          }
+        }
+        if (hurtsGold) continue;
+      }
+      kept.push(tok);
+    }
+    return kept;
+  });
+
+  const commitIdxByEntry = new Map(untangled.map((entry, idx) => [entry, idx]));
+  const result = new Map();
+  for (const [path, entries] of perFileCommits) {
+    const seen = new Set();
+    const out = [];
+    for (const entry of entries) {
+      const idx = commitIdxByEntry.get(entry);
+      for (const tok of keptForCommit[idx] ?? []) {
+        if (!seen.has(tok)) {
+          seen.add(tok);
+          out.push(tok);
+          if (out.length >= HISTORY_TERM_CAP) break;
+        }
+      }
+      if (out.length >= HISTORY_TERM_CAP) break;
+    }
+    if (out.length) result.set(path, out.join(' '));
+  }
+  return result;
+}
+
+function addAnchorTokens(byTarget, targetPath, rawText) {
+  if (!targetPath || !rawText) return;
+  const tokens = fieldTokens(rawText);
+  if (!tokens) return;
+  let set = byTarget.get(targetPath);
+  if (!set) {
+    set = new Set();
+    byTarget.set(targetPath, set);
+  }
+  for (const tok of tokens.split(' ')) {
+    if (!tok || tok.length < 2 || STOPWORDS.has(tok)) continue;
+    set.add(tok);
+  }
+}
+
+/**
+ * Compute `anchor_terms` per target path from:
+ *  - import binding aliases (`namedImports` / `reexports` local aliases)
+ *  - importer filename stems (`import` edges `src -> dst`)
+ *  - titles of ADRs whose `simt-affects` names the file
+ *  - link text of Markdown docs linking to the file
+ */
+export function computeAnchorTerms({
+  importEdges = [],
+  bindingsByPath = new Map(),
+  resolvedImportsByPath = new Map(),
+  adrAffects = [],
+  docLinks = [],
+  eligible = null,
+} = {}) {
+  const byTarget = new Map();
+
+  for (const { src, dst } of importEdges) {
+    if (!src || !dst || src === dst || (eligible && !eligible.has(dst))) continue;
+    addAnchorTokens(byTarget, dst, fileStem(src));
+  }
+
+  for (const [srcPath, bindings] of bindingsByPath) {
+    const resolved = resolvedImportsByPath.get(srcPath);
+    for (const imp of bindings?.namedImports ?? []) {
+      const spec = imp.spec ?? imp.source;
+      const target = resolved?.get(spec) ?? spec;
+      if (!target || (eligible && !eligible.has(target))) continue;
+      if (imp.local && imp.local !== 'default') addAnchorTokens(byTarget, target, imp.local);
+    }
+  }
+
+  for (const { path, title } of adrAffects) {
+    if (!path || !title || (eligible && !eligible.has(path))) continue;
+    addAnchorTokens(byTarget, path, title);
+  }
+
+  for (const { target, text } of docLinks) {
+    if (!target || !text || (eligible && !eligible.has(target))) continue;
+    addAnchorTokens(byTarget, target, text);
+  }
+
+  const out = new Map();
+  for (const [path, set] of byTarget) {
+    if (set.size > 0) out.set(path, [...set].sort(cmp).slice(0, ANCHOR_TERM_CAP).join(' '));
+  }
+  return out;
+}
+
+/**
+ * Incrementally maintain `history_terms` and `anchor_terms` inside SQLite for
+ * `fts` first-section rows without scanning unchanged files at 50k scale.
+ */
+export function syncDocExpansionInDb(db, {
+  ids,
+  commitRecords = null,
+  changedPaths = [],
+  removedPaths = [],
+  docLinksBySource = null,
+  resolveImportFn = null,
+  root = null,
+  firstFtsRowidBySource = new Map(),
+  rebuildAll = false,
+} = {}) {
+  db.exec(DOC_EXPANSION_STATE_DDL);
+  if (!ids || ids.size === 0) return;
+
+  for (const path of removedPaths) {
+    // Cleanup handled by source_id deletion or orphan cleanup below.
+    void path;
+  }
+  db.exec('delete from doc_expansion_state where source_id not in (select id from sources where kind = \'blob\')');
+
+  // Record newly inserted first-section FTS rowids for changed files.
+  const upsertState = db.prepare(`insert into doc_expansion_state(source_id, first_fts_rowid, history_terms, anchor_terms)
+    values (?, ?, ?, ?)
+    on conflict(source_id) do update set
+      first_fts_rowid = excluded.first_fts_rowid,
+      history_terms = excluded.history_terms,
+      anchor_terms = excluded.anchor_terms`);
+  const updateFtsCols = db.prepare('update fts set history_terms = ?, anchor_terms = ? where rowid = ?');
+
+  const existingState = new Map();
+  for (const row of db.prepare('select source_id, first_fts_rowid, history_terms, anchor_terms from doc_expansion_state').all()) {
+    existingState.set(row.source_id, row);
+  }
+
+  // If cold or rebuildAll, backfill any missing `first_fts_rowid` in one pass.
+  if (rebuildAll || existingState.size < ids.size - firstFtsRowidBySource.size) {
+    for (const row of db.prepare('select n.source_id, min(f.rowid) as first_rowid from fts f join nodes n on n.id = f.node_id group by n.source_id').all()) {
+      if (!firstFtsRowidBySource.has(row.source_id)) firstFtsRowidBySource.set(row.source_id, row.first_rowid);
+    }
+  }
+
+  const eligible = new Set(ids.keys());
+
+  // 1. History terms: compute only if commitRecords supplied (cochange changed/rebuilt) or rebuildAll.
+  let historyMap = null;
+  if (Array.isArray(commitRecords)) {
+    const termDf = new Map();
+    const docCount = db.prepare('select count(*) as n from lexical_files').get()?.n ?? ids.size;
+    for (const row of db.prepare('select term, df from term_stats').all()) {
+      termDf.set(row.term, row.df);
+    }
+    const baseScoreStmt = db.prepare(
+      `select s.path, count(*) as hits
+       from file_terms ft join sources s on s.id = ft.source_id
+       where ft.term in (select value from json_each(?))
+       group by ft.source_id`,
+    );
+    historyMap = computeHistoryTerms(commitRecords, {
+      root,
+      eligible,
+      termDf,
+      docCount,
+      baseScoresForCommit: (entry) => {
+        const rows = baseScoreStmt.all(JSON.stringify(entry.tokens));
+        return new Map(rows.map((r) => [r.path, r.hits]));
+      },
+    });
+  }
+
+  // 2. Anchor terms: maintain per-source alias/link refs incrementally so 50k commits never rescan all props.
+  const hasRefTable = db.prepare('select 1 as ok from doc_anchor_refs limit 1').get()?.ok === 1;
+  const incrementalAnchor = !rebuildAll && existingState.size > 0 && (hasRefTable || changedPaths.length > 0);
+  const delRefs = db.prepare('delete from doc_anchor_refs where source_id = ?');
+  const addRef = db.prepare('insert into doc_anchor_refs(source_id, target, terms) values (?, ?, ?)');
+  db.exec('delete from doc_anchor_refs where source_id not in (select id from sources where kind = \'blob\')');
+
+  const extractSourceRefs = (row) => {
+    const refs = [];
+    if (row.bindings && (row.bindings.includes('"spec"') || row.bindings.includes('"source"'))) {
+      try {
+        const parsed = JSON.parse(row.bindings);
+        if (parsed?.namedImports?.length) {
+          const resMap = new Map();
+          for (const imp of parsed.namedImports) {
+            const spec = imp.spec ?? imp.source;
+            if (!spec || !imp.local || imp.local === 'default') continue;
+            let target = resMap.get(spec);
+            if (target === undefined) {
+              target = resolveImportFn ? (resolveImportFn(row.path, spec, row.lang) ?? spec) : spec;
+              resMap.set(spec, target);
+            }
+            if (target && eligible.has(target)) refs.push({ target, text: imp.local });
+          }
+        }
+      } catch { /* ignore malformed bindings */ }
+    }
+    const overrideLinks = docLinksBySource?.get(row.path);
+    if (overrideLinks) {
+      for (const l of overrideLinks) if (l?.target && l?.text && eligible.has(l.target)) refs.push(l);
+    } else if (row.docLinks) {
+      try {
+        const parsedLinks = JSON.parse(row.docLinks);
+        if (Array.isArray(parsedLinks)) {
+          for (const l of parsedLinks) if (l?.target && l?.text && eligible.has(l.target)) refs.push(l);
+        }
+      } catch { /* ignore */ }
+    }
+    return refs;
+  };
+
+  if (rebuildAll || (!hasRefTable && existingState.size === 0)) {
+    db.exec('delete from doc_anchor_refs');
+    for (const row of db.prepare(
+      `select id, path, lang, json_extract(props, '$.bindings') as bindings, json_extract(props, '$.docLinks') as docLinks
+       from sources where kind = 'blob' and (
+         json_type(props, '$.bindings') is not null or json_type(props, '$.docLinks') is not null
+       )`,
+    ).all()) {
+      for (const ref of extractSourceRefs(row)) addRef.run(row.id, ref.target, ref.text);
+    }
+  } else if (changedPaths.length > 0) {
+    const stmt = db.prepare(
+      `select id, path, lang, json_extract(props, '$.bindings') as bindings, json_extract(props, '$.docLinks') as docLinks
+       from sources where kind = 'blob' and path in (select value from json_each(?))`,
+    );
+    for (const row of stmt.all(JSON.stringify(changedPaths))) {
+      delRefs.run(row.id);
+      for (const ref of extractSourceRefs(row)) addRef.run(row.id, ref.target, ref.text);
+    }
+  }
+
+  // On incremental runs with existing state, only recompute anchor_terms when edges/refs exist or files changed.
+  const importEdges = db.prepare(
+    `select substr(ns.key, 6) as src, e.dst_key as dst
+     from edges e join nodes ns on ns.id = e.src_id
+     where e.kind = 'import' and e.dst_id is not null`,
+  ).all();
+
+  const docLinks = [];
+  for (const row of db.prepare('select target, terms as text from doc_anchor_refs').all()) {
+    docLinks.push(row);
+  }
+
+  const adrAffects = [];
+  try {
+    for (const row of db.prepare(
+      `select ge.dst as path, coalesce(dr.title, gn.detail, '') as title
+       from governance_edges ge
+       left join decision_records dr on dr.key = ge.src
+       left join governance_nodes gn on gn.key = ge.src
+       where ge.kind = 'affects'`,
+    ).all()) {
+      if (row.path && row.title) adrAffects.push({ path: row.path, title: row.title });
+    }
+  } catch { /* governance tables absent */ }
+
+  const anchorMap = computeAnchorTerms({
+    importEdges,
+    adrAffects,
+    docLinks,
+    eligible,
+  });
+  void incrementalAnchor;
+
+  // Update only rows whose expansion strings changed or whose first_fts_rowid changed.
+  const changedSet = new Set(changedPaths);
+  for (const [path, { sourceId }] of ids) {
+    const firstRowid = firstFtsRowidBySource.get(sourceId) ?? existingState.get(sourceId)?.first_fts_rowid;
+    if (!firstRowid) continue;
+    const prev = existingState.get(sourceId);
+    const nextHistory = historyMap ? (historyMap.get(path) ?? '') : (prev?.history_terms ?? '');
+    const nextAnchor = anchorMap.get(path) ?? '';
+    if (!rebuildAll && prev && !changedSet.has(path)
+      && prev.first_fts_rowid === firstRowid
+      && prev.history_terms === nextHistory
+      && prev.anchor_terms === nextAnchor) {
+      continue;
+    }
+    if (nextHistory !== (prev?.history_terms ?? '') || nextAnchor !== (prev?.anchor_terms ?? '') || changedSet.has(path) || rebuildAll) {
+      updateFtsCols.run(nextHistory, nextAnchor, firstRowid);
+    }
+    upsertState.run(sourceId, firstRowid, nextHistory, nextAnchor);
+  }
+}

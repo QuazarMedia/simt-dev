@@ -87,6 +87,13 @@ test('parity: skills_brief is the brief SKILLS view on both surfaces', async () 
   assert.deepEqual(mcp, command);
 });
 
+test('parity: brief with retrieval v4 matches across CLI and MCP', async () => {
+  const root = await briefIndexFixture();
+  const mcp = await tool('brief').run({ root, task: 'read the commands skill', paths: 'skills/simt-commands/SKILL.md', retrieval: 'v4' });
+  const command = answer(await cli('brief', '--task', 'read the commands skill', '--paths', 'skills/simt-commands/SKILL.md', '--retrieval', 'v4', '--root', root));
+  assert.deepEqual(mcp, command);
+});
+
 test('parity: skills_find answers the search on both surfaces', async () => {
   const mcp = await tool('skills_find').run({ query: 'test' });
   // The workspace display note is CLI-only chrome around the same results.

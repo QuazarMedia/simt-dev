@@ -8,9 +8,9 @@ a prompt hook or MCP brief.
 simt index
 ```
 
-`simt index` builds the local v7 SQLite cache (`v3` is the default query mode;
-`--retrieval v1`, `--retrieval v2`, and `--retrieval v3` all run on the same
-index with no rebuild required).
+`simt index` builds the local v8 SQLite cache (`v3` is the default query mode;
+`--retrieval v1`, `--retrieval v2`, `--retrieval v3`, and `--retrieval v4` all
+run on the same index with no rebuild required).
 
 ## Brief a prompt with several tasks
 
@@ -40,11 +40,40 @@ Optional `simt brief` flags work across modes:
   prior turn; edited files reset to full weight automatically.
 
 Use `--retrieval v2` or `--retrieval v1` to restore v2 or legacy v1 ranking on
-the same index. Prompt hooks default to `v3` when `"brief": {}` is configured
-in `simt.json`, and honour `"brief": { "retrieval": "v2" | "v1" }` for rollback
-(plus `"brief": { "seen": true }` for session anti-redundancy). MCP `brief`
-accepts `retrieval`, `scopes`, `nash`, and `seen` without mutating any session
-ledger on disk.
+the same index, or `--retrieval v4` to opt into retrieval v4. Prompt hooks
+default to `v3` when `"brief": {}` is configured in `simt.json`, and honour
+`"brief": { "retrieval": "v4" | "v3" | "v2" | "v1" }` (plus
+`"brief": { "seen": true }` for session anti-redundancy). MCP `brief` accepts
+`retrieval`, `scopes`, `nash`, and `seen` without mutating any session ledger on
+disk.
+
+## Opt into retrieval v4
+
+`--retrieval v4` adds two-stage candidate generation, selective query expansion,
+hunk-aligned translation, two-hop commit-graph walks, role-level change-set
+grammar completion, calibrated log-odds fusion, a guarded monotone GAM ranker,
+protected-head diversification, conformal brief sizing, and exact leximin
+subtask packing on top of the same v8 cache.
+
+- **Reading `simt index` adoption output:** When the repository has enough
+  untangled commit history, `simt index --json` reports `learning` adoption
+  decisions (`calibration`, `ranker`, `conformal`). If the held-out bootstrap
+  lower bound on `ΔMRR` is not positive or more than `2%` of held-out tasks
+  drop by `>= 0.25` RR, `ranker` records `adopted: false` and `v4` falls back
+  to `v3` ranking order automatically.
+- **Reading `nats` in `map --explain`:** Under `--retrieval v4`,
+  `simt map --task "..." --retrieval v4 --explain` prints each channel's
+  calibrated log-odds contribution in `nats` (how much each channel moves the
+  log-odds relative to the base rate) alongside per-feature GAM bin
+  contributions when the ranker is adopted.
+- **Reading `confidence` in `brief --json`:** Under `--retrieval v4`,
+  `simt brief "..." --retrieval v4 --json` includes an additive `confidence`
+  object:
+  - `setSize`: number of files clearing the split-conformal threshold
+    `1 - tau` (`1-2` selects a deep packet with scope spans; `> 6` selects a
+    breadth packet).
+  - `alpha`: target miscoverage rate (default `0.1`).
+  - `topProbability`: calibrated probability of the top-ranked file.
 
 ## Trace a source edit and select tests
 

@@ -1,6 +1,6 @@
 import { INDEX_STOP, STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
-import { BM25F_FIELDS, fieldQueryTerms } from './bm25f.mjs';
+import { V3_BM25F_FIELDS, fieldQueryTerms } from './bm25f.mjs';
 
 export const SIGNATURE_TERMS = 40;
 
@@ -15,7 +15,7 @@ export function collectFileTerms(sections) {
   for (const row of sections) {
     const path = row.ref ?? row.path;
     const terms = files.get(path) ?? new Map();
-    for (const field of BM25F_FIELDS) {
+    for (const field of V3_BM25F_FIELDS) {
       if (!row[field]) continue;
       for (const term of row[field].split(' ')) {
         if (term && !STOPWORDS.has(term) && !INDEX_STOP.has(term)) {

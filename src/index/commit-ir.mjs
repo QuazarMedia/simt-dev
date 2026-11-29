@@ -111,22 +111,35 @@ function aggregateCommitHits(scoredCommits, allowPath, limit) {
   return hits.sort((a, b) => b.score - a.score || cmp(a.path, b.path)).slice(0, limit);
 }
 
-export function scoreCommitRows(rows, task, { allowPath = null, limit = 30 } = {}) {
+export function scoreCommitRows(rows, task, { allowPath = null, limit = 30, termWeights = null, stats = null } = {}) {
   const terms = fieldQueryTerms(task);
   if (!terms.length || !Array.isArray(rows) || !rows.length) return [];
   const scores = scoreFieldRows(rows, terms, {
     columns: ['subject', 'body'],
     weights: [2.0, 1.0],
     bParams: { subject: 0.40, body: 0.65 },
+    stats,
+    termWeights,
   });
-  const scored = rows.map((row, index) => ({
-    sha: row.sha ?? '',
-    age: row.age ?? 0,
-    fileCount: row.fileCount ?? row.file_count ?? 1,
-    files: row.files ?? (typeof row.filesJson === 'string' ? JSON.parse(row.filesJson) : []),
-    bm25: scores[index] ?? 0,
-    subject: row.rawSubject ?? row.subject ?? '',
-  }));
+  const scored = rows.map((row, index) => {
+    let files = row.files;
+    if (!Array.isArray(files)) {
+      const raw = row.filesJson ?? row.files_json;
+      if (typeof raw === 'string') {
+        try { files = JSON.parse(raw); } catch { files = []; }
+      } else {
+        files = [];
+      }
+    }
+    return {
+      sha: row.sha ?? '',
+      age: row.age ?? 0,
+      fileCount: row.fileCount ?? row.file_count ?? 1,
+      files,
+      bm25: scores[index] ?? 0,
+      subject: row.rawSubject ?? row.subject ?? '',
+    };
+  });
   return aggregateCommitHits(scored, allowPath, limit);
 }
 

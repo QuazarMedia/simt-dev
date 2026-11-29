@@ -2,6 +2,7 @@ import { parsePathList } from '../argv.mjs';
 import { lessonScopes } from '../commands/why.mjs';
 import { selectDecisions } from '../decisions/select.mjs';
 import { loadRegistry } from '../graph/load.mjs';
+import { instantiateRule, readChangeGrammar } from '../index/change-grammar.mjs';
 import { scopeHits } from '../index/govern.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { rankMapV2 } from '../index/map-v2.mjs';
@@ -13,6 +14,7 @@ import { rankSkills } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
 import { bindSubtaskAnchors } from './anchors.mjs';
+import { conformalPredictionSet, readConformalState } from './conformal.mjs';
 import { detailCommands, drillFooter, subtaskCoverage } from './drilldown.mjs';
 import { classifySubtaskIntents, isConfigPath, isDocPath, subtaskCommands } from './kind.mjs';
 import { keptSections } from './packet.mjs';
@@ -174,10 +176,75 @@ function projectByRole(role, anchors, rankedPaths, { graph, tests, include, root
   return projected;
 }
 
-async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false } = {}) {
+function matchesProjectedRole(role, path, root) {
+  if (role === 'tests') return isTestPath(path, root);
+  if (role === 'docs') return isDocPath(path);
+  if (role === 'config') return isConfigPath(path);
+  return false;
+}
+
+function projectWithGrammar(role, anchors, rankedPaths, grammarRules, eligible, byPath, { graph, tests, include, root }) {
+  const fallback = projectByRole(role, anchors, rankedPaths, { graph, tests, include, root });
+  if (!grammarRules?.length || role === 'code') {
+    return { projected: fallback, grammarMatches: new Map() };
+  }
+  const anchorRows = anchors.map((path, i) => ({
+    path,
+    i,
+    rank: byPath.get(path)?.rank ?? 0,
+    resolver: byPath.get(path)?.resolver ?? 0,
+  }));
+  const hasResolved = anchorRows.some((r) => r.resolver > 0);
+  const topRank = anchorRows.reduce((m, r) => Math.max(m, r.rank), 0);
+  const strongAnchors = anchorRows.filter((r) => (
+    (!hasResolved || r.resolver > 0) && (topRank <= 0 || r.rank >= topRank * 0.5 || r.i === 0)
+  ));
+  const grammarMatches = new Map();
+  for (const { path: anchor, i, rank } of strongAnchors) {
+    const anchorWeight = topRank > 0 ? Math.max(0.25, rank / topRank) : 1 / (1 + 0.25 * i);
+    for (const rule of grammarRules) {
+      const target = instantiateRule(rule, anchor);
+      if (!target || target === anchor) continue;
+      if (!eligible.has(target) || !include({ path: target })) continue;
+      if (!matchesProjectedRole(role, target, root)) continue;
+      const weight = rule.confidence * anchorWeight;
+      const prev = grammarMatches.get(target);
+      if (!prev || weight > prev.weight) {
+        grammarMatches.set(target, { target, weight, anchor, rule });
+      }
+    }
+  }
+  if (!grammarMatches.size) return { projected: fallback, grammarMatches };
+  const fromGrammar = [...grammarMatches.values()]
+    .sort((a, b) => b.weight - a.weight || b.rule.lift - a.rule.lift || b.rule.support - a.rule.support || cmp(a.target, b.target))
+    .map((m) => m.target);
+  const seen = new Set(fromGrammar);
+  const projected = [...fromGrammar];
+  for (const path of fallback) {
+    if (!seen.has(path)) {
+      seen.add(path);
+      projected.push(path);
+    }
+  }
+  return { projected, grammarMatches };
+}
+
+async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, v4Levers = null } = {}) {
   const queries = new Map();
-  let structure;
-  const v3Options = v3 ? { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true } : {};
+  const useRoleProjection = retrieval === 'v4' && (!v4Levers || v4Levers.includes('role-projection'));
+  const grammarRules = useRoleProjection ? await readChangeGrammar(root) : [];
+  const v3Options = v3
+    ? {
+      commitIr: true,
+      conceptMap: true,
+      qppFusion: true,
+      sdm: true,
+      hitsWalk: true,
+      ...(retrieval ? { retrieval } : {}),
+      ...(v4Levers ? { v4Levers } : {}),
+      ...(retrieval === 'v4' && embed ? { embed: true, allowRemote } : {}),
+    }
+    : {};
   return Promise.all(tasks.map(async (task) => {
     if (!task.query) return { ...task, files: [], feedback: null, evidence: [] };
     const excluded = new Set(task.excludedPaths);
@@ -191,7 +258,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       };
     }
     const role = classifyArtifactRole(task.query);
-    const key = JSON.stringify([task.query, task.excludedPaths, role, v3]);
+    const key = JSON.stringify([task.query, task.excludedPaths, role, v3, retrieval, v4Levers]);
     const eligibleFiles = graph.files.filter(include);
     const eligible = new Set(eligibleFiles.map(({ path }) => path));
     const anchored = [...new Set(task.anchors.map(({ path }) => path))].filter((path) => eligible.has(path));
@@ -213,7 +280,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
     const byPath = new Map(rank.ranked.map((row) => [row.path, row]));
     const rankedPaths = [...new Set([...anchored, ...rank.ranked.map(({ path }) => path)])];
     const seedAnchors = rankedPaths.slice(0, TOP_FILES);
-    let projected = projectByRole(role, seedAnchors, rankedPaths, { graph, tests, include, root });
+    let { projected, grammarMatches } = projectWithGrammar(role, seedAnchors, rankedPaths, grammarRules, eligible, byPath, { graph, tests, include, root });
     if (role === 'tests' && !projected.some((path) => isTestPath(path, root))) {
       const withTests = await rankMapV2(root, local, task.query, {
         explain: true,
@@ -221,32 +288,62 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
         includeTests: true,
         ...v3Options,
       });
-      projected = projectByRole(role, seedAnchors, withTests.ranked.map(({ path }) => path), { graph, tests, include, root });
+      ({ projected, grammarMatches } = projectWithGrammar(
+        role,
+        seedAnchors,
+        withTests.ranked.map(({ path }) => path),
+        grammarRules,
+        eligible,
+        byPath,
+        { graph, tests, include, root },
+      ));
     }
     const candidates = projected.slice(0, TOP_FILES).map((path) =>
-      byPath.get(path) ?? { path, rank: 0, resolver: Number(anchored.includes(path)) });
+      byPath.get(path) ?? { path, rank: grammarMatches.get(path)?.weight ?? 0, resolver: Number(anchored.includes(path)) });
     const selected = new Set(candidates.map(({ path }) => path));
-    return { ...task, files: candidates, feedback: rank.feedback, evidence: rank.evidence.filter(({ path }) => selected.has(path)) };
+    const evidence = rank.evidence.filter(({ path }) => selected.has(path));
+    if (grammarMatches.size) {
+      const evByPath = new Map(evidence.map((e) => [e.path, e]));
+      for (const path of selected) {
+        const gm = grammarMatches.get(path);
+        if (!gm) continue;
+        const entry = evByPath.get(path) ?? { path, channels: {} };
+        entry.channels.change_grammar = { anchor: gm.anchor, lhs: gm.rule.lhs, rhs: gm.rule.rhs, confidence: gm.rule.confidence };
+        if (!evByPath.has(path)) {
+          evidence.push(entry);
+          evByPath.set(path, entry);
+        }
+      }
+    }
+    return { ...task, files: candidates, feedback: rank.feedback, evidence };
   }));
 }
 
 export async function assembleCompositeBrief({
-  root, task, parts, paths, budget, flags, build, commands, section, subtask = null, retrieval = 'v3', nash = false, scopeSpans = false, seen = null, recordSeen = true,
+  root, task, parts, paths, budget, flags, build, commands, section, subtask = null, retrieval = 'v3', nash = false, scopeSpans = false, seen = null, recordSeen = true, v4Levers = null,
 }) {
-  const isV3 = retrieval === 'v3';
+  const isV3 = retrieval === 'v3' || retrieval === 'v4';
+  const effectiveV4Levers = v4Levers ?? flags?.v4Levers ?? null;
   const need = (facets) => section === null || facets.includes(section);
+  const pre = flags?._preloaded;
   const [graph, repo, registry, lessons] = await Promise.all([
-    loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true }),
-    fingerprint(root),
-    need(['SKILLS', 'CAUTIONS']) ? loadRegistry(null, { ...flags, root }) : null,
-    need(['LESSONS']) ? lessonScopes(root) : [],
+    pre?.graph ?? loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true, embed: flags?.embed === true }),
+    pre?.repo ?? fingerprint(root),
+    pre?.registry !== undefined ? pre.registry : (need(['SKILLS', 'CAUTIONS']) ? loadRegistry(null, { ...flags, root }) : null),
+    pre?.lessons !== undefined ? pre.lessons : (need(['LESSONS']) ? lessonScopes(root) : []),
   ]);
   if (graph.cold) return graph;
   const named = paths === null ? null : parsePathList(paths);
   const allowed = named === null ? null : new Set(named);
   const tests = testEdges({ files: graph.files, imports: graph.edges }, { root });
   const bound = bindSubtaskAnchors(parts, graph, { paths: named, scopes: repo.manifest?.work?.scopes });
-  const ranked = await retrieveSubtasks(root, graph, bound, allowed, tests, { v3: isV3 });
+  const ranked = await retrieveSubtasks(root, graph, bound, allowed, tests, {
+    v3: isV3,
+    retrieval,
+    embed: flags?.embed === true,
+    allowRemote: flags?.allowRemote === true,
+    v4Levers: effectiveV4Levers,
+  });
   const { kind, tasks, obligations } = classifySubtaskIntents(clusterSubtasks(ranked));
   const basis = tasks.length > 1 ? 'the widest kind across ' + tasks.length + ' subtasks' : tasks[0]?.intent?.basis ?? 'no positive action';
   const plan = orderSubtasks(tasks, graph);
@@ -380,15 +477,35 @@ export async function assembleCompositeBrief({
   const rawItems = candidates.items();
   const seenState = await loadSeenState(root, seen ?? flags?.seen ?? null, { record: recordSeen });
   const { items, summary: seenSummary } = await applySeenWeights(rawItems, seenState);
-  const drillDown = detailCommands(task, tasks, { paths: named, selected: subtask, retrieval: isV3 ? 'v3' : 'v2' });
+  const drillDown = detailCommands(task, tasks, { paths: named, selected: subtask, retrieval: isV3 ? retrieval : 'v2' });
   const footerBytes = Math.min(350, Math.floor(budget / 4));
+  const useExactPack = retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('exact-pack'));
+  const useConformal = retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
   const packed = buildCompactPacket(items, {
     budget,
     footer: drillFooter(tasks, drillDown, footerBytes),
-    algorithm: nash ? 'nash' : 'auto',
+    algorithm: useExactPack ? 'exact' : (nash ? 'nash' : 'auto'),
   });
   const cut = new Set(packed.cut);
   await saveSeenLedger(seenState, items.filter((item) => !cut.has(item.id)));
+  let confidence = null;
+  if (useConformal) {
+    const confState = await readConformalState(root);
+    if (confState) {
+      const merged = new Map();
+      for (const t of tasks) {
+        for (const f of t.files) {
+          const prev = merged.get(f.path);
+          if (!prev || (f.score ?? 0) > (prev.score ?? 0)) merged.set(f.path, f);
+        }
+      }
+      const rankedRows = [...merged.values()].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.path, b.path));
+      if (rankedRows.length > 0) {
+        const cs = conformalPredictionSet(rankedRows, confState);
+        confidence = { setSize: cs.setSize, alpha: cs.alpha, topProbability: cs.topProbability };
+      }
+    }
+  }
   const constraints = tasks.flatMap(({ id, constraints: rows }) => rows.map((row) => ({ subtaskId: id, ...row })));
   const structuredScopes = scopeSpans && pathScopes.size
     ? [...pathScopes.entries()]
@@ -400,8 +517,9 @@ export async function assembleCompositeBrief({
     sections: keptSections(items, packed.cut),
     ...(selected ? { decisions: selected.decisions } : {}),
     ...(seenSummary ? { seen: seenSummary } : {}),
+    ...(confidence ? { confidence } : {}),
     composite: {
-      retrieval: isV3 ? 'v3' : 'v2', subtasks: tasks, lanes, overlaps, taskOrder: { ...plan, obligations },
+      retrieval: isV3 ? retrieval : 'v2', subtasks: tasks, lanes, overlaps, taskOrder: { ...plan, obligations },
       constraints, subtaskCoverage: subtaskCoverage(tasks, items, packed.cut), drillDown,
       ...(structuredScopes ? { scopes: structuredScopes } : {}),
       ...(subtask === null ? {} : { selectedSubtask: subtask }),

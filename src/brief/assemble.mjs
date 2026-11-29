@@ -39,6 +39,7 @@ import { join } from 'node:path';
 
 import { CLI, STATE_DIR } from '../name.mjs';
 import { parse as parseRegion } from '../projection/markers.mjs';
+import { conformalPredictionSet, readConformalState } from './conformal.mjs';
 import { assembleScopedBrief } from './local-work.mjs';
 import { DEFAULT_BRIEF_BYTES, PROMPT_CAP_BYTES, buildPacket, collect, keptSections } from './packet.mjs';
 import { buildProofPacket } from './proof.mjs';
@@ -50,7 +51,7 @@ import { scopeHits } from '../index/govern.mjs';
 import { selectDecisions } from '../decisions/select.mjs';
 import { rankFiles, renderMap, spelledPaths } from '../index/map.mjs';
 import { embedTaskQuery } from '../index/vectors.mjs';
-import { isModernRetrieval } from '../index/retrieval-mode.mjs';
+import { isModernRetrieval, isV3OrHigher } from '../index/retrieval-mode.mjs';
 import { searchFtsBm25, searchFtsBm25FBundle } from '../index/store.mjs';
 import { coverage } from '../index/coverage.mjs';
 import { loadRegistry } from '../graph/load.mjs';
@@ -58,6 +59,7 @@ import { loadMcpRegistry, selectServers } from '../mcpconfig/registry.mjs';
 import { fingerprint } from '../resolve/fingerprint.mjs';
 import { closure, rankSkills } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
+import { BM25F_FIELDS, V3_BM25F_FIELDS } from '../index/bm25f.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { dirtyPaths, parsePathList } from '../commands/skills.mjs';
 import { lessonScopes } from '../commands/why.mjs';
@@ -229,11 +231,14 @@ export async function assembleBrief({
   scopeSpans = false,
   seen = null,
   recordSeen = true,
+  v4Levers = null,
 } = {}) {
+  const effectiveV4Levers = v4Levers ?? flags?.v4Levers ?? null;
+  const useConformal = retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
   if (workScope !== null) return assembleScopedBrief({ root, task, budget, workScope, retrieval });
   const effectiveSeen = seen ?? flags?.seen ?? null;
-  const isV3 = retrieval === 'v3';
-  const effectiveScopeSpans = scopeSpans || isV3;
+  const isV3 = isV3OrHigher(retrieval);
+  let effectiveScopeSpans = scopeSpans || isV3;
   // A view is the same packet with the other sections never collected, so it shares the
   // packer, the budget and the cut line rather than a second arithmetic (ADR-226).
   const section = only === null ? null : String(only).toUpperCase();
@@ -253,7 +258,7 @@ export async function assembleBrief({
     if (selected || parts.length > 1 || constrained) {
       const { assembleCompositeBrief } = await import('./multi.mjs');
       const result = await assembleCompositeBrief({ root, task, parts: selected ? [selected] : parts,
-        paths, budget, flags, build, commands, section, subtask, retrieval, nash, scopeSpans: effectiveScopeSpans, seen: effectiveSeen, recordSeen });
+        paths, budget, flags, build, commands, section, subtask, retrieval, nash, scopeSpans: effectiveScopeSpans, seen: effectiveSeen, recordSeen, v4Levers: effectiveV4Levers });
       if (proof && !result.cold) result.proof = await summarizeProof(root, result.items, result.packed, budget, true);
       return result;
     }
@@ -274,7 +279,7 @@ export async function assembleBrief({
   const pending = named ? parsePathList(paths) : null;
 
   const searching = task.trim().length > 0;
-  const [graph, preloadedBundle] = await Promise.all([
+  const [graph, preloadedBundle, conformalState] = await Promise.all([
     loadLiveGraph(root, {
       build,
       text: !isV3 && searching,
@@ -284,13 +289,16 @@ export async function assembleBrief({
       cochange: isV3 && searching,
       embed: flags?.embed === true,
     }),
-    isV3 && searching ? searchFtsBm25FBundle(root, task, {}).catch(() => null) : null,
+    isV3 && searching ? searchFtsBm25FBundle(root, task, {
+      fields: retrieval === 'v4' ? BM25F_FIELDS : V3_BM25F_FIELDS,
+    }).catch(() => null) : null,
+    retrieval === 'v4' && searching ? readConformalState(root) : null,
   ]);
   if (graph.cold) {
     return { cold: true, broken: graph.broken === true, indexError: graph.indexError ?? null };
   }
   const graphStale = graph.stale === true;
-  const { files, symbols, edges, fts = [], embeddings = [] } = graph;
+  const { files, fts = [], embeddings = [] } = graph;
   const filePaths = new Set(files.map((file) => file.path));
   // A path the task spells is its scope, and the strongest evidence any section has: it
   // is what the reader already decided to touch. Emptying the scope for every task left
@@ -377,6 +385,8 @@ export async function assembleBrief({
   // for the ranking that produces it.
   let focused = [];
   let singleScopes = null;
+  let confidence = null;
+  let likelyLimit = LIKELY_FILES;
   if (need(['FILES', 'TESTS', 'DECISIONS', 'LESSONS', 'FEDERATION', 'CAUTIONS'])) {
     const bm25 = !isV3 && searching ? await searchFtsBm25(root, task, { fts }) : [];
     const queryVector =
@@ -395,9 +405,31 @@ export async function assembleBrief({
         qppFusion: true,
         sdm: true,
         hitsWalk: true,
+        retrieval,
+        v4Levers: effectiveV4Levers,
       })
       : null;
-    const ranked = v3Result?.ranked ?? rankFiles({ files, symbols, edges, fts, bm25, embeddings, queryVector, task });
+    const ranked = v3Result?.ranked ?? rankFiles({ files, symbols: graph.symbols, edges: graph.edges, fts, bm25, embeddings, queryVector, task });
+    const confSet = useConformal && conformalState && ranked.length > 0
+      ? conformalPredictionSet(ranked, conformalState)
+      : null;
+    if (confSet) {
+      confidence = {
+        setSize: confSet.setSize,
+        alpha: confSet.alpha,
+        topProbability: confSet.topProbability,
+      };
+      if (confSet.mode === 'deep') {
+        effectiveScopeSpans = true;
+        likelyLimit = confSet.setSize;
+      } else if (confSet.mode === 'breadth') {
+        effectiveScopeSpans = false;
+        likelyLimit = Math.min(12, confSet.setSize);
+        packet.add('ADVICE', `broad conformal set (${confSet.setSize} files) — run \`${CLI} map --task "${task.slice(0, 60)}"\` to narrow`, {
+          why: ['conformal prediction set exceeded 6 files at alpha=0.1'],
+        });
+      }
+    }
     // A resolver hit is the task's own words against a path or symbol; a fused score is
     // positive for graph neighbours and BM25 body hits too. When nothing resolves, those
     // rows stay as context and the caution below says so. When something does resolve, keep
@@ -408,22 +440,32 @@ export async function assembleBrief({
     focused = spelledMatched.length > 0
       ? spelledMatched
       : matched > 0 ? ranked.filter((row) => row.resolver > 0) : ranked;
+    if (confSet?.mode === 'deep' && confSet.set.length > 0 && spelledMatched.length === 0) {
+      const confPaths = new Set(confSet.set.map((r) => r.path));
+      const narrowed = focused.filter((r) => confPaths.has(r.path));
+      if (narrowed.length > 0) focused = narrowed;
+    }
     if (task.trim().length > 0 && matched === 0) {
       packet.add('CAUTIONS', 'matched 0: no path or symbol matches this task’s words, so FILES is context rather than a match', {
         hard: true,
         why: ['a body hit or a graph neighbour is not path or symbol evidence about this task'],
       });
     }
-    const rendered = renderMap(focused, symbols, { level: 'names', budget: budget > 0 ? budget * MAP_FACTOR : 0 });
+    const useCsrSyms = Boolean(graph.csrView && !graph._dirtySymbols);
+    const rendered = renderMap(focused, useCsrSyms ? graph.csrView : graph.symbols, { level: 'names', budget: budget > 0 ? budget * MAP_FACTOR : 0 });
     if (effectiveScopeSpans && rendered.files.length) {
       const [{ resolveLiveScopes, selectFileScopes }, { compactScopedFileLine, symbolEntrypoints }] = await Promise.all([
         import('./scopes.mjs'),
         import('./render.mjs'),
       ]);
-      const liveScopes = await resolveLiveScopes(root, rendered.files.slice(0, LIKELY_FILES).map(({ path }) => path), graph);
-      const entrypoints = symbolEntrypoints(graph.symbolGraph?.edges ?? []);
+      const renderedPaths = rendered.files.map(({ path }) => path);
+      const liveScopes = await resolveLiveScopes(root, renderedPaths.slice(0, likelyLimit), graph);
+      const entrypoints = graph.csrView && !graph._dirtyBinding
+        ? graph.csrView.symbolEntrypointsForPaths(renderedPaths)
+        : symbolEntrypoints(graph.symbolGraph?.edges ?? []);
+      const scopedSymbols = useCsrSyms ? graph.csrView.symbolsForPaths(renderedPaths) : graph.symbols;
       const symbolsByPath = new Map();
-      for (const sym of symbols) {
+      for (const sym of scopedSymbols) {
         const bucket = symbolsByPath.get(sym.path) ?? [];
         bucket.push(sym);
         symbolsByPath.set(sym.path, bucket);
@@ -490,15 +532,18 @@ export async function assembleBrief({
     });
   }
 
-  const likely = focused.slice(0, LIKELY_FILES).map((row) => row.path);
+  const likely = focused.slice(0, likelyLimit).map((row) => row.path);
   const untested = [];
   if (need(['TESTS', 'CAUTIONS'])) {
     packet.add('TESTS', `the index knows direct importers; \`${CLI} tests <path>\` is the authority for multi-line and dynamic imports`, {
       why: ['a cheap packet and an exact answer are different questions'],
     });
+    const importEdges = graph.csrView && !graph._dirtyBinding
+      ? graph.csrView.importEdgesToTargets(likely)
+      : graph.edges.filter((edge) => edge.kind === 'import');
     for (const path of likely) {
       // The packet's own edges, walked by the same function `tests` uses .
-      const found = coverage({ files, imports: edges.filter((edge) => edge.kind === 'import') }, [path], {
+      const found = coverage({ files, imports: importEdges }, [path], {
         transitive: false,
       });
       if (found.length === 0) untested.push(path);
@@ -709,7 +754,8 @@ export async function assembleBrief({
   return {
     root, kind, basis, task, scope, budget, items, packed, sections, proof: proofSummary,
     ...(selectedDecisions ? { decisions: selectedDecisions } : {}),
-    ...(isV3 ? { retrieval: 'v3' } : {}),
+    ...(isV3 ? { retrieval } : {}),
+    ...(confidence ? { confidence } : {}),
     ...(singleScopes ? { scopes: singleScopes } : {}),
     ...(seenSummary ? { seen: seenSummary } : {}),
   };

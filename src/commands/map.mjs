@@ -4,7 +4,8 @@
 import { EXIT, emit, emitJson, fail, isJson, present } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
-import { isModernRetrieval, retrievalMode } from '../index/retrieval-mode.mjs';
+import { BM25F_FIELDS, V3_BM25F_FIELDS } from '../index/bm25f.mjs';
+import { isModernRetrieval, isV3OrHigher, retrievalMode } from '../index/retrieval-mode.mjs';
 import { searchFtsBm25, searchFtsBm25FBundle } from '../index/store.mjs';
 import {
   DEFAULT_BUDGET,
@@ -33,10 +34,10 @@ export async function mapCommand(args, flags) {
   const task = typeof flags.task === 'string' ? flags.task : '';
   const retrieval = retrievalMode(flags.retrieval);
   if (retrieval === null) {
-    return fail(`unknown retrieval version ${flags.retrieval}`, EXIT.USAGE, 'use --retrieval v1, v2 or v3');
+    return fail(`unknown retrieval version ${flags.retrieval}`, EXIT.USAGE, 'use --retrieval v1, v2, v3 or v4');
   }
   const experimental = isModernRetrieval(retrieval);
-  const isV3 = retrieval === 'v3';
+  const isV3 = isV3OrHigher(retrieval);
   const searching = task.trim().length > 0;
   let loaded;
   let preloadedBundle = null;
@@ -50,7 +51,9 @@ export async function mapCommand(args, flags) {
         cochange: experimental && searching,
         embed: flags.embed === true,
       }),
-      experimental && searching ? searchFtsBm25FBundle(root, task, {}).catch(() => null) : null,
+      experimental && searching ? searchFtsBm25FBundle(root, task, {
+        fields: retrieval === 'v4' ? BM25F_FIELDS : V3_BM25F_FIELDS,
+      }).catch(() => null) : null,
     ]);
     if (loaded.broken) throw new Error(loaded.indexError?.message ?? 'the index cannot be read');
   } catch (error) {
@@ -69,11 +72,12 @@ export async function mapCommand(args, flags) {
       explain: flags.explain === true,
       queryVector,
       preloadedBundle: loaded.nativeLexical && preloadedBundle && !preloadedBundle.error ? preloadedBundle : null,
-      ...(isV3 ? { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true } : {}),
+      ...(isV3 ? { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval } : {}),
     })
     : null;
   const ranked = result?.ranked ?? rankFiles({ ...loaded, bm25, queryVector, task });
-  const rendered = renderMap(ranked, loaded.symbols, { level, budget });
+  const symbolSource = loaded.csrView && !loaded._dirtySymbols ? loaded.csrView : loaded.symbols;
+  const rendered = renderMap(ranked, symbolSource, { level, budget });
   // What the ranking is an answer to. `unmatched` says no path or symbol mentioned the
   // task; the list can then be the graph hub or BM25 body hits, both context rather than
   // a match. Reading a fused score as a hit is how `map --task zebracorn` looked useful,
@@ -124,9 +128,13 @@ export async function mapCommand(args, flags) {
         const path = channel.witness?.steps.map(({ kind, dst }) => `${kind} ${dst}`).join(' → ');
         const fields = channel.matchedFields?.join(', ');
         const matches = channel.matches?.map(({ matched }) => matched).join(', ');
-        return `${name} #${channel.rank} (${channel.score.toFixed(4)})${path ? ` [${channel.witness.seed} → ${path}]` : ''}${fields ? ` [${fields}]` : ''}${matches ? ` [${matches}]` : ''}`;
+        const nats = typeof channel.nats === 'number' ? ` ${channel.nats >= 0 ? '+' : ''}${channel.nats.toFixed(3)} nats` : '';
+        return `${name} #${channel.rank} (${channel.score.toFixed(4)}${nats})${path ? ` [${channel.witness.seed} → ${path}]` : ''}${fields ? ` [${fields}]` : ''}${matches ? ` [${matches}]` : ''}`;
       });
-      lines.push(`evidence  ${row.path}  ${channels.join('  ')}`);
+      const gamNote = Array.isArray(row.gamContribs)
+        ? `  gam=${Number(row.gamScore ?? 0).toFixed(3)} [${row.gamContribs.filter((c) => Math.abs(c.value) >= 0.05).map((c) => `${c.feature}:${c.value >= 0 ? '+' : ''}${c.value.toFixed(2)}`).join(' ')}]`
+        : '';
+      lines.push(`evidence  ${row.path}  ${channels.join('  ')}${gamNote}`);
     }
     const expansion = payload.feedback?.expansion ?? [];
     if (expansion.length) lines.push(`feedback  ${expansion.map(({ term, sources }) => `${term} (${sources.join(', ')})`).join(', ')}`);

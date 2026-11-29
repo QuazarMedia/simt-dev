@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { describe, it } from 'node:test';
+
+import { assembleBrief } from '../src/brief/assemble.mjs';
+import {
+  CONFORMAL_STATE_KEY,
+  conformalPredictionSet,
+  evaluateConformalCoverage,
+  fitConformalThreshold,
+} from '../src/brief/conformal.mjs';
+import { assembleCompositeBrief } from '../src/brief/multi.mjs';
+import { decomposePrompt } from '../src/brief/decompose.mjs';
+import { SQLITE_FILE } from '../src/index/persist.mjs';
+import { reindex } from '../src/index/store.mjs';
+import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
+import { BIN, ensureGit, git, simt, tempDir } from './fixture.mjs';
+
+function makeCalibrationDataset(count = 160) {
+  const examples = [];
+  for (let i = 0; i < count; i += 1) {
+    // Deterministic spread of positive probabilities so 1 - alpha = 0.90 sits cleanly in [0.87, 0.95]
+    const bucket = i % 20;
+    const posProb = bucket === 0 ? 0.08 : bucket === 1 ? 0.14 : 0.25 + ((i * 7) % 65) / 100;
+    const candidates = [
+      { path: `src/mod-${i}.mjs`, prob: Math.min(0.96, posProb) },
+      { path: `src/alt-a-${i}.mjs`, prob: 0.12 + ((i * 3) % 15) / 100 },
+      { path: `src/alt-b-${i}.mjs`, prob: 0.09 + ((i * 5) % 10) / 100 },
+      { path: `src/alt-c-${i}.mjs`, prob: 0.04 },
+    ];
+    examples.push({
+      id: `ex-${i}`,
+      positives: [`src/mod-${i}.mjs`],
+      candidates,
+    });
+  }
+  return examples;
+}
+
+describe('brief/conformal (R14)', () => {
+  it('fits split-conformal tau with held-out empirical coverage in [0.87, 0.95]', () => {
+    const all = makeCalibrationDataset(200);
+    const calib = all.slice(0, 100);
+    const test = all.slice(100);
+
+    const fitted = fitConformalThreshold(calib, { alpha: 0.1 });
+    assert.equal(fitted.alpha, 0.1);
+    assert.equal(fitted.sampleCount, 100);
+    assert.ok(fitted.tau > 0 && fitted.tau < 1);
+
+    const evalRes = evaluateConformalCoverage(test, fitted.tau);
+    assert.ok(
+      evalRes.coverage >= 0.87 && evalRes.coverage <= 0.95,
+      `expected held-out coverage in [0.87, 0.95], got ${evalRes.coverage}`,
+    );
+  });
+
+  it('selects deep mode for 1-2 files and breadth mode for > 6 files', () => {
+    const confState = { alpha: 0.1, tau: 0.7 }; // threshold = 0.30
+
+    const peaked = [
+      { path: 'src/auth.mjs', prob: 0.88, rank: 10 },
+      { path: 'src/session.mjs', prob: 0.42, rank: 5 },
+      { path: 'src/noise-1.mjs', prob: 0.11, rank: 1 },
+      { path: 'src/noise-2.mjs', prob: 0.05, rank: 0.5 },
+    ];
+    const deep = conformalPredictionSet(peaked, confState);
+    assert.equal(deep.mode, 'deep');
+    assert.equal(deep.setSize, 2);
+    assert.equal(deep.topProbability, 0.88);
+    assert.deepEqual(deep.set.map((r) => r.path), ['src/auth.mjs', 'src/session.mjs']);
+
+    const diffuse = Array.from({ length: 9 }, (_, i) => ({
+      path: `src/file-${i}.mjs`,
+      prob: 0.45 - i * 0.01,
+      rank: 5 - i * 0.1,
+    }));
+    const breadth = conformalPredictionSet(diffuse, confState);
+    assert.equal(breadth.mode, 'breadth');
+    assert.equal(breadth.setSize, 9);
+  });
+
+  it('drives deep vs breadth brief assembly and reports confidence in brief --json while leaving v3 unchanged', async () => {
+    const tmp = await tempDir('conformal-');
+    await mkdir(join(tmp, 'src'), { recursive: true });
+    for (let i = 0; i < 9; i += 1) {
+      const padding = Array.from({ length: 210 }, (_, line) => `// line ${line}`).join('\n');
+      await writeFile(
+        join(tmp, 'src', `widget-${i}.mjs`),
+        `${padding}\nexport function renderWidget${i}(input) {\n  return { id: ${i}, widget: input };\n}\n`,
+        'utf8',
+      );
+    }
+    await ensureGit(tmp);
+    await simt(['init', '--yes'], { cwd: tmp });
+    await reindex(tmp);
+
+    // Cold / unadopted fallback: no confidence field yet, v3 unaffected
+    const v3Before = await assembleBrief({ root: tmp, task: 'renderWidget0', retrieval: 'v3', build: false, recordSeen: false });
+    assert.equal(v3Before.confidence, undefined);
+    const v4Cold = await assembleBrief({ root: tmp, task: 'renderWidget0', retrieval: 'v4', build: false, recordSeen: false });
+    assert.equal(v4Cold.confidence, undefined);
+
+    // Seed conformal_v4 + adoption for deep mode (threshold = 0.75 -> only top file >= 0.75)
+    const dbPath = join(tmp, SQLITE_FILE);
+    const db = new DatabaseSync(dbPath);
+    db.exec(LEARNING_STATE_DDL);
+    writeLearningState(db, 'ranker_adoption_v4', { adopted: 1, deltaMrrLb: 0.05 });
+    writeLearningState(db, CONFORMAL_STATE_KEY, { version: 1, alpha: 0.1, tau: 0.25, threshold: 0.75, sampleCount: 50, coverage: 0.9 });
+    db.close();
+
+    const deepBrief = await assembleBrief({ root: tmp, task: 'renderWidget0', retrieval: 'v4', build: false, recordSeen: false });
+    assert.ok(deepBrief.confidence);
+    assert.equal(deepBrief.confidence.alpha, 0.1);
+    assert.ok(deepBrief.confidence.setSize >= 1 && deepBrief.confidence.setSize <= 2);
+    assert.ok(deepBrief.scopes && deepBrief.scopes.length > 0, 'deep mode should preserve scope spans');
+
+    // CLI --json exposes confidence in v4 and keeps v3 unchanged
+    const jsonOut = execFileSync(
+      process.execPath,
+      [BIN, 'brief', 'renderWidget0', '--retrieval', 'v4', '--json'],
+      { cwd: tmp, encoding: 'utf8' },
+    );
+    const parsedV4 = JSON.parse(jsonOut);
+    assert.ok(parsedV4.confidence);
+    assert.equal(parsedV4.confidence.alpha, 0.1);
+
+    const v3After = await assembleBrief({ root: tmp, task: 'renderWidget0', retrieval: 'v3', build: false, recordSeen: false });
+    assert.equal(v3After.confidence, undefined);
+    assert.equal(v3After.packed.text, v3Before.packed.text);
+
+    // Seed breadth conformal threshold (tau = 0.95 -> threshold = 0.05 -> > 6 files)
+    const db2 = new DatabaseSync(dbPath);
+    writeLearningState(db2, CONFORMAL_STATE_KEY, { version: 1, alpha: 0.1, tau: 0.95, threshold: 0.05, sampleCount: 50, coverage: 0.9 });
+    db2.close();
+
+    const breadthBrief = await assembleBrief({ root: tmp, task: 'renderWidget', retrieval: 'v4', build: false, recordSeen: false });
+    assert.ok(breadthBrief.confidence);
+    assert.ok(breadthBrief.confidence.setSize > 6, `expected > 6 files in breadth set, got ${breadthBrief.confidence.setSize}`);
+    assert.equal(breadthBrief.scopes, undefined, 'breadth mode disables inline scope spans to pack more files');
+    assert.ok(
+      breadthBrief.items.some((item) => item.section === 'ADVICE' && item.text.includes('broad conformal set')),
+      'breadth mode adds drill-down advice',
+    );
+
+    // Composite brief passes confidence in v4 without expanding packed byte count vs v3
+    const multiPrompt = 'renderWidget0 and renderWidget1';
+    const parts = decomposePrompt(multiPrompt);
+    const compV3 = await assembleCompositeBrief({ root: tmp, task: multiPrompt, parts, paths: null, budget: 2048, flags: {}, build: false, commands: [], section: null, retrieval: 'v3', recordSeen: false });
+    const compV4 = await assembleCompositeBrief({ root: tmp, task: multiPrompt, parts, paths: null, budget: 2048, flags: {}, build: false, commands: [], section: null, retrieval: 'v4', recordSeen: false });
+    assert.ok(compV4.confidence);
+    assert.ok(compV4.packed.after <= 2048, `expected v4 composite bytes (${compV4.packed.after}) <= budget 2048`);
+    const keptSubtasksV3 = compV3.composite.subtaskCoverage.filter((s) => s.kept > 0).length;
+    const keptSubtasksV4 = compV4.composite.subtaskCoverage.filter((s) => s.kept > 0).length;
+    assert.ok(
+      keptSubtasksV4 >= keptSubtasksV3,
+      `expected v4 composite coverage (${keptSubtasksV4}) >= v3 (${keptSubtasksV3})`,
+    );
+    const compV4Tight = await assembleCompositeBrief({ root: tmp, task: multiPrompt, parts, paths: null, budget: compV3.packed.after, flags: {}, build: false, commands: [], section: null, retrieval: 'v4', recordSeen: false });
+    assert.ok(compV4Tight.packed.after <= compV3.packed.after, `expected v4 composite bytes (${compV4Tight.packed.after}) <= tight cap (${compV3.packed.after})`);
+  });
+});

@@ -335,7 +335,7 @@ export function rank(
   units = [],
   { query = '', scope = {}, permissions = null, limit = 10, retrieval = 'v1', sdm = false, qppFusion = false } = {},
 ) {
-  const isV3 = retrieval === 'v3';
+  const isV3 = retrieval === 'v3' || retrieval === 'v4';
   const useSdm = sdm === true || isV3;
   const useQpp = qppFusion === true || isV3;
   const fielded = retrieval === 'v2' || isV3 || useSdm || useQpp;
@@ -383,7 +383,7 @@ export function rank(
     ranked: ranked.slice(0, cap).map(publicHit),
     unknownScope: unknownScope.sort((a, b) => compareText(String(a.path), String(b.path)) || (fielded ? cmp(String(a.id), String(b.id)) : 0)),
     excluded: fielded ? excluded.sort((a, b) => cmp(a.reason, b.reason)) : excluded,
-    ...(fielded ? { retrieval: isV3 ? 'v3' : 'v2' } : {}),
+    ...(fielded ? { retrieval: isV3 ? (retrieval === 'v4' ? 'v4' : 'v3') : 'v2' } : {}),
     ...(fieldedResult?.qpp ? { qpp: fieldedResult.qpp } : {}),
     embeddings: 'off',
     weights: RANK_WEIGHTS,

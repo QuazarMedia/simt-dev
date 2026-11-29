@@ -38,8 +38,8 @@ export async function briefPayload(args, { only = null } = {}) {
   const subtask = parseSubtaskId(args?.subtask);
   if (Number.isNaN(subtask)) throw new Error('subtask must be a positive integer');
   const retrieval = retrievalMode(args?.retrieval);
-  if (subtask !== null && retrieval === 'v1') throw new Error('subtask selection requires retrieval v2 or v3');
-  if (retrieval === null) throw new Error('retrieval must be v1, v2 or v3');
+  if (subtask !== null && retrieval === 'v1') throw new Error('subtask selection requires retrieval v2, v3 or v4');
+  if (retrieval === null) throw new Error('retrieval must be v1, v2, v3 or v4');
   const result = await assembleBrief({
     root,
     task: typeof args?.task === 'string' ? args.task : '',
@@ -96,6 +96,7 @@ export async function briefPayload(args, { only = null } = {}) {
     sections: result.sections,
     ...(result.decisions ? { decisions: result.decisions } : {}),
     ...(result.scopes ? { scopes: result.scopes } : {}),
+    ...(result.confidence ? { confidence: result.confidence } : {}),
     ...(result.seen ? { seen: result.seen } : {}),
     ...result.composite,
     text: result.packed.text,
@@ -174,13 +175,15 @@ export const TOOLS_FACTS = [
       properties: {
         root: { type: 'string', description: 'repository root; defaults to the editor cwd' },
         id: { type: 'string', description: 'slice id; when given, return that slice' },
+        doc: { type: 'string', description: 'optional document name or prefix to disambiguate shared ids' },
       },
       required: [],
     },
     async run(args) {
       const root = rootOf(args);
       const id = typeof args?.id === 'string' && args.id.length > 0 ? args.id : null;
-      const result = await planNext(root, id);
+      const doc = typeof args?.doc === 'string' && args.doc.length > 0 ? args.doc : null;
+      const result = await planNext(root, id, { doc });
       if (result.error) throw Object.assign(new Error(result.error), { remedy: result.remedy ?? null });
       return { root: result.root, next: result.next, reason: result.reason };
     },
@@ -199,6 +202,7 @@ export const TOOLS_FACTS = [
         sha: { type: 'string', description: 'commit sha that closed the slice' },
         test: { type: 'string', description: 'test command that closed it' },
         state: { type: 'string', description: 'target state; omitted means the completed state of the repository template (Complete for tracker)' },
+        doc: { type: 'string', description: 'optional document name or prefix to disambiguate shared ids' },
       },
       required: ['id'],
     },
@@ -208,6 +212,7 @@ export const TOOLS_FACTS = [
         sha: args?.sha ?? null,
         test: args?.test ?? null,
         state: args?.state ?? null,
+        doc: typeof args?.doc === 'string' && args.doc.length > 0 ? args.doc : null,
         dryRun: true,
       });
       if (result.error) throw Object.assign(new Error(result.error), { remedy: result.remedy ?? null });
@@ -279,7 +284,7 @@ export const TOOLS_FACTS = [
         paths: { type: 'string', description: 'comma-separated paths to scope the packet to, instead of the files git reports as modified' },
         budget: { type: 'number', description: 'byte ceiling; 0 means the whole packet (default 2048)' },
         subtask: { type: 'integer', minimum: 1, description: 'focus the packet on this subtask number' },
-        retrieval: { type: 'string', enum: ['v1', 'v2', 'v3'], description: 'default v3; pass v2 or v1 to roll back on the same index' },
+        retrieval: { type: 'string', enum: ['v1', 'v2', 'v3', 'v4'], description: 'default v3; pass v2 or v1 to roll back on the same index' },
         scopes: { type: 'boolean', description: 'emit bound symbol-scope line spans (`path:L1-L2 sym`) for large files' },
         nash: { type: 'boolean', description: 'enable Nash Social Welfare fair packing across subtasks and facets' },
         seen: { type: 'string', description: 'comma-separated paths/ids or session ledger path already in context' },

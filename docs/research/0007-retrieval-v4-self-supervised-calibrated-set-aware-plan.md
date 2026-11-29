@@ -394,32 +394,32 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 
 | ID | Slice | Phase | Lane | Tier | Depends on | Size | Needs ADR | Success metric | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| R01 | Grade real v3 in composite/impact arms; freeze v3 golden | 0 | bench | S | research 0006 V24 | S | — | composite/impact regraded with v3; freeze test isolated | Queued | — |
-| R02 | Held-out, identifier-masked, verbose, real-composite strata | 0 | bench | M | R01 | M | — | ≥200 held-out tasks; leakage + masking proofs | Queued | — |
-| R03 | Non-inferiority, BH correction & per-task regression ledger | 0 | bench | S | R01 | S | P6 | helps-20/breaks-4 arm fails the gate | Queued | — |
-| R04 | Reproducible failure forensics command | 0 | bench | S | R03 | S | — | reproduces §1.2 counts exactly | Queued | — |
-| R25 | Two-stage candidate generation & channel registry | 1 | rank | M | R01, R03 | M | P1 | never-in-top-30 gold −15 pts; R@10/MRR non-inferior | Queued | — |
-| R26 | Selective, graded query expansion | 1 | query | S | R25 | S | — | expansions on ≥30% of held-out; masked MRR superior | Queued | — |
-| R05 | Hunk-aligned IBM Model 1 translation channel | 1 | history | L | R02, R25 | L | P2 | identifier-masked MRR superior; fit ≤1.5 s | Queued | — |
-| R06 | Commit click-graph walk with restart | 1 | history | M | R05, R17 | M | P2 | held-out Recall@10 superior; ≤4 ms at 10k | Queued | — |
-| R07 | Role-level change-set grammar | 1 | graph | M | R02, R25 | M | P2 | held-out Recall@10 superior; MRR non-inferior | Queued | — |
-| R08 | Key-concept query term weighting | 1 | query | S | R02, R25 | S | — | verbose-body MRR superior | Queued | — |
-| R09 | `history_terms` & `anchor_terms` expansion fields | 1 | index | M | R02, R25 | M | P2 | held-out Recall@10 superior; incr ≤2.0 s at 50k | Queued | — |
-| R17 | Typed-array CSR graph snapshot & lazy hydration | 1 | perf | L | R01 | L | P2 | 50k map ≤180 ms, brief ≤260 ms; freeze bytes equal | Queued | — |
-| R18 | SQLite entity directory & MaxScore top-k | 1 | perf | M | R17 | M | — | 50k entity phase ≤120 ms; identical candidates | Queued | — |
-| R10 | Leakage-safe self-supervised training set | 2 | learn | M | R05, R07, R09, R25 | M | P3 | leave-one-out leakage proof; pure fold assignment | Queued | — |
-| R11 | Calibrated log-odds fusion (PAV × QPP bucket) | 2 | learn | M | R10 | M | P4 | held-out ECE ≤0.05; MRR superior on held-out | Queued | — |
-| R12 | Guarded monotone GAM ranker | 2 | learn | L | R11, R08 | L | P3 | lexical ≥0.480/0.600; refuses on noise history | Queued | — |
-| R13 | Protected-head xQuAD diversification | 2 | learn | S | R12 | S | — | Recall@10 superior; MRR unchanged | Queued | — |
-| R14 | Conformal retrieval sets & adaptive brief | 3 | pack | M | R12 | M | P5 | held-out coverage in band; MSC non-inferior | Queued | — |
-| R15 | Exact leximin knapsack + Nash tie-break packer | 3 | pack | M | R01 | M | P5 | MSC@1024 ≥0.933, @2048 ≥0.967; ≤5 ms | Queued | — |
-| R16 | v4 per-subtask retrieval with role projection | 3 | composite | M | R07, R12 | M | P5 | real-composite MSC superior | Queued | — |
-| R19 | Optional local dense channel via calibrated fusion | 4 | dense | S | R11 | S | P7 | honest row; default unchanged when unnamed | Queued | — |
-| R20 | Paired v3 vs v4 qualification & scale report | 5 | rollout | M | R04, R06, R13, R14, R15, R16, R18, R19, R26 | M | P6 | every §2 gate evaluated; ledger published | Queued | — |
-| R21 | Isolated compat, v7→v8 migration & CLI/MCP parity | 5 | rollout | M | R20 | M | — | v3 on v8 byte-identical; isolated suite 100% | Queued | — |
-| R22 | Learned-artefact determinism audit | 5 | rollout | S | R20 | S | — | byte-identical v8 tables across runs/orders | Queued | — |
-| R23 | Ratify ADRs; promote v4 only through the gate | 6 | rollout | S | R21, R22 | S | P1 | ADRs landed; rollback on same cache | Queued | — |
-| R24 | Docs, explain codes & receiver-clean guide | 6 | rollout | S | R23 | S | — | docs/spec/genericity/shipped tests 100% | Queued | — |
+| R01 | Grade real v3 in composite/impact arms; freeze v3 golden | 0 | bench | S | research 0006 V24 | S | — | composite/impact regraded with v3; freeze test isolated | Complete | 4dc5cc4e · test: node --test test/retrieval-v3-freeze.test.mjs |
+| R02 | Held-out, identifier-masked, verbose, real-composite strata | 0 | bench | M | R01 | M | — | ≥200 held-out tasks; leakage + masking proofs | Complete | 4186eb61 · test: node --test test/bench-v4-strata.test.mjs |
+| R03 | Non-inferiority, BH correction & per-task regression ledger | 0 | bench | S | R01 | S | P6 | helps-20/breaks-4 arm fails the gate | Complete | 37183aae · test: node --test test/retrieval-noninferiority.test.mjs |
+| R04 | Reproducible failure forensics command | 0 | bench | S | R03 | S | — | reproduces §1.2 counts exactly | Complete | ba330eea · test: node --test test/bench-forensics.test.mjs |
+| R25 | Two-stage candidate generation & channel registry | 1 | rank | M | R01, R03 | M | P1 | never-in-top-30 gold −15 pts; R@10/MRR non-inferior | Complete | 22f8ca41 · test: node --test test/index-two-stage.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R26 | Selective, graded query expansion | 1 | query | S | R25 | S | — | expansions on ≥30% of held-out; masked MRR superior | Complete | 84f8735a · test: node --test test/index-selective-expansion.test.mjs test/index-prf.test.mjs |
+| R05 | Hunk-aligned IBM Model 1 translation channel | 1 | history | L | R02, R25 | L | P2 | identifier-masked MRR superior; fit ≤1.5 s | Complete | a32b2fb0 · test: node --test test/index-translation.test.mjs |
+| R06 | Commit click-graph walk with restart | 1 | history | M | R05, R17 | M | P2 | held-out Recall@10 superior; ≤4 ms at 10k | Complete | b162f5ea · test: node --test test/index-commit-walk.test.mjs |
+| R07 | Role-level change-set grammar | 1 | graph | M | R02, R25 | M | P2 | held-out Recall@10 superior; MRR non-inferior | Complete | 39768e90 · test: node --test test/index-change-grammar.test.mjs |
+| R08 | Key-concept query term weighting | 1 | query | S | R02, R25 | S | — | verbose-body MRR superior | Complete | eff73bf9 · test: node --test test/index-query-terms.test.mjs |
+| R09 | `history_terms` & `anchor_terms` expansion fields | 1 | index | M | R02, R25 | M | P2 | held-out Recall@10 superior; incr ≤2.0 s at 50k | Complete | 81100147 · test: node --test test/index-doc-expansion.test.mjs test/index-bm25f.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R17 | Typed-array CSR graph snapshot & lazy hydration | 1 | perf | L | R01 | L | P2 | 50k map ≤180 ms, brief ≤260 ms; freeze bytes equal | Complete | f55ce585 · test: node --test test/index-csr-snapshot.test.mjs test/scale-latency-regression.test.mjs |
+| R18 | SQLite entity directory & MaxScore top-k | 1 | perf | M | R17 | M | — | 50k entity phase ≤120 ms; identical candidates | Complete | 6f232ed0 · test: node --test test/index-entity-directory.test.mjs test/index-bm25f.test.mjs |
+| R10 | Leakage-safe self-supervised training set | 2 | learn | M | R05, R07, R09, R25 | M | P3 | leave-one-out leakage proof; pure fold assignment | Complete | 87bbb981 · test: node --test test/index-training.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R11 | Calibrated log-odds fusion (PAV × QPP bucket) | 2 | learn | M | R10 | M | P4 | held-out ECE ≤0.05; MRR superior on held-out | Complete | 47ee8261 · test: node --test test/index-calibrate.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R12 | Guarded monotone GAM ranker | 2 | learn | L | R11, R08 | L | P3 | lexical ≥0.480/0.600; refuses on noise history | Complete | 8ac7930c · test: node --test test/index-ranker.test.mjs test/index-calibrate.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R13 | Protected-head xQuAD diversification | 2 | learn | S | R12 | S | — | Recall@10 superior; MRR unchanged | Complete | d6920b3f · test: node --test test/index-diversify.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R14 | Conformal retrieval sets & adaptive brief | 3 | pack | M | R12 | M | P5 | held-out coverage in band; MSC non-inferior | Complete | f56486ff · test: node --test test/brief-conformal.test.mjs test/retrieval-v3-freeze.test.mjs test/index-ranker.test.mjs |
+| R15 | Exact leximin knapsack + Nash tie-break packer | 3 | pack | M | R01 | M | P5 | MSC@1024 ≥0.933, @2048 ≥0.967; ≤5 ms | Complete | 3877a0d9 · test: node --test test/brief-exact-pack.test.mjs test/brief-nash-packer.test.mjs test/brief-submodular.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R16 | v4 per-subtask retrieval with role projection | 3 | composite | M | R07, R12 | M | P5 | real-composite MSC superior | Complete | eb82145f · test: node --test test/brief-multitask.test.mjs test/brief-intent-projection.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R19 | Optional local dense channel via calibrated fusion | 4 | dense | S | R11 | S | P7 | honest row; default unchanged when unnamed | Complete | b11cce1e · test: node --test test/index-dense-calibrated.test.mjs test/index-calibrate.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R20 | Paired v3 vs v4 qualification & scale report | 5 | rollout | M | R04, R06, R13, R14, R15, R16, R18, R19, R26 | M | P6 | every §2 gate evaluated; ledger published | Complete | cbac73a0 · test: node --test --test-concurrency=4 test/retrieval-ablation.test.mjs test/bench-forensics.test.mjs test/retrieval-v3-freeze.test.mjs test/retrieval-noninferiority.test.mjs test/decisions-index.test.mjs test/index-calibrate.test.mjs test/index-ranker.test.mjs test/index-training.test.mjs test/index-query-terms.test.mjs test/index-commit-walk.test.mjs test/index-change-grammar.test.mjs test/index-doc-expansion.test.mjs test/index-two-stage.test.mjs test/index-selective-expansion.test.mjs test/index-diversify.test.mjs test/index-dense-calibrated.test.mjs test/brief-exact-pack.test.mjs test/brief-multitask.test.mjs test/brief-conformal.test.mjs |
+| R21 | Isolated compat, v7→v8 migration & CLI/MCP parity | 5 | rollout | M | R20 | M | — | v3 on v8 byte-identical; isolated suite 100% | Complete | 1f72f6bc · test: node --test --test-concurrency=4 test/retrieval-v3-compat.test.mjs test/parity.test.mjs test/mcp-spec.test.mjs test/index-decisions.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R22 | Learned-artefact determinism audit | 5 | rollout | S | R20 | S | — | byte-identical v8 tables across runs/orders | Complete | 376a949b · test: node --test --test-concurrency=4 test/retrieval-v4-determinism.test.mjs test/index-doc-expansion.test.mjs test/index-ranker.test.mjs test/index-calibrate.test.mjs test/index-training.test.mjs test/index-translation.test.mjs test/index-change-grammar.test.mjs test/brief-conformal.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R23 | Ratify ADRs; promote v4 only through the gate | 6 | rollout | S | R21, R22 | S | P1 | ADRs landed; rollback on same cache | Complete | d314a148 · test: node --test --test-concurrency=4 test/decisions-index.test.mjs test/shipped-decisions.test.mjs test/index-decisions.test.mjs test/retrieval-v3-freeze.test.mjs |
+| R24 | Docs, explain codes & receiver-clean guide | 6 | rollout | S | R23 | S | — | docs/spec/genericity/shipped tests 100% | Complete | 95411086 · test: node --test --test-concurrency=4 test/docs.test.mjs test/spec.test.mjs test/genericity.test.mjs test/shipped.test.mjs test/shipped-decisions.test.mjs |
 
 ## 12. Risks and how determinism and no-regression survive
 

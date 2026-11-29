@@ -9,9 +9,17 @@ import { mkdir, readFile, rename, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 import { LOCAL_DIR } from '../state.mjs';
+import { foldIdentifierText } from '../text/identifiers.mjs';
 import { cmp } from '../util/sort.mjs';
 import { writeCochange } from './cochange.mjs';
+import { CHANGE_GRAMMAR_DDL } from './change-grammar.mjs';
 import { COMMIT_FTS_DDL } from './commit-ir.mjs';
+import {
+  buildCommitCsr, COMMIT_GRAPH_DDL, encodeCommitCsrBuffer, writeCommitCsr,
+} from './commit-walk.mjs';
+import { DOC_EXPANSION_STATE_DDL, syncDocExpansionInDb } from './doc-expansion.mjs';
+import { syncLearningFromDb } from './ranker.mjs';
+import { TRANSLATION_MODEL_DDL } from './translation.mjs';
 import {
   CONCEPT_MAP_DDL, CONCEPT_SOURCES_DDL, rebuildConceptMapTable, writeConceptSources,
 } from './concept-map.mjs';
@@ -23,6 +31,7 @@ import { BINDING_VERSION } from './bind.mjs';
 import { BM25F_FIELDS } from './bm25f.mjs';
 import { lexicalWriter } from './lexical-store.mjs';
 import { persistSymbolGraph } from './symbol-persist.mjs';
+import { buildCsrBufferFromDb, writeCsrBuffer } from './csr-snapshot.mjs';
 
 export const SQLITE_FILE = join(LOCAL_DIR, 'index.sqlite');
 const SQLITE_FILE_LEGACY = '.simt/index.sqlite';
@@ -261,7 +270,28 @@ create index if not exists idx_edges_owner on edges(owner_source_id);
 create index if not exists idx_nodes_source on nodes(source_id);
 create index if not exists idx_nodes_kind_name on nodes(kind, name);
 create index if not exists idx_symbols_folded_name on nodes(lower(name)) where kind = 'symbol';
+create table if not exists path_suffixes(
+  suffix text not null,
+  source_id integer not null,
+  path text not null,
+  primary key (suffix, source_id)
+) without rowid;
+create index if not exists idx_path_suffixes_source on path_suffixes(source_id);
 `;
+
+export function pathSuffixesFor(path) {
+  const parts = foldIdentifierText(path).toLowerCase().split('/');
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const suffix = parts.slice(i).join('/');
+    if (!seen.has(suffix)) {
+      seen.add(suffix);
+      out.push(suffix);
+    }
+  }
+  return out;
+}
 
 const SCHEMA = `${TABLES}\n${EDGES_DDL}\n`;
 
@@ -448,6 +478,10 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     db.exec(FTS_SCHEMA);
     db.exec(FTS_LEGACY_SCHEMA);
     db.exec(COMMIT_FTS_DDL);
+    db.exec(COMMIT_GRAPH_DDL);
+    db.exec(CHANGE_GRAMMAR_DDL);
+    db.exec(TRANSLATION_MODEL_DDL);
+    db.exec(DOC_EXPANSION_STATE_DDL);
     db.exec(CONCEPT_MAP_DDL);
     db.exec(CONCEPT_SOURCES_DDL);
     // The `edges` table is v5-shaped now on every path: the preamble created
@@ -473,7 +507,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     const sourceIdOf = db.prepare(`select id from sources where kind = 'blob' and path = ?`);
     if (meta.fielded) {
       const ftsCols = db.prepare('pragma table_info(fts)').all().map((row) => row.name);
-      if (!ftsCols.includes('string_literals')) {
+      if (!ftsCols.includes('string_literals') || !ftsCols.includes('history_terms')) {
         db.exec('drop table fts');
         db.exec(FTS_SCHEMA);
       }
@@ -486,6 +520,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       db.prepare('delete from fts_legacy where node_id in (select id from nodes where source_id = ?)'),
       ...(meta.fielded ? [db.prepare('delete from fts where node_id in (select id from nodes where source_id = ?)')] : []),
       db.prepare('delete from edges where owner_source_id = ?'),
+      db.prepare('delete from path_suffixes where source_id = ?'),
       db.prepare('delete from nodes where source_id = ?'),
     ];
     function removeDependents(sourceId) {
@@ -493,6 +528,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       for (const statement of dropDependents) statement.run(sourceId);
     }
     const addFileNode = db.prepare(`insert into nodes(key, kind, source_id, trust) values('file:' || ?, 'file', ?, 'observed')`);
+    const addSuffix = db.prepare('insert or ignore into path_suffixes(suffix, source_id, path) values (?, ?, ?)');
     const addSymbol = db.prepare(`insert into nodes(key, kind, source_id, name, line, props)
       values('sym:' || ? || '#' || ? || '@' || ?, 'symbol', ?, ?, ?, ?)`);
     const addEdge = db.prepare(`insert into edges(src_id, kind, dst_key, dst_id, weight, owner_source_id, trust)
@@ -519,6 +555,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
         pkg: row.pkg ?? '',
         imports: Array.isArray(row.imports) ? row.imports : [],
         bindings: row.bindings,
+        ...(row.docLinks?.length ? { docLinks: row.docLinks } : {}),
         resolution: row.resolution ?? 'none',
         hasLineFacts: row.hasLineFacts,
         lines: row.lines,
@@ -551,6 +588,18 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       where s.kind = 'blob'`).all()) {
       ids.set(r.path, { sourceId: r.source_id, nodeId: r.node_id });
     }
+    const hasSuffixes = db.prepare('select 1 as ok from path_suffixes limit 1').get();
+    if (!hasSuffixes && ids.size > 0) {
+      for (const [path, entry] of ids) {
+        for (const suffix of pathSuffixesFor(path)) addSuffix.run(suffix, entry.sourceId, path);
+      }
+    } else {
+      for (const row of next) {
+        const entry = ids.get(row.path);
+        if (!entry) continue;
+        for (const suffix of pathSuffixesFor(row.path)) addSuffix.run(suffix, entry.sourceId, row.path);
+      }
+    }
     for (const row of symbols) {
       const entry = ids.get(row.path);
       if (!entry) continue;
@@ -571,9 +620,14 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       // only; an ASCII-only section is already reachable through `fts`.
       if (row.raw) addTri.run(row.kind, row.ref, row.raw);
     }
+    const firstFtsRowidBySource = new Map();
     for (const row of meta.fieldedRows ?? []) {
       const entry = ids.get(row.ref);
-      if (entry) addFielded.run(...BM25F_FIELDS.map((field) => row[field]), entry.nodeId, row.kind);
+      if (!entry) continue;
+      const res = addFielded.run(...BM25F_FIELDS.map((field) => row[field] ?? ''), entry.nodeId, row.kind);
+      if (!firstFtsRowidBySource.has(entry.sourceId)) {
+        firstFtsRowidBySource.set(entry.sourceId, Number(res.lastInsertRowid));
+      }
     }
     lexical?.add(meta.fieldedRows ?? [], ids);
     for (const row of embeddings) {
@@ -596,6 +650,19 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     if (next.length || removed.length || meta.cochange || meta.governance || meta.conceptMapRefresh) {
       rebuildConceptMapTable(db);
     }
+    if (meta.fielded) {
+      syncDocExpansionInDb(db, {
+        ids,
+        commitRecords: meta.cochange?.commitRecords ?? null,
+        changedPaths: next.map((r) => r.path),
+        removedPaths: removed,
+        resolveImportFn: meta.resolveImport ?? null,
+        root,
+        firstFtsRowidBySource,
+        rebuildAll: Boolean(meta.expansionRefresh || invalidatedFielded),
+      });
+      upsertMeta.run('fts_expansion', '1');
+    }
     upsertMeta.run('schema', SCHEMA_V);
     if (meta.fielded || invalidatedFielded) {
       const ready = meta.fielded ? '1' : '0';
@@ -611,6 +678,8 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
           N: stats?.n ?? 0,
           avgdl: Object.fromEntries(BM25F_FIELDS.map((field) => [field, stats?.[field] || 1])),
         }));
+      } else {
+        upsertMeta.run('fts_expansion', '0');
       }
     }
     upsertMeta.run('tree', tree);
@@ -632,10 +701,30 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   } catch (error) {
     try { db.exec('rollback'); } catch { /* a failed begin has nothing to undo */ }
     throw asIndexError(error);
+  }
+  let learning = null;
+  let csrBuffer = null;
+  let commitCsrBuffer = null;
+  try {
+    if (meta.fielded && meta.trainLearning !== false) {
+      learning = syncLearningFromDb(db, {
+        root,
+        commitRecords: meta.cochange?.commitRecords ?? null,
+      });
+    }
+    csrBuffer = buildCsrBufferFromDb(db);
+    if (meta.cochange?.commitGraphRows) {
+      commitCsrBuffer = encodeCommitCsrBuffer(
+        buildCommitCsr(meta.cochange.commitGraphRows, { build: meta.build ?? '' }),
+      );
+    }
   } finally {
     db.close();
   }
   if (cold) await rename(target, file);
+  if (csrBuffer) await writeCsrBuffer(root, csrBuffer);
+  if (commitCsrBuffer) await writeCommitCsr(root, commitCsrBuffer);
+  return { learning };
 }
 
 /**
@@ -764,7 +853,8 @@ export async function readSchema(root) {
 
 const BUILD_META_KEYS = [
   'schema', 'tree', 'inputs', 'resolution', 'build', 'embed_basis',
-  'fts_fields', 'lexical_terms', 'commit_fts', 'concept_map', 'fts_constructs', 'hits_scores',
+  'fts_fields', 'lexical_terms', 'commit_fts', 'commit_graph', 'change_grammar',
+  'translation_model', 'concept_map', 'fts_constructs', 'fts_expansion', 'hits_scores',
 ];
 
 /**

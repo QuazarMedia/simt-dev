@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import { assembleBrief } from '../src/brief/assemble.mjs';
-import { reindex } from '../src/index/store.mjs';
+import { writeChangeGrammar } from '../src/index/change-grammar.mjs';
+import { SQLITE_FILE, reindex } from '../src/index/store.mjs';
 import { ensureGit, tempDir } from './fixture.mjs';
 
 test('composite intent projection locates tests, config, and docs from semantic code anchors', async () => {
@@ -56,4 +58,46 @@ test('negative-scope exclusions apply across projected test and config targets',
   const result = await assembleBrief({ root, task, retrieval: 'v2' });
   const configSubtask = result.composite.subtasks[1];
   assert.ok(!configSubtask.files.some(({ path }) => path === 'src/config/cache.json'));
+});
+
+test('v4 composite intent projection instantiates mined change_grammar rules from code anchors with fallback', async () => {
+  const root = await tempDir('brief-v4-grammar-proj-');
+  const files = {
+    'src/handlers/ledger.mjs': 'export function postLedgerEntry() { return true; } // double entry ledger posting\n',
+    'test/integration_ledger.test.mjs': "import { test } from 'node:test';\n",
+    'docs/runbooks/ledger_guide.md': '# Runbook\nOperational steps.\n',
+    'config/ledger_settings.json': '{"strict":true}\n',
+    'src/handlers/other.mjs': 'export function noopOther() { return false; }\n',
+    'test/other.test.mjs': "import { noopOther } from '../src/handlers/other.mjs';\n",
+  };
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  writeChangeGrammar(db, [
+    { lhs: 'src/handlers/{x}.mjs', rhs: 'test/integration_{x}.test.mjs', support: 5, confidence: 0.9, lift: 4.0 },
+    { lhs: 'src/handlers/{x}.mjs', rhs: 'docs/runbooks/{x}_guide.md', support: 4, confidence: 0.85, lift: 3.5 },
+    { lhs: 'src/handlers/{x}.mjs', rhs: 'config/{x}_settings.json', support: 4, confidence: 0.8, lift: 3.0 },
+  ]);
+  db.close();
+
+  const task = 'Fix double entry ledger posting, add regression tests for ledger posting, update config for ledger posting, and document ledger posting';
+  const result = await assembleBrief({ root, task, retrieval: 'v4', budget: 4096 });
+  assert.equal(result.composite.retrieval, 'v4');
+  assert.equal(result.composite.subtasks.length, 4);
+
+  const [codeTask, testTask, configTask, docsTask] = result.composite.subtasks;
+  assert.equal(codeTask.files[0].path, 'src/handlers/ledger.mjs');
+  assert.equal(testTask.files[0].path, 'test/integration_ledger.test.mjs');
+  assert.equal(configTask.files[0].path, 'config/ledger_settings.json');
+  assert.equal(docsTask.files[0].path, 'docs/runbooks/ledger_guide.md');
+  assert.ok(testTask.evidence.some((e) => e.path === 'test/integration_ledger.test.mjs' && e.channels.change_grammar));
+
+  // Unmatched anchor falls back cleanly to projectByRole
+  const fallbackRes = await assembleBrief({ root, task: 'Update noopOther and add tests for noopOther', retrieval: 'v4', budget: 4096 });
+  assert.equal(fallbackRes.composite.subtasks[1].files[0].path, 'test/other.test.mjs');
 });

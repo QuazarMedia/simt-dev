@@ -242,6 +242,23 @@ function hasExactAnchor(anchors) {
   return false;
 }
 
+export function selectiveExpansionWeights(nqc, {
+  top1Probability = null,
+  prfMax = 0.3,
+  conceptMax = 0.35,
+} = {}) {
+  const pTop1 = Number.isFinite(top1Probability)
+    ? Math.min(1, Math.max(0, top1Probability))
+    : Math.min(1, Math.max(0, (Number.isFinite(nqc) ? nqc : 0) / 0.75));
+  const scale = 1 - pTop1;
+  const round = (v) => Math.round(v * 1e6) / 1e6;
+  return {
+    pTop1: round(pTop1),
+    prfWeight: round(prfMax * scale),
+    conceptWeight: round(conceptMax * scale),
+  };
+}
+
 function singularize(word) {
   if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`;
   if (word.length > 4 && word.endsWith('es')) return word.slice(0, -2);
@@ -466,7 +483,7 @@ export async function rankMapV2(root, graph, task, {
   exactOnly = false, feedbackEnabled = true, directional = true, includeTests = undefined,
   preloadedBundle = null, commitIr = false, commitRows = null, conceptMap = false, conceptRows = null,
   qppFusion = false, sdm = false, hitsWalk = false,
-  retrieval = null, channels = null, outputLimit = null,
+  retrieval = null, channels = null, outputLimit = null, top1Probability = null,
 } = {}) {
   const twoStage = retrieval === 'v4';
   const stage1Limit = (key) => (twoStage ? STAGE1_CAPS[key] : LIMIT);
@@ -536,19 +553,44 @@ export async function rankMapV2(root, graph, task, {
     stems.slice(0, 5).some(({ path }) => topLexPaths.has(path))
     || fileGraph.resolver.slice(0, 5).some(({ path }) => topLexPaths.has(path))
   ));
-  const feedback = feedbackEnabled && !directLexMatch
-    ? await searchWithFeedback(root, task, { ranking: feedbackInput, graph, anchors: entities.anchors, fts })
-    : { ranking, reason: directLexMatch ? 'direct-lexical' : 'disabled', expansion: [] };
+  const exactAnchor = hasExactAnchor(entities.anchors);
   const bareSymbolQuery = entities.anchors.size > 0 && fieldQueryTerms(task).length <= 1;
-  const conceptEligible = conceptMap
-    && !exactOnly
-    && !hasScope
-    && !directLexMatch
-    && !bareSymbolQuery
-    && !hasExactAnchor(entities.anchors)
-    && (feedbackInput.length === 0 || lexicalNqc(feedbackInput) < 0.75);
+  const expansionSchedule = twoStage
+    ? selectiveExpansionWeights(lexicalNqc(feedbackInput), { top1Probability })
+    : null;
+  const feedback = twoStage
+    ? (feedbackEnabled && !exactOnly && !exactAnchor && expansionSchedule.prfWeight > 0
+      ? await searchWithFeedback(root, task, {
+        ranking: feedbackInput,
+        graph,
+        anchors: entities.anchors,
+        fts,
+        expansionWeight: expansionSchedule.prfWeight,
+      })
+      : {
+        ranking,
+        reason: exactAnchor ? 'exact-anchor' : (!feedbackEnabled ? 'disabled' : 'confident-top1'),
+        expansion: [],
+      })
+    : (feedbackEnabled && !directLexMatch
+      ? await searchWithFeedback(root, task, { ranking: feedbackInput, graph, anchors: entities.anchors, fts })
+      : { ranking, reason: directLexMatch ? 'direct-lexical' : 'disabled', expansion: [] });
+  const conceptEligible = twoStage
+    ? (conceptMap && !exactOnly && !bareSymbolQuery && !exactAnchor && expansionSchedule.conceptWeight > 0)
+    : (conceptMap
+      && !exactOnly
+      && !hasScope
+      && !directLexMatch
+      && !bareSymbolQuery
+      && !exactAnchor
+      && (feedbackInput.length === 0 || lexicalNqc(feedbackInput) < 0.75));
   const conceptResult = conceptEligible
-    ? await searchWithConceptMap(root, task, { ranking: feedback.ranking, fts, conceptRows })
+    ? await searchWithConceptMap(root, task, {
+      ranking: feedback.ranking,
+      fts,
+      conceptRows,
+      ...(twoStage ? { expansionWeight: expansionSchedule.conceptWeight } : {}),
+    })
     : { ranking: feedback.ranking, conceptExpansions: [] };
   const effectiveFeedback = conceptResult.conceptExpansions.length
     ? { ...feedback, ranking: conceptResult.ranking, conceptExpansions: conceptResult.conceptExpansions }
@@ -704,6 +746,7 @@ export async function rankMapV2(root, graph, task, {
       reason: effectiveFeedback.reason,
       expansion: effectiveFeedback.expansion,
       conceptExpansions: effectiveFeedback.conceptExpansions,
+      ...(expansionSchedule ? { selective: expansionSchedule } : {}),
     },
   };
 }

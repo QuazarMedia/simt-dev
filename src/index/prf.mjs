@@ -36,7 +36,7 @@ function bo1(tf, collectionFrequency, documents) {
   return tf * Math.log2(1 + 1 / lambda) + Math.log2(1 + lambda);
 }
 
-function scoreTerms(task, sources, evidence, method) {
+function scoreTerms(task, sources, evidence, method, expansionWeight = EXPANSION_WEIGHT) {
   const original = new Set(fieldQueryTerms(task));
   const candidates = new Map();
   for (const { path, score } of sources) {
@@ -59,7 +59,7 @@ function scoreTerms(task, sources, evidence, method) {
   const top = [...candidates.values()].sort((a, b) => b.score - a.score || cmp(a.term, b.term)).slice(0, LIMITS.terms);
   const total = top.reduce((sum, { score }) => sum + score, 0);
   return top.map(({ term, score, sources }) => ({
-    term, score, weight: EXPANSION_WEIGHT * score / total, sources: sources.sort(cmp),
+    term, score, weight: expansionWeight * score / total, sources: sources.sort(cmp),
   }));
 }
 
@@ -130,15 +130,19 @@ function hasTier1Anchor(anchors) {
 
 /** Execute only after the caller has built or supplied a fielded index. */
 export async function searchWithFeedback(root, task, {
-  ranking, graph, anchors, fts, method = 'bo1',
+  ranking, graph, anchors, fts, method = 'bo1', expansionWeight = null,
 } = {}) {
   if (method !== 'bo1' && method !== 'rm3-lite') throw new Error(`unknown feedback method: ${method}`);
   const original = ranking ?? await searchFtsBm25F(root, task, { fts });
   const unchanged = (reason, error = null) => ({ ranking: original, expansion: [], reason, error });
   if (original.error) return unchanged('index-unavailable', original.error);
   if (original.length < 2 || original[0].score <= 0) return unchanged('insufficient-results');
-  const margin = (original[0].score - original[1].score) / original[0].score;
-  if (margin >= LIMITS.margin) return unchanged('confident-top1');
+  if (expansionWeight !== null) {
+    if (!(expansionWeight > 0)) return unchanged('confident-top1');
+  } else {
+    const margin = (original[0].score - original[1].score) / original[0].score;
+    if (margin >= LIMITS.margin) return unchanged('confident-top1');
+  }
 
   const index = graph ?? await readGraph(root);
   const graphError = index.files.error ?? index.symbols.error ?? index.edges.error;
@@ -151,7 +155,13 @@ export async function searchWithFeedback(root, task, {
   const paths = sources.map(({ path }) => path);
   const evidence = fts === undefined ? await readFeedback(root, paths) : overlayFeedback(fts, paths);
   if (evidence.error) return unchanged('index-unavailable', evidence.error);
-  const expansion = scoreTerms(task, sources, evidence, method);
+  const expansion = scoreTerms(
+    task,
+    sources,
+    evidence,
+    method,
+    expansionWeight === null ? EXPANSION_WEIGHT : expansionWeight,
+  );
   if (!expansion.length) return unchanged('no-feedback-terms');
 
   let results;
@@ -181,8 +191,10 @@ export async function searchWithFeedback(root, task, {
 }
 
 export async function searchWithConceptMap(root, task, {
-  ranking = [], fts, conceptRows = null,
+  ranking = [], fts, conceptRows = null, expansionWeight = null,
 } = {}) {
+  const cap = expansionWeight === null ? 0.35 : expansionWeight;
+  if (!(cap > 0)) return { ranking, conceptExpansions: [], reason: 'confident-top1' };
   const queryTerms = fieldQueryTerms(task);
   if (!queryTerms.length) return { ranking, conceptExpansions: [], reason: 'empty-query' };
   const { expansions, terms } = await readConceptExpansions(root, queryTerms, { rows: conceptRows });
@@ -212,8 +224,8 @@ export async function searchWithConceptMap(root, task, {
   }
   if (!results || error) return { ranking, conceptExpansions: [], reason: 'index-unavailable', error };
   const totalWeight = terms.reduce((sum, { weight }) => sum + weight, 0);
-  const cappedTerms = totalWeight > 0.35
-    ? terms.map((row) => ({ ...row, weight: round((row.weight * 0.35) / totalWeight) }))
+  const cappedTerms = totalWeight > cap
+    ? terms.map((row) => ({ ...row, weight: round((row.weight * cap) / totalWeight) }))
     : terms;
   return {
     ranking: interpolate(ranking, cappedTerms, results),

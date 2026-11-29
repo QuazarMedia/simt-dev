@@ -182,7 +182,7 @@ function addAnchorTokens(byTarget, targetPath, rawText) {
     byTarget.set(targetPath, set);
   }
   for (const tok of tokens.split(' ')) {
-    if (!tok || tok.length < 2 || STOPWORDS.has(tok) || set.size >= ANCHOR_TERM_CAP) continue;
+    if (!tok || tok.length < 2 || STOPWORDS.has(tok)) continue;
     set.add(tok);
   }
 }
@@ -231,7 +231,7 @@ export function computeAnchorTerms({
 
   const out = new Map();
   for (const [path, set] of byTarget) {
-    if (set.size > 0) out.set(path, [...set].sort(cmp).join(' '));
+    if (set.size > 0) out.set(path, [...set].sort(cmp).slice(0, ANCHOR_TERM_CAP).join(' '));
   }
   return out;
 }

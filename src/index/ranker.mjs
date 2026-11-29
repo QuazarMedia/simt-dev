@@ -116,7 +116,8 @@ export function computeHistoricalPrecisionPriors(trainExamples) {
     }
   }
   const priors = {};
-  for (const [path, tot] of rank1Total) {
+  for (const path of [...rank1Total.keys()].sort(cmp)) {
+    const tot = rank1Total.get(path);
     const gold = rank1Gold.get(path) ?? 0;
     priors[path] = round4((gold + 1) / (tot + 2));
   }
@@ -579,23 +580,26 @@ export function syncLearningFromDb(db, {
   try {
     ftsRows = db.prepare(
       `select f.kind, substr(n.key, 6) as ref, ${V3_BM25F_FIELDS.map((f) => `f.${f}`).join(', ')}
-       from fts f join nodes n on n.id = f.node_id`,
+       from fts f join nodes n on n.id = f.node_id
+       order by f.kind, ref, f.rowid`,
     ).all();
   } catch {
     return null;
   }
-  const files = db.prepare("select path, bytes, json_extract(props, '$.lines') as lines from sources where kind = 'blob'").all();
+  const files = db.prepare("select path, bytes, json_extract(props, '$.lines') as lines from sources where kind = 'blob' order by path").all();
   const symbols = db.prepare(
     `select s.path, n.name, n.line from nodes n join sources s on s.id = n.source_id
-     where s.kind = 'blob' and n.kind = 'symbol'`,
+     where s.kind = 'blob' and n.kind = 'symbol'
+     order by s.path, n.line, n.name`,
   ).all();
   const edges = db.prepare(
     `select substr(ns.key, 6) as src, e.dst_key as dst, e.kind, e.weight
-     from edges e join nodes ns on ns.id = e.src_id`,
+     from edges e join nodes ns on ns.id = e.src_id
+     order by src, e.kind, e.dst_key`,
   ).all();
   const hitsMap = new Map();
   try {
-    for (const r of db.prepare('select path, hub, authority from file_hits').all()) {
+    for (const r of db.prepare('select path, hub, authority from file_hits order by path').all()) {
       hitsMap.set(r.path, { hub: r.hub, authority: r.authority });
     }
   } catch { /* hits optional */ }

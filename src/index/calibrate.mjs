@@ -128,7 +128,7 @@ export function fitMonotoneNonIncreasingPav(posCounts, totCounts, fallbackPrior 
 /** Monotone non-decreasing PAV over sorted scalar score buckets for top-1 / final probability calibration. */
 function fitScoreCalibrationBins(pairs, numBins = 12) {
   if (!pairs.length) return [];
-  const sorted = [...pairs].sort((a, b) => a.score - b.score);
+  const sorted = [...pairs].sort((a, b) => a.score - b.score || a.label - b.label);
   const effectiveBins = Math.min(numBins, Math.max(1, Math.floor(pairs.length / 25)));
   const binSize = Math.max(1, Math.ceil(sorted.length / effectiveBins));
   const rawBins = [];

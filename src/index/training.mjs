@@ -495,7 +495,7 @@ export function scoreHistoryPrefix(query, olderCommits, {
   }
 
   // Bipartite commit walk (2 hops from top-20 commit seeds with restart r = 0.3)
-  const seeds = [...commitHits].sort((a, b) => b.score - a.score).slice(0, 20);
+  const seeds = [...commitHits].sort((a, b) => b.score - a.score || (a.idx ?? 0) - (b.idx ?? 0)).slice(0, 20);
   const walkByPath = new Map();
   if (seeds.length) {
     const seedSum = seeds.reduce((s, x) => s + x.score, 0) || 1;

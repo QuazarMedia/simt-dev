@@ -128,7 +128,8 @@ export async function mapCommand(args, flags) {
         const path = channel.witness?.steps.map(({ kind, dst }) => `${kind} ${dst}`).join(' → ');
         const fields = channel.matchedFields?.join(', ');
         const matches = channel.matches?.map(({ matched }) => matched).join(', ');
-        return `${name} #${channel.rank} (${channel.score.toFixed(4)})${path ? ` [${channel.witness.seed} → ${path}]` : ''}${fields ? ` [${fields}]` : ''}${matches ? ` [${matches}]` : ''}`;
+        const nats = typeof channel.nats === 'number' ? ` ${channel.nats >= 0 ? '+' : ''}${channel.nats.toFixed(3)} nats` : '';
+        return `${name} #${channel.rank} (${channel.score.toFixed(4)}${nats})${path ? ` [${channel.witness.seed} → ${path}]` : ''}${fields ? ` [${fields}]` : ''}${matches ? ` [${matches}]` : ''}`;
       });
       lines.push(`evidence  ${row.path}  ${channels.join('  ')}`);
     }

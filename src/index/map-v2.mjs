@@ -3,6 +3,9 @@ import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import { symbolKey, symbolNodePaths } from './bind.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from './bm25f.mjs';
+import {
+  formatChannelNatsExplain, fuseCalibratedChannels, readCalibrationState,
+} from './calibrate.mjs';
 import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
 import { directionalGraph, expandDirectional } from './directional.mjs';
 import { applySetCompletion, completeChangeSet, readChangeGrammar } from './change-grammar.mjs';
@@ -491,7 +494,7 @@ export async function rankMapV2(root, graph, task, {
   preloadedBundle = null, commitIr = false, commitRows = null, conceptMap = false, conceptRows = null,
   qppFusion = false, sdm = false, hitsWalk = false,
   retrieval = null, channels = null, outputLimit = null, top1Probability = null,
-  grammarRows = null,
+  grammarRows = null, calibration = undefined,
 } = {}) {
   const twoStage = retrieval === 'v4';
   const stage1Limit = (key) => (twoStage ? STAGE1_CAPS[key] : LIMIT);
@@ -706,13 +709,16 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitIrResult, commitWalkHits, translationHits, loadedGrammar, rawHits] = await Promise.all([
+  const [nativePartners, commitIrResult, commitWalkHits, translationHits, loadedGrammar, rawHits, loadedCalibration] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
     commitIrPromise ?? Promise.resolve(twoStage ? { hits: [], seeds: [] } : []),
     commitWalkPromise ?? Promise.resolve([]),
     translationPromise ?? Promise.resolve([]),
     grammarPromise ?? Promise.resolve([]),
     hitsPromise ?? Promise.resolve(null),
+    twoStage
+      ? (calibration !== undefined ? Promise.resolve(calibration) : readCalibrationState(root))
+      : Promise.resolve(null),
   ]);
   const commitHits = twoStage ? (commitIrResult?.hits ?? []) : commitIrResult;
   let hitsMap = rawHits;
@@ -795,7 +801,13 @@ export async function rankMapV2(root, graph, task, {
     lists.push({ id: 'centrality', weight: 1, items: centrality(allowedSet, graph.edges) });
   }
   const tier = new Map(exact.map(({ path, tier: value }) => [path, value]));
-  const fusion = qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null };
+  const calState = twoStage && loadedCalibration?.adopted ? loadedCalibration : null;
+  const calibrated = calState
+    ? fuseCalibratedChannels(lists, calState.model, { adopted: true })
+    : null;
+  const fusion = calibrated?.adopted
+    ? { ranked: calibrated.ranked, qpp: null }
+    : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null });
   const sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
   const completionResult = twoStage && loadedGrammar.length > 0
@@ -811,6 +823,17 @@ export async function rankMapV2(root, graph, task, {
   const evidence = explain
     ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path)), activeBm25Fields), effectiveFeedback, fusion.qpp, activeBm25Fields)
     : [];
+  if (explain && calibrated?.contributions) {
+    for (const entry of evidence) {
+      const contrib = calibrated.contributions.get(entry.path);
+      if (!contrib) continue;
+      entry.calibratedProbability = contrib.prob;
+      entry.natsExplain = formatChannelNatsExplain(contrib);
+      for (const [id, info] of Object.entries(contrib.channels)) {
+        if (entry.channels[id]) entry.channels[id].nats = info.nats;
+      }
+    }
+  }
   if (explain && completionResult.applied.length > 0) {
     const byPath = new Map(completionResult.applied.map((item) => [item.path, item]));
     for (const entry of evidence) {

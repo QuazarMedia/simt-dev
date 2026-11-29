@@ -45,6 +45,7 @@ export const BOOL_FLAGS = new Set([
   'scopes',
   'nash',
   'all',
+  'archived',
   'baselines',
   'dry-run',
   'yes',

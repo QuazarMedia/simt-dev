@@ -140,6 +140,7 @@ export const SPEC = [
   { path: 'pack publish', usage: '[dir] --yes', summary: 'publish a rule pack', stability: 'experimental', flags: ["diff","require-measured","source","yes"], writes: 'registry' },
   { path: 'plan done', usage: '<id> [<sha>] [--doc <name>] --yes', mcp: { name: 'plan_done', flags: [] }, summary: 'mark one tracker row complete, with its SHA and its evidence', flags: ["diff","state","test","doc","yes","dry-run"], writes: 'repo' },
   { path: 'plan labels', summary: 'the header each tracker column matched, and the labels this repository configured', flags: [] },
+  { path: 'plan list', usage: '[--all | --archived]', summary: 'list available plans, research and reviews, with archives counted unless requested', flags: ["all","archived"], },
   { path: 'plan next', usage: '[<id>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>]', mcp: { name: 'plan_next', flags: [] }, summary: "one ready slice's section, or the one named, inside a tier, a wave or a lane", flags: ["diff","state","test","tier","wave","lane","doc"], },
   { path: 'plan status', summary: 'count the tracker rows, the share of the plan done, and its tiers, waves and lanes', defaultFor: 'plan', flags: ["diff","state","test"], },
   { path: 'plan archive', usage: '<id>', summary: 'close a finished plan or review and move it to its archive/ directory', writes: 'repo', flags: ["force","yes"], },

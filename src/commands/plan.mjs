@@ -1,6 +1,7 @@
 import { relative } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
 import { formatCounts, planDone, planLabels, planNext, planStatus } from '../plan/index.mjs';
+import { planList } from '../plan/list.mjs';
 import { planArchive } from '../plan/archive.mjs';
 import { diffField, emitDiffs } from '../diff.mjs';
 import { CLI } from '../name.mjs';
@@ -14,6 +15,7 @@ export async function planCommand(sub, args, flags) {
   const root = commandRoot(flags);
   if (sub === 'status') return runStatus(root, flags);
   if (sub === 'labels') return runLabels(root, flags);
+  if (sub === 'list') return runList(root, flags);
   if (sub === 'next') return runNext(root, args[0] ?? null, flags);
   if (sub === 'archive') {
     if (!args[0]) return fail('plan archive needs a slice id or a document name', EXIT.USAGE, `run: ${CLI} plan status`);
@@ -24,9 +26,47 @@ export async function planCommand(sub, args, flags) {
     return runDone(root, args[0], args[1] ?? null, flags);
   }
   if (!sub) {
-    return fail('plan needs a subcommand', EXIT.USAGE, `run: ${CLI} plan status  |  ${CLI} plan next  |  ${CLI} plan labels  |  ${CLI} plan done <id>  |  ${CLI} plan archive <id>`);
+    return fail('plan needs a subcommand', EXIT.USAGE, `run: ${CLI} plan status  |  ${CLI} plan list  |  ${CLI} plan next  |  ${CLI} plan labels  |  ${CLI} plan done <id>  |  ${CLI} plan archive <id>`);
   }
   return fail(`unknown plan subcommand ${sub}`, EXIT.USAGE, `run: ${CLI} plan status`);
+}
+
+async function runList(root, flags) {
+  const result = await planList(root, {
+    includeArchived: flags.all === true,
+    archivedOnly: flags.archived === true,
+  });
+  if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
+  if (isJson(flags)) {
+    emitJson({ ok: true, command: 'plan list', ...result });
+    return EXIT.OK;
+  }
+  const lines = [
+    `repo     ${result.root}`,
+    `template ${result.template}`,
+    `dirs     ${result.directories.map((dir) => `${dir.kind} (${dir.path})`).join(', ')}`,
+    `scope    ${result.scope}`,
+    '',
+  ];
+  if (result.documents.length === 0) lines.push(`(no documents in the ${result.scope} scope)`);
+  for (const dir of result.directories) {
+    const docs = result.documents.filter((doc) => doc.kind === dir.kind);
+    if (result.documents.length > 0) lines.push(`${dir.kind}:`);
+    for (const doc of docs) {
+      const marker = doc.archived ? '  [archived]' : '';
+      const title = doc.title ? `  ${doc.title}` : '';
+      lines.push(`  ${doc.path}${marker}${title}`);
+    }
+    if (result.documents.length > 0 && docs.length === 0) lines.push('  (none)');
+  }
+  const archiveCounts = Object.entries(result.archivedByKind)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => `${kind}: ${count}`);
+  const breakdown = archiveCounts.length > 0 ? `  (${archiveCounts.join(', ')})` : '';
+  lines.push('', `archived ${result.archived}${breakdown}`);
+  if (result.remedy) lines.push(`remedy  ${result.remedy}`);
+  emit(lines.join('\n'));
+  return EXIT.OK;
 }
 
 async function runStatus(root, flags) {

@@ -145,6 +145,9 @@ ${CLI} plan status             count rows and the share done
 ${CLI} plan next [<id>]        one ready slice's section, or the one named; ~1 KB
 ${CLI} plan labels             which header each tracker column matched, and
                            the ones it could not place
+${CLI} plan list [--all|--archived]
+                           list available plans, research and reviews; archives
+                           are counted by default, named with --all or --archived
 ${CLI} plan done <id> [<sha>]  mark one row; dry-run unless --yes
 ${CLI} plan archive <id>       close a finished plan or review and move it to its
                            archive/ directory (dry-run unless --yes; refuses an
@@ -342,7 +345,10 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --max-hops <n>          impact: cap the importer walk at n hops (a direct importer is 1)
 --budget <n>            context budget for a brief (default 2048)
 --only <section>        brief: emit only one section (skills)
---all                   skills brief: the whole packet, no byte ceiling
+--all                   skills brief: the whole packet, no byte ceiling;
+                        plan list: include active and archived documents
+--archived              plan list: list only archived documents (the default
+                        counts them without naming them)
 --task "<text>"         the task text used for capability resolution
 --paths <globs>         comma-separated path globs used for path resolution
 --proof                 brief --json: report whether the packet proves what it kept

@@ -22,7 +22,7 @@ add `--yes` and hope.
 ### Read-only commands (no flag needed)
 
 `brief`, `why`, `tests`, `gate`, `impact`, `map`, `check`, `status`, `studio`,
-`plan status|next`, `rules *`, `agents status`, `agent-hooks status`,
+`plan status|next|list`, `rules *`, `agents status`, `agent-hooks status`,
 `hooks status`, `evidence`, `evidence check`, `evidence validate`,
 `pr-body`, `explain`, `graph lint`, `conf show|lint`,
 `skills index|brief|show|why|find|compile|eval`, `index`, `index overlay`,
@@ -48,6 +48,7 @@ Pick the command by what you need, not by what you remember:
 | Get the next slice | `simt plan next [<id>]` | Smallest ready slice, ~1 KB |
 | Stay inside a tier, wave or lane | `simt plan next --tier L --wave 1 --lane core` | Any filter, or all three at once |
 | See what the tool read from a tracker | `simt plan labels` | Matched headers, unmatched columns |
+| List available plans, research and reviews | `simt plan list` | Active documents by default; archives are a count. `--all` includes archives; `--archived` lists only them |
 | Mark a slice done | `simt plan done <id> <sha> --test "<cmd>" --yes` | Dry-run without `--yes` |
 | Start a slice in a worktree | `simt slice start <id> --yes` | Branch `slice/<id>`, brief beside it |
 | Finish a slice | `simt slice finish <id> --yes` | Gates, commit, record SHA |

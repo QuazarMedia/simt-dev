@@ -400,7 +400,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 | R04 | Reproducible failure forensics command | 0 | bench | S | R03 | S | — | reproduces §1.2 counts exactly | Complete | ba330eea · test: node --test test/bench-forensics.test.mjs |
 | R25 | Two-stage candidate generation & channel registry | 1 | rank | M | R01, R03 | M | P1 | never-in-top-30 gold −15 pts; R@10/MRR non-inferior | Complete | 22f8ca41 · test: node --test test/index-two-stage.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R26 | Selective, graded query expansion | 1 | query | S | R25 | S | — | expansions on ≥30% of held-out; masked MRR superior | Complete | 84f8735a · test: node --test test/index-selective-expansion.test.mjs test/index-prf.test.mjs |
-| R05 | Hunk-aligned IBM Model 1 translation channel | 1 | history | L | R02, R25 | L | P2 | identifier-masked MRR superior; fit ≤1.5 s | Queued | — |
+| R05 | Hunk-aligned IBM Model 1 translation channel | 1 | history | L | R02, R25 | L | P2 | identifier-masked MRR superior; fit ≤1.5 s | Complete | a32b2fb0 · test: node --test test/index-translation.test.mjs |
 | R06 | Commit click-graph walk with restart | 1 | history | M | R05, R17 | M | P2 | held-out Recall@10 superior; ≤4 ms at 10k | Queued | — |
 | R07 | Role-level change-set grammar | 1 | graph | M | R02, R25 | M | P2 | held-out Recall@10 superior; MRR non-inferior | Queued | — |
 | R08 | Key-concept query term weighting | 1 | query | S | R02, R25 | S | — | verbose-body MRR superior | Queued | — |

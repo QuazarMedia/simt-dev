@@ -412,7 +412,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 | R12 | Guarded monotone GAM ranker | 2 | learn | L | R11, R08 | L | P3 | lexical ≥0.480/0.600; refuses on noise history | Complete | 8ac7930c · test: node --test test/index-ranker.test.mjs test/index-calibrate.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R13 | Protected-head xQuAD diversification | 2 | learn | S | R12 | S | — | Recall@10 superior; MRR unchanged | Complete | d6920b3f · test: node --test test/index-diversify.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R14 | Conformal retrieval sets & adaptive brief | 3 | pack | M | R12 | M | P5 | held-out coverage in band; MSC non-inferior | Complete | f56486ff · test: node --test test/brief-conformal.test.mjs test/retrieval-v3-freeze.test.mjs test/index-ranker.test.mjs |
-| R15 | Exact leximin knapsack + Nash tie-break packer | 3 | pack | M | R01 | M | P5 | MSC@1024 ≥0.933, @2048 ≥0.967; ≤5 ms | Queued | — |
+| R15 | Exact leximin knapsack + Nash tie-break packer | 3 | pack | M | R01 | M | P5 | MSC@1024 ≥0.933, @2048 ≥0.967; ≤5 ms | Complete | 3877a0d9 · test: node --test test/brief-exact-pack.test.mjs test/brief-nash-packer.test.mjs test/brief-submodular.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R16 | v4 per-subtask retrieval with role projection | 3 | composite | M | R07, R12 | M | P5 | real-composite MSC superior | Queued | — |
 | R19 | Optional local dense channel via calibrated fusion | 4 | dense | S | R11 | S | P7 | honest row; default unchanged when unnamed | Queued | — |
 | R20 | Paired v3 vs v4 qualification & scale report | 5 | rollout | M | R04, R06, R13, R14, R15, R16, R18, R19, R26 | M | P6 | every §2 gate evaluated; ledger published | Queued | — |

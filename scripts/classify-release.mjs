@@ -46,12 +46,29 @@ if (override !== undefined) {
 // The previous tag, the range's start. `git describe` exits non-zero when no
 // tag is reachable - the first release - and that is a kind, not an error:
 // full, because the binary channel has nothing to serve yet.
+//
+// `git describe --abbrev=0 HEAD` returns the tag at or before HEAD. When HEAD
+// carries its own tag (a release commit), that is this release, not the previous
+// one, and `prev..HEAD` is empty - which classifies a full release as content-only.
+// So when HEAD is exactly at a tag, step back to the tag before HEAD's parent.
+function previousTag() {
+  const tagAtHead = execFileSync('git', ['describe', '--tags', '--abbrev=0', 'HEAD'], { encoding: 'utf8' }).trim();
+  const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const tagSha = execFileSync('git', ['rev-parse', `${tagAtHead}^{commit}`], { encoding: 'utf8' }).trim();
+  if (tagSha === headSha) {
+    // HEAD is this release's tag; the previous release is the tag before it.
+    return execFileSync('git', ['describe', '--tags', '--abbrev=0', 'HEAD^'], { encoding: 'utf8' }).trim();
+  }
+  return tagAtHead;
+}
+
 let prev;
 try {
-  prev = execFileSync('git', ['describe', '--tags', '--abbrev=0', 'HEAD'], { encoding: 'utf8' }).trim();
+  prev = previousTag();
 } catch (err) {
-  // `git describe` exits 1 when no tag is reachable - the first release. That is
-  // a kind, not an error: full, because the binary channel has nothing to serve.
+  // `git describe` exits 1 when no tag is reachable - the first release, or a
+  // tagged HEAD with no earlier tag. That is a kind, not an error: full, because
+  // the binary channel has nothing earlier to serve.
   if (err.status === 1) {
     process.stdout.write('full\n');
     process.exit(0);

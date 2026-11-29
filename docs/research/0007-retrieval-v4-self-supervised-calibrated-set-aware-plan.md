@@ -411,7 +411,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 | R11 | Calibrated log-odds fusion (PAV × QPP bucket) | 2 | learn | M | R10 | M | P4 | held-out ECE ≤0.05; MRR superior on held-out | Complete | 47ee8261 · test: node --test test/index-calibrate.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R12 | Guarded monotone GAM ranker | 2 | learn | L | R11, R08 | L | P3 | lexical ≥0.480/0.600; refuses on noise history | Complete | 8ac7930c · test: node --test test/index-ranker.test.mjs test/index-calibrate.test.mjs test/retrieval-v3-freeze.test.mjs |
 | R13 | Protected-head xQuAD diversification | 2 | learn | S | R12 | S | — | Recall@10 superior; MRR unchanged | Complete | d6920b3f · test: node --test test/index-diversify.test.mjs test/retrieval-v3-freeze.test.mjs |
-| R14 | Conformal retrieval sets & adaptive brief | 3 | pack | M | R12 | M | P5 | held-out coverage in band; MSC non-inferior | Queued | — |
+| R14 | Conformal retrieval sets & adaptive brief | 3 | pack | M | R12 | M | P5 | held-out coverage in band; MSC non-inferior | Complete | f56486ff · test: node --test test/brief-conformal.test.mjs test/retrieval-v3-freeze.test.mjs test/index-ranker.test.mjs |
 | R15 | Exact leximin knapsack + Nash tie-break packer | 3 | pack | M | R01 | M | P5 | MSC@1024 ≥0.933, @2048 ≥0.967; ≤5 ms | Queued | — |
 | R16 | v4 per-subtask retrieval with role projection | 3 | composite | M | R07, R12 | M | P5 | real-composite MSC superior | Queued | — |
 | R19 | Optional local dense channel via calibrated fusion | 4 | dense | S | R11 | S | P7 | honest row; default unchanged when unnamed | Queued | — |

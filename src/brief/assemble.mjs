@@ -58,6 +58,7 @@ import { loadMcpRegistry, selectServers } from '../mcpconfig/registry.mjs';
 import { fingerprint } from '../resolve/fingerprint.mjs';
 import { closure, rankSkills } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
+import { BM25F_FIELDS, V3_BM25F_FIELDS } from '../index/bm25f.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { dirtyPaths, parsePathList } from '../commands/skills.mjs';
 import { lessonScopes } from '../commands/why.mjs';
@@ -284,7 +285,9 @@ export async function assembleBrief({
       cochange: isV3 && searching,
       embed: flags?.embed === true,
     }),
-    isV3 && searching ? searchFtsBm25FBundle(root, task, {}).catch(() => null) : null,
+    isV3 && searching ? searchFtsBm25FBundle(root, task, {
+      fields: retrieval === 'v4' ? BM25F_FIELDS : V3_BM25F_FIELDS,
+    }).catch(() => null) : null,
   ]);
   if (graph.cold) {
     return { cold: true, broken: graph.broken === true, indexError: graph.indexError ?? null };

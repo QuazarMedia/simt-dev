@@ -2,7 +2,8 @@ import { isDocPath } from '../brief/kind.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import {
-  FIELD_RESULT_LIMIT, fieldCandidateStatement, fieldQueryTerms, ftsQuote, scoreFtsBm25F,
+  BM25F_FIELDS, BM25F_WEIGHTS, FIELD_RESULT_LIMIT, LEGACY_BM25F_FIELDS, LEGACY_BM25F_WEIGHTS,
+  V3_BM25F_FIELDS, V3_BM25F_WEIGHTS, fieldCandidateStatement, fieldQueryTerms, ftsQuote, scoreFtsBm25F,
 } from './bm25f.mjs';
 import { resolveEntityAnchors } from './entities.mjs';
 import { readConceptExpansions } from './graph-read.mjs';
@@ -128,12 +129,35 @@ function hasTier1Anchor(anchors) {
   return false;
 }
 
+async function expandTermBatch(root, terms, fields = V3_BM25F_FIELDS) {
+  const run = async (columns, weights) => {
+    const active = fields.filter((name) => columns.includes(name));
+    const prefix = active.length === columns.length ? '' : `{${active.join(' ')}} : `;
+    return readSqliteBatch(root, [
+      ["select value from meta where key = 'fts_field_stats'"],
+      ...terms.map(({ term }) => fieldCandidateStatement([term], active, FIELD_RESULT_LIMIT, { columns, weights })),
+      ...terms.map(({ term }) => ['select count(*) as df from fts where fts match ?', [`${prefix}${ftsQuote(term)}`]]),
+    ], { legacySql: null });
+  };
+  let batch = await run(BM25F_FIELDS, BM25F_WEIGHTS);
+  let active = fields;
+  if (batch.error && String(batch.error.message ?? batch.error).includes('no such column')) {
+    active = fields.filter((name) => V3_BM25F_FIELDS.includes(name));
+    batch = await run(V3_BM25F_FIELDS, V3_BM25F_WEIGHTS);
+  }
+  if (batch.error && String(batch.error.message ?? batch.error).includes('no such column')) {
+    active = fields.filter((name) => LEGACY_BM25F_FIELDS.includes(name));
+    batch = await run(LEGACY_BM25F_FIELDS, LEGACY_BM25F_WEIGHTS);
+  }
+  return { batch, active };
+}
+
 /** Execute only after the caller has built or supplied a fielded index. */
 export async function searchWithFeedback(root, task, {
-  ranking, graph, anchors, fts, method = 'bo1', expansionWeight = null,
+  ranking, graph, anchors, fts, method = 'bo1', expansionWeight = null, fields = V3_BM25F_FIELDS,
 } = {}) {
   if (method !== 'bo1' && method !== 'rm3-lite') throw new Error(`unknown feedback method: ${method}`);
-  const original = ranking ?? await searchFtsBm25F(root, task, { fts });
+  const original = ranking ?? await searchFtsBm25F(root, task, { fts, fields });
   const unchanged = (reason, error = null) => ({ ranking: original, expansion: [], reason, error });
   if (original.error) return unchanged('index-unavailable', original.error);
   if (original.length < 2 || original[0].score <= 0) return unchanged('insufficient-results');
@@ -167,11 +191,7 @@ export async function searchWithFeedback(root, task, {
   let results;
   let error = null;
   if (fts === undefined) {
-    const batch = await readSqliteBatch(root, [
-      ["select value from meta where key = 'fts_field_stats'"],
-      ...expansion.map(({ term }) => fieldCandidateStatement([term], undefined, FIELD_RESULT_LIMIT)),
-      ...expansion.map(({ term }) => ['select count(*) as df from fts where fts match ?', [ftsQuote(term)]]),
-    ], { legacySql: null });
+    const { batch, active } = await expandTermBatch(root, expansion, fields);
     error = batch.error;
     if (!error && batch.results) {
       const rawStats = batch.results[0]?.[0]?.value;
@@ -180,18 +200,18 @@ export async function searchWithFeedback(root, task, {
         const rows = batch.results[1 + index] ?? [];
         const df = batch.results[1 + expansion.length + index]?.[0]?.df ?? 0;
         const stats = parsedStats ? { N: parsedStats.N, avgdl: parsedStats.avgdl, df: [df] } : null;
-        return scoreFtsBm25F(rows, term, { stats });
+        return scoreFtsBm25F(rows, term, { fields: active, stats });
       });
     }
   } else {
-    results = expansion.map(({ term }) => scoreFtsBm25F(fts, term));
+    results = expansion.map(({ term }) => scoreFtsBm25F(fts, term, { fields }));
   }
   if (!results || error) return unchanged('index-unavailable', error);
   return { ranking: interpolate(original, expansion, results), expansion, reason: null, error: null };
 }
 
 export async function searchWithConceptMap(root, task, {
-  ranking = [], fts, conceptRows = null, expansionWeight = null,
+  ranking = [], fts, conceptRows = null, expansionWeight = null, fields = V3_BM25F_FIELDS,
 } = {}) {
   const cap = expansionWeight === null ? 0.35 : expansionWeight;
   if (!(cap > 0)) return { ranking, conceptExpansions: [], reason: 'confident-top1' };
@@ -203,11 +223,7 @@ export async function searchWithConceptMap(root, task, {
   let results;
   let error = null;
   if (fts === undefined) {
-    const batch = await readSqliteBatch(root, [
-      ["select value from meta where key = 'fts_field_stats'"],
-      ...terms.map(({ term }) => fieldCandidateStatement([term], undefined, FIELD_RESULT_LIMIT)),
-      ...terms.map(({ term }) => ['select count(*) as df from fts where fts match ?', [ftsQuote(term)]]),
-    ], { legacySql: null });
+    const { batch, active } = await expandTermBatch(root, terms, fields);
     error = batch.error;
     if (!error && batch.results) {
       const rawStats = batch.results[0]?.[0]?.value;
@@ -216,11 +232,11 @@ export async function searchWithConceptMap(root, task, {
         const rows = batch.results[1 + index] ?? [];
         const df = batch.results[1 + terms.length + index]?.[0]?.df ?? 0;
         const stats = parsedStats ? { N: parsedStats.N, avgdl: parsedStats.avgdl, df: [df] } : null;
-        return scoreFtsBm25F(rows, term, { stats });
+        return scoreFtsBm25F(rows, term, { fields: active, stats });
       });
     }
   } else {
-    results = terms.map(({ term }) => scoreFtsBm25F(fts, term));
+    results = terms.map(({ term }) => scoreFtsBm25F(fts, term, { fields }));
   }
   if (!results || error) return { ranking, conceptExpansions: [], reason: 'index-unavailable', error };
   const totalWeight = terms.reduce((sum, { weight }) => sum + weight, 0);

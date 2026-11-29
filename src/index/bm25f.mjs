@@ -6,10 +6,14 @@ export const LEGACY_BM25F_FIELDS = Object.freeze([
   'path_tokens', 'symbol_names', 'qual_names', 'signatures', 'headings', 'body',
 ]);
 export const LEGACY_BM25F_WEIGHTS = Object.freeze([3, 10, 6, 3.5, 2.5, 1]);
-export const BM25F_FIELDS = Object.freeze([
+export const V3_BM25F_FIELDS = Object.freeze([
   'path_tokens', 'symbol_names', 'qual_names', 'signatures', 'headings', 'body', 'invocations', 'string_literals',
 ]);
-export const BM25F_WEIGHTS = Object.freeze([3, 10, 6, 3.5, 2.5, 1, 1.8, 2.2]);
+export const V3_BM25F_WEIGHTS = Object.freeze([3, 10, 6, 3.5, 2.5, 1, 1.8, 2.2]);
+export const BM25F_FIELDS = Object.freeze([
+  ...V3_BM25F_FIELDS, 'history_terms', 'anchor_terms',
+]);
+export const BM25F_WEIGHTS = Object.freeze([...V3_BM25F_WEIGHTS, 1.2, 1.5]);
 export const BM25F_B = Object.freeze({
   path_tokens: 0.35,
   symbol_names: 0.35,
@@ -19,6 +23,8 @@ export const BM25F_B = Object.freeze({
   body: 0.75,
   invocations: 0.45,
   string_literals: 0.40,
+  history_terms: 0.50,
+  anchor_terms: 0.50,
 });
 
 export function fieldTokens(text) {
@@ -391,12 +397,13 @@ export function fieldCandidateStatement(terms, fields = BM25F_FIELDS, limit = 40
   const activeFields = fields.filter((name) => columns.includes(name));
   const match = activeFields.length === columns.length ? phrases : `{${activeFields.join(' ')}} : (${phrases})`;
   const selectedCols = activeFields.length ? activeFields : columns;
+  const effectiveWeights = columns.map((name, i) => (activeFields.includes(name) ? weights[i] : 0));
   return [
     `select f.kind, substr(n.key, 6) as ref,
        ${selectedCols.map((field) => `f.${field}`).join(', ')}
      from fts f join nodes n on n.id = f.node_id
      where fts match ? and (select value from meta where key = 'fts_fields') = '1'
-     order by -bm25(fts, ${weights.join(', ')}) desc, ref asc, f.rowid asc
+     order by -bm25(fts, ${effectiveWeights.join(', ')}) desc, ref asc, f.rowid asc
      limit ?`,
     [match, limit],
   ];
@@ -409,10 +416,11 @@ export function fieldSearchStatement(terms, fields = BM25F_FIELDS, {
   const phrases = terms.map(ftsQuote).join(' OR ');
   const activeFields = fields.filter((name) => columns.includes(name));
   const match = activeFields.length === columns.length ? phrases : `{${activeFields.join(' ')}} : (${phrases})`;
+  const effectiveWeights = columns.map((name, i) => (activeFields.includes(name) ? weights[i] : 0));
   return [
     `with hits as materialized (
        select f.kind, substr(n.key, 6) as path, f.rowid as section,
-         -bm25(fts, ${weights.join(', ')}) as score
+         -bm25(fts, ${effectiveWeights.join(', ')}) as score
        from fts f join nodes n on n.id = f.node_id
        where fts match ? and (select value from meta where key = 'fts_fields') = '1'
      ), ranked as (

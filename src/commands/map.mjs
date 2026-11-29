@@ -4,6 +4,7 @@
 import { EXIT, emit, emitJson, fail, isJson, present } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
+import { BM25F_FIELDS, V3_BM25F_FIELDS } from '../index/bm25f.mjs';
 import { isModernRetrieval, isV3OrHigher, retrievalMode } from '../index/retrieval-mode.mjs';
 import { searchFtsBm25, searchFtsBm25FBundle } from '../index/store.mjs';
 import {
@@ -50,7 +51,9 @@ export async function mapCommand(args, flags) {
         cochange: experimental && searching,
         embed: flags.embed === true,
       }),
-      experimental && searching ? searchFtsBm25FBundle(root, task, {}).catch(() => null) : null,
+      experimental && searching ? searchFtsBm25FBundle(root, task, {
+        fields: retrieval === 'v4' ? BM25F_FIELDS : V3_BM25F_FIELDS,
+      }).catch(() => null) : null,
     ]);
     if (loaded.broken) throw new Error(loaded.indexError?.message ?? 'the index cannot be read');
   } catch (error) {

@@ -5,7 +5,6 @@
 // `git ls-files -s` can rebuild it, so a missing file is not a lost database. A blob
 // that has not changed is not read again.
 
-import { spawn } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
@@ -18,15 +17,19 @@ import { executionAllowed, trustPolicy } from '../trust/policy.mjs';
 import { localEmbed } from '../local/client.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { sourceLineFacts } from './source-lines.mjs';
+import { blobSizes, blobTexts } from './blobs.mjs';
+export { blobSizes, blobTexts };
 import { buildCochange } from './cochange.mjs';
 import { extractConceptFileTerms } from './concept-map.mjs';
 import { CITATIONS_BASIS_SQL, prepareCitations } from './commit-citations.mjs';
+import { extractMarkdownLinks } from './doc-expansion.mjs';
 import { readCochangeBasis, readFts, withReadError } from './graph-read.mjs';
 export { readEdges, readFiles, readFts, readGraph, readSymbolGraph, readSymbols } from './graph-read.mjs';
-import { extract, extractSymbolEvidence, resolveImports } from './extract.mjs';
+import { createImportResolver, extract, extractSymbolEvidence, resolveImports } from './extract.mjs';
 export { nativeConceptualPartners, readFileSignatures, readLexicalStats } from './lexical-store.mjs';
 import {
-  BM25F_FIELDS, BM25F_WEIGHTS, LEGACY_BM25F_FIELDS, LEGACY_BM25F_WEIGHTS, bestFieldHits,
+  BM25F_FIELDS, BM25F_WEIGHTS, LEGACY_BM25F_FIELDS, LEGACY_BM25F_WEIGHTS,
+  V3_BM25F_FIELDS, V3_BM25F_WEIGHTS, bestFieldHits,
   fieldCandidateStatement, fieldQueryTerms, fieldSearchStatement, fieldTokens, ftsQuote, scoreFtsBm25F,
 } from './bm25f.mjs';
 import { extractCodeConstructs } from './sdm.mjs';
@@ -235,6 +238,8 @@ export function buildFieldedFtsBodies(path, symbols = [], text = '', root = null
       body: fieldTokens(section),
       invocations: constructs.invocations,
       string_literals: constructs.string_literals,
+      history_terms: '',
+      anchor_terms: '',
     };
   });
 }
@@ -290,7 +295,7 @@ export async function reindex(root, opts = {}) {
   // A cache with no stamp was written by a reading this one cannot describe, so
   // it is rebuilt rather than partly reused.
   const force = forceSchema
-    || (fielded && (stored.meta.lexical_terms !== '1' || stored.meta.concept_map !== '1' || stored.meta.fts_constructs !== '1'))
+    || (fielded && (stored.meta.lexical_terms !== '1' || stored.meta.concept_map !== '1' || stored.meta.fts_constructs !== '1' || stored.meta.fts_expansion !== '1'))
     || stored.error != null
     || stored.meta.inputs !== inputs;
   // Import resolution reads the tracked path set and the language table, not a
@@ -326,6 +331,9 @@ export async function reindex(root, opts = {}) {
       ? { symbols: [], imports: [], edges: null }
       : await runExtract(entry.path, text, lang, adapter.module);
     const resolved = pulled.edges ?? resolveImports(entry.path, pulled.imports, paths, lang);
+    const docLinks = (lang === 'markdown' || entry.path.endsWith('.md') || entry.path.endsWith('.mdx')) && typeof text === 'string'
+      ? extractMarkdownLinks(entry.path, text)
+      : [];
     next.push({
       path: entry.path,
       blob: entry.blob,
@@ -337,6 +345,7 @@ export async function reindex(root, opts = {}) {
       // Kept so a later build can re-resolve this file's edges without its bytes.
       imports: Array.isArray(pulled.imports) ? pulled.imports : [],
       bindings: { namedImports: pulled.namedImports ?? [], reexports: pulled.reexports ?? [], chunk: pulled.chunk },
+      ...(docLinks.length ? { docLinks } : {}),
       resolution: text == null ? 'none' : pulled.edges ? 'adapter' : 'builtin',
     });
     symbols.push(...pulled.symbols);
@@ -400,6 +409,8 @@ export async function reindex(root, opts = {}) {
     fieldedRows,
     conceptRows,
     conceptMapRefresh: stored.meta.concept_map !== '1',
+    expansionRefresh: stored.meta.fts_expansion !== '1',
+    resolveImport: createImportResolver(paths),
     hitsRefresh: stored.meta.hits_scores !== '1',
     cochange,
     governance: governance?.snapshot ?? null,
@@ -583,6 +594,13 @@ export async function readFieldedFts(root) {
       order by ref, f.rowid`, [], { legacySql: null });
   if (error && String(error.message ?? error).includes('no such column')) {
     ({ rows, error } = await readSqliteRows(root,
+      `select f.kind, substr(n.key, 6) as ref, ${V3_BM25F_FIELDS.map((field) => `f.${field}`).join(', ')}
+        from fts f join nodes n on n.id = f.node_id
+        where (select value from meta where key = 'fts_fields') = '1'
+        order by ref, f.rowid`, [], { legacySql: null }));
+  }
+  if (error && String(error.message ?? error).includes('no such column')) {
+    ({ rows, error } = await readSqliteRows(root,
       `select f.kind, substr(n.key, 6) as ref, ${LEGACY_BM25F_FIELDS.map((field) => `f.${field}`).join(', ')}
         from fts f join nodes n on n.id = f.node_id
         where (select value from meta where key = 'fts_fields') = '1'
@@ -591,7 +609,7 @@ export async function readFieldedFts(root) {
   return withReadError(rows, error);
 }
 
-export async function searchFtsBm25FBundle(root, task, { fts, fields = BM25F_FIELDS, stats = null, limit = 160 } = {}) {
+export async function searchFtsBm25FBundle(root, task, { fts, fields = V3_BM25F_FIELDS, stats = null, limit = 160 } = {}) {
   if (!fields.length || fields.some((name) => !BM25F_FIELDS.includes(name))) throw new Error('unknown BM25F field');
   if (fts !== undefined) {
     return {
@@ -625,6 +643,13 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = BM25F_FIE
   let { results, error } = await runBatch();
   if (error && String(error.message ?? error).includes('no such table')) {
     includeTermStats = false;
+    ({ results, error } = await runBatch());
+  }
+  if (error && String(error.message ?? error).includes('no such column')) {
+    columns = V3_BM25F_FIELDS;
+    weights = V3_BM25F_WEIGHTS;
+    activeFields = fields.filter((name) => columns.includes(name));
+    if (!activeFields.length) return { hits: [], rows: [], stats: null, error: null };
     ({ results, error } = await runBatch());
   }
   if (error && String(error.message ?? error).includes('no such column')) {
@@ -666,7 +691,7 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = BM25F_FIE
   };
 }
 
-export async function searchFtsBm25F(root, task, { fts, fields = BM25F_FIELDS, stats = null } = {}) {
+export async function searchFtsBm25F(root, task, { fts, fields = V3_BM25F_FIELDS, stats = null } = {}) {
   const { hits } = await searchFtsBm25FBundle(root, task, { fts, fields, stats });
   return hits;
 }
@@ -922,71 +947,3 @@ function normalise(filePath, got) {
   return { symbols, imports: Array.isArray(got.imports) ? got.imports : [], edges };
 }
 
-/**
- * The body of each listed blob, read as one `cat-file --batch` stream.
- *
- * Streamed and parsed incrementally rather than buffered: the combined output of a
- * repository whose tracked content exceeds execFile's maxBuffer (64 MiB) used to
- * reject the whole index with "stdout maxBuffer length exceeded" — an ~82 MiB
- * Android checkout died on first run for exactly that reason.
- */
-export async function blobTexts(root, blobs) {
-  const unique = [...new Set(blobs)];
-  const texts = new Map();
-  if (unique.length === 0) return texts;
-  const child = spawn('git', ['cat-file', '--batch'], { cwd: root });
-  child.stdin.end(`${unique.join('\n')}\n`);
-  let pending = null;
-  const onChunk = (chunk) => {
-    pending = pending === null ? chunk : Buffer.concat([pending, chunk]);
-    let consumed = 0;
-    for (;;) {
-      const nl = pending.indexOf(0x0a, consumed);
-      if (nl < 0) break;
-      const parts = pending.toString('utf8', consumed, nl).split(' ');
-      const size = Number(parts[2]);
-      if (parts[1] !== 'blob' || !Number.isFinite(size)) {
-        consumed = nl + 1;
-        continue;
-      }
-      const end = nl + 1 + size + 1;
-      if (pending.length < end) break; // the body is not fully arrived yet
-      const start = nl + 1;
-      const body = pending.subarray(start, start + size);
-      consumed = end;
-      texts.set(parts[0], body.includes(0) ? null : body.toString('utf8'));
-    }
-    // Drop the consumed prefix. Copy the tail once it has grown past a MiB, so the
-    // released bytes are actually freed instead of staying alive behind a view into
-    // the buffer they came from.
-    if (consumed > 0) {
-      const tail = pending.subarray(consumed);
-      pending = tail.length === 0 ? null : consumed >= 1 << 20 ? Buffer.from(tail) : tail;
-    }
-  };
-  return new Promise((resolve, reject) => {
-    let stderr = '';
-    child.stderr.on('data', (d) => { stderr += d; });
-    child.stdout.on('data', onChunk);
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code !== 0) reject(new Error(`git cat-file --batch exited ${code}${stderr ? `: ${stderr.trim()}` : ''}`));
-      else resolve(texts);
-    });
-  });
-}
-
-export async function blobSizes(root, blobs) {
-  const unique = [...new Set(blobs)];
-  const sizes = new Map();
-  if (unique.length === 0) return sizes;
-  const stdout = await gitRaw(root, ['cat-file', '--batch-check=%(objectname) %(objectsize)'], {
-    input: `${unique.join('\n')}\n`,
-  });
-  for (const line of stdout.split('\n')) {
-    if (line === '') continue;
-    const sp = line.indexOf(' ');
-    sizes.set(line.slice(0, sp), Number(line.slice(sp + 1)));
-  }
-  return sizes;
-}

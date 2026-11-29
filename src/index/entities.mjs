@@ -2,13 +2,15 @@ import { foldIdentifierText } from '../text/identifiers.mjs';
 import { STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
 import {
-  BM25F_FIELDS, fieldCandidateStatement, fieldProximity, fieldQueryTerms, queryPairs,
+  BM25F_FIELDS, BM25F_WEIGHTS, LEGACY_BM25F_FIELDS, LEGACY_BM25F_WEIGHTS,
+  V3_BM25F_FIELDS, V3_BM25F_WEIGHTS, fieldCandidateStatement, fieldProximity, fieldQueryTerms, queryPairs,
 } from './bm25f.mjs';
 import { readSqliteBatch } from './persist.mjs';
 import { readGraph, searchFtsBm25F } from './store.mjs';
 
 const TERM = /\x60([^\x60\r\n]+)\x60|"([^"\r\n]+)"|(?:\.\/|\.{2}\/|\/)?[\p{L}\p{N}_$-]+(?:(?:[./]|::)[\p{L}\p{N}_$-]+)*/gu;
-const METADATA = BM25F_FIELDS.filter((name) => name !== 'body' && name !== 'invocations' && name !== 'string_literals');
+const V3_METADATA = V3_BM25F_FIELDS.filter((name) => name !== 'body' && name !== 'invocations' && name !== 'string_literals');
+const V4_METADATA = BM25F_FIELDS.filter((name) => name !== 'body' && name !== 'invocations' && name !== 'string_literals');
 const BODY = ['body'];
 
 const COMMON_SYMBOL_WORDS = new Set([
@@ -217,6 +219,7 @@ const ASCII_ONLY = /^[\x00-\x7f]+$/;
 
 async function sqliteDirectoryAndProximity(root, terms, pairs, {
   dirtyPathSet = null, overlayFiles = null, overlaySymbols = null, useDirectory = true, includeProximity = false,
+  fields = V3_BM25F_FIELDS,
 } = {}) {
   const paths = new Map();
   const names = new Map();
@@ -231,30 +234,41 @@ async function sqliteDirectoryAndProximity(root, terms, pairs, {
       proximity: { hits: new Map(), error: null },
     };
   }
-  const batch = [];
-  let dirIdx = -1;
-  let proxIdx = -1;
-  if (doDir) {
-    dirIdx = batch.length;
-    batch.push(
-      ['select 1 as ok from path_suffixes limit 1'],
-      ["select 1 as ok from sources where kind = 'blob' limit 1"],
-      ['select suffix, path from path_suffixes where suffix in (select value from json_each(?))', [JSON.stringify(wanted)]],
-      [
-        `select s.path as path, n.name as name, json_extract(n.props, '$.exported') as exported
-         from nodes n join sources s on s.id = n.source_id
-         where s.kind = 'blob' and n.kind = 'symbol' and lower(n.name) in (select value from json_each(?))`,
-        [JSON.stringify(wantedSymbols)],
-      ],
-    );
+  const runBatch = async (columns, weights) => {
+    const batch = [];
+    let dirIdx = -1;
+    let proxIdx = -1;
+    if (doDir) {
+      dirIdx = batch.length;
+      batch.push(
+        ['select 1 as ok from path_suffixes limit 1'],
+        ["select 1 as ok from sources where kind = 'blob' limit 1"],
+        ['select suffix, path from path_suffixes where suffix in (select value from json_each(?))', [JSON.stringify(wanted)]],
+        [
+          `select s.path as path, n.name as name, json_extract(n.props, '$.exported') as exported
+           from nodes n join sources s on s.id = n.source_id
+           where s.kind = 'blob' and n.kind = 'symbol' and lower(n.name) in (select value from json_each(?))`,
+          [JSON.stringify(wantedSymbols)],
+        ],
+      );
+    }
+    if (doProx) {
+      proxIdx = batch.length;
+      const pairTerms = [...new Set(pairs.flat())];
+      const active = fields.filter((name) => columns.includes(name));
+      const [sql, params] = fieldCandidateStatement(pairTerms, active, 96, { columns, weights });
+      batch.push([sql, params]);
+    }
+    const res = await readSqliteBatch(root, batch, { legacySql: null });
+    return { ...res, dirIdx, proxIdx };
+  };
+  let { results, error, dirIdx, proxIdx } = await runBatch(BM25F_FIELDS, BM25F_WEIGHTS);
+  if (doProx && error && String(error.message ?? error).includes('no such column')) {
+    ({ results, error, dirIdx, proxIdx } = await runBatch(V3_BM25F_FIELDS, V3_BM25F_WEIGHTS));
   }
-  if (doProx) {
-    proxIdx = batch.length;
-    const pairTerms = [...new Set(pairs.flat())];
-    const [sql, params] = fieldCandidateStatement(pairTerms, BM25F_FIELDS, 96);
-    batch.push([sql, params]);
+  if (doProx && error && String(error.message ?? error).includes('no such column')) {
+    ({ results, error, dirIdx, proxIdx } = await runBatch(LEGACY_BM25F_FIELDS, LEGACY_BM25F_WEIGHTS));
   }
-  const { results, error } = await readSqliteBatch(root, batch, { legacySql: null });
   let directory = { ok: false };
   if (doDir && !error) {
     const hasSuffixes = (results?.[dirIdx]?.length ?? 0) > 0;
@@ -288,7 +302,7 @@ async function sqliteDirectoryAndProximity(root, terms, pairs, {
   const proxRows = doProx ? (results?.[proxIdx] ?? []) : [];
   return {
     directory,
-    proximity: { hits: doProx ? fieldProximity(proxRows, pairs) : new Map(), error: doProx ? (error ?? null) : null },
+    proximity: { hits: doProx ? fieldProximity(proxRows, pairs, { fields }) : new Map(), error: doProx ? (error ?? null) : null },
   };
 }
 
@@ -300,11 +314,12 @@ export function exactEntityCandidates(task, graph) {
 
 /** Rank from an already-built index, or from explicit fielded rows for live overlays. */
 export async function searchEntityCandidates(root, task, {
-  files, symbols, csrView = null, fts, stats = null,
+  files, symbols, csrView = null, fts, stats = null, fields = V3_BM25F_FIELDS,
   _sqliteSynced = false, _dirtyPathSet = null, _overlayFiles = null, _overlaySymbols = null,
 } = {}) {
   const pairs = queryPairs(task);
   const terms = queryEntities(task);
+  const metaFields = fields === BM25F_FIELDS ? V4_METADATA : V3_METADATA;
   const canUseSqliteDir = Boolean(root && (files === undefined || _sqliteSynced === true));
   const [sqliteRes, metadata, body] = await Promise.all([
     sqliteDirectoryAndProximity(root, terms, pairs, {
@@ -313,11 +328,12 @@ export async function searchEntityCandidates(root, task, {
       overlaySymbols: _overlaySymbols,
       useDirectory: canUseSqliteDir,
       includeProximity: fts === undefined,
+      fields,
     }),
-    searchFtsBm25F(root, task, { fts, fields: METADATA, stats }),
+    searchFtsBm25F(root, task, { fts, fields: metaFields, stats }),
     searchFtsBm25F(root, task, { fts, fields: BODY, stats }),
   ]);
-  const proximity = fts === undefined ? sqliteRes.proximity : { hits: fieldProximity(fts, pairs), error: fts.error };
+  const proximity = fts === undefined ? sqliteRes.proximity : { hits: fieldProximity(fts, pairs, { fields }), error: fts.error };
   let dir = sqliteRes.directory;
   let graphError = null;
   if (!dir.ok) {

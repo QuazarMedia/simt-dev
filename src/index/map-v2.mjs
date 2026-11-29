@@ -2,7 +2,7 @@ import { classifyTask, inferRetrievalIntent, isMetaDocPath, kindPriorFor } from 
 import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import { symbolKey, symbolNodePaths } from './bind.mjs';
-import { BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from './bm25f.mjs';
+import { BM25F_FIELDS, V3_BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from './bm25f.mjs';
 import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
 import { directionalGraph, expandDirectional } from './directional.mjs';
 import { applySetCompletion, completeChangeSet, readChangeGrammar } from './change-grammar.mjs';
@@ -192,13 +192,13 @@ export function couplingHits(rows, changes, anchors, paths, precomputedPartners 
   return [...best.values()].map((row) => ({ ...row, score: row.conceptual + row.evolutionary })).sort(byScore).slice(0, limit);
 }
 
-function matchedFields(rows, task, paths) {
+function matchedFields(rows, task, paths, fields = BM25F_FIELDS) {
   const terms = new Set(fieldQueryTerms(task));
   const result = new Map();
   for (const row of rows) {
     if (!paths.has(row.ref)) continue;
     const found = result.get(row.ref) ?? new Set();
-    for (const field of BM25F_FIELDS) {
+    for (const field of fields) {
       if (!found.has(field) && row[field]?.split(' ').some((term) => terms.has(term))) found.add(field);
     }
     result.set(row.ref, found);
@@ -206,7 +206,7 @@ function matchedFields(rows, task, paths) {
   return result;
 }
 
-function explainRanks(ranked, lists, fields, feedback = null, qpp = null) {
+function explainRanks(ranked, lists, fields, feedback = null, qpp = null, activeFields = BM25F_FIELDS) {
   const evidence = new Map(ranked.map(({ path, rank }) => [path, { path, rank, channels: {} }]));
   for (const { id, qppId, weight, items } of lists) {
     const qppMeta = qpp ? (qpp[qppId ?? id] ?? qpp[id] ?? null) : null;
@@ -219,7 +219,7 @@ function explainRanks(ranked, lists, fields, feedback = null, qpp = null) {
         ...row,
         ...(qppMeta ? { qpp: qppMeta } : {}),
         ...(id === 'bm25f' ? {
-          matchedFields: BM25F_FIELDS.filter((field) => fields.get(path)?.has(field)),
+          matchedFields: activeFields.filter((field) => fields.get(path)?.has(field)),
           ...(feedback?.conceptExpansions?.length ? { conceptExpansions: feedback.conceptExpansions } : {}),
         } : {}),
       };
@@ -516,9 +516,10 @@ export async function rankMapV2(root, graph, task, {
   }
   const fts = graph.nativeLexical ? undefined : graph.fieldedRows;
   const overlayRows = graph.nativeLexical ? (graph.fieldedRows ?? []) : [];
+  const activeBm25Fields = twoStage ? BM25F_FIELDS : V3_BM25F_FIELDS;
   const bundle = graph.nativeLexical && preloadedBundle
     ? preloadedBundle
-    : await searchFtsBm25FBundle(root, task, { fts });
+    : await searchFtsBm25FBundle(root, task, { fts, fields: activeBm25Fields });
   const queryWeightInfo = twoStage
     ? await resolveQueryTermWeights(root, task, {
       stats: bundle.stats,
@@ -528,7 +529,7 @@ export async function rankMapV2(root, graph, task, {
     : null;
   const termWeights = queryWeightInfo?.weights?.size ? queryWeightInfo.weights : null;
   const original = termWeights && Array.isArray(bundle.rows) && bundle.rows.length
-    ? scoreFtsBm25F(bundle.rows, task, { stats: bundle.stats, termWeights })
+    ? scoreFtsBm25F(bundle.rows, task, { fields: activeBm25Fields, stats: bundle.stats, termWeights })
     : bundle.hits;
   const entityRows = graph.nativeLexical || fts === undefined
     ? (overlayRows.length ? [...bundle.rows, ...overlayRows] : bundle.rows)
@@ -542,6 +543,7 @@ export async function rankMapV2(root, graph, task, {
       csrView: entityCsr,
       fts: entityRows,
       stats: bundle.stats,
+      fields: activeBm25Fields,
       _sqliteSynced: graph._sqliteSynced,
       _dirtyPathSet: graph._dirtyPathSet,
       _overlayFiles: graph._overlayFiles,
@@ -596,6 +598,7 @@ export async function rankMapV2(root, graph, task, {
         graph,
         anchors: entities.anchors,
         fts,
+        fields: activeBm25Fields,
         expansionWeight: expansionSchedule.prfWeight,
       })
       : {
@@ -620,6 +623,7 @@ export async function rankMapV2(root, graph, task, {
       ranking: feedback.ranking,
       fts,
       conceptRows,
+      fields: activeBm25Fields,
       ...(twoStage ? { expansionWeight: expansionSchedule.conceptWeight } : {}),
     })
     : { ranking: feedback.ranking, conceptExpansions: [] };
@@ -630,7 +634,7 @@ export async function rankMapV2(root, graph, task, {
   const matched = new Set(entities.candidates.filter(({ tier, path }) => tier <= 3 && allowPath(path)).map(({ path }) => path));
   const phrases = new Map(entities.candidates.map(({ path, phrase, components }) => [path, { phrase, score: components.proximity }]));
   const primary = effectiveFeedback.ranking.filter(valid);
-  const local = scoreFtsBm25F(overlayRows, task, { ...(termWeights ? { termWeights } : {}) }).filter(({ path }) => allowPath(path));
+  const local = scoreFtsBm25F(overlayRows, task, { fields: activeBm25Fields, ...(termWeights ? { termWeights } : {}) }).filter(({ path }) => allowPath(path));
   const weightedRaw = [primary, local].flatMap((rows) =>
     rows.map((row) => {
       const prior = kindPriorFor(row.path, intent, isTestPath(row.path, root), decisions.get(row.path));
@@ -805,7 +809,7 @@ export async function rankMapV2(root, graph, task, {
     ? completionResult.ranked.slice(0, outputLimit ?? STAGE1_CAPS.output)
     : sorted;
   const evidence = explain
-    ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path))), effectiveFeedback, fusion.qpp)
+    ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path)), activeBm25Fields), effectiveFeedback, fusion.qpp, activeBm25Fields)
     : [];
   if (explain && completionResult.applied.length > 0) {
     const byPath = new Map(completionResult.applied.map((item) => [item.path, item]));

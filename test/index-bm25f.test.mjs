@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import { ensureGit, git, tempDir } from './fixture.mjs';
-import { bestFieldHits, BM25F_FIELDS, maxScoreTermBounds, scoreFieldRows } from '../src/index/bm25f.mjs';
+import { bestFieldHits, BM25F_FIELDS, maxScoreTermBounds, scoreFieldRows, V3_BM25F_FIELDS } from '../src/index/bm25f.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import {
   BM25F_WEIGHTS, buildFieldedFtsBodies, readFieldedFts, readFts, readGraph,
@@ -28,10 +28,10 @@ test('native weighted FTS5 and in-memory BM25F agree on ordered section scores',
   await reindex(root, { fielded: true });
   const rows = await readFieldedFts(root);
   assert.equal(rows.error, undefined);
-  assert.deepEqual(BM25F_WEIGHTS, [3, 10, 6, 3.5, 2.5, 1, 1.8, 2.2]);
+  assert.deepEqual(BM25F_WEIGHTS, [3, 10, 6, 3.5, 2.5, 1, 1.8, 2.2, 1.2, 1.5]);
   for (const query of ['refresh token rotation', 'refresh token', 'refreshTokenRotation', '検索言語', 'dos-not-exist']) {
     const native = await searchFtsBm25F(root, query);
-    const local = scoreFtsBm25F(rows, query);
+    const local = scoreFtsBm25F(rows, query, { fields: V3_BM25F_FIELDS });
     assert.equal(native.error, undefined);
     assert.deepEqual(native.map(({ path }) => path), local.map(({ path }) => path), query);
     for (const [index, row] of native.entries()) assert.ok(Math.abs(row.score - local[index].score) < 1e-12, query);

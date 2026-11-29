@@ -17,6 +17,7 @@ import { COMMIT_FTS_DDL } from './commit-ir.mjs';
 import {
   buildCommitCsr, COMMIT_GRAPH_DDL, encodeCommitCsrBuffer, writeCommitCsr,
 } from './commit-walk.mjs';
+import { DOC_EXPANSION_STATE_DDL, syncDocExpansionInDb } from './doc-expansion.mjs';
 import { TRANSLATION_MODEL_DDL } from './translation.mjs';
 import {
   CONCEPT_MAP_DDL, CONCEPT_SOURCES_DDL, rebuildConceptMapTable, writeConceptSources,
@@ -479,6 +480,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     db.exec(COMMIT_GRAPH_DDL);
     db.exec(CHANGE_GRAMMAR_DDL);
     db.exec(TRANSLATION_MODEL_DDL);
+    db.exec(DOC_EXPANSION_STATE_DDL);
     db.exec(CONCEPT_MAP_DDL);
     db.exec(CONCEPT_SOURCES_DDL);
     // The `edges` table is v5-shaped now on every path: the preamble created
@@ -504,7 +506,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     const sourceIdOf = db.prepare(`select id from sources where kind = 'blob' and path = ?`);
     if (meta.fielded) {
       const ftsCols = db.prepare('pragma table_info(fts)').all().map((row) => row.name);
-      if (!ftsCols.includes('string_literals')) {
+      if (!ftsCols.includes('string_literals') || !ftsCols.includes('history_terms')) {
         db.exec('drop table fts');
         db.exec(FTS_SCHEMA);
       }
@@ -552,6 +554,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
         pkg: row.pkg ?? '',
         imports: Array.isArray(row.imports) ? row.imports : [],
         bindings: row.bindings,
+        ...(row.docLinks?.length ? { docLinks: row.docLinks } : {}),
         resolution: row.resolution ?? 'none',
         hasLineFacts: row.hasLineFacts,
         lines: row.lines,
@@ -616,9 +619,14 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       // only; an ASCII-only section is already reachable through `fts`.
       if (row.raw) addTri.run(row.kind, row.ref, row.raw);
     }
+    const firstFtsRowidBySource = new Map();
     for (const row of meta.fieldedRows ?? []) {
       const entry = ids.get(row.ref);
-      if (entry) addFielded.run(...BM25F_FIELDS.map((field) => row[field]), entry.nodeId, row.kind);
+      if (!entry) continue;
+      const res = addFielded.run(...BM25F_FIELDS.map((field) => row[field] ?? ''), entry.nodeId, row.kind);
+      if (!firstFtsRowidBySource.has(entry.sourceId)) {
+        firstFtsRowidBySource.set(entry.sourceId, Number(res.lastInsertRowid));
+      }
     }
     lexical?.add(meta.fieldedRows ?? [], ids);
     for (const row of embeddings) {
@@ -641,6 +649,19 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     if (next.length || removed.length || meta.cochange || meta.governance || meta.conceptMapRefresh) {
       rebuildConceptMapTable(db);
     }
+    if (meta.fielded) {
+      syncDocExpansionInDb(db, {
+        ids,
+        commitRecords: meta.cochange?.commitRecords ?? null,
+        changedPaths: next.map((r) => r.path),
+        removedPaths: removed,
+        resolveImportFn: meta.resolveImport ?? null,
+        root,
+        firstFtsRowidBySource,
+        rebuildAll: Boolean(meta.expansionRefresh || invalidatedFielded),
+      });
+      upsertMeta.run('fts_expansion', '1');
+    }
     upsertMeta.run('schema', SCHEMA_V);
     if (meta.fielded || invalidatedFielded) {
       const ready = meta.fielded ? '1' : '0';
@@ -656,6 +677,8 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
           N: stats?.n ?? 0,
           avgdl: Object.fromEntries(BM25F_FIELDS.map((field) => [field, stats?.[field] || 1])),
         }));
+      } else {
+        upsertMeta.run('fts_expansion', '0');
       }
     }
     upsertMeta.run('tree', tree);
@@ -821,7 +844,8 @@ export async function readSchema(root) {
 
 const BUILD_META_KEYS = [
   'schema', 'tree', 'inputs', 'resolution', 'build', 'embed_basis',
-  'fts_fields', 'lexical_terms', 'commit_fts', 'concept_map', 'fts_constructs', 'hits_scores',
+  'fts_fields', 'lexical_terms', 'commit_fts', 'commit_graph', 'change_grammar',
+  'translation_model', 'concept_map', 'fts_constructs', 'fts_expansion', 'hits_scores',
 ];
 
 /**

@@ -40,7 +40,12 @@ const DIST = path.join(ROOT, 'dist');
 // The default keeps the old path; a qualification run points this at a fresh directory.
 const CACHE = path.resolve(process.env.SIMT_SEA_CACHE ?? path.join(ROOT, '.sea-cache'));
 
-const NODE_VERSION = 'v24.0.0'; // must equal the engines floor in package.json
+// A 24.x at or above the engines floor, not the floor itself: v24.0.0 prints
+// ExperimentalWarnings (node:sqlite, fs.glob) to stderr that a --json reader
+// concatenating the streams parses as a second document, and later 24.x releases
+// print nothing. The floor in package.json is the lower bound; this pin is the
+// runtime the binary bundles.
+const NODE_VERSION = 'v24.19.0';
 const POSTJECT_VERSION = '1.0.0-alpha.6';
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 

@@ -332,14 +332,22 @@ test('binary: the generated CI install step refuses bytes that do not match the 
 // The build: pinned inputs, one source of truth for the output name
 // ---------------------------------------------------------------------------
 
-test('binary: the build pins the node floor, not a newer runtime', () => {
-  // The SEA base is an official node binary downloaded per target. Pinning a
-  // version above the engines floor would ship a runtime the package does not
-  // declare; below it, a runtime that violates the declaration. The floor is
-  // the only version both statements are true of.
+test('binary: the build pins a runtime at or above the floor, in its major', () => {
+  // The SEA base is an official node binary downloaded per target. Below the
+  // engines floor it would ship a runtime that violates the declaration; in
+  // another major, one the package never tested. A newer release of the floor's
+  // major is what the pin carries: the first release of a major can print
+  // ExperimentalWarnings to stderr that a --json reader concatenating the
+  // streams parses as a second document, and later releases drop them.
   const pin = /const NODE_VERSION = 'v([\d.]+)'/m.exec(buildScript);
   assert.ok(pin, 'the build script must pin its node base');
-  assert.equal(pin[1], enginesFloor(), 'the SEA base must be the engines floor');
+  const [fMaj, fMin, fPat] = enginesFloor().split('.').map(Number);
+  const [maj, min, pat] = pin[1].split('.').map(Number);
+  assert.equal(maj, fMaj, 'the SEA base is in a major the package does not declare');
+  assert.ok(
+    !(min < fMin || (min === fMin && pat < fPat)),
+    `the SEA base ${pin[1]} is below the engines floor ${enginesFloor()}`,
+  );
 });
 
 test('binary: the build names its output from the channel facts', () => {

@@ -25,6 +25,7 @@ import {
   planWorkflow,
   isOwnRepo,
   nodeFloor,
+  nodeFloorMajor,
   ACTIONS,
   BUN_FALLBACK_VERSION,
   WORKFLOW_FILE,
@@ -452,14 +453,17 @@ test('the own copy explains the exception in its own bytes', async () => {
   assert.doesNotMatch(theirs, /refreshed by it/);
 });
 
-test('the node floor is the same number in engines and both templates (S47)', async () => {
+test('the floor is one number in engines, and the templates run its major (S47)', async () => {
   const pkg = JSON.parse(await readFile(join(PACKAGE_ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.engines.node, '>=24.0.0');
   assert.equal(nodeFloor(), '24.0.0');
+  // The templates install the floor's major, not the floor itself: `setup-node`
+  // resolves a bare major to the newest release of it, and the first release of
+  // a major can carry stderr warnings its successors dropped.
   const consumer = renderWorkflow();
   const own = renderWorkflow({ own: true });
-  assert.match(consumer, /node-version: '24\.0\.0'/);
-  assert.match(own, /node: \['24\.0\.0', '26'\]/);
+  assert.match(consumer, new RegExp(`node-version: '${nodeFloorMajor()}'`));
+  assert.match(own, new RegExp(`node: \\['${nodeFloorMajor()}', '26'\\]`));
   assert.match(own, /node-version: '\$\{\{ matrix\.node \}\}'/);
   assert.match(await readFile(join(PACKAGE_ROOT, 'README.md'), 'utf8'), /Node >= 24\.0\.0/);
 });

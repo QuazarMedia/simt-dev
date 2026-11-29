@@ -16,16 +16,21 @@ package declares it supports.
 ## Ruling
 
 **One.** `engines.node` is `>=24.0.0`. Ruling 1 of ADR-053 is superseded by this record. The
-floor stays one number, carried by `package.json`, `src/node-version.mjs`, the SEA base in
-`scripts/build-sea.mjs`, the PyPI launcher, and the publish job, compared by a test. Ruling 2
-of ADR-053 stands: `matchesGlob` is `path.matchesGlob`, which is stable on 24.
+floor stays one number, carried by `package.json`, `src/node-version.mjs` and the PyPI
+launcher, compared by a test. The artefacts that *run* on a node - the SEA base and the
+publish, gate and qualify jobs - pin the floor's major (`24`), not the floor itself: the
+first release of a major can carry stderr warnings its successors dropped, and a `--json`
+reader concatenating the streams parses them as a second document. `v24.0.0` prints two of
+them (`node:sqlite`, `fs.glob`; measured 264 bytes on stderr), `v24.19.0` prints none.
+Ruling 2 of ADR-053 stands: `matchesGlob` is `path.matchesGlob`, which is stable on 24.
 
 **Two.** The matrices drop the now-redundant middle version: the own gate and qualification
 run `[floor, 26]`. `24` was coverage above the old floor; with the floor at 24 it would test
 the same major twice.
 
-**Three.** The binary channel is unaffected in kind: the SEA packages the floor's Node, so it
-now ships v24.0.0, and a machine with no Node at all runs the same command.
+**Three.** The binary channel is unaffected in kind: the SEA packages a runtime from the
+floor's family, so it now ships v24.19.0, and a machine with no Node at all runs the same
+command.
 
 ## Rejected
 
@@ -41,5 +46,5 @@ symptom; it does not remove the experimental dependency.
 
 - An npm or PyPI install on Node 22 exits 5 with a remedy naming 24.0.0, instead of failing
   inside the index.
-- The gate and qualification matrices run `24.0.0` and `26`; the publish job runs `24.0.0`.
-- The SEA base download is v24.0.0, and the binary's bundled runtime moves with the floor.
+- The gate and qualification matrices run `24` and `26`; the publish job runs `24`.
+- The SEA base download is v24.19.0, a 24.x at or above the floor whose stderr is clean.

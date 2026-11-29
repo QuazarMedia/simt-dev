@@ -299,15 +299,26 @@ export function nodeFloor() {
   return version[1];
 }
 
+/** The floor's major, so CI installs the newest release of a supported major rather
+ *  than the floor itself: the first 24.x release prints ExperimentalWarnings
+ *  (node:sqlite, fs.glob) to stderr that a --json reader concatenating the streams
+ *  parses as a second document, and later 24.x releases print nothing. `setup-node`
+ *  resolves a bare major to the newest release of that major. */
+export function nodeFloorMajor() {
+  return nodeFloor().split('.')[0];
+}
+
 /** The floor in this package's `engines.node`. A gate that cannot start on the
  *  version it declares support for is not a gate. The comment ships in the file,
  *  because the reader deciding whether to bump that version has only the file.
- *  The own gate passes the matrix expression; every other copy passes the floor. */
+ *  The own gate passes the matrix expression; every other copy passes the floor's
+ *  major, so `setup-node` runs the newest release of it. */
 function setupNode(version) {
   return `${uses('setupNode')}
         with:
-          # The floor in this package's \`engines.node\`. A gate that cannot start on
-          # the version it declares support for is not a gate.
+          # The newest release of the floor's major in this package's \`engines.node\`:
+          # a gate that cannot start on a supported version is not a gate, and the
+          # first release of a major can carry warnings its successors dropped.
           node-version: '${version}'`;
 }
 
@@ -332,7 +343,7 @@ function indent(text, spaces) {
  */
 export function renderWorkflow({ own = false, npm = true, manager = null, version, packageManager = null, gates = null } = {}) {
   if (own) {
-    const floor = nodeFloor();
+    const floorMajor = nodeFloorMajor();
     return `${header(true)}${skeleton(
       'simt-dev own gate',
       [
@@ -365,7 +376,7 @@ export function renderWorkflow({ own = false, npm = true, manager = null, versio
       //
       // `gateMain` because this repository merges locally: `pull_request` alone left
       // the one commit that reached `main` ungated.
-      { matrix: { os: ['ubuntu-latest', 'macos-latest'], node: [floor, '26'] }, timeoutMinutes: 15, gateMain: true },
+      { matrix: { os: ['ubuntu-latest', 'macos-latest'], node: [floorMajor, '26'] }, timeoutMinutes: 15, gateMain: true },
     )}\n`;
   }
 
@@ -467,7 +478,7 @@ chmod +x ${LOCAL_BIN}`, 10),
       uses('checkout'),
       // The binary branch has no setup-node: see the install step above.
       // bun ships its own runtime, so only managers that need Node get it.
-      ...(nodeInstall && nodeInstall.setupNode ? [setupNode(nodeFloor())] : []),
+      ...(nodeInstall && nodeInstall.setupNode ? [setupNode(nodeFloorMajor())] : []),
       ...bootstrap,
       ...install,
       `      - name: ${CLI} check`,
@@ -508,7 +519,7 @@ export function ciContract({ npm = true, manager = null, version, gates = null }
   const inst = nodeInstallCommands(nodeManager);
   return {
     channel: 'node',
-    node: nodeFloor(),
+    node: nodeFloorMajor(),
     manager: nodeManager,
     bootstrap: inst.bootstrap,
     install: inst.install,

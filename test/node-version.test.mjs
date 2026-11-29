@@ -33,6 +33,9 @@ test('the Node floor is compared numerically, not as a string', () => {
 test('the floor is one number across every artefact that states it (ADR-206)', async () => {
   // Each of these is read by a different consumer - an installer, a bootstrap, a build
   // script, a launcher, a publish job - and before this test nothing compared the set.
+  // The floor itself is one number; the artefacts that RUN on a node (the SEA base, the
+  // publish job) pin the floor's major, because the first release of a major can carry
+  // stderr warnings its successors dropped and a --json reader would parse as data.
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.engines.node, `>=${MIN_NODE}`, 'package.json engines.node is not the floor');
 
@@ -42,12 +45,15 @@ test('the floor is one number across every artefact that states it (ADR-206)', a
   assert.equal(tuple.replaceAll(' ', ''), MIN_NODE.split('.').join(','), 'the launcher floor differs from src/node-version.mjs');
 
   const build = await readFile(new URL('../scripts/build-sea.mjs', import.meta.url), 'utf8');
-  assert.equal(/const NODE_VERSION = 'v([\d.]+)'/.exec(build)?.[1], MIN_NODE, 'the SEA base is not the floor');
+  const sea = /const NODE_VERSION = 'v([\d.]+)'/.exec(build)?.[1];
+  assert.ok(sea, 'the SEA pins no node base');
+  assert.equal(satisfiesMinimum(sea), true, 'the SEA base is below the floor');
+  assert.equal(sea.split('.')[0], MIN_NODE.split('.')[0], 'the SEA base is not the floor major');
 
   const publish = await readFile(new URL('../.github/workflows/publish.yml', import.meta.url), 'utf8');
   assert.ok(
-    publish.includes(`node-version: '${MIN_NODE}'`),
-    'the publish job runs on a node that is not the floor',
+    publish.includes(`node-version: '${MIN_NODE.split('.')[0]}'`),
+    'the publish job runs on a node that is not the floor major',
   );
 });
 

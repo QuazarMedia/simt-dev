@@ -248,16 +248,19 @@ export async function readCochange(root) {
   return withReadError(rows, error?.message?.includes('no such table: cochange') ? null : error);
 }
 
-export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPath = null, limit = 30 } = {}) {
+export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPath = null, limit = 30, termWeights = null } = {}) {
   if (Array.isArray(rows)) {
-    const hits = scoreCommitRows(rows, task, { allowPath, limit });
+    const hits = scoreCommitRows(rows, task, { allowPath, limit, termWeights });
     return { hits, seeds: [] };
   }
   const match = commitIrQuery(task);
   if (!match) return { hits: [], seeds: [] };
+  const cols = termWeights
+    ? 'sha, age, file_count, files_json, subject, body, -bm25(commit_fts, 0, 0, 0, 0, 2.0, 1.0) as score'
+    : 'sha, age, file_count, files_json, -bm25(commit_fts, 0, 0, 0, 0, 2.0, 1.0) as score';
   const { rows: matched, error } = await readSqliteRows(
     root,
-    `select sha, age, file_count, files_json, -bm25(commit_fts, 0, 0, 0, 0, 2.0, 1.0) as score
+    `select ${cols}
      from commit_fts
      where commit_fts match ?
      order by score desc, age asc, sha asc
@@ -265,6 +268,22 @@ export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPa
     [match, COMMIT_FTS_LIMIT],
   );
   if (error) return { hits: [], seeds: [] };
+  if (termWeights) {
+    const hits = scoreCommitRows(matched, task, { allowPath, limit, termWeights });
+    const terms = (await import('./bm25f.mjs')).fieldQueryTerms(task);
+    const scores = (await import('./bm25f.mjs')).scoreFieldRows(matched, terms, {
+      columns: ['subject', 'body'],
+      weights: [2.0, 1.0],
+      bParams: { subject: 0.40, body: 0.65 },
+      termWeights,
+    });
+    const weightedSeeds = matched
+      .map((r, i) => ({ sha: r.sha, score: scores[i] ?? r.score }))
+      .filter((r) => r.score > 0)
+      .sort((a, b) => b.score - a.score || cmp(a.sha, b.sha))
+      .slice(0, 20);
+    return { hits, seeds: weightedSeeds };
+  }
   return {
     hits: scoreCommitMatches(matched, { allowPath, limit }),
     seeds: matched.slice(0, 20).map(({ sha, score }) => ({ sha, score })),

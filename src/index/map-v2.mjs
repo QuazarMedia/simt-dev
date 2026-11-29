@@ -14,6 +14,7 @@ import { conceptualPartners } from './lexical.mjs';
 import { rankByFileGraph } from './map.mjs';
 import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
 import { fuseQppChannels } from './qpp.mjs';
+import { resolveQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import { nativeConceptualPartners, searchFtsBm25FBundle } from './store.mjs';
 import { searchTranslationChannel } from './translation.mjs';
@@ -518,7 +519,17 @@ export async function rankMapV2(root, graph, task, {
   const bundle = graph.nativeLexical && preloadedBundle
     ? preloadedBundle
     : await searchFtsBm25FBundle(root, task, { fts });
-  const original = bundle.hits;
+  const queryWeightInfo = twoStage
+    ? await resolveQueryTermWeights(root, task, {
+      stats: bundle.stats,
+      symbols: graph.csrView && !graph._dirtySymbols ? null : graph.symbols,
+      native: Boolean(graph.nativeLexical),
+    })
+    : null;
+  const termWeights = queryWeightInfo?.weights?.size ? queryWeightInfo.weights : null;
+  const original = termWeights && Array.isArray(bundle.rows) && bundle.rows.length
+    ? scoreFtsBm25F(bundle.rows, task, { stats: bundle.stats, termWeights })
+    : bundle.hits;
   const entityRows = graph.nativeLexical || fts === undefined
     ? (overlayRows.length ? [...bundle.rows, ...overlayRows] : bundle.rows)
     : fts;
@@ -619,7 +630,7 @@ export async function rankMapV2(root, graph, task, {
   const matched = new Set(entities.candidates.filter(({ tier, path }) => tier <= 3 && allowPath(path)).map(({ path }) => path));
   const phrases = new Map(entities.candidates.map(({ path, phrase, components }) => [path, { phrase, score: components.proximity }]));
   const primary = effectiveFeedback.ranking.filter(valid);
-  const local = scoreFtsBm25F(overlayRows, task).filter(({ path }) => allowPath(path));
+  const local = scoreFtsBm25F(overlayRows, task, { ...(termWeights ? { termWeights } : {}) }).filter(({ path }) => allowPath(path));
   const weightedRaw = [primary, local].flatMap((rows) =>
     rows.map((row) => {
       const prior = kindPriorFor(row.path, intent, isTestPath(row.path, root), decisions.get(row.path));
@@ -638,7 +649,7 @@ export async function rankMapV2(root, graph, task, {
     };
   }).sort(byScore).slice(0, stage1Limit('bm25f'));
   const lexical = sdm
-    ? rerankWithSdm(baseLexical, entityRows ?? overlayRows, task, { topK: 32 })
+    ? rerankWithSdm(baseLexical, entityRows ?? overlayRows, task, { topK: 32, ...(termWeights ? { termWeights } : {}) })
     : baseLexical;
   const edgeCochange = graph.csrView && !graph._dirtyEdges && !graph.csrView.hasEdgeKind('cochange')
     ? []
@@ -657,7 +668,7 @@ export async function rankMapV2(root, graph, task, {
     : null;
   const commitIrPromise = commitIr
     ? (twoStage
-      ? searchCommitIrWithSeeds(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') })
+      ? searchCommitIrWithSeeds(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir'), termWeights })
       : searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') }))
     : null;
   const commitWalkPromise = twoStage && commitIr

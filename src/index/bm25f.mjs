@@ -103,17 +103,20 @@ function bm25PlusIdf(documents, count) {
 export function maxScoreTermBounds(terms, {
   columns = BM25F_FIELDS, weights = BM25F_WEIGHTS, fields = columns,
   bParams = BM25F_B, roles = null, stats = null, idf = bm25PlusIdf, k1 = 1.2,
+  termWeights = null,
 } = {}) {
   const active = columns.map((name) => fields.includes(name));
   const fieldB = columns.map((name) => bParams[name] ?? 0.75);
   const docCount = stats?.N ?? 0;
   const avgdl = columns.map((name) => stats?.avgdl?.[name] ?? 1);
   return terms.map((_, index) => {
+    const termMult = termWeights ? (termWeights[index] ?? 1) : 1;
+    if (!(termMult > 0)) return 0;
     const df = stats?.df?.[index] ?? 0;
     const rarity = idf(docCount, df);
     if (rarity <= 0) return 0;
     const cf = stats?.cf?.[index];
-    if (cf === undefined) return rarity * (k1 + 1);
+    if (cf === undefined) return termMult * rarity * (k1 + 1);
     if (cf <= 0) return 0;
     const roleMult = roles?.[index] === 'exact' ? 1.4 : 1.0;
     let maxTfNorm = 0;
@@ -123,7 +126,7 @@ export function maxScoreTermBounds(terms, {
       const minDenom = Math.max(1e-9, (1 - b) + b / (avgdl[field] || 1));
       maxTfNorm += weights[field] * roleMult * (cf / minDenom);
     }
-    return rarity * ((maxTfNorm * (k1 + 1)) / (maxTfNorm + k1));
+    return termMult * rarity * ((maxTfNorm * (k1 + 1)) / (maxTfNorm + k1));
   });
 }
 
@@ -182,7 +185,7 @@ function createTopKTracker(k) {
 export function scoreFieldRows(rows, terms, {
   columns = BM25F_FIELDS, weights = BM25F_WEIGHTS, fields = columns,
   bParams = BM25F_B, roles = null, stats = null, idf = bm25PlusIdf,
-  topK = 0, pruneStats = null,
+  topK = 0, pruneStats = null, termWeights = null,
 } = {}) {
   const T = terms.length;
   if (!T || !rows.length) return new Array(rows.length).fill(0);
@@ -250,8 +253,11 @@ export function scoreFieldRows(rows, terms, {
   }
 
   const k1 = 1.2;
+  const termMults = termWeights
+    ? terms.map((term, i) => (termWeights instanceof Map ? (termWeights.get(term) ?? 1) : (termWeights[i] ?? 1)))
+    : null;
   const upperBounds = maxScoreTermBounds(terms, {
-    columns, weights, fields, bParams, roles, stats: effectiveStats, idf, k1,
+    columns, weights, fields, bParams, roles, stats: effectiveStats, idf, k1, termWeights: termMults,
   });
   const order = Array.from({ length: T }, (_, i) => i).sort((a, b) => upperBounds[b] - upperBounds[a]);
   const suffixUpper = new Float64Array(T);
@@ -324,7 +330,8 @@ export function scoreFieldRows(rows, terms, {
         tfNorm += weights[field] * roleMult * (tf / denom);
       }
       if (tfNorm > 0) {
-        const ts = rarity[index] * ((tfNorm * (k1 + 1)) / (tfNorm + k1));
+        const mult = termMults ? termMults[index] : 1;
+        const ts = mult * rarity[index] * ((tfNorm * (k1 + 1)) / (tfNorm + k1));
         score += ts;
         if (termScores) termScores[index] = ts;
       }
@@ -356,12 +363,14 @@ export function scoreFieldRows(rows, terms, {
 }
 
 /** Score fielded rows with per-field BM25F and exact/part token roles. */
-export function scoreFtsBm25F(rows, task, { limit = FIELD_RESULT_LIMIT, fields = BM25F_FIELDS, stats = null, pruneStats = null } = {}) {
+export function scoreFtsBm25F(rows, task, {
+  limit = FIELD_RESULT_LIMIT, fields = BM25F_FIELDS, stats = null, pruneStats = null, termWeights = null,
+} = {}) {
   const tokenRoles = fieldQueryTokenRoles(task);
   if (!tokenRoles.length || !rows.length) return [];
   const terms = tokenRoles.map(({ token }) => token);
   const roles = tokenRoles.map(({ role }) => role);
-  const scores = scoreFieldRows(rows, terms, { fields, roles, stats, topK: limit, pruneStats });
+  const scores = scoreFieldRows(rows, terms, { fields, roles, stats, topK: limit, pruneStats, termWeights });
   const hits = [];
   for (let index = 0; index < rows.length; index += 1) {
     if (scores[index] > 0) {

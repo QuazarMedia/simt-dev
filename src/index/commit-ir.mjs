@@ -111,13 +111,14 @@ function aggregateCommitHits(scoredCommits, allowPath, limit) {
   return hits.sort((a, b) => b.score - a.score || cmp(a.path, b.path)).slice(0, limit);
 }
 
-export function scoreCommitRows(rows, task, { allowPath = null, limit = 30 } = {}) {
+export function scoreCommitRows(rows, task, { allowPath = null, limit = 30, termWeights = null } = {}) {
   const terms = fieldQueryTerms(task);
   if (!terms.length || !Array.isArray(rows) || !rows.length) return [];
   const scores = scoreFieldRows(rows, terms, {
     columns: ['subject', 'body'],
     weights: [2.0, 1.0],
     bParams: { subject: 0.40, body: 0.65 },
+    termWeights,
   });
   const scored = rows.map((row, index) => ({
     sha: row.sha ?? '',

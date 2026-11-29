@@ -234,10 +234,14 @@ next major, and removing one is a deprecation with a window like any other name.
 | `./src/brief/packet.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/commands/doc-input.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/commands/skills.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
+| `./src/ecosystem/records.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/graph/compile.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/graph/load.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/hooks/dispatcher.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
+| `./src/index/commit-ir.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/entities.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
+| `./src/index/extract.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
+| `./src/index/live.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/map-v2.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/map.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/prf.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
@@ -265,6 +269,7 @@ next major, and removing one is a deprecation with a window like any other name.
 | `./src/review/critic.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/run.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/state.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
+| `./src/sys/git-history.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/sys/git.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/sys/proc.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/testing/parsers.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
@@ -272,6 +277,7 @@ next major, and removing one is a deprecation with a window like any other name.
 | `./src/testing/paths.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/testing/runners.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/testing/vault.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
+| `./src/text/identifiers.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/text/tokens.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/util/canonical.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/util/sort.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |

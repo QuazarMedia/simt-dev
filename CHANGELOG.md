@@ -4,6 +4,38 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] — 2026-11-29
+
+Retrieval v4 lands as an opt-in channel with v3 retained as the default (ADR-274 to
+ADR-278): a two-stage candidate pool and channel registry, calibrated log-odds fusion
+across channels (including an optional local dense channel), a guarded glass-box monotone
+ranker, and a leakage-safe self-supervised training set. The brief sizes itself with
+conformal prediction sets and packs evidence with an exact knapsack. `@simt-dev/bench`
+gains paired v3-vs-v4 qualification with non-inferiority gates, `simt plan list` surfaces
+every plan, research and review document, and the release classifier no longer misreads a
+tagged HEAD as an empty self-diff.
+
+### Added
+
+- Retrieval v4, opt-in (`--retrieval v4`); v3 remains the default (ADR-278). A two-stage candidate pool and channel registry feed graded selective query expansion; channels fuse through calibrated log-odds with an optional local dense channel, and a guarded glass-box monotone ranker plus protected-head xQuAD diversification order the result over a leakage-safe self-supervised training set.
+- v4 index channels: a CSR bipartite commit click-graph walk, a hunk-aligned IBM Model 1 statistical translation channel, mined change-set grammar with setCompletion, deterministic key-concept query term weighting, and `history_terms` / `anchor_terms` doc expansion fields.
+- v4 performance: the entity directory is served from SQLite with exact MaxScore BM25F pruning, a typed-array CSR graph snapshot hydrates lazily, and learned artefacts keep a canonical ordering across v8.
+- The brief projects composite subtasks through the v4 ranker and change grammar, sizes itself with conformal prediction sets, and packs evidence with an exact leximin / Nash-welfare DP knapsack.
+- `@simt-dev/bench`: pinned v4 held-out, masked, verbose and composite strata; BH non-inferiority gates with a per-task regression ledger; a reproducible failure-forensics command; and the completed paired v3-vs-v4 qualification and scale report.
+- `simt plan list` lists every active plan, research and review across configured directories, including documents without tracker rows; archives are counted by default (`--all`, `--archived`), with text and JSON output. `simt plan next` and `plan done` gain a `--doc` flag.
+
+### Changed
+
+- `@simt-dev/bench` reaches its core modules through exact `simt-dev/src/...` exports; the six modules it imports are now declared in the core `exports` map.
+
+### Fixed
+
+- The release classifier resolved a tagged HEAD with `git describe HEAD`, an empty self-diff that read a full release as content-only; it now steps back to the previous tag.
+- The focused pre-push gate proved a `node --test` run by its parsed test results rather than file-name mentions, so a run that executed is no longer reported unproven.
+- CI runs the suite on the newest 24.x instead of the v24.0.0 floor pin, whose ExperimentalWarnings corrupted `--json` output (ADR-271).
+- Concurrent index builders no longer race on a shared temp file: the CSR and commit-graph snapshot writers named their temp file by `process.pid` alone, so two `reindex` builders in one process wrote to the same path and the second rename failed with ENOENT; each now uses a per-write unique suffix.
+- The `doc` flag (plan next|done) is now described in `--help`; the parser accepted it but `--all` never documented it, which the help-mirror test caught.
+
 ## [0.14.0] — 2026-11-29
 
 Retrieval v3 becomes the default: a field-weighted SQLite index with calibrated

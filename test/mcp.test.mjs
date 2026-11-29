@@ -502,7 +502,7 @@ test('mcp: templates are listed, and they name the two schemes', async () => {
   for (const version of SUPPORTED_VERSIONS) {
     const r = await handle(at(version, 'resources/templates/list'), TOOLS);
     const uris = r.result.resourceTemplates.map((t) => t.uriTemplate);
-    assert.deepEqual(uris.sort(), ['simt://decisions/{adr}', 'simt://rules/{id}']);
+    assert.deepEqual(uris.sort(), ['simt://decisions/{adr}', 'simt://decisions/{source}/{adr}', 'simt://rules/{id}']);
   }
 });
 

@@ -67,6 +67,6 @@ test('a rule is served as its frontmatter and body, and a decision record is ser
 
 test('the templates name the handles a finding already prints', () => {
   const names = RESOURCE_TEMPLATES.map((template) => template.uriTemplate);
-  assert.deepEqual(names, ['simt://rules/{id}', 'simt://decisions/{adr}']);
+  assert.deepEqual(names, ['simt://rules/{id}', 'simt://decisions/{adr}', 'simt://decisions/{source}/{adr}']);
   for (const template of RESOURCE_TEMPLATES) assert.equal(template.mimeType, 'text/markdown');
 });

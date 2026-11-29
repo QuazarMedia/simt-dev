@@ -14,9 +14,9 @@
 // which the newest revision forbids because it is indistinguishable from an empty rule.
 
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 
-import { DECISIONS_DIR, loadDecisionsCached, redactEstate, redactInternalPaths } from '../decisions/index.mjs';
+import { loadDecisionAuthority } from '../decisions/authority.mjs';
+import { redactEstate, redactInternalPaths } from '../decisions/index.mjs';
 import { planNext } from '../plan/index.mjs';
 import { loadMdcRules } from '../projection/mdc.mjs';
 import { desiredRegion, loadRules } from '../projection/rules.mjs';
@@ -44,7 +44,14 @@ export const RESOURCE_TEMPLATES = [
     uriTemplate: `${DECISIONS_SCHEME}{adr}`,
     name: 'decisions',
     title: 'Decision records',
-    description: 'One decision record, including the rulings and the reasons they were given.',
+    description: 'One package decision record, including the rulings and the reasons they were given.',
+    mimeType: 'text/markdown',
+  },
+  {
+    uriTemplate: `${DECISIONS_SCHEME}{source}/{adr}`,
+    name: 'decisions-by-source',
+    title: 'Source-qualified decision records',
+    description: 'One package or repository decision record, addressed by source and ADR ID.',
     mimeType: 'text/markdown',
   },
 ];
@@ -58,8 +65,11 @@ export const RESOURCE_TEMPLATES = [
  * slash or a dot segment is refused rather than resolved: a resource URI is not a file
  * path, and the specification requires a server to reject one that tries to be.
  */
+const SOURCE_ID = /^[a-z][a-z0-9-]{0,63}$/u;
+const ENCODED_TRAVERSAL = /%(?:2e|2f|5c)/iu;
+
 function parseResourceUri(uri) {
-  if (typeof uri !== 'string') return null;
+  if (typeof uri !== 'string' || ENCODED_TRAVERSAL.test(uri) || uri.includes('\\')) return null;
   // `simt://kernel` is one resource and not a collection: there is no handle to split,
   // so it is matched whole, and anything that only looks like it (`simt://kernel/`)
   // falls through to the refusals below.
@@ -75,7 +85,14 @@ function parseResourceUri(uri) {
   // that does not exist, so it is refused here rather than resolved against a reader's
   // guess.
   if (name === 'plan') return id === 'next' ? { collection: 'plan', id: 'next' } : null;
-  if (name !== 'rules' && name !== 'decisions') return null;
+  if (name === 'decisions') {
+    if (handle.length === 1) return { collection: 'decisions', source: null, id: handle[0] };
+    if (handle.length === 2 && SOURCE_ID.test(handle[0]) && handle[1] && handle[1] !== '.' && handle[1] !== '..') {
+      return { collection: 'decisions', source: handle[0], id: handle[1] };
+    }
+    return null;
+  }
+  if (name !== 'rules') return null;
   return { collection: name, id };
 }
 
@@ -119,20 +136,19 @@ function kernelRegion(root) {
  * resource's text.
  */
 export async function listResources(root = process.cwd()) {
-  const [rules, mdc, { decisions }, region, plan] = await Promise.all([
+  const [rules, mdc, authority, region, plan] = await Promise.all([
     loadRules(null),
     loadMdcRules(),
-    // the shipped records through the shared cache (root locates the cache
-    // file; the directory stays the package's own, which is what is served).
-    loadDecisionsCached({ root, dir: DECISIONS_DIR, all: true }),
+    loadDecisionAuthority(root).catch(() => ({ records: [] })),
     kernelRegion(root),
     planNext(root, null),
   ]);
-  // `size` is the bytes on disk rather than the bytes served: `read` redacts a decision
-  // before sending it, so the served length is not knowable without reading the file, and
-  // a size that disagrees with the payload is worse than a size that rounds. The kernel
-  // and the slice have no such gap - both serve exactly what they list - so their sizes
-  // are the served ones.
+  const decisionEntries = (authority.records ?? []).map((record) => {
+    const id = record.sourceKind === 'package'
+      ? record.localId
+      : `${record.source}/${record.localId}`;
+    return resource('decisions', id, record.title ?? record.key, record.bytes ?? 0);
+  });
   return [
     {
       uri: 'simt://kernel',
@@ -157,7 +173,7 @@ export async function listResources(root = process.cwd()) {
     ...[...rules, ...mdc]
       .filter((rule) => rule.id !== null)
       .map((rule) => resource('rules', rule.id, rule.title ?? rule.id, rule.bytes)),
-    ...decisions.map((decision) => resource('decisions', decision.id, decision.title ?? decision.id, decision.bytes)),
+    ...decisionEntries,
   ].sort((a, b) => a.uri.localeCompare(b.uri));
 }
 
@@ -204,18 +220,28 @@ export async function readResource(uri, root = process.cwd()) {
     return { uri, mimeType: 'text/markdown', text: `${frontmatterOf(rule)}\n${rule.body ?? ''}`.trim() };
   }
 
-  // `loadDecisions` reads the index, not the records: it reports status, currency and
-  // byte count, and keeps no body. Reading the file the index named is one read of a
-  // record the reader has already asked for by id.
-  const { decisions } = await loadDecisionsCached({ root, dir: DECISIONS_DIR, all: true });
-  const decision = decisions.find((candidate) => candidate.id === parsed.id);
-  if (decision === undefined) return null;
-  const raw = await readFile(join(DECISIONS_DIR, decision.file), 'utf8');
-  const text = redactInternalPaths(redactEstate(raw)).trim();
-  // `bytes` is not a `ResourceContents` field: a client validating the result against
-  // the specification sees an unexpected property, and the length is `text.length` away
-  // .
-  return { uri, mimeType: 'text/markdown', text };
+  const authority = await loadDecisionAuthority(root).catch(() => ({ records: [] }));
+  const targetSource = parsed.source ?? 'simt';
+  const decision = (authority.records ?? []).find((candidate) => (
+    candidate.source === targetSource && candidate.localId === parsed.id
+  ));
+  if (decision === undefined || !decision.absolutePath) return null;
+  const raw = decision.text ?? await readFile(decision.absolutePath, 'utf8');
+  const body = decision.sourceKind === 'package'
+    ? redactInternalPaths(redactEstate(raw)).trim()
+    : raw.trim();
+  const meta = [
+    '---',
+    `key: ${decision.key}`,
+    `source: ${decision.source}`,
+    `authority: ${decision.sourceKind === 'package' ? 'baseline' : 'repository'}`,
+    `status: ${decision.status}`,
+    `effective: ${Boolean(decision.effective)}`,
+    `digest: ${decision.digest}`,
+    `conflicts: [${(decision.conflicts ?? []).join(', ')}]`,
+    '---',
+  ].join('\n');
+  return { uri, mimeType: 'text/markdown', text: `${meta}\n${body}` };
 }
 
 function frontmatterOf(rule) {

@@ -206,12 +206,15 @@ export const TOOLS_READ = [
       'Why a rule exists: a rule id for the decisions that settled it, or an ADR id for the rules that repeat it. An uncited rule is a finding, reported so.',
     inputSchema: {
       type: 'object',
-      properties: { what: { type: 'string', description: 'a rule id or ADR-NNN' } },
+      properties: {
+        what: { type: 'string', description: 'a rule id, ADR-NNN, or source:ADR-NNN' },
+        root: rootArg.properties.root,
+      },
       required: ['what'],
     },
     async run(args) {
       const what = typeof args?.what === 'string' ? args.what : '';
-      return rulesWhyFacts(null, what, {});
+      return rulesWhyFacts(rootOf(args), what, {});
     },
   },
 

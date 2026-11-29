@@ -174,10 +174,12 @@ function projectByRole(role, anchors, rankedPaths, { graph, tests, include, root
   return projected;
 }
 
-async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false } = {}) {
+async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null } = {}) {
   const queries = new Map();
   let structure;
-  const v3Options = v3 ? { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true } : {};
+  const v3Options = v3
+    ? { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, ...(retrieval ? { retrieval } : {}) }
+    : {};
   return Promise.all(tasks.map(async (task) => {
     if (!task.query) return { ...task, files: [], feedback: null, evidence: [] };
     const excluded = new Set(task.excludedPaths);
@@ -233,7 +235,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
 export async function assembleCompositeBrief({
   root, task, parts, paths, budget, flags, build, commands, section, subtask = null, retrieval = 'v3', nash = false, scopeSpans = false, seen = null, recordSeen = true,
 }) {
-  const isV3 = retrieval === 'v3';
+  const isV3 = retrieval === 'v3' || retrieval === 'v4';
   const need = (facets) => section === null || facets.includes(section);
   const [graph, repo, registry, lessons] = await Promise.all([
     loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true }),
@@ -246,7 +248,7 @@ export async function assembleCompositeBrief({
   const allowed = named === null ? null : new Set(named);
   const tests = testEdges({ files: graph.files, imports: graph.edges }, { root });
   const bound = bindSubtaskAnchors(parts, graph, { paths: named, scopes: repo.manifest?.work?.scopes });
-  const ranked = await retrieveSubtasks(root, graph, bound, allowed, tests, { v3: isV3 });
+  const ranked = await retrieveSubtasks(root, graph, bound, allowed, tests, { v3: isV3, retrieval });
   const { kind, tasks, obligations } = classifySubtaskIntents(clusterSubtasks(ranked));
   const basis = tasks.length > 1 ? 'the widest kind across ' + tasks.length + ' subtasks' : tasks[0]?.intent?.basis ?? 'no positive action';
   const plan = orderSubtasks(tasks, graph);
@@ -380,7 +382,7 @@ export async function assembleCompositeBrief({
   const rawItems = candidates.items();
   const seenState = await loadSeenState(root, seen ?? flags?.seen ?? null, { record: recordSeen });
   const { items, summary: seenSummary } = await applySeenWeights(rawItems, seenState);
-  const drillDown = detailCommands(task, tasks, { paths: named, selected: subtask, retrieval: isV3 ? 'v3' : 'v2' });
+  const drillDown = detailCommands(task, tasks, { paths: named, selected: subtask, retrieval: isV3 ? retrieval : 'v2' });
   const footerBytes = Math.min(350, Math.floor(budget / 4));
   const packed = buildCompactPacket(items, {
     budget,
@@ -401,7 +403,7 @@ export async function assembleCompositeBrief({
     ...(selected ? { decisions: selected.decisions } : {}),
     ...(seenSummary ? { seen: seenSummary } : {}),
     composite: {
-      retrieval: isV3 ? 'v3' : 'v2', subtasks: tasks, lanes, overlaps, taskOrder: { ...plan, obligations },
+      retrieval: isV3 ? retrieval : 'v2', subtasks: tasks, lanes, overlaps, taskOrder: { ...plan, obligations },
       constraints, subtaskCoverage: subtaskCoverage(tasks, items, packed.cut), drillDown,
       ...(structuredScopes ? { scopes: structuredScopes } : {}),
       ...(subtask === null ? {} : { selectedSubtask: subtask }),

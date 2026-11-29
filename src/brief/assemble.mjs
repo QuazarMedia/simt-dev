@@ -50,7 +50,7 @@ import { scopeHits } from '../index/govern.mjs';
 import { selectDecisions } from '../decisions/select.mjs';
 import { rankFiles, renderMap, spelledPaths } from '../index/map.mjs';
 import { embedTaskQuery } from '../index/vectors.mjs';
-import { isModernRetrieval } from '../index/retrieval-mode.mjs';
+import { isModernRetrieval, isV3OrHigher } from '../index/retrieval-mode.mjs';
 import { searchFtsBm25, searchFtsBm25FBundle } from '../index/store.mjs';
 import { coverage } from '../index/coverage.mjs';
 import { loadRegistry } from '../graph/load.mjs';
@@ -232,7 +232,7 @@ export async function assembleBrief({
 } = {}) {
   if (workScope !== null) return assembleScopedBrief({ root, task, budget, workScope, retrieval });
   const effectiveSeen = seen ?? flags?.seen ?? null;
-  const isV3 = retrieval === 'v3';
+  const isV3 = isV3OrHigher(retrieval);
   const effectiveScopeSpans = scopeSpans || isV3;
   // A view is the same packet with the other sections never collected, so it shares the
   // packer, the budget and the cut line rather than a second arithmetic (ADR-226).
@@ -395,6 +395,7 @@ export async function assembleBrief({
         qppFusion: true,
         sdm: true,
         hitsWalk: true,
+        retrieval,
       })
       : null;
     const ranked = v3Result?.ranked ?? rankFiles({ files, symbols, edges, fts, bm25, embeddings, queryVector, task });
@@ -709,7 +710,7 @@ export async function assembleBrief({
   return {
     root, kind, basis, task, scope, budget, items, packed, sections, proof: proofSummary,
     ...(selectedDecisions ? { decisions: selectedDecisions } : {}),
-    ...(isV3 ? { retrieval: 'v3' } : {}),
+    ...(isV3 ? { retrieval } : {}),
     ...(singleScopes ? { scopes: singleScopes } : {}),
     ...(seenSummary ? { seen: seenSummary } : {}),
   };

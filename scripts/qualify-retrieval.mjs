@@ -37,6 +37,7 @@ const lexOptions = {
   '+hits-walk': { hitsWalk: true },
   '+nash-pack': {},
   'full-v3': { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true },
+  'full-v4': { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v4' },
 };
 
 async function document(engine, root, command, args = [], flags = {}) {

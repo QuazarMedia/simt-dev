@@ -3,6 +3,7 @@ import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import { symbolKey, symbolNodePaths } from './bind.mjs';
 import { BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from './bm25f.mjs';
+import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
 import { directionalGraph, expandDirectional } from './directional.mjs';
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
 import { readFileHits, searchCommitIr } from './graph-read.mjs';
@@ -139,7 +140,7 @@ function prepareSeededStructure(graph, seedPaths) {
 
 // Exported so the scale harness can time the graph and coupling phases in
 // isolation; they are the engine's own walk, not a proxy.
-export function structuralHits({ nodes, byName, links }, paths, anchors, lexical, walkOpts = {}) {
+export function structuralHits({ nodes, byName, links }, paths, anchors, lexical, walkOpts = {}, limit = LIMIT) {
   const seeds = [];
   const seedPaths = new Set();
   for (const { path, matches: hits } of anchors.slice(0, SEED_CAP)) {
@@ -158,10 +159,10 @@ export function structuralHits({ nodes, byName, links }, paths, anchors, lexical
     const path = nodes.get(node);
     if (paths.has(path) && !seedPaths.has(path) && !best.has(path)) best.set(path, { path, score, witness });
   }
-  return [...best.values()].sort(byScore).slice(0, LIMIT);
+  return [...best.values()].sort(byScore).slice(0, limit);
 }
 
-export function couplingHits(rows, changes, anchors, paths, precomputedPartners = null) {
+export function couplingHits(rows, changes, anchors, paths, precomputedPartners = null, limit = LIMIT) {
   const sources = new Set(anchors.slice(0, 3).map(({ path }) => path));
   if (!sources.size) return [];
   const best = new Map();
@@ -181,7 +182,7 @@ export function couplingHits(rows, changes, anchors, paths, precomputedPartners 
   }
   const partners = precomputedPartners ?? conceptualPartners(rows, sources);
   for (const { path, source, score } of partners) record(path, 'conceptual', score, source);
-  return [...best.values()].map((row) => ({ ...row, score: row.conceptual + row.evolutionary })).sort(byScore).slice(0, LIMIT);
+  return [...best.values()].map((row) => ({ ...row, score: row.conceptual + row.evolutionary })).sort(byScore).slice(0, limit);
 }
 
 function matchedFields(rows, task, paths) {
@@ -262,7 +263,7 @@ function fastPathTokens(segment) {
   return tokens;
 }
 
-function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false, isMetaDoc = isMetaDocPath } = {}) {
+function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false, isMetaDoc = isMetaDocPath, limit = LIMIT } = {}) {
   const raw = String(task ?? '');
   const scopeMatch = raw.trim().match(/^[a-z]+\(([^)]+)\):/i);
   const scopeTokens = scopeMatch
@@ -409,7 +410,7 @@ function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false, is
     }
     if (score > 0) hits.push({ path, score });
   }
-  return hits.sort(byScore).slice(0, LIMIT);
+  return hits.sort(byScore).slice(0, limit);
 }
 
 function fuseChannels(lists, k = 40) {
@@ -465,7 +466,10 @@ export async function rankMapV2(root, graph, task, {
   exactOnly = false, feedbackEnabled = true, directional = true, includeTests = undefined,
   preloadedBundle = null, commitIr = false, commitRows = null, conceptMap = false, conceptRows = null,
   qppFusion = false, sdm = false, hitsWalk = false,
+  retrieval = null, channels = null, outputLimit = null,
 } = {}) {
+  const twoStage = retrieval === 'v4';
+  const stage1Limit = (key) => (twoStage ? STAGE1_CAPS[key] : LIMIT);
   const allPaths = new Set(graph.files.map(({ path }) => path));
   const decisions = new Map();
   for (const file of graph.files) {
@@ -505,7 +509,11 @@ export async function rankMapV2(root, graph, task, {
     : (path) => allPaths.has(path) && !isTestPath(path, root);
   const paths = { has: allowPath, size: allPaths.size };
 
-  const stems = stemBoosts(task, allPaths, allowPath, { excludeMetaDocs: intent !== 'docs', isMetaDoc: isMeta });
+  const stems = stemBoosts(task, allPaths, allowPath, {
+    excludeMetaDocs: intent !== 'docs',
+    isMetaDoc: isMeta,
+    limit: stage1Limit('stem'),
+  });
   const fileGraphAllow = intent === 'docs'
     ? allowPath
     : (path) => allowPath(path) && !isMeta(path);
@@ -515,7 +523,7 @@ export async function rankMapV2(root, graph, task, {
     symbols: graph.symbols,
     task,
     allowPath: fileGraphAllow,
-    limit: LIMIT,
+    limit: stage1Limit('resolver'),
   });
   const changed = new Set(overlayRows.map(({ ref }) => ref));
   const valid = ({ path }) => allowPath(path) && !changed.has(path);
@@ -566,7 +574,7 @@ export async function rankMapV2(root, graph, task, {
       score: (weighted / globalHigh) * prior + phraseBonus,
       phrase: phrases.get(row.path)?.phrase ?? [],
     };
-  }).sort(byScore).slice(0, LIMIT);
+  }).sort(byScore).slice(0, stage1Limit('bm25f'));
   const lexical = sdm
     ? rerankWithSdm(baseLexical, entityRows ?? overlayRows, task, { topK: 32 })
     : baseLexical;
@@ -583,7 +591,7 @@ export async function rankMapV2(root, graph, task, {
     ? nativeConceptualPartners(root, couplingSources)
     : null;
   const commitIrPromise = commitIr
-    ? searchCommitIr(root, task, { rows: commitRows, allowPath, limit: LIMIT })
+    ? searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') })
     : null;
   const hitsPromise = hitsWalk
     ? (graph.hits ? Promise.resolve(graph.hits) : readFileHits(root))
@@ -614,28 +622,64 @@ export async function rankMapV2(root, graph, task, {
       ? { ...row, score: row.score * 0.25 }
       : row)).sort(byScore)
     : lexical;
+  const directionalHits = directional
+    ? structuralHits(mapStructure, paths, exact, effectiveLexical, hitsWalk ? { hits: hitsMap, intent: walkIntent, cohesionDirs } : {}, stage1Limit('directional'))
+    : [];
+  const couplingList = coupling
+    ? couplingHits(fts ?? overlayRows, changes, couplingAnchors, paths, nativePartners, stage1Limit('coupling'))
+    : [];
+  const embeddingHits = queryVector && graph.embeddings?.length
+    ? rankByCosine(graph.embeddings, queryVector).filter(({ path }) => paths.has(path)).slice(0, stage1Limit('embedding'))
+    : [];
   const stemWeight = hasScope ? 1.6 : 0.70;
-  const lists = [
-    { id: 'entity', qppId: 'entity', weight: 3, items: tier1 },
-    ...(tier2.length ? [{ id: 'entity', qppId: tier1.length ? 'entity_tier2' : 'entity', weight: 0.35, items: tier2 }] : []),
-    { id: 'bm25f', weight: 2.35, items: effectiveLexical },
-    ...(stems.length ? [{ id: 'stem', weight: stemWeight, items: stems }] : []),
-    ...(fileGraph.resolver.length ? [{ id: 'resolver', weight: 0.65, items: fileGraph.resolver }] : []),
-    ...(directional && fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
-    {
-      id: 'directional',
-      weight: 0.9,
-      maxPhi: 1.0,
-      items: directional
-        ? structuralHits(mapStructure, paths, exact, effectiveLexical, hitsWalk ? { hits: hitsMap, intent: walkIntent, cohesionDirs } : {})
-        : [],
-    },
-    ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
-    { id: 'coupling', weight: 0.15, maxPhi: 1.0, items: coupling ? couplingHits(fts ?? overlayRows, changes, couplingAnchors, paths, nativePartners) : [] },
-  ];
-  if (queryVector && graph.embeddings?.length) {
-    const embedded = rankByCosine(graph.embeddings, queryVector).filter(({ path }) => paths.has(path));
-    lists.push({ id: 'embedding', weight: 1.5, items: embedded.slice(0, LIMIT) });
+  let lists;
+  let stage1Count = null;
+  if (twoStage) {
+    const registry = Array.isArray(channels) ? buildV4ChannelRegistry(channels) : (channels ?? buildV4ChannelRegistry());
+    const evaluated = await registry.evaluate({
+      root,
+      graph,
+      task,
+      intent,
+      hasScope,
+      tier1,
+      tier2,
+      exact,
+      effectiveLexical,
+      stems,
+      fileGraph,
+      directional,
+      directionalHits,
+      commitHits,
+      couplingHits: couplingList,
+      embeddingHits,
+      paths,
+      matched,
+      allowPath,
+      isMeta,
+    });
+    lists = evaluated.lists;
+    stage1Count = evaluated.stage1Pool.size;
+  } else {
+    lists = [
+      { id: 'entity', qppId: 'entity', weight: 3, items: tier1 },
+      ...(tier2.length ? [{ id: 'entity', qppId: tier1.length ? 'entity_tier2' : 'entity', weight: 0.35, items: tier2 }] : []),
+      { id: 'bm25f', weight: 2.35, items: effectiveLexical },
+      ...(stems.length ? [{ id: 'stem', weight: stemWeight, items: stems }] : []),
+      ...(fileGraph.resolver.length ? [{ id: 'resolver', weight: 0.65, items: fileGraph.resolver }] : []),
+      ...(directional && fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
+      {
+        id: 'directional',
+        weight: 0.9,
+        maxPhi: 1.0,
+        items: directionalHits,
+      },
+      ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
+      { id: 'coupling', weight: 0.15, maxPhi: 1.0, items: couplingList },
+    ];
+    if (embeddingHits.length) {
+      lists.push({ id: 'embedding', weight: 1.5, items: embeddingHits });
+    }
   }
   if (lists.every(({ items }) => items.length === 0)) {
     const allowedSet = allowTests ? allPaths : new Set([...allPaths].filter(allowPath));
@@ -643,11 +687,15 @@ export async function rankMapV2(root, graph, task, {
   }
   const tier = new Map(exact.map(({ path, tier: value }) => [path, value]));
   const fusion = qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null };
-  const ranked = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
+  const sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+  const ranked = twoStage
+    ? sorted.slice(0, outputLimit ?? STAGE1_CAPS.output)
+    : sorted;
   return {
     ranked,
     matched: matched.size,
+    ...(stage1Count !== null ? { stage1Count } : {}),
     evidence: explain
       ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path))), effectiveFeedback, fusion.qpp)
       : [],

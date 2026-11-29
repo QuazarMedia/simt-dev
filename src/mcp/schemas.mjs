@@ -368,7 +368,7 @@ export const output = {
       decisions: { type: 'array', items: { type: 'object' } },
       text: { type: 'string' },
       note: { type: ['string', 'null'] },
-      retrieval: { type: 'string', enum: ['v2', 'v3'] },
+      retrieval: { type: 'string', enum: ['v2', 'v3', 'v4'] },
       subtasks: { type: 'array', items: { type: 'object' } },
       lanes: { type: 'array', items: { type: 'object' } },
       overlaps: { type: 'array', items: { type: 'object' } },

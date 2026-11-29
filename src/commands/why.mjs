@@ -38,6 +38,7 @@ import { gitIndexStamp, readHeadShaFast, readSqliteBatch, signalsStat, treeDiges
 import { STAGED_IMPORTS_SQL } from '../index/graph-read.mjs';
 import { CITATIONS_BASIS_SQL, CITATIONS_PATH_SQL } from '../index/commit-citations.mjs';
 import { reportSubjects, resolvePathSubject, witnessLines } from './why-subjects.mjs';
+import { retrievalMode } from '../index/retrieval-mode.mjs';
 
 export const RULE_DIRS = ['rules', 'rules/stacks', 'rules/mdc', '.simt/profiles'];
 
@@ -168,8 +169,8 @@ async function registrySkills(root) {
 }
 
 export async function whyCommand(args, flags, commands = []) {
-  if (flags.retrieval !== undefined && !['v1', 'v2', 'v3'].includes(flags.retrieval)) {
-    return fail('unknown retrieval mode', EXIT.USAGE, 'pass --retrieval v1, v2 or v3');
+  if (flags.retrieval !== undefined && retrievalMode(flags.retrieval) === null) {
+    return fail('unknown retrieval mode', EXIT.USAGE, 'pass --retrieval v1, v2, v3 or v4');
   }
   const root = commandRoot(flags);
   const target = args[0];

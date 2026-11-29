@@ -11,6 +11,7 @@
 //   [32..)   JSON meta (padded to 8 bytes), followed by aligned typed arrays
 //            and UTF-8 string pools.
 
+import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -334,7 +335,10 @@ export function buildCsrBufferFromDb(db) {
 
 export async function writeCsrBuffer(root, buffer) {
   const target = join(root, CSR_FILE);
-  const tmp = `${target}.tmp.${process.pid}`;
+  // Unique per write, not per process: concurrent builders in one process share
+  // process.pid, so a pid-suffixed tmp name collides and the second rename hits
+  // ENOENT on the file the first write already moved into place.
+  const tmp = `${target}.tmp.${process.pid}.${randomUUID()}`;
   await writeFile(tmp, buffer);
   await rename(tmp, target);
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -283,7 +284,10 @@ export function decodeCommitCsrBuffer(buf) {
 
 export async function writeCommitCsr(root, buf) {
   const target = join(root, COMMIT_CSR_FILE);
-  const tmp = `${target}.${process.pid}.tmp`;
+  // Unique per write, not per process: concurrent builders in one process share
+  // process.pid, so a pid-suffixed tmp name collides and the second rename hits
+  // ENOENT on the file the first write already moved into place.
+  const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(tmp, buf);
   await rename(tmp, target);
 }

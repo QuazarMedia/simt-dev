@@ -163,6 +163,8 @@ export const BOOL_FLAGS = new Set([
   // plan archive: close a document with rows still open. The refusal is the default
   // because an archived unfinished plan stops being counted as work.
   'force',
+  // plan done: verify the given commit SHA exists in git before recording it.
+  'verify-sha',
 ]);
 
 export const VALUE_FLAGS = new Set([
@@ -264,8 +266,9 @@ export const VALUE_FLAGS = new Set([
   'reps',
   'regrade',
   'compare',
-  // plan done: the test command that proves the slice.
+  // plan done: the test command and optional note that prove or annotate the row.
   'test',
+  'note',
   'state',
   // slice finish: the Conventional Commits type for the commit it makes. A value,
   // not a boolean, because a row title cannot say whether the slice was a feat, a

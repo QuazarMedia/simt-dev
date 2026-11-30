@@ -4,22 +4,65 @@ import { readFile } from 'node:fs/promises';
 
 import { CLI } from '../name.mjs';
 import { commitJournal, journaledWriteFile } from '../journal.mjs';
+import { git } from '../sys/git.mjs';
 import { withWriteLock } from '../write/lock.mjs';
-import { clean, cleanToken, hitsFor, parseSliceRef, splitRow } from './parser.mjs';
+import { clean, cleanToken, escapeRegExp, hitsFor, parseDocument, parseSliceRef, splitRow } from './parser.mjs';
 
-function replaceState(cell, display) {
+export function replaceState(cell, display, fmt = null) {
   const trimmed = String(cell ?? '').trim();
   if (trimmed === '') return display;
-  const paren = trimmed.indexOf(' (');
-  const head = paren >= 0 ? trimmed.slice(0, paren) : trimmed;
-  const tail = paren >= 0 ? trimmed.slice(paren) : '';
-  const bold = head.startsWith('**');
-  return `${bold ? '**' : ''}${display}${bold ? '**' : ''}${tail}`;
+
+  const fullBold = trimmed.startsWith('**') && trimmed.endsWith('**') && trimmed.length > 4 && !trimmed.slice(2, -2).includes('**');
+  const inner = fullBold ? trimmed.slice(2, -2).trim() : trimmed;
+
+  const noteMatch = /^(\*\*)?([\s\S]*?)(\*\*)?(\s*(?:\(|—|–|:|\s-\s)[\s\S]*)$/.exec(inner);
+  let tail = '';
+  let head = inner;
+  if (noteMatch) {
+    const candidateHead = `${noteMatch[1] ?? ''}${noteMatch[2]}${noteMatch[3] ?? ''}`.trim();
+    const candidatePlain = cleanToken(candidateHead).toLowerCase();
+    const validHead = fmt ? fmt.readState(candidateHead) !== 'unknown' : candidatePlain !== '';
+    if (validHead) {
+      head = candidateHead;
+      tail = noteMatch[4];
+    }
+  }
+
+  if (fullBold) return `**${display}${tail}**`;
+  const headBold = head.startsWith('**') && head.endsWith('**') && head.length > 4;
+  return `${headBold ? '**' : ''}${display}${headBold ? '**' : ''}${tail}`;
 }
 
-function evidenceValue(fmt, existing, sha, test) {
-  if (existing.includes(sha)) return { value: existing, recorded: false, note: 'already recorded' };
-  const addition = test ? `${sha} · test: ${test}` : sha;
+export function evidenceValue(fmt, existing, sha, test, note = null) {
+  const tokens = [];
+  let recorded = false;
+  let resultNote = null;
+
+  if (sha) {
+    const shaWord = new RegExp(`\\b${escapeRegExp(sha)}\\b`, 'i');
+    if (shaWord.test(existing)) {
+      resultNote = 'already recorded';
+    } else {
+      const parts = [sha];
+      if (test) parts.push(`test: ${test}`);
+      if (note) parts.push(note);
+      tokens.push(parts.join(' · '));
+      recorded = true;
+    }
+  } else {
+    const parts = [];
+    if (test && !existing.includes(`test: ${test}`)) parts.push(`test: ${test}`);
+    if (note && !existing.includes(note)) parts.push(note);
+    if (parts.length > 0) {
+      tokens.push(parts.join(' · '));
+      recorded = true;
+    } else if (test || note) {
+      resultNote = 'already recorded';
+    }
+  }
+
+  if (tokens.length === 0) return { value: existing, recorded, note: resultNote };
+  const addition = tokens.join(' — ');
   const plain = clean(existing).toLowerCase();
   const blank = plain === '' || fmt.empty.has(plain);
   return { value: blank ? addition : `${existing} — ${addition}`, recorded: true, note: null };
@@ -31,7 +74,7 @@ function badCell(value, name) {
   return null;
 }
 
-function locate(text, slice) {
+function locate(text, slice, fmt = null) {
   const lines = text.split('\n');
   const idAt = (index) => {
     const line = lines[index];
@@ -39,20 +82,59 @@ function locate(text, slice) {
     return cleanToken(splitRow(line)[slice.idIdx] ?? '');
   };
   if (idAt(slice.line - 1) === slice.id) return { lines, index: slice.line - 1 };
+  if (fmt) {
+    const parsed = parseDocument(fmt, text);
+    const sameTable = parsed.rows.find((row) => row.id === slice.id && row.tableIndex === slice.tableIndex);
+    const anyRow = sameTable ?? parsed.rows.find((row) => row.id === slice.id);
+    if (anyRow) return { lines, index: anyRow.line - 1 };
+    return null;
+  }
   for (let i = 0; i < lines.length; i += 1) {
     if (idAt(i) === slice.id) return { lines, index: i };
   }
   return null;
 }
 
-export async function planDone(root, id, { sha = null, test = null, state = null, doc = null, dryRun = false, includeArchived = false } = {}, loadPlanStateFn) {
+export async function planDone(
+  root,
+  id,
+  { sha = null, test = null, note = null, state = null, doc = null, dryRun = false, includeArchived = false, verifySha = false } = {},
+  loadPlanStateFn,
+) {
   if (!id) return { root, error: 'plan done needs a slice id', remedy: `run: ${CLI} plan next` };
   const shaError = badCell(sha, 'sha');
   if (shaError) return { root, id, error: shaError, remedy: `run: ${CLI} plan done ${id} --yes` };
   const testError = badCell(test, 'test');
   if (testError) return { root, id, error: testError, remedy: `run: ${CLI} plan done ${id} --yes` };
-  if (sha && !/^[0-9a-f]{3,40}$/i.test(sha)) {
-    return { root, id, error: `${sha} is not a commit sha`, remedy: `pass the commit's own id, e.g. run: ${CLI} plan done ${id} $(git rev-parse HEAD) --yes` };
+  const noteError = badCell(note, 'note');
+  if (noteError) return { root, id, error: noteError, remedy: `run: ${CLI} plan done ${id} --yes` };
+
+  if (sha && !/^[0-9a-f]{7,64}$/i.test(sha)) {
+    return {
+      root,
+      id,
+      error: `${sha} is not a commit sha`,
+      remedy: `pass the commit's own id (7-64 hex chars), e.g. run: ${CLI} plan done ${id} $(git rev-parse HEAD) --yes`,
+    };
+  }
+  if (verifySha && !sha) {
+    return {
+      root,
+      id,
+      error: '--verify-sha requires a commit sha',
+      remedy: `pass a commit sha: run: ${CLI} plan done ${id} $(git rev-parse HEAD) --verify-sha --yes`,
+    };
+  }
+  if (verifySha && sha) {
+    const verified = await git(root, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], { allowFailure: true });
+    if (verified === null) {
+      return {
+        root,
+        id,
+        error: `commit ${sha} does not exist in git at ${root}`,
+        remedy: `check the sha with git log -n 5, then rerun: ${CLI} plan done ${id} <sha> --yes`,
+      };
+    }
   }
 
   const loaded = await loadPlanStateFn(root);
@@ -103,7 +185,7 @@ export async function planDone(root, id, { sha = null, test = null, state = null
       remedy: `remove or rename the duplicate row in ${slice.docName} before writing`,
     };
   }
-  const found = locate(slice.doc.text, slice);
+  const found = locate(slice.doc.text, slice, format);
   if (!found) {
     return { root, id: slice.id, error: `${slice.id} is no longer on line ${slice.line} of ${slice.docName}`, remedy: `run: ${CLI} plan status` };
   }
@@ -119,17 +201,19 @@ export async function planDone(root, id, { sha = null, test = null, state = null
     };
   }
   const from = cells[slice.stateIdx] ?? '';
-  cells[slice.stateIdx] = replaceState(from, display);
+  cells[slice.stateIdx] = replaceState(from, display, format);
 
   let evidenceRecorded = false;
   let evidenceNote = null;
-  if (sha && slice.evidenceIdx >= 0) {
-    const next = evidenceValue(format, cells[slice.evidenceIdx] ?? '', sha, test);
+  if ((sha || test || note) && slice.evidenceIdx >= 0) {
+    const next = evidenceValue(format, cells[slice.evidenceIdx] ?? '', sha, test, note);
     cells[slice.evidenceIdx] = next.value;
     evidenceRecorded = next.recorded;
     evidenceNote = next.note;
-  } else if (sha) {
-    evidenceNote = 'no evidence column in this tracker; the sha was not recorded';
+  } else if (sha || test || note) {
+    evidenceNote = sha
+      ? 'no evidence column in this tracker; the sha was not recorded'
+      : 'no evidence column in this tracker; the note was not recorded';
   }
 
   const eol = original.endsWith('\r') ? '\r' : '';
@@ -148,7 +232,7 @@ export async function planDone(root, id, { sha = null, test = null, state = null
       const snapshot = found.lines.join('\n');
       let lines = found.lines;
       if (current !== snapshot) {
-        const again = locate(current, slice);
+        const again = locate(current, slice, format);
         if (!again) {
           return { error: `${slice.id} disappeared from ${slice.docName} while this ran`, remedy: `run: ${CLI} plan status` };
         }
@@ -171,7 +255,12 @@ export async function planDone(root, id, { sha = null, test = null, state = null
     if (failure) return { root, id: slice.id, ...failure };
   }
 
-  const apply = `run: ${CLI} plan done ${slice.id}${sha ? ` ${sha}` : ''}${display === format.doneWrite ? '' : ` --state ${JSON.stringify(display)}`}${test ? ` --test ${JSON.stringify(test)}` : ''} --yes`;
+  const docOpt = doc ? ` --doc ${JSON.stringify(doc)}` : ref.hasColon ? ` --doc ${JSON.stringify(slice.docName)}` : '';
+  const stateOpt = display === format.doneWrite && (state == null || state === '') ? '' : ` --state ${JSON.stringify(display)}`;
+  const testOpt = test ? ` --test ${JSON.stringify(test)}` : '';
+  const noteOpt = note ? ` --note ${JSON.stringify(note)}` : '';
+  const verifyOpt = verifySha ? ' --verify-sha' : '';
+  const apply = `run: ${CLI} plan done ${slice.id}${sha ? ` ${sha}` : ''}${docOpt}${stateOpt}${testOpt}${noteOpt}${verifyOpt} --yes`;
   return {
     root,
     key: slice.key,
@@ -191,6 +280,7 @@ export async function planDone(root, id, { sha = null, test = null, state = null
     evidenceNote,
     sha: sha || null,
     test: test || null,
+    note: note || null,
     remedy: wouldChange && dryRun ? apply : null,
   };
 }

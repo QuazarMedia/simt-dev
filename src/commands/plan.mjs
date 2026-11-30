@@ -222,7 +222,11 @@ async function runNext(root, id, flags) {
 
 async function runArchive(root, id, flags) {
   const mode = writeMode(flags);
-  const result = await planArchive(root, id, { dryRun: !mode.apply, force: Boolean(flags.force) });
+  const result = await planArchive(root, id, {
+    dryRun: !mode.apply,
+    force: Boolean(flags.force),
+    doc: flags.doc ?? null,
+  });
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
   if (isJson(flags)) {
     emitJson({ ok: true, command: 'plan archive', ...result });
@@ -247,8 +251,10 @@ async function runDone(root, id, sha, flags) {
   const result = await planDone(root, id, {
     sha,
     test: flags.test ?? null,
+    note: flags.note ?? null,
     state: flags.state ?? null,
     doc: flags.doc ?? null,
+    verifySha: flags.verifySha === true,
     dryRun: !mode.apply,
   });
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
@@ -273,8 +279,10 @@ async function runDone(root, id, sha, flags) {
     lines.push(`changed  ${result.changed ? 'yes' : 'no'}  ${result.id}  ${result.doc}  line ${result.line}`);
     lines.push(result.from === result.to ? `state    ${result.to}` : `state    ${result.from} -> ${result.to}`);
   }
-  if (result.evidenceRecorded) lines.push(`evidence ${result.sha}${result.test ? `  test: ${result.test}` : ''}`);
-  else if (result.evidenceNote) lines.push(`note     ${result.evidenceNote}`);
+  if (result.evidenceRecorded) {
+    const parts = [result.sha, result.test ? `test: ${result.test}` : null, result.note].filter(Boolean);
+    lines.push(`evidence ${parts.join('  ')}`);
+  } else if (result.evidenceNote) lines.push(`note     ${result.evidenceNote}`);
   emit(lines.join('\n'));
   // After the report: the report says what, the diff shows it .
   emitDiffs(diffs, flags);

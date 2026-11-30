@@ -304,7 +304,7 @@ export async function reindex(root, opts = {}) {
   // destination that was added, deleted or renamed; its stored specifiers are
   // enough to re-resolve the edge without reading the blob again.
   const resolutionChanged = !force && Boolean(stored.meta.resolution) && stored.meta.resolution !== resolution;
-  const previous = await readBuildRows(root);
+  const previous = await readBuildRows(root, { needImports: resolutionChanged });
   const prior = new Map(previous.map((row) => [row.path, row]));
   const changed = [];
   for (const entry of listed) {
@@ -558,16 +558,19 @@ async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRe
  * `imports` is stored as JSON in `props`; a row written before that field
 existed has `null`, and a build that must re-resolve it re-extracts instead.
  */
-async function readBuildRows(root) {
-  const { rows, error } = await readSqliteRows(
-    root,
-    `select s.path as path, s.revision as blob, s.lang as lang, s.bytes as bytes,
-      json_extract(s.props, '$.pkg') as pkg,
-      json_extract(s.props, '$.hasLineFacts') as hasLineFacts,
-      json_extract(s.props, '$.imports') as imports,
-      json_extract(s.props, '$.resolution') as resolution
-      from sources s where s.kind = 'blob' order by s.path`,
-  );
+async function readBuildRows(root, { needImports = true } = {}) {
+  const sql = needImports
+    ? `select s.path as path, s.revision as blob, s.lang as lang, s.bytes as bytes,
+        json_extract(s.props, '$.pkg') as pkg,
+        json_extract(s.props, '$.hasLineFacts') as hasLineFacts,
+        json_extract(s.props, '$.imports') as imports,
+        json_extract(s.props, '$.resolution') as resolution
+        from sources s where s.kind = 'blob' order by s.path`
+    : `select s.path as path, s.revision as blob,
+        json_extract(s.props, '$.hasLineFacts') as hasLineFacts
+        from sources s where s.kind = 'blob'`;
+  const { rows, error } = await readSqliteRows(root, sql);
+  if (!needImports) return withReadError(rows, error);
   return withReadError(
     rows.map((row) => ({
       ...row,

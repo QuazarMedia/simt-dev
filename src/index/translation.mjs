@@ -336,16 +336,30 @@ export function writeTranslationModel(db, commitRecords, { root = null } = {}) {
   db.exec(TRANSLATION_MODEL_DDL);
   db.exec('delete from translation_model');
   const symbolsByPath = new Map();
-  for (const row of db.prepare(`select s.path, n.name, n.line
-    from nodes n join sources s on s.id = n.source_id
-    where s.kind = 'blob' and n.kind = 'symbol'
-    order by s.path, n.line, n.name`).all()) {
-    let list = symbolsByPath.get(row.path);
-    if (!list) {
-      list = [];
-      symbolsByPath.set(row.path, list);
+  const neededPaths = new Set();
+  for (const rec of commitRecords ?? []) {
+    const paths = rec?.paths ?? [];
+    if (!isUntangledCommit(paths, root)) continue;
+    for (const p of paths) neededPaths.add(p);
+  }
+  if (neededPaths.size > 0) {
+    const rows = neededPaths.size <= 512
+      ? db.prepare(`select s.path, n.name, n.line
+          from sources s cross join nodes n on n.source_id = s.id
+          where s.kind = 'blob' and s.path in (select value from json_each(?)) and n.kind = 'symbol'
+          order by s.path, n.line, n.name`).all(JSON.stringify([...neededPaths]))
+      : db.prepare(`select s.path, n.name, n.line
+          from nodes n join sources s on s.id = n.source_id
+          where s.kind = 'blob' and n.kind = 'symbol'
+          order by s.path, n.line, n.name`).all();
+    for (const row of rows) {
+      let list = symbolsByPath.get(row.path);
+      if (!list) {
+        list = [];
+        symbolsByPath.set(row.path, list);
+      }
+      list.push({ name: row.name, line: row.line ?? 0 });
     }
-    list.push({ name: row.name, line: row.line ?? 0 });
   }
   const observations = buildTranslationObservations(commitRecords, { root, symbolsByPath });
   const rows = fitTranslationModel(observations);

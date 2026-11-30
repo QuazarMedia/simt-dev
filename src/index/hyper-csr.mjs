@@ -76,6 +76,7 @@ export function buildHyperGraph({
   root = null,
   build = '',
 } = {}) {
+  const headSha = Array.isArray(commitRecords) && commitRecords.length ? (commitRecords[0]?.sha ?? '') : '';
   const uniquePaths = [...new Set(filePaths ?? files ?? [])].sort(cmp);
   const effectiveGrammar = changeGrammar ?? grammarRules ?? [];
   const F = uniquePaths.length;
@@ -411,6 +412,7 @@ export function buildHyperGraph({
 
   return {
     build,
+    headSha,
     multiFileCommits: C,
     fileCount: F,
     commitCount: C,
@@ -456,6 +458,7 @@ export function buildHyperGraph({
 export function encodeHyperCsrBuffer(hcg) {
   const metaBuf = Buffer.from(JSON.stringify({
     build: hcg.build ?? '',
+    headSha: hcg.headSha ?? '',
     multiFileCommits: hcg.multiFileCommits ?? hcg.commitCount ?? 0,
   }), 'utf8');
   const shaBuf = Buffer.from((hcg.commitShas ?? []).join('\0'), 'utf8');
@@ -607,6 +610,7 @@ export function decodeHyperCsrBuffer(buf) {
 
   return {
     build: meta.build ?? '',
+    headSha: meta.headSha ?? '',
     multiFileCommits: meta.multiFileCommits ?? C,
     fileCount: F,
     commitCount: C,

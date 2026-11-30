@@ -21,6 +21,7 @@ import {
   buildEntityHashTables,
   buildReverseAndSymEdgeIndex,
   hashTableByteLen,
+  patchConceptNeighborsFromDb,
   readHashTable,
   writeHashTable,
 } from './csr-v2-sections.mjs';
@@ -55,7 +56,7 @@ function makeStringPool() {
   };
 }
 
-function encodeJoinedStrings(strings) {
+export function encodeJoinedStrings(strings) {
   if (!strings.length) return Buffer.alloc(0);
   return Buffer.from(strings.join('\0'), 'utf8');
 }
@@ -79,7 +80,7 @@ function splitNodeKey(key) {
   return { kind: 'extra', key };
 }
 
-export function buildCsrBufferFromDb(db) {
+export function buildCsrBufferFromDb(db, { priorConcepts = null, priorPathTables = null, priorHits = null } = {}) {
   const metaRows = db.prepare(
     "select key, value from meta where key in ('tree','build','fts_fields','git_index_stat','binding_version','binding_coverage','binding_unresolved','binding_star_exports','generated_regions_json')",
   ).all();
@@ -113,22 +114,34 @@ export function buildCsrBufferFromDb(db) {
     if (row.decision) decisions.push([i, row.decision]);
   }
 
-  const hitsHub = new Float64Array(N);
-  const hitsAuth = new Float64Array(N);
-  const hitsBarrel = new Uint8Array(N);
-  const hitsRows = db.prepare(
-    `select substr(key, 6) as path,
-       json_extract(props, '$.authority') as authority,
-       json_extract(props, '$.hub') as hub,
-       json_extract(props, '$.barrel') as barrel
-     from nodes where kind = 'file' and props is not null`,
-  ).all();
-  for (const row of hitsRows) {
-    const id = pathToId.get(row.path);
-    if (id === undefined) continue;
-    hitsAuth[id] = Number(row.authority ?? 0);
-    hitsHub[id] = Number(row.hub ?? 0);
-    hitsBarrel[id] = row.barrel ? 1 : 0;
+  let hitsHub;
+  let hitsAuth;
+  let hitsBarrel;
+  let hasHits;
+  if (priorHits && priorHits.N === N) {
+    hitsHub = priorHits.hitsHub;
+    hitsAuth = priorHits.hitsAuth;
+    hitsBarrel = priorHits.hitsBarrel;
+    hasHits = priorHits.hasHits;
+  } else {
+    hitsHub = new Float64Array(N);
+    hitsAuth = new Float64Array(N);
+    hitsBarrel = new Uint8Array(N);
+    const hitsRows = db.prepare(
+      `select substr(key, 6) as path,
+         json_extract(props, '$.authority') as authority,
+         json_extract(props, '$.hub') as hub,
+         json_extract(props, '$.barrel') as barrel
+       from nodes where kind = 'file' and props is not null`,
+    ).all();
+    for (const row of hitsRows) {
+      const id = pathToId.get(row.path);
+      if (id === undefined) continue;
+      hitsAuth[id] = Number(row.authority ?? 0);
+      hitsHub[id] = Number(row.hub ?? 0);
+      hitsBarrel[id] = row.barrel ? 1 : 0;
+    }
+    hasHits = hitsRows.length > 0;
   }
 
   const symRows = db.prepare(
@@ -145,7 +158,6 @@ export function buildCsrBufferFromDb(db) {
   const symMeta = new Uint16Array(S);
   const symNames = new Array(S);
   const symSigs = new Array(S);
-  const symLookup = new Map();
   let curFile = 0;
   for (let i = 0; i < S; i += 1) {
     const row = symRows[i];
@@ -159,7 +171,6 @@ export function buildCsrBufferFromDb(db) {
     symMeta[i] = (row.exported ? 0x8000 : 0) | (kindId & 0x7fff);
     symNames[i] = row.name ?? '';
     symSigs[i] = row.sig ?? '';
-    symLookup.set(`${row.path}\0${row.name}\0${row.line}`, i);
   }
   while (curFile < N) {
     curFile += 1;
@@ -203,6 +214,15 @@ export function buildCsrBufferFromDb(db) {
      order by src, e.kind, dst`,
   ).all();
   const SE = symEdgeRows.length;
+  const symLookup = new Map();
+  if (SE > 0) {
+    for (let fid = 0; fid < N; fid += 1) {
+      const p = paths[fid];
+      for (let sid = symOffsets[fid]; sid < symOffsets[fid + 1]; sid += 1) {
+        symLookup.set(`${p}\0${symNames[sid]}\0${symLines[sid]}`, sid);
+      }
+    }
+  }
   const symEdgeKinds = makeStringPool();
   const extraNodes = makeStringPool();
   const symEdgeSrcType = new Uint8Array(SE);
@@ -268,23 +288,35 @@ export function buildCsrBufferFromDb(db) {
     coDecayed[i] = Number(r.decayedWeight ?? 0);
   }
 
-  const pathsBuf = encodeJoinedStrings(paths);
+  const reusePathTables = priorPathTables && priorPathTables.N === N;
+  const pathsBuf = reusePathTables ? priorPathTables.pathsBuf : encodeJoinedStrings(paths);
   const blobsBuf = encodeJoinedStrings(blobs);
   const symNamesBuf = encodeJoinedStrings(symNames);
   const symSigsBuf = encodeJoinedStrings(symSigs);
 
-  const { symNameHash, stemHash, suffixHash } = buildEntityHashTables(paths, symNames, symOffsets);
+  const builtTables = buildEntityHashTables(paths, symNames, symOffsets, { skipPathTables: Boolean(reusePathTables) });
+  const symNameHash = builtTables.symNameHash;
+  const stemHash = reusePathTables ? priorPathTables.stemHash : builtTables.stemHash;
+  const suffixHash = reusePathTables ? priorPathTables.suffixHash : builtTables.suffixHash;
   const {
     inOffsets, inSources, symEdgeByFileOffsets, symEdgeByFileIds,
   } = buildReverseAndSymEdgeIndex(
     N, E, SE, edgeOffsets, edgeTargets, edgeKindIds, edgeKinds.list,
     symEdgeSrcFile, symEdgeDstFile,
   );
+  const patchedConcepts = priorConcepts
+    ? patchConceptNeighborsFromDb(db, N, pathToId, priorConcepts)
+    : null;
   const {
     hasConceptualNeighbors, conceptNbrOffsets, conceptNbrIds, conceptNbrWeights,
-  } = buildConceptNeighborsFromDb(db, N, pathToId);
+  } = patchedConcepts ?? buildConceptNeighborsFromDb(db, N, pathToId);
 
-  const hashSpec = (ht) => ({ K: ht.K, cap: ht.cap, postCount: ht.postCount, strBytes: ht.strBytes });
+  const hashSpec = (ht) => ({
+    K: ht.K,
+    cap: ht.cap,
+    postCount: ht.postCount ?? ht.postIds.length,
+    strBytes: ht.strBytes ?? ht.keysBuf.byteLength,
+  });
   const meta = {
     build: metaMap.get('build') ?? '',
     tree: metaMap.get('tree') ?? '',
@@ -305,7 +337,7 @@ export function buildCsrBufferFromDb(db) {
     decisions,
     symEdgeProps,
     cochangeCount: CC,
-    hasHits: hitsRows.length > 0,
+    hasHits,
     strLens: {
       paths: pathsBuf.byteLength,
       blobs: blobsBuf.byteLength,
@@ -322,7 +354,6 @@ export function buildCsrBufferFromDb(db) {
       conceptNbrCount: conceptNbrIds.length,
     },
   };
-  const metaBuf = Buffer.from(JSON.stringify(meta), 'utf8');
 
   const arrays = [
     fileBytes, fileLang, filePkg,
@@ -337,12 +368,21 @@ export function buildCsrBufferFromDb(db) {
     inOffsets, inSources, symEdgeByFileOffsets, symEdgeByFileIds,
     conceptNbrOffsets, conceptNbrIds, conceptNbrWeights,
   ];
+  return encodeCsrBufferFromParts({
+    meta, N, S, E, SE,
+    arrays,
+    strBufs: [pathsBuf, blobsBuf, symNamesBuf, symSigsBuf],
+    hashTables: [symNameHash, stemHash, suffixHash],
+    v2Arrays,
+  });
+}
 
+export function encodeCsrBufferFromParts({ meta, N, S, E, SE, arrays, strBufs, hashTables, v2Arrays }) {
+  const metaBuf = Buffer.from(JSON.stringify(meta), 'utf8');
   let total = HEADER_BYTES + align8(metaBuf.byteLength);
   for (const arr of arrays) total += align8(arr.byteLength);
-  total += align8(pathsBuf.byteLength) + align8(blobsBuf.byteLength)
-    + align8(symNamesBuf.byteLength) + align8(symSigsBuf.byteLength);
-  total += hashTableByteLen(symNameHash) + hashTableByteLen(stemHash) + hashTableByteLen(suffixHash);
+  for (const sb of strBufs) total += align8(sb.byteLength);
+  for (const ht of hashTables) total += hashTableByteLen(ht);
   for (const arr of v2Arrays) total += align8(arr.byteLength);
 
   const out = Buffer.alloc(total);
@@ -364,13 +404,11 @@ export function buildCsrBufferFromDb(db) {
     out.set(view, offset);
     offset += align8(arr.byteLength);
   }
-  for (const strBuf of [pathsBuf, blobsBuf, symNamesBuf, symSigsBuf]) {
+  for (const strBuf of strBufs) {
     strBuf.copy(out, offset);
     offset += align8(strBuf.byteLength);
   }
-  offset = writeHashTable(out, offset, symNameHash);
-  offset = writeHashTable(out, offset, stemHash);
-  offset = writeHashTable(out, offset, suffixHash);
+  for (const ht of hashTables) offset = writeHashTable(out, offset, ht);
   for (const arr of v2Arrays) {
     const view = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
     out.set(view, offset);
@@ -379,24 +417,8 @@ export function buildCsrBufferFromDb(db) {
   return out;
 }
 
-export async function writeCsrBuffer(root, buffer) {
-  const target = join(root, CSR_FILE);
-  // Unique per write, not per process: concurrent builders in one process share
-  // process.pid, so a pid-suffixed tmp name collides and the second rename hits
-  // ENOENT on the file the first write already moved into place.
-  const tmp = `${target}.tmp.${process.pid}.${randomUUID()}`;
-  await writeFile(tmp, buffer);
-  await rename(tmp, target);
-}
-
-export async function readCsrSnapshot(root) {
-  let raw;
-  try {
-    raw = await readFile(join(root, CSR_FILE));
-  } catch {
-    return null;
-  }
-  if (raw.byteLength < HEADER_BYTES) return null;
+export function decodeCsrSectionsBuffer(raw) {
+  if (!Buffer.isBuffer(raw) || raw.byteLength < HEADER_BYTES) return null;
   const magic = raw.toString('ascii', 0, 8);
   const version = raw.readUInt32LE(8);
   const isV2 = magic === MAGIC && version === FORMAT_VERSION;
@@ -449,16 +471,19 @@ export async function readCsrSnapshot(root) {
   const coSupp = take(Uint32Array, CC);
   const coDecayed = take(Float64Array, CC);
 
-  const takeStrings = (byteLen, expected) => {
-    if (!expected) return [];
-    const text = decoder.decode(buf.subarray(offset, offset + byteLen));
+  const takeStrBuf = (byteLen) => {
+    const sub = buf.subarray(offset, offset + byteLen);
     offset += align8(byteLen);
-    return text.split('\0');
+    return sub;
   };
-  const paths = takeStrings(meta.strLens.paths, N);
-  const blobs = takeStrings(meta.strLens.blobs, N);
-  const symNames = takeStrings(meta.strLens.symNames, S);
-  const symSigs = takeStrings(meta.strLens.symSigs, S);
+  const pathsBuf = takeStrBuf(meta.strLens.paths);
+  const blobsBuf = takeStrBuf(meta.strLens.blobs);
+  const symNamesBuf = takeStrBuf(meta.strLens.symNames);
+  const symSigsBuf = takeStrBuf(meta.strLens.symSigs);
+  const paths = N ? decoder.decode(pathsBuf).split('\0') : [];
+  const blobs = N ? decoder.decode(blobsBuf).split('\0') : [];
+  const symNames = S ? decoder.decode(symNamesBuf).split('\0') : [];
+  const symSigs = S ? decoder.decode(symSigsBuf).split('\0') : [];
 
   let v2 = null;
   if (isV2 && meta.v2) {
@@ -491,8 +516,8 @@ export async function readCsrSnapshot(root) {
     };
   }
 
-  const csrView = createCsrView({
-    meta, N, S, E, SE, CC,
+  return {
+    isV2, meta, N, S, E, SE, CC,
     fileBytes, fileLang, filePkg,
     hitsHub, hitsAuth, hitsBarrel,
     edgeOffsets, edgeTargets, edgeWeights, edgeKindIds,
@@ -501,8 +526,32 @@ export async function readCsrSnapshot(root) {
     symEdgeSrcFile, symEdgeDstFile, symEdgeKindIds, symEdgeOwnerFile,
     coSrc, coDst, coConf, coLift, coSupp, coDecayed,
     paths, blobs, symNames, symSigs,
+    strBufs: [pathsBuf, blobsBuf, symNamesBuf, symSigsBuf],
     v2,
-  });
+  };
+}
+
+export async function writeCsrBuffer(root, buffer) {
+  const target = join(root, CSR_FILE);
+  // Unique per write, not per process: concurrent builders in one process share
+  // process.pid, so a pid-suffixed tmp name collides and the second rename hits
+  // ENOENT on the file the first write already moved into place.
+  const tmp = `${target}.tmp.${process.pid}.${randomUUID()}`;
+  await writeFile(tmp, buffer);
+  await rename(tmp, target);
+}
+
+export async function readCsrSnapshot(root) {
+  let raw;
+  try {
+    raw = await readFile(join(root, CSR_FILE));
+  } catch {
+    return null;
+  }
+  const decoded = decodeCsrSectionsBuffer(raw);
+  if (!decoded) return null;
+  const { meta } = decoded;
+  const csrView = createCsrView(decoded);
 
   return {
     meta,

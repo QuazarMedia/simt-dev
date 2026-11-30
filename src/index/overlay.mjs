@@ -157,6 +157,7 @@ const byEdge = (a, b) => `${a.src}\u0000${a.kind}\u0000${a.dst}`.localeCompare(`
 /** A prefix with a slash is a subtree; a bare name is that segment anywhere in the path. */
 function under(path, prefix) {
   if (prefix.includes('/')) return path === prefix || path.startsWith(`${prefix}/`);
+  if (!path.includes(prefix)) return false;
   return path.split('/').includes(prefix);
 }
 

@@ -25,14 +25,16 @@ import { COMMIT_FTS_DDL } from './commit-ir.mjs';
 import {
   buildCommitCsr, COMMIT_GRAPH_DDL, encodeCommitCsrBuffer, writeCommitCsr,
 } from './commit-walk.mjs';
+import { writeHyperCsr } from './hyper-walk.mjs';
+import { patchOrBuildHyperCsrFromDb } from './hyper-patch.mjs';
 import {
-  buildHyperGraphFromDb, encodeHyperCsrBuffer, writeHyperCsr,
-} from './hyper-walk.mjs';
-import {
-  buildCodeLsaFromDb, encodeCodeLsaBuffer, writeCodeLsa,
+  buildCodeLsaFromDb, decodeCodeLsaBuffer, encodeCodeLsaBuffer,
+  LATENT_SVD_FILE, writeCodeLsa,
 } from './code-lsa.mjs';
+import { foldInCodeLsa } from './code-lsa-patch.mjs';
 import { DOC_EXPANSION_STATE_DDL, syncDocExpansionInDb } from './doc-expansion.mjs';
 import { syncLearningFromDb } from './ranker.mjs';
+import { REFIT_MIN_COMMITS, shouldRefitModels } from './training.mjs';
 import { TRANSLATION_MODEL_DDL } from './translation.mjs';
 import {
   CONCEPT_MAP_DDL, CONCEPT_SOURCES_DDL, rebuildConceptMapTable, writeConceptSources,
@@ -44,8 +46,9 @@ import { persistFileHits } from './hits.mjs';
 import { BINDING_VERSION } from './bind.mjs';
 import { BM25F_FIELDS } from './bm25f.mjs';
 import { lexicalWriter } from './lexical-store.mjs';
-import { persistSymbolGraph } from './symbol-persist.mjs';
-import { buildCsrBufferFromDb, writeCsrBuffer } from './csr-snapshot.mjs';
+import { persistSymbolGraph, persistSymbolGraphIncremental } from './symbol-persist.mjs';
+import { writeCsrBuffer } from './csr-snapshot.mjs';
+import { patchOrBuildCsrFromDb } from './csr-patch.mjs';
 import { flushBmwSync, prepareBmwSyncFromDb } from './bmw-index.mjs';
 
 const FTS_TOKENIZER = 'tokenize = "unicode61 remove_diacritics 2"';
@@ -245,6 +248,7 @@ const EDGES_DDL = `create table if not exists edges(
 const INDEXES = `
 create index if not exists idx_edges_dst on edges(dst_id, kind);
 create index if not exists idx_edges_dst_key on edges(kind, dst_key, src_id);
+create index if not exists idx_edges_import_dst on edges(kind, dst_id) where kind = 'import' and dst_id is not null;
 create index if not exists idx_edges_owner on edges(owner_source_id);
 create index if not exists idx_nodes_source on nodes(source_id);
 create index if not exists idx_nodes_kind_name on nodes(kind, name);
@@ -447,6 +451,11 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   let priorBuild = '';
   let invalidatedFielded = false;
   let expansionTouched = new Set();
+  let symbolsChanged = true;
+  let importEdgesChanged = true;
+  let docLinksChanged = true;
+  let symEdgesChanged = false;
+  let hitsChanged = true;
   try {
     db.exec('pragma journal_mode = WAL');
     db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT_MS}`);
@@ -478,7 +487,14 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     priorBuild = db.prepare("select value from meta where key = 'build'").get()?.value ?? '';
     const fieldedWasBuilt = db.prepare("select value from meta where key = 'fts_fields'").get()?.value === '1';
     invalidatedFielded = fieldedWasBuilt && !meta.fielded;
-    if (invalidatedFielded) db.exec('delete from fts');
+    db.exec('create table if not exists fts_node_map(fts_rowid integer primary key, node_id integer not null); create index if not exists idx_fts_node_map_node on fts_node_map(node_id)');
+    if (invalidatedFielded) db.exec('delete from fts; delete from fts_node_map');
+    if (!cold && meta.fielded && !invalidatedFielded) {
+      const hasFtsMap = db.prepare('select 1 as ok from fts_node_map limit 1').get()?.ok === 1;
+      if (!hasFtsMap && db.prepare('select 1 as ok from fts limit 1').get()?.ok === 1) {
+        db.exec('insert into fts_node_map(fts_rowid, node_id) select rowid, node_id from fts');
+      }
+    }
     const lexical = lexicalWriter(db, {
       enabled: meta.fielded && (next.length > 0 || removed.length > 0),
       invalidated: invalidatedFielded,
@@ -493,6 +509,35 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       if (!ftsCols.includes('string_literals') || !ftsCols.includes('history_terms')) {
         db.exec('drop table fts');
         db.exec(FTS_SCHEMA);
+        db.exec('delete from fts_node_map');
+      }
+    }
+    const trackSmallInc = !cold && !meta.hitsRefresh && !meta.conceptMapRefresh
+      && next.length > 0 && next.length <= 16 && removed.length === 0 && !(meta.edgeOwners?.length);
+    const oldStateByPath = new Map();
+    if (trackSmallInc) {
+      const srcStmt = db.prepare(
+        `select id, json_extract(props, '$.bindings') as bindings, json_extract(props, '$.docLinks') as docLinks
+         from sources where kind = 'blob' and path = ?`,
+      );
+      const edgeStmt = db.prepare(
+        `select kind, dst_key as dst from edges where owner_source_id = ? and kind != 'contains' and coalesce(props, '') = '' order by kind, dst_key`,
+      );
+      const symStmt = db.prepare(
+        `select name, line, json_extract(props, '$.sig') as sig, json_extract(props, '$.exported') as exported
+         from nodes where source_id = ? and kind = 'symbol' order by line, name`,
+      );
+      const conStmt = db.prepare('select prose_terms as prose, code_terms as code from concept_sources where source_id = ?');
+      for (const row of next) {
+        const s = srcStmt.get(row.path);
+        if (!s) continue;
+        oldStateByPath.set(row.path, {
+          bindings: s.bindings ?? null,
+          docLinks: s.docLinks ?? null,
+          edges: edgeStmt.all(s.id).map((e) => `${e.kind}\0${e.dst}`).join('\n'),
+          symbols: symStmt.all(s.id).map((y) => `${y.name}\0${y.line}\0${y.exported ? 1 : 0}\0${y.sig ?? ''}`).join('\n'),
+          concept: conStmt.get(s.id) ?? null,
+        });
       }
     }
     // `prepare` compiles only the FIRST statement in a string : a
@@ -501,7 +546,10 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     const dropDependents = [
       db.prepare('delete from vectors where node_id in (select id from nodes where source_id = ?)'),
       db.prepare('delete from fts_legacy where node_id in (select id from nodes where source_id = ?)'),
-      ...(meta.fielded ? [db.prepare('delete from fts where node_id in (select id from nodes where source_id = ?)')] : []),
+      ...(meta.fielded ? [
+        db.prepare('delete from fts where rowid in (select fts_rowid from fts_node_map where node_id in (select id from nodes where source_id = ?))'),
+        db.prepare('delete from fts_node_map where node_id in (select id from nodes where source_id = ?)'),
+      ] : []),
       db.prepare('delete from edges where owner_source_id = ?'),
       db.prepare('delete from path_suffixes where source_id = ?'),
       db.prepare('delete from nodes where source_id = ?'),
@@ -519,6 +567,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     const addFts = db.prepare('insert into fts_legacy(body, node_id, kind) values (?, ?, ?)');
     const addFielded = meta.fielded ? db.prepare(`insert into fts(${BM25F_FIELDS.join(', ')}, node_id, kind)
       values (${BM25F_FIELDS.map(() => '?').join(', ')}, ?, ?)`) : null;
+    const addFtsNodeMap = meta.fielded ? db.prepare('insert or replace into fts_node_map(fts_rowid, node_id) values (?, ?)') : null;
     const addTri = db.prepare('insert into fts_tri(kind, ref, body) values (?, ?, ?)');
     // A changed file rebuilds its rows, but the trigram table is keyed by path rather
     // than node id, so nothing else deletes the old bodies. Left in place, a file that
@@ -609,8 +658,10 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       const entry = ids.get(row.ref);
       if (!entry) continue;
       const res = addFielded.run(...BM25F_FIELDS.map((field) => row[field] ?? ''), entry.nodeId, row.kind);
+      const rowid = Number(res.lastInsertRowid);
+      addFtsNodeMap.run(rowid, entry.nodeId);
       if (!firstFtsRowidBySource.has(entry.sourceId)) {
-        firstFtsRowidBySource.set(entry.sourceId, Number(res.lastInsertRowid));
+        firstFtsRowidBySource.set(entry.sourceId, rowid);
       }
     }
     lexical?.add(meta.fieldedRows ?? [], ids);
@@ -621,17 +672,79 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       const dims = Number.isInteger(row.dims) ? row.dims : Math.floor(vecBlob.byteLength / 4);
       upsertVector.run(entry.nodeId, row.model ?? '', dims, vecBlob);
     }
+    let bindingsChanged = true;
+    let conceptSourcesChanged = true;
+    if (trackSmallInc) {
+      const symsByPath = new Map();
+      for (const s of symbols) {
+        let arr = symsByPath.get(s.path);
+        if (!arr) { arr = []; symsByPath.set(s.path, arr); }
+        arr.push(`${s.name}\0${s.line ?? 0}\0${s.exported ? 1 : 0}\0${s.sig ?? ''}`);
+      }
+      const edgesByPath = new Map();
+      for (const e of edges) {
+        if (e.kind === 'contains') continue;
+        let arr = edgesByPath.get(e.src);
+        if (!arr) { arr = []; edgesByPath.set(e.src, arr); }
+        arr.push(`${e.kind}\0${e.dst}`);
+      }
+      const conceptByPath = new Map((meta.conceptRows ?? []).map((r) => [r.path, r]));
+      symbolsChanged = false;
+      importEdgesChanged = false;
+      bindingsChanged = false;
+      docLinksChanged = Boolean(meta.governance && next.some((r) => r.path.startsWith('docs/') || r.path.startsWith('rules/')));
+      conceptSourcesChanged = false;
+      for (const row of next) {
+        const old = oldStateByPath.get(row.path);
+        if (!old) {
+          if (symsByPath.has(row.path)) symbolsChanged = true;
+          if (edgesByPath.has(row.path)) importEdgesChanged = true;
+          if (row.bindings?.namedImports?.length || row.bindings?.reexports?.length) bindingsChanged = true;
+          if (row.docLinks?.length) docLinksChanged = true;
+          const con = conceptByPath.get(row.path);
+          if (con && (con.proseTerms.length || con.codeTerms.length)) conceptSourcesChanged = true;
+          continue;
+        }
+        const newSyms = (symsByPath.get(row.path) ?? []).sort().join('\n');
+        const oldSyms = old.symbols ? old.symbols.split('\n').sort().join('\n') : '';
+        if (newSyms !== oldSyms) symbolsChanged = true;
+        const newEdges = (edgesByPath.get(row.path) ?? []).sort().join('\n');
+        if (newEdges !== old.edges) importEdgesChanged = true;
+        if (JSON.stringify(row.bindings ?? null) !== old.bindings) bindingsChanged = true;
+        if (JSON.stringify(row.docLinks ?? null) !== (old.docLinks ?? 'null')) docLinksChanged = true;
+        const con = conceptByPath.get(row.path);
+        if (con && (!old.concept || con.proseTerms.join(' ') !== old.concept.prose || con.codeTerms.join(' ') !== old.concept.code)) {
+          conceptSourcesChanged = true;
+        }
+      }
+    }
     const upsertMeta = db.prepare(
       'insert into meta(key, value) values (?, ?) on conflict(key) do update set value = excluded.value',
     );
     const priorBinding = db.prepare("select value from meta where key = 'binding_version'").get()?.value;
-    if (next.length || removed.length || meta.edgeOwners?.length || priorBinding !== String(BINDING_VERSION)) persistSymbolGraph(db);
-    if (next.length || removed.length || meta.edgeOwners?.length || meta.hitsRefresh) persistFileHits(db);
+    symEdgesChanged = false;
+    if (trackSmallInc && priorBinding === String(BINDING_VERSION)) {
+      if (symbolsChanged || bindingsChanged || importEdgesChanged) {
+        symEdgesChanged = persistSymbolGraphIncremental(db, next.map((r) => r.path));
+      }
+    } else if (next.length || removed.length || meta.edgeOwners?.length || priorBinding !== String(BINDING_VERSION)) {
+      persistSymbolGraph(db);
+      symEdgesChanged = true;
+    }
+    hitsChanged = Boolean(
+      cold || meta.hitsRefresh || removed.length > 0 || (meta.edgeOwners?.length ?? 0) > 0
+      || importEdgesChanged || symEdgesChanged,
+    );
+    if (hitsChanged || (!trackSmallInc && next.length > 0)) {
+      if (next.length || removed.length || meta.edgeOwners?.length || meta.hitsRefresh || cold) {
+        persistFileHits(db);
+      }
+    }
     if (meta.cochange) writeCochange(db, meta.cochange);
     if (meta.governance) writeGovernance(db, meta.governance);
     if (meta.citations) writeCitations(db, meta.citations);
     if (meta.conceptRows?.length) writeConceptSources(db, meta.conceptRows, ids);
-    if (next.length || removed.length || meta.cochange || meta.governance || meta.conceptMapRefresh) {
+    if (cold || removed.length || meta.cochange || meta.conceptMapRefresh || conceptSourcesChanged || docLinksChanged) {
       rebuildConceptMapTable(db);
     }
     if (meta.fielded) {
@@ -730,23 +843,87 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
         commitRecords: meta.cochange?.commitRecords ?? null,
       });
     }
-    csrBuffer = buildCsrBufferFromDb(db);
+    const changedPaths = next.map((r) => r.path);
+    csrBuffer = patchOrBuildCsrFromDb(db, root, {
+      cold,
+      priorBuild,
+      changedPaths,
+      removedPaths: removed,
+      edgeOwners: meta.edgeOwners ?? [],
+      hitsChanged,
+      symbolsChanged,
+      edgesChanged: importEdgesChanged,
+      symEdgesChanged,
+      cochangeChanged: Boolean(meta.cochange),
+    });
     if (meta.cochange?.commitGraphRows) {
       commitCsrBuffer = encodeCommitCsrBuffer(
         buildCommitCsr(meta.cochange.commitGraphRows, { build: meta.build ?? '' }),
       );
     }
-    hyperCsrBuffer = encodeHyperCsrBuffer(buildHyperGraphFromDb(db, {
+    hyperCsrBuffer = patchOrBuildHyperCsrFromDb(db, root, {
+      cold,
+      priorBuild,
       commitRecords: meta.cochange?.commitRecords ?? null,
-      root,
+      changedPaths,
+      removedPaths: removed,
+      symbolsChanged,
+      edgesChanged: importEdgesChanged,
+      symEdgesChanged,
+      docLinksChanged,
+      cochangeRefreshed: Boolean(meta.cochange),
       build: meta.build ?? '',
-    }));
+    });
     if (meta.fielded) {
-      codeLsaBuffer = encodeCodeLsaBuffer(buildCodeLsaFromDb(db, {
-        commitRecords: meta.cochange?.commitRecords ?? null,
-        root,
-        build: meta.build ?? '',
-      }));
+      let lsaRecords = meta.cochange?.commitRecords ?? null;
+      if (!Array.isArray(lsaRecords)) {
+        const rawRec = db.prepare("select value from meta where key = 'commit_ir_records'").get()?.value;
+        if (rawRec) {
+          try { lsaRecords = JSON.parse(rawRec); } catch { lsaRecords = []; }
+        } else {
+          lsaRecords = [];
+        }
+      }
+      let priorLsa = null;
+      if (!cold && !invalidatedFielded && (changedPaths.length + removed.length) <= 64) {
+        try {
+          priorLsa = decodeCodeLsaBuffer(readFileSync(join(root, LATENT_SVD_FILE)));
+        } catch {
+          priorLsa = null;
+        }
+      }
+      const priorLsaHead = db.prepare("select value from meta where key = 'latent_svd_head'").get()?.value ?? '';
+      const lsaGate = shouldRefitModels(
+        priorLsaHead ? { head: priorLsaHead } : null,
+        lsaRecords,
+        { minNewCommits: REFIT_MIN_COMMITS },
+      );
+      const canFoldIn = Boolean(
+        !cold && !invalidatedFielded && priorLsa && priorLsa.rank > 0 && priorLsa.vocabCount > 0
+        && (changedPaths.length + removed.length) <= 64
+        && ((!lsaRecords.length && !priorLsaHead) || !lsaGate.refit),
+      );
+      const folded = canFoldIn
+        ? foldInCodeLsa(priorLsa, db, {
+          changedPaths,
+          removedPaths: removed,
+          commitRecords: lsaRecords,
+          root,
+          build: meta.build ?? '',
+        })
+        : null;
+      if (folded) {
+        codeLsaBuffer = encodeCodeLsaBuffer(folded);
+      } else {
+        codeLsaBuffer = encodeCodeLsaBuffer(buildCodeLsaFromDb(db, {
+          commitRecords: lsaRecords,
+          root,
+          build: meta.build ?? '',
+        }));
+        const headSha = Array.isArray(lsaRecords) && lsaRecords.length ? (lsaRecords[0]?.sha ?? '') : '';
+        db.prepare('insert into meta(key, value) values (?, ?) on conflict(key) do update set value = excluded.value')
+          .run('latent_svd_head', headSha);
+      }
     }
     const touchedPaths = new Set([...next.map((r) => r.path), ...removed, ...expansionTouched]);
     bmwPlan = prepareBmwSyncFromDb(db, root, {

@@ -20,21 +20,22 @@ const MAX_RANK = 64;
 const OVERSAMPLE = 8;
 const POWER_ITERS = 8;
 const LANDMARK_LIMIT = 2500;
-const SPPMI_SHIFT = 2;
+export const SPPMI_SHIFT = 2;
 const MIN_COS = 0.12;
-const MAX_FILE_BRIDGE_TERMS = 24;
+export const MAX_FILE_BRIDGE_TERMS = 24;
 
-const CODE_NOISE = new Set([
+export const CODE_LSA_NOISE = new Set([
   'async', 'await', 'bool', 'boolean', 'class', 'const', 'default', 'else', 'enum',
   'error', 'export', 'extends', 'false', 'func', 'function', 'impl', 'import', 'interface',
   'null', 'number', 'object', 'private', 'public', 'return', 'static', 'string', 'struct',
   'super', 'switch', 'this', 'throw', 'true', 'type', 'typeof', 'undefined', 'void', 'while',
 ]);
+const CODE_NOISE = CODE_LSA_NOISE;
 
 const align8 = (n) => (n + 7) & ~7;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
 
-function extractTokens(text, cap = 256) {
+export function extractCodeLsaTokens(text, cap = 256) {
   const counts = new Map();
   let total = 0;
   for (const { token: raw } of tokenizeIdentifiers(String(text ?? ''))) {
@@ -46,6 +47,7 @@ function extractTokens(text, cap = 256) {
   }
   return counts;
 }
+const extractTokens = extractCodeLsaTokens;
 
 function selectLandmarks(F, filePaths, churnCounts, isTestFn) {
   if (F <= LANDMARK_LIMIT) return Array.from({ length: F }, (_, i) => i);
@@ -400,6 +402,8 @@ export function buildCodeLsa({
 
   return {
     build,
+    totalWeight,
+    rowSums: Float32Array.from(rowSums),
     vocabCount: V,
     fileCount: F,
     rank: k,
@@ -424,6 +428,8 @@ function emptyCodeLsa({ build = '', filePaths = [], terms = [], termIdfs = new F
   const V = terms.length;
   return {
     build,
+    totalWeight: 0,
+    rowSums: new Float32Array(V),
     vocabCount: V,
     fileCount: F,
     rank: 0,
@@ -444,7 +450,14 @@ function emptyCodeLsa({ build = '', filePaths = [], terms = [], termIdfs = new F
 }
 
 export function encodeCodeLsaBuffer(lsa) {
-  const metaBuf = Buffer.from(JSON.stringify({ build: lsa.build ?? '' }), 'utf8');
+  const rowSumsB64 = lsa.rowSums?.length
+    ? Buffer.from(lsa.rowSums.buffer, lsa.rowSums.byteOffset, lsa.rowSums.byteLength).toString('base64')
+    : '';
+  const metaBuf = Buffer.from(JSON.stringify({
+    build: lsa.build ?? '',
+    totalWeight: lsa.totalWeight ?? 0,
+    ...(rowSumsB64 ? { rowSumsB64 } : {}),
+  }), 'utf8');
   const termsBuf = Buffer.from((lsa.terms ?? []).join('\0'), 'utf8');
   const pathsBuf = Buffer.from((lsa.filePaths ?? []).join('\0'), 'utf8');
   const { vocabCount: V, fileCount: F, rank: k, ftCount: FT } = lsa;
@@ -537,8 +550,18 @@ export function decodeCodeLsaBuffer(buf) {
   const termToId = new Map(terms.map((t, i) => [t, i]));
   const pathToId = new Map(filePaths.map((p, i) => [p, i]));
 
+  let rowSums = null;
+  if (typeof meta.rowSumsB64 === 'string' && meta.rowSumsB64) {
+    const raw = Buffer.from(meta.rowSumsB64, 'base64');
+    if (raw.byteLength === V * 4) {
+      rowSums = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+    }
+  }
+
   return {
     build: meta.build ?? '',
+    totalWeight: Number(meta.totalWeight ?? 0),
+    rowSums,
     vocabCount: V,
     fileCount: F,
     rank: k,
@@ -574,13 +597,24 @@ export async function readCodeLsa(root) {
 }
 
 export function buildCodeLsaFromDb(db, { commitRecords = null, root = null, build = '' } = {}) {
-  const files = db.prepare(
-    `select s.path as path, f.path_tokens, f.symbol_names, f.qual_names, f.headings, f.body, f.string_literals
+  // Scan FTS5 once rather than joining on unindexed `fts.node_id` per source row.
+  const fileRows = db.prepare(
+    `select s.path as path, n.id as nodeId
      from sources s
-     left join fts f on f.node_id = (select id from nodes n where n.source_id = s.id and n.kind = 'file' limit 1)
+     left join nodes n on n.source_id = s.id and n.kind = 'file'
      where s.kind = 'blob'
      order by s.path`,
   ).all();
+  const ftsByNode = new Map();
+  for (const row of db.prepare(
+    'select node_id as nodeId, path_tokens, symbol_names, qual_names, headings, body, string_literals from fts order by rowid',
+  ).all()) {
+    if (!ftsByNode.has(row.nodeId)) ftsByNode.set(row.nodeId, row);
+  }
+  const files = fileRows.map(({ path, nodeId }) => {
+    const f = nodeId != null ? ftsByNode.get(nodeId) : null;
+    return f ? { path, ...f } : { path };
+  });
 
   let records = commitRecords;
   if (!Array.isArray(records)) {

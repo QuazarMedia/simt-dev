@@ -11,6 +11,7 @@ export const DOC_EXPANSION_STATE_DDL = `create table if not exists doc_expansion
   history_terms text not null,
   anchor_terms text not null
 );
+create index if not exists idx_doc_expansion_nonempty on doc_expansion_state(source_id) where history_terms != '' or anchor_terms != '';
 create table if not exists doc_anchor_refs(
   source_id integer not null,
   target text not null,
@@ -132,7 +133,15 @@ export function computeHistoryTerms(commitRecords, {
   const keptForCommit = untangled.map((entry) => {
     const goldSet = new Set(entry.paths);
     const kept = [];
-    const baseScores = baseScoresForCommit ? baseScoresForCommit(entry) : null;
+    let baseScores = null;
+    if (baseScoresForCommit) {
+      const relevantPaths = new Set(goldSet);
+      for (const tok of entry.tokens) {
+        const files = commitTokenFileCounts.get(tok);
+        if (files) for (const f of files) relevantPaths.add(f);
+      }
+      baseScores = baseScoresForCommit(entry, relevantPaths);
+    }
 
     for (const tok of entry.tokens) {
       const corpusDf = termDf?.get(tok) ?? 0;
@@ -295,11 +304,9 @@ export function syncDocExpansionInDb(db, {
   db.exec(DOC_EXPANSION_STATE_DDL);
   if (!ids || ids.size === 0) return;
 
-  for (const path of removedPaths) {
-    // Cleanup handled by source_id deletion or orphan cleanup below.
-    void path;
+  if (rebuildAll || removedPaths.length > 0) {
+    db.exec('delete from doc_expansion_state where source_id not in (select id from sources where kind = \'blob\')');
   }
-  db.exec('delete from doc_expansion_state where source_id not in (select id from sources where kind = \'blob\')');
 
   // Record newly inserted first-section FTS rowids for changed files.
   const upsertState = db.prepare(`insert into doc_expansion_state(source_id, first_fts_rowid, history_terms, anchor_terms)
@@ -310,45 +317,138 @@ export function syncDocExpansionInDb(db, {
       anchor_terms = excluded.anchor_terms`);
   const updateFtsCols = db.prepare('update fts set history_terms = ?, anchor_terms = ? where rowid = ?');
 
-  const existingState = new Map();
-  for (const row of db.prepare('select source_id, first_fts_rowid, history_terms, anchor_terms from doc_expansion_state').all()) {
-    existingState.set(row.source_id, row);
-  }
+  const stateCount = rebuildAll
+    ? 0
+    : (db.prepare('select count(*) as n from doc_expansion_state').get()?.n ?? 0);
+  const sparseIncremental = !rebuildAll && stateCount > 0 && (stateCount + firstFtsRowidBySource.size >= ids.size);
 
-  // If cold or rebuildAll, backfill any missing `first_fts_rowid` in one pass.
-  if (rebuildAll || existingState.size < ids.size - firstFtsRowidBySource.size) {
-    for (const row of db.prepare('select n.source_id, min(f.rowid) as first_rowid from fts f join nodes n on n.id = f.node_id group by n.source_id').all()) {
-      if (!firstFtsRowidBySource.has(row.source_id)) firstFtsRowidBySource.set(row.source_id, row.first_rowid);
+  const existingState = new Map();
+  if (sparseIncremental) {
+    for (const row of db.prepare(
+      "select source_id, first_fts_rowid, history_terms, anchor_terms from doc_expansion_state where history_terms != '' or anchor_terms != ''",
+    ).all()) {
+      existingState.set(row.source_id, row);
+    }
+    if (changedPaths.length > 0) {
+      const changedIds = [];
+      for (const p of changedPaths) {
+        const entry = ids.get(p);
+        if (entry) changedIds.push(entry.sourceId);
+      }
+      if (changedIds.length > 0) {
+        for (const row of db.prepare(
+          'select source_id, first_fts_rowid, history_terms, anchor_terms from doc_expansion_state where source_id in (select value from json_each(?))',
+        ).all(JSON.stringify(changedIds))) {
+          existingState.set(row.source_id, row);
+        }
+      }
+    }
+  } else {
+    for (const row of db.prepare('select source_id, first_fts_rowid, history_terms, anchor_terms from doc_expansion_state').all()) {
+      existingState.set(row.source_id, row);
+    }
+    // If cold or rebuildAll, backfill any missing `first_fts_rowid` in one pass.
+    if (rebuildAll || existingState.size < ids.size - firstFtsRowidBySource.size) {
+      for (const row of db.prepare('select n.source_id, min(f.rowid) as first_rowid from fts f join nodes n on n.id = f.node_id group by n.source_id').all()) {
+        if (!firstFtsRowidBySource.has(row.source_id)) firstFtsRowidBySource.set(row.source_id, row.first_rowid);
+      }
     }
   }
 
   const eligible = new Set(ids.keys());
 
-  const termDf = new Map();
   const docCount = db.prepare('select count(*) as n from lexical_files').get()?.n ?? ids.size;
-  for (const row of db.prepare('select term, df from term_stats').all()) {
-    termDf.set(row.term, row.df);
+  const dfCache = new Map();
+  let termDf;
+  if (rebuildAll) {
+    for (const row of db.prepare('select term, df from term_stats').all()) {
+      dfCache.set(row.term, row.df);
+    }
+    termDf = dfCache;
+  } else {
+    const dfStmt = db.prepare('select df from term_stats where term = ?');
+    termDf = {
+      get(term) {
+        if (dfCache.has(term)) return dfCache.get(term);
+        const df = dfStmt.get(term)?.df;
+        dfCache.set(term, df);
+        return df;
+      },
+    };
   }
 
   // 1. History terms: compute only if commitRecords supplied (cochange changed/rebuilt) or rebuildAll.
   let historyMap = null;
   if (Array.isArray(commitRecords)) {
-    const ownIdentTokensByPath = new Map();
-    for (const row of db.prepare(
-      `select s.path, f.path_tokens, f.symbol_names
-       from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id
-       where s.kind = 'blob' and f.rowid in (select first_fts_rowid from doc_expansion_state union all select min(rowid) from fts group by node_id)`,
-    ).all()) {
-      const set = ownIdentTokensByPath.get(row.path) ?? new Set();
-      for (const tok of `${row.path_tokens ?? ''} ${row.symbol_names ?? ''}`.split(/\s+/)) {
-        if (tok) set.add(tok);
+    const commitPathList = [];
+    const seenCommitPath = new Set();
+    for (const rec of commitRecords) {
+      const paths = rec?.paths ?? [];
+      if (!isUntangledCommit(paths, root)) continue;
+      for (const p of paths) {
+        if (eligible.has(p) && !seenCommitPath.has(p)) {
+          seenCommitPath.add(p);
+          commitPathList.push(p);
+        }
       }
-      ownIdentTokensByPath.set(row.path, set);
+    }
+    const ownIdentTokensByPath = new Map();
+    if (commitPathList.length > 0) {
+      const targetRowids = [];
+      const rowidToPath = new Map();
+      const missingPaths = [];
+      const lookupDes = sparseIncremental
+        ? db.prepare('select first_fts_rowid from doc_expansion_state where source_id = ?')
+        : null;
+      for (const p of commitPathList) {
+        const sid = ids.get(p)?.sourceId;
+        if (sid === undefined) continue;
+        let rid = firstFtsRowidBySource.get(sid) ?? existingState.get(sid)?.first_fts_rowid;
+        if (!rid && lookupDes) rid = lookupDes.get(sid)?.first_fts_rowid;
+        if (rid) {
+          targetRowids.push(rid);
+          rowidToPath.set(rid, p);
+        } else {
+          missingPaths.push(p);
+        }
+      }
+      if (targetRowids.length > 0) {
+        for (const row of db.prepare(
+          'select rowid, path_tokens, symbol_names from fts where rowid in (select value from json_each(?))',
+        ).all(JSON.stringify(targetRowids))) {
+          const p = rowidToPath.get(row.rowid);
+          if (!p) continue;
+          const set = ownIdentTokensByPath.get(p) ?? new Set();
+          for (const tok of `${row.path_tokens ?? ''} ${row.symbol_names ?? ''}`.split(/\s+/)) {
+            if (tok) set.add(tok);
+          }
+          ownIdentTokensByPath.set(p, set);
+        }
+      }
+      if (missingPaths.length > 0) {
+        for (const row of db.prepare(
+          `select s.path, f.path_tokens, f.symbol_names
+           from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id
+           where s.kind = 'blob' and s.path in (select value from json_each(?))`,
+        ).all(JSON.stringify(missingPaths))) {
+          const set = ownIdentTokensByPath.get(row.path) ?? new Set();
+          for (const tok of `${row.path_tokens ?? ''} ${row.symbol_names ?? ''}`.split(/\s+/)) {
+            if (tok) set.add(tok);
+          }
+          ownIdentTokensByPath.set(row.path, set);
+        }
+      }
     }
     const baseScoreStmt = db.prepare(
       `select s.path, ft.term
        from file_terms ft join sources s on s.id = ft.source_id
        where ft.term in (select value from json_each(?))`,
+    );
+    const baseScoreFilteredStmt = db.prepare(
+      `select s.path, ft.term
+       from sources s cross join file_terms ft on ft.source_id = s.id
+       where s.kind = 'blob' and s.path in (select value from json_each(?))
+         and ft.term in (select value from json_each(?))`,
     );
     historyMap = computeHistoryTerms(commitRecords, {
       root,
@@ -356,9 +456,11 @@ export function syncDocExpansionInDb(db, {
       termDf,
       docCount,
       ownIdentTokensByPath,
-      baseScoresForCommit: (entry) => {
+      baseScoresForCommit: (entry, relevantPaths) => {
         const scores = new Map();
-        const rows = baseScoreStmt.all(JSON.stringify(entry.tokens));
+        const rows = relevantPaths && relevantPaths.size > 0 && relevantPaths.size <= 512
+          ? baseScoreFilteredStmt.all(JSON.stringify([...relevantPaths]), JSON.stringify(entry.tokens))
+          : baseScoreStmt.all(JSON.stringify(entry.tokens));
         for (const r of rows) {
           const df = termDf.get(r.term) ?? 0;
           const idf = Math.log(1 + (Math.max(docCount, 1) - df + 0.5) / (df + 0.5));
@@ -374,7 +476,9 @@ export function syncDocExpansionInDb(db, {
   const incrementalAnchor = !rebuildAll && existingState.size > 0 && (hasRefTable || changedPaths.length > 0);
   const delRefs = db.prepare('delete from doc_anchor_refs where source_id = ?');
   const addRef = db.prepare('insert into doc_anchor_refs(source_id, target, terms) values (?, ?, ?)');
-  db.exec('delete from doc_anchor_refs where source_id not in (select id from sources where kind = \'blob\')');
+  if (rebuildAll || removedPaths.length > 0) {
+    db.exec('delete from doc_anchor_refs where source_id not in (select id from sources where kind = \'blob\')');
+  }
 
   const extractSourceRefs = (row) => {
     const refs = [];
@@ -469,7 +573,37 @@ export function syncDocExpansionInDb(db, {
   // Update only rows whose expansion strings changed or whose first_fts_rowid changed.
   const changedSet = new Set(changedPaths);
   const touchedPaths = new Set();
-  for (const [path, { sourceId }] of ids) {
+  let iterPaths;
+  if (sparseIncremental) {
+    const candidateIds = new Set();
+    const candidatePaths = new Set(changedSet);
+    if (historyMap) for (const p of historyMap.keys()) candidatePaths.add(p);
+    for (const p of anchorMap.keys()) candidatePaths.add(p);
+    for (const p of candidatePaths) {
+      const sid = ids.get(p)?.sourceId;
+      if (sid !== undefined && !existingState.has(sid)) candidateIds.add(sid);
+    }
+    if (candidateIds.size > 0) {
+      for (const row of db.prepare(
+        'select source_id, first_fts_rowid, history_terms, anchor_terms from doc_expansion_state where source_id in (select value from json_each(?))',
+      ).all(JSON.stringify([...candidateIds]))) {
+        existingState.set(row.source_id, row);
+      }
+    }
+    if (existingState.size > candidatePaths.size) {
+      for (const [p, { sourceId }] of ids) {
+        if (existingState.has(sourceId)) candidatePaths.add(p);
+      }
+    }
+    iterPaths = [];
+    for (const p of candidatePaths) {
+      const entry = ids.get(p);
+      if (entry) iterPaths.push([p, entry]);
+    }
+  } else {
+    iterPaths = ids;
+  }
+  for (const [path, { sourceId }] of iterPaths) {
     const firstRowid = firstFtsRowidBySource.get(sourceId) ?? existingState.get(sourceId)?.first_fts_rowid;
     if (!firstRowid) continue;
     const prev = existingState.get(sourceId);

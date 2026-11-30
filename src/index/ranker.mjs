@@ -1,7 +1,7 @@
 import { CONFORMAL_STATE_KEY, fitConformalThreshold } from '../brief/conformal.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
-import { V3_BM25F_FIELDS } from './bm25f.mjs';
+import { BM25F_FIELDS, V3_BM25F_FIELDS } from './bm25f.mjs';
 import {
   CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY, fitChannelCalibration,
   fuseCalibratedChannels, logit, qppBucketFor, rankToBin, sigmoid,
@@ -579,23 +579,41 @@ export function syncLearningFromDb(db, {
   let ftsRows = [];
   try {
     ftsRows = db.prepare(
-      `select f.kind, substr(n.key, 6) as ref, ${V3_BM25F_FIELDS.map((f) => `f.${f}`).join(', ')}
+      `select f.kind, substr(n.key, 6) as ref, ${BM25F_FIELDS.map((f) => `f.${f}`).join(', ')}
        from fts f join nodes n on n.id = f.node_id
        order by f.kind, ref, f.rowid`,
     ).all();
   } catch {
-    return null;
+    try {
+      ftsRows = db.prepare(
+        `select f.kind, substr(n.key, 6) as ref, ${V3_BM25F_FIELDS.map((f) => `f.${f}`).join(', ')}
+         from fts f join nodes n on n.id = f.node_id
+         order by f.kind, ref, f.rowid`,
+      ).all();
+    } catch {
+      return null;
+    }
   }
-  const files = db.prepare("select path, bytes, json_extract(props, '$.lines') as lines from sources where kind = 'blob' order by path").all();
+  const files = db.prepare(
+    "select path, bytes, json_extract(props, '$.lines') as lines, json_extract(props, '$.decision') as decision from sources where kind = 'blob' order by path",
+  ).all();
   const symbols = db.prepare(
-    `select s.path, n.name, n.line from nodes n join sources s on s.id = n.source_id
+    `select s.path, n.name, n.line, json_extract(n.props, '$.exported') as exported
+     from nodes n join sources s on s.id = n.source_id
      where s.kind = 'blob' and n.kind = 'symbol'
      order by s.path, n.line, n.name`,
   ).all();
   const edges = db.prepare(
     `select substr(ns.key, 6) as src, e.dst_key as dst, e.kind, e.weight
      from edges e join nodes ns on ns.id = e.src_id
+     where coalesce(e.props, '') = ''
      order by src, e.kind, e.dst_key`,
+  ).all();
+  const symbolEdges = db.prepare(
+    `select src.key as src, e.kind, e.dst_key as dst, s.path
+     from edges e join nodes src on src.id = e.src_id join sources s on s.id = e.owner_source_id
+     where e.props is not null and e.props != ''
+     order by src, dst, e.kind`,
   ).all();
   const hitsMap = new Map();
   try {
@@ -611,6 +629,7 @@ export function syncLearningFromDb(db, {
     files,
     symbols,
     edges,
+    symbolEdges,
     hitsMap,
     minNewCommits,
     force: true,

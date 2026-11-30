@@ -3,11 +3,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>{{text "meta.title"}}</title>
   <meta name="description" content="{{text "meta.description"}}" />
+  <meta name="keywords" content="{{text "meta.keywords"}}" />
+  <meta name="application-name" content="{{site.name}}" />
   <meta name="author" content="{{site.author.name}}" />
-  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+  <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="{{canonical}}" />
   {{#each alternates}}<link rel="alternate" hreflang="{{hreflang}}" href="{{href}}" />{{/each}}
   <link rel="alternate" hreflang="x-default" href="{{xDefault}}" />
+  <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
+  <link rel="alternate" type="text/markdown" title="{{site.name}} LLM summary" href="/llms.txt" />
+  <link rel="alternate" type="text/markdown" title="{{site.name}} full documentation for LLMs" href="/llms-full.txt" />
+  <link rel="humans" type="text/plain" href="/humans.txt" />
   <meta name="color-scheme" content="dark light" />
   <meta name="theme-color" content="{{site.themeColor.dark}}" media="(prefers-color-scheme: dark)" />
   <meta name="theme-color" content="{{site.themeColor.light}}" media="(prefers-color-scheme: light)" />
@@ -23,12 +30,16 @@
   <meta property="og:description" content="{{text "meta.description"}}" />
   <meta property="og:url" content="{{canonical}}" />
   <meta property="og:image" content="{{ogImage}}" />
+  <meta property="og:image:secure_url" content="{{ogImage}}" />
+  <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="{{text "meta.ogImageAlt"}}" />
+  <meta property="og:logo" content="{{logoUrl}}" />
   <meta property="og:locale" content="{{locale.ogLocale}}" />
   {{#each otherLocales}}<meta property="og:locale:alternate" content="{{ogLocale}}" />{{/each}}
   <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:url" content="{{canonical}}" />
   <meta name="twitter:title" content="{{text "meta.title"}}" />
   <meta name="twitter:description" content="{{text "meta.description"}}" />
   <meta name="twitter:image" content="{{ogImage}}" />

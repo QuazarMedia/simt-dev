@@ -1,7 +1,8 @@
 {
   "meta": {
-    "title": "{brand} — Intelligence amplifier for AI coding agents",
-    "description": "Deterministic, local-first CLI and read-only MCP server that projects repository rules, builds a local SQLite FTS5 code graph, delivers token-budgeted task briefs, and enforces verifiable Git and agent checkpoints.",
+    "title": "{brand} — Deterministic rules & code graph for AI agents",
+    "description": "Open-source CLI & read-only MCP for AI coding agents: deterministic rules, local SQLite FTS5 code graph, task briefs, and dual Git/agent gates.",
+    "keywords": "simt-dev, AI coding agent, AGENTS.md, CLAUDE.md, Cursor rules, MCP server, local code graph, SQLite FTS5, deterministic task brief, Git hooks, agent hooks, Claude Code, Codex, Gemini CLI, zero runtime dependencies, open source CLI",
     "ogImageAlt": "{brand}: rules, skills, decisions, and a local code graph flowing into a deterministic core exposed via CLI, MCP, and hooks",
     "languageName": "English"
   },

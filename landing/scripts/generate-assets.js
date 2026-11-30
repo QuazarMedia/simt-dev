@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
@@ -8,16 +8,6 @@ const publicDir = resolve(rootDir, "public");
 const faviconsDir = resolve(publicDir, "favicons");
 
 mkdirSync(faviconsDir, { recursive: true });
-
-const markTemplate = readFileSync(
-  resolve(rootDir, "src/templates/partials/mark.hbs"),
-  "utf8",
-);
-const pathMatch = markTemplate.match(/d="([^"]+)"/);
-if (!pathMatch) {
-  throw new Error("Could not extract compass mark path from mark.hbs");
-}
-const COMPASS_PATH = pathMatch[1];
 
 const PALETTE = {
   inkVoid: "#0f1021",
@@ -31,43 +21,49 @@ const PALETTE = {
   coral: "#ff6f61",
   lilac: "#c9a0ff",
   mint: "#6ae8b7",
-  mintSoft: "#98c4a7",
-  rose: "#ff7b89",
+  rose: "#ff7e8a",
+  cyan: "#38d9ff",
 };
 
-function faviconSvg({ size, background = false, rounded = false, markScale = 0.72 }) {
-  const markSize = size * markScale;
-  const offset = (size - markSize) / 2;
-  const scale = markSize / 506;
-  const rx = rounded ? Math.round(size * 0.22) : 0;
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-  <defs>
-    <radialGradient id="bg-glow" cx="50%" cy="38%" r="65%">
-      <stop offset="0%" stop-color="${PALETTE.ember}" stop-opacity="0.22" />
-      <stop offset="55%" stop-color="${PALETTE.lilac}" stop-opacity="0.1" />
-      <stop offset="100%" stop-color="${PALETTE.inkVoid}" stop-opacity="0" />
-    </radialGradient>
-    <linearGradient id="mark-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="${PALETTE.emberGlow}" />
-      <stop offset="55%" stop-color="${PALETTE.ember}" />
-      <stop offset="100%" stop-color="${PALETTE.coral}" />
-    </linearGradient>
-  </defs>
-  ${
-    background
-      ? `<rect width="${size}" height="${size}" rx="${rx}" fill="${PALETTE.inkVoid}" />
-         <rect width="${size}" height="${size}" rx="${rx}" fill="url(#bg-glow)" />`
-      : ""
-  }
-  ${
-    rounded && background
-      ? `<rect x="${Math.max(1, size * 0.015)}" y="${Math.max(1, size * 0.015)}" width="${size - Math.max(2, size * 0.03)}" height="${size - Math.max(2, size * 0.03)}" rx="${Math.max(2, rx - 1)}" fill="none" stroke="rgba(242,238,255,0.14)" stroke-width="${Math.max(1, size * 0.016)}" />`
-      : ""
-  }
-  <g transform="translate(${offset.toFixed(3)} ${offset.toFixed(3)}) scale(${scale.toFixed(6)})">
-    <path fill="url(#mark-grad)" d="${COMPASS_PATH}" />
+const LOGO_CORE_SVG = `
+  <polygon points="32,15.5 46.29,23.75 46.29,40.25 32,48.5 17.71,40.25 17.71,23.75" fill="#181734" fill-opacity="0.88" stroke="rgba(255,248,242,0.12)" stroke-width="1" />
+  <g fill="none" stroke-width="3.6" stroke-linecap="round">
+    <line x1="34.5" y1="11.4" x2="48.6" y2="19.6" stroke="${PALETTE.ember}" />
+    <line x1="51.05" y1="23.8" x2="51.05" y2="40.2" stroke="${PALETTE.rose}" />
+    <line x1="48.6" y1="44.4" x2="34.5" y2="52.6" stroke="${PALETTE.lilac}" />
+    <line x1="29.5" y1="52.6" x2="15.4" y2="44.4" stroke="${PALETTE.mint}" />
+    <line x1="12.95" y1="40.2" x2="12.95" y2="23.8" stroke="${PALETTE.cyan}" />
+    <line x1="15.4" y1="19.6" x2="29.5" y2="11.4" stroke="${PALETTE.emberGlow}" />
   </g>
+  <path d="M21.5 24.5 L30.2 32 L21.5 39.5" fill="none" stroke="#FFF8F2" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M33.5 39.5 H42.5" fill="none" stroke="${PALETTE.mint}" stroke-width="3.3" stroke-linecap="round" />
+  <circle cx="38.5" cy="27.5" r="5.8" fill="none" stroke="${PALETTE.emberGlow}" stroke-opacity="0.42" stroke-width="1.2" />
+  <circle cx="38.5" cy="27.5" r="3.2" fill="${PALETTE.ember}" />
+  <circle cx="38.5" cy="27.5" r="1.4" fill="#FFE4A8" />
+`;
+
+function brandTileSvg({ size, rounded = true, border = true, emblemScale = 1 }) {
+  const rx = rounded ? 14.5 : 0;
+  const tileRect = border
+    ? `<rect x="0.75" y="0.75" width="62.5" height="62.5" rx="${rx}" fill="url(#tile-glow)" stroke="rgba(225,215,255,0.18)" stroke-width="1.5" />`
+    : `<rect x="0" y="0" width="64" height="64" rx="${rx}" fill="url(#tile-glow)" />`;
+
+  const offset = 32 * (1 - emblemScale);
+  const coreTransform =
+    emblemScale === 1
+      ? LOGO_CORE_SVG
+      : `<g transform="translate(${offset.toFixed(3)} ${offset.toFixed(3)}) scale(${emblemScale})">${LOGO_CORE_SVG}</g>`;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="tile-glow" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#251c45" />
+      <stop offset="58%" stop-color="#141329" />
+      <stop offset="100%" stop-color="#0d0e1e" />
+    </radialGradient>
+  </defs>
+  ${tileRect}
+  ${coreTransform}
 </svg>`;
 }
 
@@ -96,11 +92,11 @@ function ogImageSvg() {
       <stop offset="100%" stop-color="${PALETTE.inkVoid}" stop-opacity="0" />
     </radialGradient>
 
-    <linearGradient id="mark-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="${PALETTE.emberGlow}" />
-      <stop offset="52%" stop-color="${PALETTE.ember}" />
-      <stop offset="100%" stop-color="${PALETTE.coral}" />
-    </linearGradient>
+    <radialGradient id="og-logo-tile" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#251c45" />
+      <stop offset="58%" stop-color="#141329" />
+      <stop offset="100%" stop-color="#0d0e1e" />
+    </radialGradient>
 
     <linearGradient id="accent-text-grad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="${PALETTE.emberGlow}" />
@@ -301,12 +297,13 @@ function ogImageSvg() {
     <circle cx="18" cy="16" r="4" fill="${PALETTE.ember}" />
     <text x="32" y="20.5" fill="${PALETTE.emberGlow}" font-family="'Space Grotesk', 'Inter', -apple-system, sans-serif" font-size="12" font-weight="700" letter-spacing="0.1em">OPEN-SOURCE · LOCAL-FIRST · APACHE-2.0</text>
 
-    <!-- SIMT compass mark + display wordmark -->
+    <!-- simt-dev spectral prism mark + display wordmark -->
     <g transform="translate(0 68)">
-      <g transform="scale(0.118577)">
-        <path fill="url(#mark-gradient)" d="${COMPASS_PATH}" />
+      <g transform="translate(0 -4) scale(0.9375)">
+        <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.5" fill="url(#og-logo-tile)" stroke="rgba(225,215,255,0.22)" stroke-width="1.5" />
+        ${LOGO_CORE_SVG}
       </g>
-      <text x="78" y="43" font-family="'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif" font-size="44" letter-spacing="-0.02em">
+      <text x="76" y="42" font-family="'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif" font-size="44" letter-spacing="-0.02em">
         <tspan fill="${PALETTE.textPrimary}" font-weight="700">SIMT</tspan>
         <tspan fill="${PALETTE.ember}" font-weight="500" dx="6">dev</tspan>
       </text>
@@ -365,17 +362,24 @@ async function renderPng(svg, outputPath, width, height) {
 }
 
 async function main() {
+  await renderPng(
+    brandTileSvg({ size: 512, rounded: true, border: true, emblemScale: 1 }),
+    resolve(publicDir, "logo-512.png"),
+    512,
+    512,
+  );
+
   await renderPng(ogImageSvg(), resolve(publicDir, "og-image.png"), 1200, 630);
 
   await renderPng(
-    faviconSvg({ size: 64, background: false, rounded: false, markScale: 0.92 }),
+    brandTileSvg({ size: 64, rounded: true, border: true, emblemScale: 1 }),
     resolve(faviconsDir, "favicon-16x16.png"),
     16,
     16,
   );
 
   const favicon32 = await renderPng(
-    faviconSvg({ size: 64, background: false, rounded: false, markScale: 0.92 }),
+    brandTileSvg({ size: 64, rounded: true, border: true, emblemScale: 1 }),
     resolve(faviconsDir, "favicon-32x32.png"),
     32,
     32,
@@ -384,21 +388,21 @@ async function main() {
   writeFileSync(resolve(publicDir, "favicon.ico"), buildPngInIco(favicon32, 32, 32));
 
   await renderPng(
-    faviconSvg({ size: 180, background: true, rounded: false, markScale: 0.66 }),
+    brandTileSvg({ size: 180, rounded: false, border: false, emblemScale: 1.04 }),
     resolve(faviconsDir, "apple-touch-icon.png"),
     180,
     180,
   );
 
   await renderPng(
-    faviconSvg({ size: 192, background: true, rounded: true, markScale: 0.68 }),
+    brandTileSvg({ size: 192, rounded: true, border: true, emblemScale: 1 }),
     resolve(faviconsDir, "android-chrome-192x192.png"),
     192,
     192,
   );
 
   await renderPng(
-    faviconSvg({ size: 512, background: true, rounded: true, markScale: 0.68 }),
+    brandTileSvg({ size: 512, rounded: true, border: true, emblemScale: 1 }),
     resolve(faviconsDir, "android-chrome-512x512.png"),
     512,
     512,
@@ -406,21 +410,21 @@ async function main() {
 
   // Maskable icons keep artwork inside the central 80% safe zone.
   await renderPng(
-    faviconSvg({ size: 192, background: true, rounded: false, markScale: 0.56 }),
+    brandTileSvg({ size: 192, rounded: false, border: false, emblemScale: 0.86 }),
     resolve(faviconsDir, "simt-maskable-192x192.png"),
     192,
     192,
   );
 
   await renderPng(
-    faviconSvg({ size: 512, background: true, rounded: false, markScale: 0.56 }),
+    brandTileSvg({ size: 512, rounded: false, border: false, emblemScale: 0.86 }),
     resolve(faviconsDir, "simt-maskable-512x512.png"),
     512,
     512,
   );
 
   await renderPng(
-    faviconSvg({ size: 150, background: true, rounded: false, markScale: 0.6 }),
+    brandTileSvg({ size: 150, rounded: false, border: false, emblemScale: 1.02 }),
     resolve(faviconsDir, "msapplication-tile-150x150.png"),
     150,
     150,

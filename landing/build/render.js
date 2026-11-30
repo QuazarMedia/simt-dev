@@ -157,6 +157,7 @@ export function renderPage(code) {
     canonical,
     xDefault: absoluteUrl("/"),
     ogImage: absoluteUrl("/og-image.png"),
+    logoUrl: absoluteUrl(site.logo),
     ogType: "website",
     alternates,
     otherLocales: alternates.filter((entry) => !entry.current),

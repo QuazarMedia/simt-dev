@@ -1,7 +1,8 @@
 {
   "meta": {
-    "title": "{brand} — Amplificateur d'intelligence pour agents de code IA",
-    "description": "CLI déterministe et serveur MCP en lecture seule, local-first, qui projette les règles du dépôt, construit un graphe de code SQLite FTS5, génère des briefs bornés en jetons et applique des points de contrôle vérifiables.",
+    "title": "{brand} — Règles déterministes pour agents de code IA",
+    "description": "CLI open source et MCP en lecture seule pour agents IA : règles déterministes, graphe SQLite FTS5 local, briefs ciblés et doubles contrôles Git.",
+    "keywords": "simt-dev, agent de code IA, AGENTS.md, CLAUDE.md, règles Cursor, serveur MCP, graphe de code local, SQLite FTS5, brief de tâche déterministe, hooks Git, hooks agent, Claude Code, Codex, Gemini CLI, zéro dépendance, CLI open source",
     "ogImageAlt": "{brand} : règles, compétences, décisions et graphe de code local convergent vers un cœur déterministe exposé via CLI, MCP et hooks",
     "languageName": "Français"
   },

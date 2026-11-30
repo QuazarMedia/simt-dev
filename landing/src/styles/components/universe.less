@@ -81,32 +81,23 @@
 
 .universe__mark {
   position: relative;
-  width: 46%;
-  height: 46%;
+  width: 48%;
+  height: 48%;
   color: var(--ember);
   filter: drop-shadow(0 0 24px color-mix(in oklab, var(--ember) 42%, transparent));
 
-  .motion({ animation: universe-settle 9s var(--ease-emphasis) infinite; });
+  .motion({ animation: universe-settle 8s var(--ease-emphasis) infinite; });
   .lite({ filter: none; });
 }
 
 @keyframes universe-settle {
   0%,
-  60%,
   100% {
-    transform: rotate(0deg);
+    transform: translateY(0) scale(1);
   }
 
-  70% {
-    transform: rotate(-16deg);
-  }
-
-  80% {
-    transform: rotate(9deg);
-  }
-
-  90% {
-    transform: rotate(-4deg);
+  50% {
+    transform: translateY(-4px) scale(1.03);
   }
 }
 

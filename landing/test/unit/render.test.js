@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { formatText, loadCatalog, lookup } from "../../build/i18n.js";
 import { renderPage } from "../../build/render.js";
 import { absoluteUrl, defaultLocale, localeEntry, localePath, locales, site } from "../../site.config.js";
-import { briefScenarios, installChannels, surfaceTabs } from "../../src/content.js";
+import { briefScenarios, installChannels, quickstartSteps, surfaceTabs } from "../../src/content.js";
 
 const distDir = fileURLToPath(new URL("../../dist/", import.meta.url));
 const placeholderTokens = ["{brand}", "{cli}", "{simt}", "{publisher}", "{year}"];
@@ -132,7 +132,7 @@ describe("landing page per-locale rendering", () => {
 
     it("links every locale plus x-default in <link rel='alternate' hreflang=...>", () => {
       const alternateLinks = matchTags(structuralHtml, "link").filter(
-        (tag) => getAttr(tag, "rel") === "alternate",
+        (tag) => getAttr(tag, "rel") === "alternate" && getAttr(tag, "hreflang") !== null,
       );
       const byHreflang = new Map(
         alternateLinks.map((tag) => [getAttr(tag, "hreflang"), getAttr(tag, "href")]),
@@ -208,15 +208,36 @@ describe("landing page per-locale rendering", () => {
       expect(parentOrg).toBeDefined();
       expect(simtX).toBeDefined();
       expect(simtX.parentOrganization).toEqual({ "@id": parentOrg["@id"] });
+      expect(simtX.sameAs).toEqual(site.organization.sameAs);
+      expect(simtX.logo?.url).toBe(absoluteUrl(site.logo));
 
       expect(graph.filter((node) => node["@type"] === "Person")).toHaveLength(1);
-      expect(graph.filter((node) => node["@type"] === "SoftwareApplication")).toHaveLength(1);
+      const softwareNodes = graph.filter((node) =>
+        Array.isArray(node["@type"])
+          ? node["@type"].includes("SoftwareApplication")
+          : node["@type"] === "SoftwareApplication",
+      );
+      expect(softwareNodes).toHaveLength(1);
+      expect(softwareNodes[0]["@type"]).toEqual(["SoftwareApplication", "SoftwareSourceCode"]);
+      expect(softwareNodes[0].softwareVersion).toBe(site.version);
+      expect(softwareNodes[0].sameAs).toEqual(site.sameAs);
+      expect(softwareNodes[0].logo?.url).toBe(absoluteUrl(site.logo));
+
       expect(graph.filter((node) => node["@type"] === "WebSite")).toHaveLength(1);
+
+      const breadcrumbs = graph.filter((node) => node["@type"] === "BreadcrumbList");
+      expect(breadcrumbs).toHaveLength(1);
+      expect(breadcrumbs[0].itemListElement[0]?.item).toBe(canonical);
 
       const webPages = graph.filter((node) => node["@type"] === "WebPage");
       expect(webPages).toHaveLength(1);
       expect(webPages[0].url).toBe(canonical);
       expect(webPages[0].inLanguage).toBe(locale.hreflang);
+      expect(webPages[0].speakable?.["@type"]).toBe("SpeakableSpecification");
+
+      const howTos = graph.filter((node) => node["@type"] === "HowTo");
+      expect(howTos).toHaveLength(1);
+      expect(howTos[0].step).toHaveLength(quickstartSteps.length);
 
       const faqPages = graph.filter((node) => node["@type"] === "FAQPage");
       expect(faqPages).toHaveLength(1);
@@ -408,6 +429,10 @@ describe("built dist/ artifacts", () => {
     expect(cspLine).toBeDefined();
     expect(cspLine).toContain("frame-ancestors 'none'");
     expect(cspLine).toContain("object-src 'none'");
+    expect(headers).toMatch(/^\s*X-Robots-Tag:\s*index,\s*follow,\s*max-image-preview:large,\s*max-snippet:-1\b/m);
+    expect(headers).toMatch(/^\s*Link:\s*<\/llms\.txt>;\s*rel="alternate";\s*type="text\/markdown"/m);
+    expect(headers).toContain("</llms-full.txt>; rel=\"alternate\"; type=\"text/markdown\"");
+    expect(headers).toContain("</sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"");
 
     const scriptSrc = cspLine
       .split(";")
@@ -432,9 +457,12 @@ describe("built dist/ artifacts", () => {
     }
   });
 
-  it("dist/sitemap.xml lists every locale URL with hreflang alternates and site.lastModified", () => {
+  it("dist/sitemap.xml lists every locale URL with hreflang alternates, image tags, and site.lastModified", () => {
     const sitemap = readFileSync(resolve(distDir, "sitemap.xml"), "utf8");
     expect(sitemap).toContain(`<lastmod>${site.lastModified}</lastmod>`);
+    expect(sitemap).toContain('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"');
+    expect(sitemap).toContain(`<image:loc>${absoluteUrl("/og-image.png")}</image:loc>`);
+    expect(sitemap).toContain(`<image:loc>${absoluteUrl(site.logo)}</image:loc>`);
 
     for (const locale of locales) {
       expect(sitemap).toContain(`<loc>${absoluteUrl(localePath(locale))}</loc>`);
@@ -447,10 +475,15 @@ describe("built dist/ artifacts", () => {
     );
   });
 
-  it("dist/robots.txt references sitemap.xml and .well-known/ard.json", () => {
+  it("dist/robots.txt allows AI search crawlers and references sitemap.xml, ard.json, llms.txt, and llms-full.txt", () => {
     const robots = readFileSync(resolve(distDir, "robots.txt"), "utf8");
+    for (const bot of ["OAI-SearchBot", "ClaudeBot", "PerplexityBot", "Google-Extended"]) {
+      expect(robots).toContain(`User-agent: ${bot}`);
+    }
     expect(robots).toContain("https://dev.simt.app/sitemap.xml");
     expect(robots).toContain("https://dev.simt.app/.well-known/ard.json");
+    expect(robots).toContain("https://dev.simt.app/llms.txt");
+    expect(robots).toContain("https://dev.simt.app/llms-full.txt");
   });
 
   it("dist/humans.txt names SimtX as organization and Quazar Media as parent organization separately", () => {
@@ -463,6 +496,7 @@ describe("built dist/ artifacts", () => {
   it("dist/llms.txt contains simt-dev, install channels, and FAQ headings", () => {
     const llms = readFileSync(resolve(distDir, "llms.txt"), "utf8");
     expect(llms).toContain("simt-dev");
+    expect(llms).toContain(site.version);
     for (const channel of installChannels) {
       expect(llms).toContain(channel.command);
     }
@@ -470,6 +504,17 @@ describe("built dist/ artifacts", () => {
     for (const item of lookup(defaultCatalog, "faq.items")) {
       expect(llms).toContain(`### ${formatText(item.q)}`);
     }
+  });
+
+  it("dist/llms-full.txt exists and carries version, quickstart commands, MCP/CLI surfaces, and citation guidance", () => {
+    const llmsFull = readFileSync(resolve(distDir, "llms-full.txt"), "utf8");
+    expect(llmsFull).toContain(site.version);
+    for (const step of quickstartSteps) {
+      expect(llmsFull).toContain(step.cmd);
+    }
+    expect(llmsFull).toContain("simt mcp");
+    expect(llmsFull).toContain("simt gate --changed");
+    expect(llmsFull).toContain("Citation Guidance");
   });
 
   it("dist/.well-known/ard.json and ai-catalog.json are valid JSON with identical bytes", () => {
@@ -481,12 +526,19 @@ describe("built dist/ artifacts", () => {
     expect(parsed.specVersion).toBe("1.0");
     expect(parsed.host.displayName).toBe(site.name);
     expect(parsed.host.documentationUrl).toBe(site.url);
-    expect(parsed.host.logoUrl).toBe(absoluteUrl("/og-image.png"));
+    expect(parsed.host.logoUrl).toBe(absoluteUrl(site.logo));
+    expect(parsed.entries.map((entry) => entry.url)).toEqual([
+      absoluteUrl("/llms.txt"),
+      absoluteUrl("/llms-full.txt"),
+      absoluteUrl("/sitemap.xml"),
+    ]);
   });
 
   it("verifies every local asset referenced by dist/ HTML pages, site.webmanifest, and ard.json exists", () => {
     const requiredAssets = [
       "og-image.png",
+      "logo.svg",
+      "logo-512.png",
       "favicon.ico",
       "favicon.svg",
       "favicons/apple-touch-icon.png",
@@ -531,7 +583,7 @@ describe("built dist/ artifacts", () => {
 
       for (const meta of matchTags(html, "meta")) {
         const prop = getAttr(meta, "property") ?? getAttr(meta, "name") ?? "";
-        if (prop === "og:image" || prop === "twitter:image") {
+        if (prop === "og:image" || prop === "og:image:secure_url" || prop === "og:logo" || prop === "twitter:image") {
           const asset = toDistAssetPath(getAttr(meta, "content"));
           if (asset) assertDistFile(asset, `${entry} meta ${prop}`);
         }
@@ -564,7 +616,7 @@ describe("built dist/ artifacts", () => {
 
     const ard = JSON.parse(readFileSync(resolve(distDir, ".well-known/ard.json"), "utf8"));
     const logoAsset = toDistAssetPath(ard.host?.logoUrl);
-    expect(logoAsset).toBe("og-image.png");
+    expect(logoAsset).toBe("logo-512.png");
     assertDistFile(logoAsset, ".well-known/ard.json host.logoUrl");
     for (const entry of ard.entries ?? []) {
       for (const candidate of [entry.url, entry.href, entry.schemaUrl, entry.iconUrl]) {

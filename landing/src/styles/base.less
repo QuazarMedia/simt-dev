@@ -70,6 +70,26 @@ pre {
   line-height: 1.55;
 }
 
+:root {
+  --brand-mark-size: 34px;
+}
+
+.brand__mark {
+  transition:
+    transform var(--medium) var(--ease-emphasis),
+    filter var(--medium) var(--ease-emphasis);
+}
+
+:root[data-motion="full"]:not([data-perf="lite"]) .brand:hover .brand__mark {
+  transform: scale(1.06);
+  filter: drop-shadow(0 0 12px color-mix(in oklab, var(--ember) 45%, transparent));
+}
+
+.finale__mark {
+  width: 68px;
+  height: 68px;
+}
+
 img,
 svg {
   display: block;

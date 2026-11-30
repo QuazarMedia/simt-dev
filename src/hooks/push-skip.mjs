@@ -123,14 +123,20 @@ async function tagCommitAccountedFor(root, tagSha, pushingTips) {
  *   image-and-document set
  * @returns {Promise<{nonCode: boolean, reason: string}>}
  */
-export async function classifyPush(root, refs, { maxCommits, paths, extensions = DEFAULT_SKIP_EXTENSIONS }) {
+export async function classifyPush(root, refs, { maxCommits, paths, extensions = DEFAULT_SKIP_EXTENSIONS, targetRefs = null }) {
   const exts = new Set(extensions);
   if (refs.length === 0) {
     return { nonCode: false, reason: 'the push carries no readable ref list; running the full suite' };
   }
-  const deletions = refs.filter((r) => isZeroOid(r.localSha)).length;
-  const branches = refs.filter((r) => !isZeroOid(r.localSha) && !r.ref.startsWith('refs/tags/'));
-  const tags = refs.filter((r) => !isZeroOid(r.localSha) && r.ref.startsWith('refs/tags/'));
+  const scopeSet = Array.isArray(targetRefs) && targetRefs.length > 0 ? new Set(targetRefs) : null;
+  const scopedRefs = scopeSet ? refs.filter((r) => scopeSet.has(r.ref)) : refs;
+  if (scopedRefs.length === 0) {
+    return { nonCode: false, reason: 'the push carries no matching ref for this target; running the full suite' };
+  }
+  const allBranches = refs.filter((r) => !isZeroOid(r.localSha) && !r.ref.startsWith('refs/tags/'));
+  const deletions = scopedRefs.filter((r) => isZeroOid(r.localSha)).length;
+  const branches = scopedRefs.filter((r) => !isZeroOid(r.localSha) && !r.ref.startsWith('refs/tags/'));
+  const tags = scopedRefs.filter((r) => !isZeroOid(r.localSha) && r.ref.startsWith('refs/tags/'));
 
   let commits = 0;
   const files = new Set();
@@ -154,7 +160,7 @@ export async function classifyPush(root, refs, { maxCommits, paths, extensions =
     }
   }
 
-  const pushingTips = branches.map((b) => b.localSha);
+  const pushingTips = allBranches.map((b) => b.localSha);
   for (const { localSha } of tags) {
     const verdict = await tagCommitAccountedFor(root, localSha, pushingTips);
     if (!verdict.ok) return { nonCode: false, reason: verdict.reason };
@@ -192,7 +198,7 @@ export async function classifyPush(root, refs, { maxCommits, paths, extensions =
  *
  * @returns {Promise<{reason: string, adr: string} | null>} null runs the suite; a reason skips the `test` gate
  */
-export async function resolveNonCodeSkip(root, manifest, pushed) {
+export async function resolveNonCodeSkip(root, manifest, pushed, { targetRefs = null } = {}) {
   if (pushed === undefined) return null;
   const config = manifest?.gates?.prePushSkipTest;
   if (typeof config?.maxCommits !== 'number' || !Array.isArray(config.paths)) return null;
@@ -215,6 +221,7 @@ export async function resolveNonCodeSkip(root, manifest, pushed) {
     maxCommits: config.maxCommits,
     paths: config.paths,
     extensions: new Set(extensions),
+    targetRefs,
   });
   return verdict.nonCode ? { reason: verdict.reason, adr: 'ADR-147' } : null;
 }

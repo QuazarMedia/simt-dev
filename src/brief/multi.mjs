@@ -437,8 +437,10 @@ export async function assembleCompositeBrief({
         (ids) => {
           const query = ids.length ? ids.map((value) => byId.get(value).query).join(' ') : subject.query;
           const fileScopes = scopeSpans ? (pathScopes.get(path) ?? []) : [];
-          return [2, 1, 0].map((maxSymbols) =>
+          const variants = [2, 1, 0].map((maxSymbols) =>
             compactScopedFileLine(path, fileScopes, symbols.get(path) ?? [], query, { entrypoints, subtasks: ids, maxSymbols }));
+          if (budget <= 1536 && tasks.length >= 2) variants.push(taggedLine(path, ids));
+          return variants;
         },
       );
       const reachable = isTestPath(path, root) ? [path] : transitiveTestsFor(path, tests, graph.edges, root, sortedFilePaths);

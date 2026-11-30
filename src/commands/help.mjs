@@ -469,6 +469,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --regrade <run>         bench run: re-grade a stored run from its archived agent patch
 --compare <a> <b>       bench report: compare two arms with deltas and p-values
 --test <cmd>            plan done / slice finish: the test command that closes the row
+--note <text>           plan done: free-text annotation recorded in the evidence column
+--verify-sha            plan done: verify that the given commit SHA exists in git
 --state <name>          plan done: target state (default: Complete)
 --force                 plan archive: close a document that still has rows open. The
                         refusal is the default, because an archived unfinished

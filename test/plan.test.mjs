@@ -395,10 +395,10 @@ test('mcp exposes the same two calls, and plan_done does not write', async () =>
   });
   const path = join(root, 'docs', 'plans', '0099.md');
   const before = await readFile(path, 'utf8');
-  const preview = await done.run({ root, id: 'Z01', sha: 'abc' });
+  const preview = await done.run({ root, id: 'Z01', sha: 'abcdef1' });
   assert.equal(preview.dryRun, true);
   assert.equal(preview.wouldChange, true);
-  assert.match(preview.remedy, new RegExp(`${CLI} plan done Z01 abc --yes`));
+  assert.match(preview.remedy, new RegExp(`${CLI} plan done Z01 abcdef1 --yes`));
   assert.equal(await readFile(path, 'utf8'), before);
 });
 
@@ -506,10 +506,10 @@ test('a template replaces the columns, the states and the reference words', asyn
   });
   const next = await planNext(root);
   assert.equal(next.next.id, 'FEATURE-1');
-  const done = cli(['plan', 'done', 'FEATURE-1', 'abc', '--test', 'npm test', '--root', root, '--yes']);
+  const done = cli(['plan', 'done', 'FEATURE-1', 'abcdef1', '--test', 'npm test', '--root', root, '--yes']);
   assert.equal(done.code, 0, done.stderr);
   const text = await readFile(join(root, 'notes', 'rfcs', '0007-one.md'), 'utf8');
-  assert.match(text, /\| FEATURE-1 \| alpha \| — \| Shipped \| abc · test: npm test \|/);
+  assert.match(text, /\| FEATURE-1 \| alpha \| — \| Shipped \| abcdef1 · test: npm test \|/);
   assert.match(text, /\| FEATURE-2 \| beta \| rfc 7 phase 1 \| Waiting \|/);
   const after = await planNext(root);
   assert.equal(after.next.id, 'FEATURE-2');

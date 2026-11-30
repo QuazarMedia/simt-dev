@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { planArchive } from '../src/plan/archive.mjs';
-import { planStatus } from '../src/plan/index.mjs';
+import { planDone, planStatus } from '../src/plan/index.mjs';
 import { tempDir } from './fixture.mjs';
 
 const TRACKER = (rows, title = '# Review 0009 — a fixture') => `${title}
@@ -117,3 +117,52 @@ test('a document with no status line gains one under its title', async () => {
   const moved = await readFile(join(root, 'docs/plans/archive/0009-a-plan.md'), 'utf8');
   assert.match(moved, /^# Plan 0009 — a fixture\n\nStatus: \*\*closed\*\* — 2 row\(s\): 2 Complete/m);
 });
+
+test('planArchive supports custom archivableKinds, CRLF preservation, --force remedy, --doc, and write lock concurrency (PS03)', async () => {
+  const root = await tempDir('archive-ps03-');
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  await mkdir(join(root, 'notes/rfcs'), { recursive: true });
+  await mkdir(join(root, 'docs/plans/archive'), { recursive: true });
+  await writeFile(join(root, 'simt.json'), JSON.stringify({
+    id: 'custom-arch',
+    plans: {
+      directories: [
+        { kind: 'plans', word: 'plan', path: 'docs/plans' },
+        { kind: 'rfcs', word: 'rfc', path: 'notes/rfcs' },
+      ],
+      archivableKinds: ['plans', 'rfcs'],
+    },
+  }));
+  await writeFile(
+    join(root, 'notes/rfcs/0001-rfc.md'),
+    '# Custom RFC Title\r\n\r\nStatus: open\r\n\r\n| ID | Slice | State |\r\n| --- | --- | --- |\r\n| R01 | one | Complete |\r\n| R02 | two | Queued |\r\n',
+  );
+  // Already-archived collision on R01 must not block archiving the active doc.
+  await writeFile(
+    join(root, 'docs/plans/archive/0000-old.md'),
+    '# Old Plan\n\n| ID | Slice | State |\n| --- | --- | --- |\n| R01 | old | Complete |\n',
+  );
+
+  // Forced dry-run includes --force in remedy.
+  const dryForce = await planArchive(root, 'R01', { dryRun: true, force: true });
+  assert.equal(dryForce.error, undefined);
+  assert.match(dryForce.remedy, /--force --yes/);
+
+  // Concurrent planDone + planArchive under write lock never loses the row update.
+  const [doneRes, archRes] = await Promise.all([
+    planDone(root, 'R02', { dryRun: false }),
+    planArchive(root, '0001-rfc.md', { dryRun: false, force: true }),
+  ]);
+  if (doneRes.error) {
+    // Archive ran first and moved the file; done failed cleanly without resurrecting it.
+    assert.match(doneRes.error, /cannot re-read/);
+    assert.equal(archRes.error, undefined);
+  } else {
+    // Done ran first; archive re-read under the lock and recorded 2 Complete!
+    assert.equal(archRes.error, undefined);
+    const archivedText = await readFile(join(root, 'notes/rfcs/archive/0001-rfc.md'), 'utf8');
+    assert.match(archivedText, /2 Complete/);
+    assert.equal(archivedText.includes('\r\n'), true, 'CRLF preserved');
+  }
+});
+

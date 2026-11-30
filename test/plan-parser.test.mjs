@@ -220,3 +220,95 @@ test('plans.limits enforces maxFiles, maxFileBytes, maxTotalBytes, and ignore (P
   const tooBig = await loadPlanState(root);
   assert.match(tooBig.error, /exceeds plans\.limits\.maxFileBytes/);
 });
+
+test('replaceState preserves balanced bold and trailing notes (PS03)', async () => {
+  const root = await repo({
+    'docs/plans/0001-notes.md': `# Notes
+
+| ID | Slice | State | SHA / evidence |
+| --- | --- | --- | --- |
+| N1 | one | **In progress (since Monday)** | |
+| N2 | two | In progress — waiting on API | |
+`,
+  });
+  const r1 = await planDone(root, 'N1', { dryRun: false });
+  assert.equal(r1.to, '**Complete (since Monday)**');
+  const r2 = await planDone(root, 'N2', { dryRun: false });
+  assert.equal(r2.to, 'Complete — waiting on API');
+});
+
+test('planDone validates 7-64 char SHAs, word boundaries, --test/--note without SHA, --verify-sha, and remedy flags (PS03)', async () => {
+  const root = await repo({
+    'docs/plans/0001-ev.md': `# Ev
+
+| ID | Slice | State | SHA / evidence |
+| --- | --- | --- | --- |
+| E1 | one | Queued | bad note |
+| E2 | two | Queued | — |
+| E3 | three | Queued | — |
+`,
+  });
+
+  // 3-char English words are rejected; 64-char SHA-256 hex is accepted.
+  const shortWord = await planDone(root, 'E1', { sha: 'bad' });
+  assert.match(shortWord.error, /not a commit sha/);
+
+  const sha256 = 'a'.repeat(64);
+  const longSha = await planDone(root, 'E1', { sha: sha256, test: 'npm test', dryRun: false });
+  assert.equal(longSha.evidenceRecorded, true);
+
+  // Word-boundary check: substring inside a longer hex token does not suppress recording.
+  const sub = await planDone(root, 'E1', { sha: 'aaaaaaa', dryRun: true });
+  assert.equal(sub.evidenceRecorded, true);
+
+  // --test and --note work even without a SHA, and dry-run remedy preserves --doc/--state/--test/--note.
+  const noSha = await planDone(root, 'E2', {
+    state: 'To review',
+    test: 'node --test test/ev.test.mjs',
+    note: 'ready for review',
+    doc: '0001-ev.md',
+    dryRun: true,
+  });
+  assert.equal(noSha.evidenceRecorded, true);
+  assert.match(noSha.afterLine, /test: node --test test\/ev\.test\.mjs · ready for review/);
+  assert.match(noSha.remedy, /--doc "0001-ev\.md"/);
+  assert.match(noSha.remedy, /--state "To review"/);
+  assert.match(noSha.remedy, /--test "node --test test\/ev\.test\.mjs"/);
+  assert.match(noSha.remedy, /--note "ready for review"/);
+
+  // locate() does not match a non-tracker table when a row shifts.
+  await writeFile(join(root, 'docs/plans/0001-ev.md'), `# Ev
+
+| Fake | Col |
+| --- | --- |
+| E3 | decoy |
+
+| ID | Slice | State | SHA / evidence |
+| --- | --- | --- | --- |
+| E3 | real | Queued | — |
+`);
+  const realRow = await planDone(root, 'E3', { sha: '1234567', dryRun: false });
+  assert.equal(realRow.line, 9);
+  assert.match(realRow.afterLine, /\| E3 \| real \| Complete \| 1234567 \|/);
+});
+
+test('planDone --verify-sha verifies commit existence in git (PS03)', async () => {
+  const { git: runGit, tempDir } = await import('./fixture.mjs');
+  const root = await tempDir('plan-verify-sha-');
+  await mkdir(join(root, 'docs/plans'), { recursive: true });
+  await writeFile(join(root, 'docs/plans/0001-git.md'), '| ID | Slice | State | SHA |\n| --- | --- | --- | --- |\n| G1 | one | Queued | — |\n');
+  await runGit(['init', '-q', root]);
+  await runGit(['-C', root, 'config', 'user.email', 'tests@simt.invalid']);
+  await runGit(['-C', root, 'config', 'user.name', 'simt tests']);
+  await runGit(['-C', root, 'add', '-A']);
+  await runGit(['-C', root, 'commit', '-qm', 'init']);
+  const head = String((await runGit(['-C', root, 'rev-parse', 'HEAD'])).stdout).trim();
+
+  const missing = await planDone(root, 'G1', { sha: 'deadbeef1234', verifySha: true });
+  assert.match(missing.error, /does not exist in git/);
+
+  const ok = await planDone(root, 'G1', { sha: head, verifySha: true, dryRun: false });
+  assert.equal(ok.error, undefined);
+  assert.equal(ok.evidenceRecorded, true);
+});
+

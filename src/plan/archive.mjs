@@ -1,23 +1,18 @@
 // Archiving a finished plan or review.
 //
 // A tracker that stays in the directory it was written in keeps answering `plan next` and
-// keeps being counted as live work; recursive Markdown discovery in `plan/documents.mjs`
-// keeps a finished document counted, which is a different thing from being unfinished.
-// The move is a command rather than a hand `git mv` because the status line beside it is
-// part of the same claim: "every row is done" written by hand drifts from the rows the
-// moment one is reopened.
-//
-// Research documents are not archived. They are notes, they have no satisfying state and
-// no rows to be finished, and a command that moved them would be a command that guessed
-// what "done" means for a document nobody tracks.
+// keeps being counted as live work; recursive Markdown discovery keeps a finished
+// document counted, which is a different thing from being unfinished. Moving it via
+// `plan archive` updates its status line atomically under the repository write lock.
+
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { CLI } from '../name.mjs';
 import { commitJournal, journaledRemoveFile, journaledWriteFile } from '../journal.mjs';
-import { loadPlanState } from './index.mjs';
-
-const PLAN_OR_REVIEW = /^#\s+(Plan|Review)\s+\d+/i;
+import { withWriteLock } from '../write/lock.mjs';
+import { loadPlanState, matchesDoc, parseSliceRef } from './index.mjs';
+import { linkSlices, parseDocument } from './parser.mjs';
 
 function rel(root, path) {
   return relative(root, path).split(sep).join('/');
@@ -31,12 +26,6 @@ function today(at) {
   return new Date(at).toISOString().slice(0, 10);
 }
 
-/**
- * Rows that are not yet at or past the state that satisfies a dependency.
- *
- * The same rule `plan status` measures itself by: done is a position in the state order,
- * so a tracker that renames its states still knows which rows are finished.
- */
 function unfinishedRows(rows, format) {
   const from = format.order.findIndex((id) => format.satisfies.has(id));
   if (from < 0) return rows;
@@ -62,19 +51,16 @@ function countsOf(rows, format) {
 }
 
 /**
- * Put the closure on the status line the document already has, or add one under its title.
- *
- * Replacing the whole line rather than editing inside it is deliberate: the fields that
- * used to follow a status (a baseline, a re-verification commit) describe the work as it
- * was while it was open, and carrying them into a closed line is how an archived document
- * ends up claiming it is still being re-verified.
+ * Put the closure on the status line the document already has, or add one under its title,
+ * preserving the document's line endings (LF or CRLF).
  */
-function withStatus(text, line) {
-  const lines = text.split('\n');
+export function withStatus(text, line) {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
   const existing = lines.findIndex((entry) => /^Status:/.test(entry));
   if (existing >= 0) {
     lines[existing] = line;
-    return { text: lines.join('\n'), inserted: false };
+    return { text: lines.join(eol), inserted: false };
   }
   const heading = lines.findIndex((entry) => /^#\s+/.test(entry));
   if (heading < 0) {
@@ -84,113 +70,161 @@ function withStatus(text, line) {
   } else {
     lines.splice(heading + 1, 0, '', line);
   }
-  return { text: lines.join('\n'), inserted: true };
+  return { text: lines.join(eol), inserted: true };
+}
+
+function pickDocHits(slices, docs, id, docFilter) {
+  const ref = parseSliceRef(id, docFilter);
+  const byRow = slices.filter((slice) => slice.id === ref.id && (!ref.doc || matchesDoc(slice, ref.doc)));
+  const byName = docs.filter((d) => {
+    if (ref.doc && !matchesDoc(d, ref.doc)) return false;
+    return d.name === ref.id || d.name.replace(/\.md$/i, '') === ref.id || d.name.startsWith(`${ref.id}-`);
+  });
+  const activeRows = byRow.filter((slice) => !slice.archived);
+  const activeDocs = byName.filter((d) => !d.archived);
+  if (activeRows.length > 0) return activeRows;
+  if (activeDocs.length > 0) return activeDocs;
+  if (byRow.length > 0) return byRow;
+  return byName;
 }
 
 /**
  * Archive one document by a row it tracks, or by its own file name.
  *
- * `dryRun` is the default: the status line and the destination are returned before
- * anything moves, because the move is the part a reader cannot easily undo by eye.
- *
  * @param {string} root
- * @param {string} id a row id, or the document's name
- * @param {{dryRun?: boolean, force?: boolean, at?: number}} [options]
+ * @param {string} id a row id, `<doc>:<id>`, or the document's name
+ * @param {{dryRun?: boolean, force?: boolean, doc?: string|null, at?: number}} [options]
  */
-export async function planArchive(root, id, { dryRun = true, force = false, at = Date.now() } = {}) {
+export async function planArchive(root, id, { dryRun = true, force = false, doc: docFilter = null, at = Date.now() } = {}) {
   if (!id) return { root, error: 'plan archive needs a slice id or a document name', remedy: `run: ${CLI} plan status` };
   const loaded = await loadPlanState(root);
   if (loaded.error) return { root, error: loaded.error, remedy: loaded.remedy };
-  const { slices, docs, format } = loaded;
+  const { slices, docs, format, config } = loaded;
+  const archivableKinds = config?.archivableKinds ?? ['plans', 'reviews'];
 
-  const byRow = slices.filter((slice) => slice.id === id);
-  const byName = docs.filter((doc) => doc.name === id || doc.name.startsWith(`${id}-`));
-  const hits = byRow.length > 0 ? byRow : byName;
+  const hits = pickDocHits(slices, docs, id, docFilter);
   if (hits.length === 0) {
     return { root, id, error: `no tracked document or slice named ${id}`, remedy: `run: ${CLI} plan status` };
   }
   const docPaths = new Set(hits.map((hit) => hit.doc?.path ?? hit.path));
   if (docPaths.size > 1) {
+    const names = [...new Set(hits.map((hit) => hit.doc?.name ?? hit.name))];
     return {
       root,
       id,
-      error: `${id} names ${docPaths.size} documents: ${hits.map((hit) => hit.doc?.name ?? hit.name).join(', ')}`,
-      remedy: `run: ${CLI} plan status`,
+      error: `${id} names ${docPaths.size} documents: ${names.join(', ')}`,
+      remedy: `pass --doc <name>: run: ${CLI} plan status`,
     };
   }
-  const doc = hits[0].doc ?? hits[0];
+  const targetDoc = hits[0].doc ?? hits[0];
 
-  if (doc.archived) {
+  if (targetDoc.archived) {
     return {
       root,
       id,
-      doc: doc.name,
-      error: `${doc.name} is already in an archive directory`,
+      doc: targetDoc.name,
+      error: `${targetDoc.name} is already in an archive directory`,
       remedy: 'nothing to do: an archived document is already closed',
     };
   }
-  if (!PLAN_OR_REVIEW.test(doc.heading)) {
+  if (!archivableKinds.includes(targetDoc.kind)) {
+    const defaultNote = targetDoc.kind === 'research'
+      ? 'neither a plan nor a review'
+      : `kind ${targetDoc.kind} is not in archivableKinds (${archivableKinds.join(', ')})`;
     return {
       root,
       id,
-      doc: doc.name,
-      error: `${doc.name} is neither a plan nor a review (title: ${doc.heading || '(none)'})`,
-      remedy: 'nothing to do: research documents are not tracked work and are not archived',
+      doc: targetDoc.name,
+      error: `${targetDoc.name} is ${defaultNote} (title: ${targetDoc.heading || '(none)'})`,
+      remedy: `archivableKinds: ${archivableKinds.join(', ')}; configure plans.archivableKinds if this kind should archive`,
     };
   }
 
-  const rows = slices.filter((slice) => slice.docPath === doc.path);
-  const unfinished = unfinishedRows(rows, format);
-  if (unfinished.length > 0 && !force) {
-    return {
-      root,
-      id,
-      doc: doc.name,
-      error: `${doc.name} has ${unfinished.length} unfinished row(s): ${unfinished.slice(0, 6).map((row) => row.id).join(', ')}`,
-      remedy: `finish them, or archive anyway with: ${CLI} plan archive ${id} --force --yes`,
-      unfinished: unfinished.length,
-    };
+  const computePlan = (docObj, docSlices) => {
+    const unfinished = unfinishedRows(docSlices, format);
+    if (unfinished.length > 0 && !force) {
+      return {
+        error: `${docObj.name} has ${unfinished.length} unfinished row(s): ${unfinished.slice(0, 6).map((row) => row.id).join(', ')}`,
+        remedy: `finish them, or archive anyway with: ${CLI} plan archive ${id}${docFilter ? ` --doc ${JSON.stringify(docFilter)}` : ''} --force --yes`,
+        unfinished: unfinished.length,
+      };
+    }
+    const summary = countsOf(docSlices, format);
+    const status = `Status: **closed** — ${docSlices.length} row(s): ${summary.text || 'no rows'} · ${today(at)}`;
+    const rewritten = withStatus(docObj.text, status);
+    return { unfinished: unfinished.length, summary, status, rewritten };
+  };
+
+  const initialRows = slices.filter((slice) => slice.docPath === targetDoc.path);
+  const initialPlan = computePlan(targetDoc, initialRows);
+  if (initialPlan.error) {
+    return { root, id, doc: targetDoc.name, ...initialPlan };
   }
 
-  const { text: countsText } = countsOf(rows, format);
-  const status = `Status: **closed** — ${rows.length} row(s): ${countsText || 'no rows'} · ${today(at)}`;
-  const rewritten = withStatus(doc.text, status);
-
-  const dir = dirname(doc.path);
-  const target = join(dir, 'archive', basename(doc.path));
+  const dir = dirname(targetDoc.path);
+  const target = join(dir, 'archive', basename(targetDoc.path));
   if (await exists(target)) {
     return {
       root,
       id,
-      doc: doc.name,
+      doc: targetDoc.name,
       error: `${rel(root, target)} already exists`,
       remedy: 'nothing to do: an archived copy of this document is already there',
     };
   }
 
+  let finalPlan = initialPlan;
+  let finalRowCount = initialRows.length;
   if (!dryRun) {
-    const journal = [];
-    await mkdir(dirname(target), { recursive: true });
-    // The new path first, then the old one: a crash between the two leaves both copies,
-    // which a reader can see and finish, where the other order leaves neither.
-    await journaledWriteFile(root, journal, target, rewritten.text);
-    await journaledRemoveFile(root, journal, doc.path);
-    await commitJournal(root, 'plan', journal);
+    const locked = await withWriteLock(root, async () => {
+      if (await exists(target)) {
+        return {
+          error: `${rel(root, target)} already exists`,
+          remedy: 'nothing to do: an archived copy of this document is already there',
+        };
+      }
+      let currentText;
+      try {
+        currentText = await readFile(targetDoc.path, 'utf8');
+      } catch (error) {
+        return {
+          error: `cannot re-read ${targetDoc.name}: ${error.code ?? error.message}`,
+          remedy: `run: ${CLI} plan status`,
+        };
+      }
+      const reparsed = parseDocument(format, currentText);
+      const freshDoc = { ...targetDoc, text: currentText, ...reparsed };
+      const { slices: freshSlices } = linkSlices([freshDoc], format);
+      const lockedPlan = computePlan(freshDoc, freshSlices);
+      if (lockedPlan.error) return lockedPlan;
+
+      finalPlan = lockedPlan;
+      finalRowCount = freshSlices.length;
+      const journal = [];
+      await mkdir(dirname(target), { recursive: true });
+      await journaledWriteFile(root, journal, target, lockedPlan.rewritten.text);
+      await journaledRemoveFile(root, journal, targetDoc.path);
+      await commitJournal(root, 'plan', journal);
+      return null;
+    });
+    if (locked) return { root, id, doc: targetDoc.name, ...locked };
   }
 
+  const docOpt = docFilter ? ` --doc ${JSON.stringify(docFilter)}` : '';
+  const forceOpt = force ? ' --force' : '';
   return {
     root,
     id,
-    doc: doc.name,
-    from: rel(root, doc.path),
+    doc: targetDoc.name,
+    from: rel(root, targetDoc.path),
     to: rel(root, target),
-    rows: rows.length,
-    counts: Object.fromEntries([...countsOf(rows, format).counts].map(([state, count]) => [state, count])),
-    unfinished: unfinished.length,
-    status,
-    statusInserted: rewritten.inserted,
+    rows: finalRowCount,
+    counts: Object.fromEntries([...finalPlan.summary.counts].map(([state, count]) => [state, count])),
+    unfinished: finalPlan.unfinished,
+    status: finalPlan.status,
+    statusInserted: finalPlan.rewritten.inserted,
     dryRun,
     changed: !dryRun,
-    remedy: dryRun ? `run: ${CLI} plan archive ${id} --yes` : null,
+    remedy: dryRun ? `run: ${CLI} plan archive ${id}${docOpt}${forceOpt} --yes` : null,
   };
 }

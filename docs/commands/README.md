@@ -39,7 +39,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [map](map.md) | 1 |
 | [mcp](mcp.md) | 3 |
 | [pack](pack.md) | 4 |
-| [plan](plan.md) | 7 |
+| [plan](plan.md) | 10 |
 | [plugin](plugin.md) | 1 |
 | [pr-body](pr-body.md) | 1 |
 | [review](review.md) | 1 |
@@ -223,9 +223,12 @@ simt pack publish [dir] --yes                                                   
 simt plan archive <id>                                                                                                                       # close a finished plan or review and move it to its archive/ directory
 simt plan batch [--capacity <n>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>] [--strategy <name>] [--allow-busy-lane]      # select up to N conflict-free ready slices for parallel work
 simt plan done <id> [<sha>] [--doc <name>] --yes                                                                                             # mark one tracker row complete, with its SHA and its evidence
+simt plan graph [--doc <name>] [--format text|mermaid|json] [--include-archived]                                                             # render the dependency DAG, critical path, waves and cycles
 simt plan labels                                                                                                                             # the header each tracker column matched, and the labels this repository configured
+simt plan lint [--doc <name>] [--include-archived] [--strict]                                                                                # check trackers for malformed rows, cycles, unknown deps and drift
 simt plan list [--all | --archived]                                                                                                          # list available plans, research and reviews, with archives counted unless requested
 simt plan next [<id>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>] [--strategy <name>]                                     # one ready slice's section, or the one named, inside a tier, a wave or a lane
+simt plan show <id> [--doc <name>] [--include-archived]                                                                                      # inspect one slice with its dependencies, metrics, worktree and lease
 simt plan status                                                                                                                             # count the tracker rows, the share of the plan done, and its tiers, waves and lanes
 
 # plugin

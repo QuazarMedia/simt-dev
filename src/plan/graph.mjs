@@ -565,3 +565,145 @@ export async function planBatch(
     diagnostics,
   };
 }
+
+export async function planGraph(root, { doc = null, includeArchived = false } = {}) {
+  const loaded = await loadPlanState(root);
+  if (loaded.error) return loaded;
+  const { docs, slices, format } = loaded;
+  const scopedDocs = docs.filter((d) => (includeArchived || !d.archived) && matchesDoc(d, doc));
+  const scopedDocPaths = new Set(scopedDocs.map((d) => d.path));
+  const scopedSlices = slices.filter((s) => scopedDocPaths.has(s.docPath)).sort(compareSlice);
+  const scopedUids = new Set(scopedSlices.map((s) => sliceKey(s.docPath, s.id)));
+  const graph = buildPlanGraph(slices, format);
+
+  const nodes = scopedSlices.map((slice) => {
+    const m = graph.metricFor(slice);
+    return {
+      key: slice.key,
+      id: slice.id,
+      doc: slice.docName,
+      title: slice.title,
+      state: slice.state,
+      tier: slice.tier || null,
+      lane: slice.lane || null,
+      waves: slice.waves,
+      ready: Boolean(m?.ready),
+      inCycle: Boolean(m?.inCycle),
+      layer: m?.layer ?? 0,
+      criticalDepth: m?.criticalDepth ?? 0,
+      directUnblocks: m?.directUnblocks ?? 0,
+      transitiveUnblocks: m?.transitiveUnblocks ?? 0,
+      unknownDependencies: slice.unknownDeps,
+    };
+  });
+
+  const edges = [];
+  for (const slice of scopedSlices) {
+    for (const dep of slice.resolvedDeps ?? []) {
+      const depUid = sliceKey(dep.path, dep.id);
+      if (!scopedUids.has(depUid)) continue;
+      edges.push({ from: dep.key, to: slice.key, fromId: dep.id, toId: slice.id });
+    }
+  }
+
+  // Reconstruct longest critical path among incomplete non-cyclic nodes in scope.
+  const incompleteNodes = nodes.filter((n) => !format.satisfies.has(format.readState(n.state)) && !n.inCycle);
+  let criticalPath = [];
+  if (incompleteNodes.length > 0) {
+    const startNode = [...incompleteNodes].sort(
+      (a, b) => b.criticalDepth - a.criticalDepth || b.transitiveUnblocks - a.transitiveUnblocks || a.key.localeCompare(b.key),
+    )[0];
+    const chain = [startNode.key];
+    let cur = graph.byUid.get(sliceKey(scopedSlices.find((s) => s.key === startNode.key).docPath, startNode.id));
+    const visited = new Set([startNode.key]);
+    while (cur) {
+      const curUid = sliceKey(cur.docPath, cur.id);
+      const nextUids = (graph.dependentsOf.get(curUid) ?? [])
+        .filter((uid) => scopedUids.has(uid) && !graph.inCycle.has(uid) && !format.satisfies.has(graph.byUid.get(uid)?.state))
+        .filter((uid) => !visited.has(graph.byUid.get(uid)?.key));
+      if (nextUids.length === 0) break;
+      nextUids.sort((a, b) => {
+        const ma = graph.metrics.get(a);
+        const mb = graph.metrics.get(b);
+        return (mb?.criticalDepth ?? 0) - (ma?.criticalDepth ?? 0) || (mb?.transitiveUnblocks ?? 0) - (ma?.transitiveUnblocks ?? 0) || a.localeCompare(b);
+      });
+      const nextSlice = graph.byUid.get(nextUids[0]);
+      if (!nextSlice) break;
+      visited.add(nextSlice.key);
+      chain.push(nextSlice.key);
+      cur = nextSlice;
+    }
+    criticalPath = chain;
+  }
+
+  const waves = [];
+  const waveBuckets = new Map();
+  for (const node of nodes) {
+    const label = node.waves[0] ?? null;
+    if (!label) continue;
+    if (!waveBuckets.has(label)) waveBuckets.set(label, []);
+    waveBuckets.get(label).push(node.key);
+  }
+  for (const [wave, keys] of [...waveBuckets.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
+    waves.push({ wave, slices: keys });
+  }
+
+  return {
+    root,
+    doc: doc ?? null,
+    includeArchived: Boolean(includeArchived),
+    nodes,
+    edges,
+    criticalPath,
+    waves,
+    cycles: graph.cyclesFor(scopedSlices),
+  };
+}
+
+function mermaidId(key, index) {
+  return `n_${index}_${key.replace(/[^A-Za-z0-9_]/g, '_')}`;
+}
+
+export function renderMermaidGraph(graphData) {
+  const lines = ['flowchart TD'];
+  const idMap = new Map();
+  graphData.nodes.forEach((node, index) => {
+    idMap.set(node.key, mermaidId(node.key, index));
+  });
+  const criticalSet = new Set(graphData.criticalPath ?? []);
+  const sanitizeLabel = (text) => String(text ?? '').replace(/"/g, "'").slice(0, 60);
+
+  if (graphData.waves.length > 0) {
+    const inWave = new Set();
+    for (const w of graphData.waves) {
+      lines.push(`  subgraph wave_${w.wave.replace(/[^A-Za-z0-9_]/g, '_')}["Wave ${w.wave}"]`);
+      for (const key of w.slices) {
+        const node = graphData.nodes.find((n) => n.key === key);
+        if (!node) continue;
+        inWave.add(key);
+        lines.push(`    ${idMap.get(key)}["${node.id}: ${sanitizeLabel(node.title || node.id)} (${node.state})"]`);
+      }
+      lines.push('  end');
+    }
+    for (const node of graphData.nodes) {
+      if (inWave.has(node.key)) continue;
+      lines.push(`  ${idMap.get(node.key)}["${node.id}: ${sanitizeLabel(node.title || node.id)} (${node.state})"]`);
+    }
+  } else {
+    for (const node of graphData.nodes) {
+      lines.push(`  ${idMap.get(node.key)}["${node.id}: ${sanitizeLabel(node.title || node.id)} (${node.state})"]`);
+    }
+  }
+
+  for (const edge of graphData.edges) {
+    const fromId = idMap.get(edge.from);
+    const toId = idMap.get(edge.to);
+    if (!fromId || !toId) continue;
+    const arrow = criticalSet.has(edge.from) && criticalSet.has(edge.to) ? '==>' : '-->';
+    lines.push(`  ${fromId} ${arrow} ${toId}`);
+  }
+  for (const cycle of graphData.cycles ?? []) {
+    lines.push(`  %% ${cycle.reason}`);
+  }
+  return lines.join('\n');
+}

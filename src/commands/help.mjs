@@ -144,6 +144,9 @@ ${CLI} plan status             count rows and the share done
                            ${DEFAULT_DIRECTORIES.join(' and ')})
 ${CLI} plan next [<id>]        one ready slice's section, or the one named; ~1 KB
 ${CLI} plan batch             select up to N conflict-free ready slices for parallel work
+${CLI} plan graph             render the dependency DAG, critical path, waves and cycles
+${CLI} plan lint              check trackers for malformed rows, cycles, unknown deps and drift
+${CLI} plan show <id>         inspect one slice with dependencies, metrics, worktree and lease
 ${CLI} plan labels             which header each tracker column matched, and
                            the ones it could not place
 ${CLI} plan list [--all|--archived]
@@ -491,6 +494,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         (order, critical-path, unblock, tier-first)
 --capacity <n>          plan batch: maximum number of conflict-free slices to select (default: 4)
 --allow-busy-lane       plan batch: allow selecting slices in lanes with an active slice or worktree
+--format <kind>         plan graph: output format (text, mermaid, json)
 --type <name>           slice finish: the Conventional Commits type (default: feat)
 --id <name>             slice start: the slice id when -- starts one from a prompt
                         (default: a slug of the prompt text)

@@ -6,6 +6,7 @@ import { CLI } from '../name.mjs';
 import { commitJournal, journaledWriteFile } from '../journal.mjs';
 import { git } from '../sys/git.mjs';
 import { withWriteLock } from '../write/lock.mjs';
+import { invalidatePlanCache } from './cache.mjs';
 import { clean, cleanToken, escapeRegExp, hitsFor, parseDocument, parseSliceRef, splitRow } from './parser.mjs';
 
 export function replaceState(cell, display, fmt = null) {
@@ -250,6 +251,7 @@ export async function planDone(
       const journal = [];
       await journaledWriteFile(root, journal, slice.docPath, lines.join('\n'));
       await commitJournal(root, 'plan', journal);
+      invalidatePlanCache(root);
       return null;
     });
     if (failure) return { root, id: slice.id, ...failure };

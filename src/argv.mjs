@@ -231,6 +231,8 @@ export const VALUE_FLAGS = new Set([
   'strategy',
   // plan batch: maximum number of conflict-free slices to select.
   'capacity',
+  // plan graph: output format (text, mermaid, json).
+  'format',
   'workspace',
   'root',
   // skills/graph: which registry to read. A value rather than a boolean because

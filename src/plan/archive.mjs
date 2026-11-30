@@ -11,6 +11,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { CLI } from '../name.mjs';
 import { commitJournal, journaledRemoveFile, journaledWriteFile } from '../journal.mjs';
 import { withWriteLock } from '../write/lock.mjs';
+import { invalidatePlanCache } from './cache.mjs';
 import { loadPlanState, matchesDoc, parseSliceRef } from './index.mjs';
 import { linkSlices, parseDocument } from './parser.mjs';
 
@@ -205,6 +206,7 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
       await journaledWriteFile(root, journal, target, lockedPlan.rewritten.text);
       await journaledRemoveFile(root, journal, targetDoc.path);
       await commitJournal(root, 'plan', journal);
+      invalidatePlanCache(root);
       return null;
     });
     if (locked) return { root, id, doc: targetDoc.name, ...locked };

@@ -14,6 +14,7 @@ import { applySetCompletion, completeChangeSet, readChangeGrammar } from './chan
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
 import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-read.mjs';
 import { searchCommitWalk } from './commit-walk.mjs';
+import { searchHyperWalk } from './hyper-walk.mjs';
 import { computeHitsScores } from './hits.mjs';
 import { conceptualPartners } from './lexical.mjs';
 import { rankByFileGraph } from './map.mjs';
@@ -498,6 +499,11 @@ function subsystemCohesionDirs(files, seeds) {
   return dirs;
 }
 
+const V5_OPT_IN_LEVERS = new Set([
+  'hyper-walk', 'code-lsa', 'ccae', 'phase-fusion',
+  'res-lambda-gam', 'margin-calib', 'vrisker', 'anchor-pack',
+]);
+
 export async function rankMapV2(root, graph, task, {
   explain = false, queryVector = null, coupling = true, structure = null,
   exactOnly = false, feedbackEnabled = true, directional = true, includeTests = undefined,
@@ -507,9 +513,11 @@ export async function rankMapV2(root, graph, task, {
   grammarRows = null, calibration = undefined, ranker = undefined,
   embed = false, allowRemote = false, v4Levers = null,
 } = {}) {
-  const twoStage = retrieval === 'v4';
+  const twoStage = retrieval === 'v4' || retrieval === 'v5';
   const leverSet = twoStage && v4Levers ? new Set(v4Levers) : null;
-  const leverOn = (name) => twoStage && (leverSet === null || leverSet.has(name));
+  const leverOn = (name) => twoStage && (leverSet === null
+    ? (retrieval === 'v5' || !V5_OPT_IN_LEVERS.has(name))
+    : leverSet.has(name));
   const stage1Limit = (key) => (leverOn('two-stage') ? STAGE1_CAPS[key] : LIMIT);
   const allPaths = new Set(graph.files.map(({ path }) => path));
   const decisions = new Map();
@@ -674,7 +682,7 @@ export async function rankMapV2(root, graph, task, {
     const phraseBonus = Math.min(0.20, (phrases.get(row.path)?.score ?? 0) * (0.20 / 0.75)) * prior;
     return {
       ...row,
-      score: (weighted / globalHigh) * prior + phraseBonus,
+      score: (twoStage ? weighted / globalHigh : (weighted / globalHigh) * prior) + phraseBonus,
       phrase: phrases.get(row.path)?.phrase ?? [],
     };
   }).sort(byScore).slice(0, stage1Limit('bm25f'));
@@ -696,21 +704,11 @@ export async function rankMapV2(root, graph, task, {
   const nativePartnersPromise = coupling && graph.nativeLexical && couplingSources.size
     ? nativeConceptualPartners(root, couplingSources)
     : null;
-  const useCommitSeeds = leverOn('commit-walk') || leverOn('query-terms');
+  const useCommitSeeds = leverOn('commit-walk') || leverOn('hyper-walk') || leverOn('query-terms');
   const commitIrPromise = commitIr
     ? (useCommitSeeds
       ? searchCommitIrWithSeeds(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir'), termWeights })
       : searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') }))
-    : null;
-  const commitWalkPromise = leverOn('commit-walk') && commitIr
-    ? commitIrPromise.then(({ seeds }) => (seeds.length
-      ? searchCommitWalk(root, task, {
-        seeds,
-        expectedBuild: graph.csrView?.meta?.build ?? null,
-        allowPath,
-        limit: stage1Limit('commit_walk'),
-      })
-      : []))
     : null;
   const translationPromise = leverOn('translation')
     ? searchTranslationChannel(root, task, {
@@ -720,6 +718,33 @@ export async function rankMapV2(root, graph, task, {
       ...(graph.nativeLexical ? {} : { rows: entityRows ?? overlayRows }),
     })
     : null;
+  const useHyperWalk = leverOn('hyper-walk');
+  const commitWalkPromise = useHyperWalk
+    ? Promise.all([
+      commitIrPromise ?? Promise.resolve({ seeds: [] }),
+      translationPromise ?? Promise.resolve([]),
+    ]).then(([{ seeds = [] }, transHits]) => (
+      seeds.length || lexical.length || transHits.length
+        ? searchHyperWalk(root, task, {
+          seeds,
+          lexicalSeeds: lexical,
+          semanticSeeds: transHits,
+          expectedBuild: graph.csrView?.meta?.build ?? null,
+          allowPath,
+          limit: stage1Limit('commit_walk'),
+        })
+        : []
+    ))
+    : (leverOn('commit-walk') && commitIr
+      ? commitIrPromise.then(({ seeds }) => (seeds.length
+        ? searchCommitWalk(root, task, {
+          seeds,
+          expectedBuild: graph.csrView?.meta?.build ?? null,
+          allowPath,
+          limit: stage1Limit('commit_walk'),
+        })
+        : []))
+      : null);
   const grammarPromise = leverOn('change-grammar')
     ? (Array.isArray(grammarRows) ? Promise.resolve(grammarRows) : readChangeGrammar(root))
     : null;
@@ -779,7 +804,7 @@ export async function rankMapV2(root, graph, task, {
   const stemWeight = hasScope ? 1.6 : 0.70;
   let lists;
   let stage1Count = null;
-  if (leverOn('two-stage') || leverOn('translation') || leverOn('commit-walk')) {
+  if (leverOn('two-stage') || leverOn('translation') || leverOn('commit-walk') || leverOn('hyper-walk')) {
     const registry = Array.isArray(channels) ? buildV4ChannelRegistry(channels) : (channels ?? buildV4ChannelRegistry());
     const evaluated = await registry.evaluate({
       root,

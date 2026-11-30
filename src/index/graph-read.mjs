@@ -297,7 +297,11 @@ export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPa
       termWeights,
     });
     const weightedSeeds = matched
-      .map((r, i) => ({ sha: r.sha, score: scores[i] ?? r.score }))
+      .map((r, i) => ({
+        sha: r.sha,
+        score: scores[i] ?? r.score,
+        ...(r.files_json ? { files: JSON.parse(r.files_json) } : {}),
+      }))
       .filter((r) => r.score > 0)
       .sort((a, b) => b.score - a.score || cmp(a.sha, b.sha))
       .slice(0, 20);
@@ -315,7 +319,11 @@ export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPa
   if (error) return { hits: [], seeds: [] };
   return {
     hits: scoreCommitMatches(matched, { allowPath, limit }),
-    seeds: matched.slice(0, 20).map(({ sha, score }) => ({ sha, score })),
+    seeds: matched.slice(0, 20).map(({ sha, score, files_json }) => ({
+      sha,
+      score,
+      ...(files_json ? { files: JSON.parse(files_json) } : {}),
+    })),
   };
 }
 

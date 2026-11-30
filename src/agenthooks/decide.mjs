@@ -24,7 +24,7 @@ import { readFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 
 import { lineRangeOf, parse, regionSpans } from '../projection/markers.mjs';
-import { activeLeases, canonicalLeasePath, readLeases } from '../lease.mjs';
+import { activeLeases, canonicalLeasePath, leaseCovers, readLeases, toV2 } from '../lease.mjs';
 import { coreIgnoreCase } from '../repo-root.mjs';
 import { ALLOW_ENV, EVENTS, POLICY_IDS, SESSION_ENV, policiesFor } from './policy.mjs';
 import { applyAliases, commandFacts, GIT_BUILTINS } from './shell.mjs';
@@ -95,7 +95,9 @@ function applies(row, facts, env) {
     if (writes.length === 0) return false;
     if (facts.leaseError) return true;
     const session = typeof env[SESSION_ENV] === 'string' ? env[SESSION_ENV] : '';
-    return writes.some((w) => w.lease && w.lease.session !== session);
+    return writes.some((w) =>
+      Array.isArray(w.leases) ? w.leases.some((l) => l.session !== session) : Boolean(w.lease && w.lease.session !== session),
+    );
   }
   return false;
 }
@@ -395,13 +397,19 @@ export async function factsFor(root, { command = null, writes = [] } = {}) {
   // edit that spells the same file `src/Keep.mjs` on a volume where those are
   // one file, and an edit that reaches it through a symlinked directory.
   const ignoreCase = coreIgnoreCase(root);
-  const live = new Map();
-  for (const l of activeLeases(read)) {
-    live.set(canonicalLeasePath(root, l.path, { ignoreCase }) ?? l.path, l);
-  }
+  const canonicalLeases = activeLeases(read).map((l) => {
+    const v2 = toV2(l);
+    const canonicalId = canonicalLeasePath(root, l.path, { ignoreCase }) ?? l.path;
+    return {
+      ...l,
+      path: canonicalId,
+      resource: { ...v2.resource, id: canonicalId },
+    };
+  });
   for (const w of resolved) {
     const rel = canonicalLeasePath(root, w.path, { ignoreCase });
-    w.lease = rel === null ? null : live.get(rel) ?? null;
+    w.leases = rel === null ? [] : canonicalLeases.filter((l) => leaseCovers(l, rel));
+    w.lease = w.leases[0] ?? null;
   }
   return { command, writes: resolved, leaseError: null, shell };
 }

@@ -11,7 +11,7 @@
 
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -58,7 +58,11 @@ async function startableRepo() {
   await writeFile(join(root, MANIFEST_FILE), JSON.stringify({ id: 'r', stack: [], surfaces: ['cursor'], gates: { preCommit: [], prePush: [] } }));
   await mkdir(join(root, 'docs', 'reviews'), { recursive: true });
   const tracker = join(root, 'docs', 'reviews', '0004-audit-remediation.md');
-  await copyFile(new URL('../docs/reviews/archive/0004-audit-remediation.md', import.meta.url), tracker);
+  const raw = await readFile(new URL('../docs/reviews/archive/0004-audit-remediation.md', import.meta.url), 'utf8');
+  const seeded = raw
+    .replace(/(\|\s*A26\s*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|)\s*Complete\s*\|/, '$1 Queued |')
+    .replace(/(\|\s*A27\s*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|)\s*A26\s*\|\s*Complete\s*\|/, '$1 — | Queued |');
+  await writeFile(tracker, seeded, 'utf8');
   await writeFile(join(root, 'a.mjs'), 'export const a = 1;\n');
   await git(['init', '-q', root]);
   await git(['-C', root, 'config', 'user.email', 'tests@simt.invalid']);
@@ -503,4 +507,105 @@ test('abandon runs to the end: the worktree goes, the row returns to Queued', as
     .find((line) => line.startsWith('| A26 '));
   assert.match(row ?? '', /\| Queued \|/, 'the abandoned row did not return to Queued');
   assert.equal(existsSync(join(root, '.simt', 'local', 'worktrees', 'a26')), false);
+});
+
+test('PS08: slice start rejects unsafe slugs, path traversal, and prompt collisions', async () => {
+  const { root } = await startableRepo();
+  for (const bad of ['../../evil', 'a/b', '.hidden', '../escape']) {
+    const res = await capture(() => sliceCommand('start', [bad], { root, yes: true }));
+    assert.equal(res.code, EXIT.USAGE, `${bad} should be refused`);
+    assert.match(res.stderr, /invalid slice id/);
+  }
+  const badId = await capture(() => sliceCommand('start', ['fix bug'], { root, dashdash: true, id: '../escape', yes: true }));
+  assert.equal(badId.code, EXIT.USAGE);
+  assert.match(badId.stderr, /invalid --id/);
+
+  const collided = await capture(() => sliceCommand('start', ['reimplement A26'], { root, dashdash: true, id: 'A26', yes: true }));
+  assert.equal(collided.code, EXIT.USAGE);
+  assert.match(collided.stderr, /collides with tracked slice A26/);
+});
+
+test('PS08: slice start enforces state, dependency, lease (even without --session), --base, --ttl and --doc', async () => {
+  const { root, tracker } = await startableRepo();
+
+  // Complete row A25 refuses without --reopen, succeeds with --reopen.
+  const completeBlocked = await capture(() => sliceCommand('start', ['A25'], { root, yes: true, session: 's1' }));
+  assert.equal(completeBlocked.code, EXIT.USAGE);
+  assert.match(completeBlocked.stderr, /already Complete.*--reopen/i);
+
+  // Unmet dependency: A55 depends on A27 (Queued) -> refuses without --force, succeeds with --force.
+  const depBlocked = await capture(() => sliceCommand('start', ['A55'], { root, yes: true, reopen: true, session: 's1' }));
+  assert.equal(depBlocked.code, EXIT.USAGE);
+  assert.match(depBlocked.stderr, /unmet dependencies: A27/);
+
+  const depForced = await capture(() =>
+    sliceCommand('start', ['A55'], { root, yes: true, reopen: true, force: true, session: 's1', ttl: 120 }),
+  );
+  assert.equal(depForced.code, 0, depForced.stderr);
+
+  // Active lease blocks a caller even when no --session is passed.
+  const noSessionBlocked = await capture(() => sliceCommand('start', ['A55'], { root, yes: true, reopen: true, force: true }));
+  assert.equal(noSessionBlocked.code, EXIT.FAIL);
+  assert.match(noSessionBlocked.stderr, /already started by session s1/);
+
+  // Tracked record carries canonical doc and lease uses v2 resource.kind === 'dir'.
+  const rec = JSON.parse(await readFile(join(root, '.simt', 'local', 'slices', 'a55.json'), 'utf8'));
+  assert.equal(rec.kind, 'tracked');
+  assert.equal(rec.doc, '0004-audit-remediation.md');
+  const leases = JSON.parse(await readFile(join(root, '.simt', 'local', 'leases.json'), 'utf8'));
+  const a55Lease = leases.leases.find((l) => l.slice === 'A55');
+  assert.equal(a55Lease.resource.kind, 'dir');
+  assert.equal(a55Lease.resource.id, '.simt/local/worktrees/a55');
+
+  // --base <ref> branches from the named ref and dry-run preserves flags in apply hint.
+  await writeFile(join(root, 'base-tag.txt'), 'tagged\n');
+  await git(['-C', root, 'add', 'base-tag.txt']);
+  await git(['-C', root, 'commit', '-qm', 'tagged commit']);
+  await git(['-C', root, 'tag', 'v-base']);
+  await writeFile(join(root, 'after-tag.txt'), 'after\n');
+  await git(['-C', root, 'add', 'after-tag.txt']);
+  await git(['-C', root, 'commit', '-qm', 'after tag']);
+
+  const dry = await capture(() =>
+    sliceCommand('start', ['A26'], {
+      root,
+      doc: '0004-audit-remediation.md',
+      base: 'v-base',
+      ttl: 900,
+      reopen: true,
+      force: true,
+      session: 's2',
+    }),
+  );
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.match(dry.stdout, /--doc "0004-audit-remediation\.md"/);
+  assert.match(dry.stdout, /--base "v-base"/);
+  assert.match(dry.stdout, /--ttl 900/);
+  assert.match(dry.stdout, /--reopen --force/);
+  assert.match(dry.stdout, /--session "s2"/);
+
+  const startedBase = await capture(() =>
+    sliceCommand('start', ['A26'], { root, yes: true, base: 'v-base', session: 's2' }),
+  );
+  assert.equal(startedBase.code, 0, startedBase.stderr);
+  const wtA26 = join(root, '.simt', 'local', 'worktrees', 'a26');
+  assert.equal(existsSync(join(wtA26, 'base-tag.txt')), true);
+  assert.equal(existsSync(join(wtA26, 'after-tag.txt')), false);
+
+  // Brief write failure rolls back worktree, branch and lease cleanly.
+  const briefsDir = join(root, '.simt', 'local', 'briefs');
+  await chmod(briefsDir, 0o555);
+  try {
+    const failedBrief = await capture(() => sliceCommand('start', ['A27'], { root, yes: true, session: 's3' }));
+    assert.notEqual(failedBrief.code, 0);
+    assert.match(failedBrief.stderr, /brief for A27 could not be written/);
+    assert.equal(existsSync(join(root, '.simt', 'local', 'worktrees', 'a27')), false);
+    const branch = String((await git(['-C', root, 'branch', '--list', 'slice/a27'])).stdout).trim();
+    assert.equal(branch, '');
+    const afterLeases = JSON.parse(await readFile(join(root, '.simt', 'local', 'leases.json'), 'utf8'));
+    assert.equal(afterLeases.leases.some((l) => l.slice === 'A27'), false);
+  } finally {
+    await chmod(briefsDir, 0o755);
+  }
+  assert.ok(tracker);
 });

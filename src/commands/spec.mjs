@@ -171,12 +171,12 @@ export const SPEC = [
   { path: 'skills install', usage: '<name> --yes', summary: 'install skills into the workspace', writes: 'repo', flags: ["yes","diff","from","variant","dry-run"], },
   { path: 'skills show', usage: '<name>', mcp: { name: 'skills_show', flags: [] }, summary: 'one skill packet', flags: ["all"], },
   { path: 'skills why', usage: '<name>', mcp: { name: 'skills_why', flags: [] }, summary: 'which skill covers a task', flags: ["all","task"], },
-  { path: 'slice abandon', usage: '<id> --yes', summary: 'remove a slice worktree, delete its branch, and return the row', writes: 'repo', aliases: ['plan abandon'], flags: ["yes","session","test","type"], },
-  { path: 'slice finish', usage: '<id> --yes', summary: 'run the gates, commit or land the slice, record it, merge it and remove its worktree', writes: 'repo', aliases: ['plan finish'], flags: ["yes","session","test","type"], },
+  { path: 'slice abandon', usage: '<id> [--doc <name>] --yes', summary: 'remove a slice worktree, delete its branch, and return the row', writes: 'repo', aliases: ['plan abandon'], flags: ["yes","doc","session","test","type"], },
+  { path: 'slice finish', usage: '<id> [--doc <name>] --yes', summary: 'run the gates, commit or land the slice, record it, merge it and remove its worktree', writes: 'repo', aliases: ['plan finish'], flags: ["yes","doc","session","test","type"], },
   // Both halves write, so a bare `slice` has no read to default to.
   // `start` is the default because with the id it is missing it fails with a usage error
   // before anything is created - the one default here that cannot mutate.
-  { path: 'slice start', usage: '<id> --yes  |  -- "<text>"', summary: 'give a slice its worktree, branch and brief; -- starts one from a prompt, no row', writes: 'repo', defaultFor: 'slice', aliases: ['plan start'], flags: ["yes","id","session","test","type"], },
+  { path: 'slice start', usage: '<id> [--doc <name>] [--base <ref>] [--ttl <seconds>] [--reopen] [--force] --yes  |  -- "<text>"', summary: 'give a slice its worktree, branch and brief; -- starts one from a prompt, no row', writes: 'repo', defaultFor: 'slice', aliases: ['plan start'], flags: ["yes","dry-run","id","doc","base","ttl","reopen","force","session","test","type"], },
   { path: 'status', usage: '[--line]', summary: 'the repository snapshot, or one line of the last check', flags: ["line"], },
   { path: 'studio', usage: '[--port <n>] [--no-open]', summary: 'serve the local dashboard over a loopback socket, guarded by a one-time token', flags: ["port","open"], },
   // `--check` is the spelling bare `sync` replaced: the command already reports before it

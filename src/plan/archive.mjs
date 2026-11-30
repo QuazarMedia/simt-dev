@@ -10,6 +10,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { CLI } from '../name.mjs';
 import { commitJournal, journaledRemoveFile, journaledWriteFile } from '../journal.mjs';
+import { noteEvent } from '../state/events.mjs';
 import { withWriteLock } from '../write/lock.mjs';
 import { invalidatePlanCache } from './cache.mjs';
 import { loadPlanState, matchesDoc, parseSliceRef } from './index.mjs';
@@ -210,6 +211,17 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
       return null;
     });
     if (locked) return { root, id, doc: targetDoc.name, ...locked };
+    await noteEvent(root, {
+      kind: 'slice.transitioned',
+      subject: targetDoc.name,
+      data: {
+        action: 'plan.archive',
+        doc: targetDoc.name,
+        from: rel(root, targetDoc.path),
+        to: rel(root, target),
+        rows: finalRowCount,
+      },
+    });
   }
 
   const docOpt = docFilter ? ` --doc ${JSON.stringify(docFilter)}` : '';

@@ -12,7 +12,12 @@ import { join } from 'node:path';
 
 import { EVENT_KINDS, EVENTS_FILE, appendEvent, readEvents, ulid } from '../src/state/events.mjs';
 import { commitJournal, journaledWriteFile } from '../src/journal.mjs';
-import { git } from './fixture.mjs';
+import { sliceCommand } from '../src/commands/slice.mjs';
+import { reindex } from '../src/index/store.mjs';
+import { MANIFEST_FILE } from '../src/name.mjs';
+import { planArchive } from '../src/plan/archive.mjs';
+import { planDone } from '../src/plan/index.mjs';
+import { capture, git } from './fixture.mjs';
 
 async function repo() {
   const root = await mkdtemp(join(tmpdir(), 'simt-events-'));
@@ -81,4 +86,71 @@ test('the kinds are a closed set a consumer can enumerate', () => {
   assert.ok(EVENT_KINDS.includes('lease.acquired'));
   assert.ok(EVENT_KINDS.includes('lesson.captured'));
   assert.equal(new Set(EVENT_KINDS).size, EVENT_KINDS.length);
+});
+
+test('PS08: slice and plan state transitions emit slice.transitioned events', async () => {
+  const root = await repo();
+  try {
+    const { mkdir } = await import('node:fs/promises');
+    await writeFile(join(root, MANIFEST_FILE), JSON.stringify({ id: 'r', stack: [], surfaces: ['cursor'], gates: { preCommit: [], prePush: [] } }));
+    await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+    await writeFile(
+      join(root, 'docs', 'plans', '0001-demo.md'),
+      [
+        '# 0001 Demo',
+        '',
+        '| ID | Title | Tier | Wave | Lane | Reviewer | Depends | State | Evidence |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+        '| S1 | First slice | S | W0 | core | none | — | Queued | — |',
+        '| S2 | Second slice | S | W0 | core | none | — | Queued | — |',
+        '',
+        '## S1: First slice',
+        'Do first.',
+        '',
+        '## S2: Second slice',
+        'Do second.',
+      ].join('\n'),
+    );
+    await writeFile(join(root, 'a.mjs'), 'export const a = 1;\n');
+    await git(['-C', root, 'config', 'user.email', 'tests@simt.invalid']);
+    await git(['-C', root, 'config', 'user.name', 'simt events tests']);
+    await git(['-C', root, 'add', '-A']);
+    await git(['-C', root, 'commit', '-qm', 'init']);
+    await reindex(root);
+
+    const startRes = await capture(() => sliceCommand('start', ['S1'], { root, yes: true, session: 's1' }));
+    assert.equal(startRes.code, 0, startRes.stderr);
+    const abandonRes = await capture(() => sliceCommand('abandon', ['S1'], { root, yes: true, session: 's1' }));
+    assert.equal(abandonRes.code, 0, abandonRes.stderr);
+
+    const start2 = await capture(() => sliceCommand('start', ['S1'], { root, yes: true, session: 's1' }));
+    assert.equal(start2.code, 0, start2.stderr);
+    const wt = join(root, '.simt', 'local', 'worktrees', 's1');
+    await writeFile(join(wt, 'a.mjs'), 'export const a = 2;\n');
+    await git(['-C', wt, 'add', '-A']);
+    const finRes = await capture(() => sliceCommand('finish', ['S1'], { root, yes: true }));
+    assert.equal(finRes.code, 0, finRes.stderr);
+
+    const doneRes = await planDone(root, 'S2', { state: 'Complete', dryRun: false });
+    assert.equal(doneRes.error, undefined);
+    const archRes = await planArchive(root, '0001-demo.md', { dryRun: false });
+    assert.equal(archRes.error, undefined);
+
+    const { events } = await readEvents(root);
+    const actions = events.filter((e) => e.kind === 'slice.transitioned').map((e) => e.data.action);
+    assert.deepEqual(actions, [
+      'plan.done',
+      'slice.start',
+      'plan.done',
+      'slice.abandon',
+      'plan.done',
+      'slice.start',
+      'plan.done',
+      'slice.finish',
+      'plan.done',
+      'plan.archive',
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -147,8 +147,13 @@ const POLICIES = [
       if (facts.leaseError) return `${facts.leaseError}; fix or remove it so the claims are readable`;
       const mine = env[SESSION_ENV] ?? '';
       const held = (facts.writes ?? [])
-        .filter((w) => w.lease && w.lease.session !== mine)
-        .map((w) => `${w.path} held by ${w.lease.session} until ${new Date(w.lease.expiresAt).toISOString()}`);
+        .map((w) => {
+          const foreign = Array.isArray(w.leases)
+            ? w.leases.find((l) => l.session !== mine)
+            : (w.lease && w.lease.session !== mine ? w.lease : null);
+          return foreign ? `${w.path} held by ${foreign.session} until ${new Date(foreign.expiresAt).toISOString()}` : null;
+        })
+        .filter(Boolean);
       return held.length > 0 ? `held: ${held.join('; ')}` : '';
     },
   },

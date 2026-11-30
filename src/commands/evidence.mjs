@@ -15,6 +15,7 @@ import {
   hasTestEvidence,
   indexTreeId,
   readLedger,
+  readLedgerTail,
   treeId,
 } from '../ledger/index.mjs';
 import { commandRoot } from '../repo-root.mjs';
@@ -89,7 +90,7 @@ async function checkClaim(root, file, flags) {
   } catch (error) {
     return fail(`could not name this tree (${error.message})`, EXIT.UNSUPPORTED, 'run this inside a git repository');
   }
-  const { entries } = await readLedger(root);
+  const { entries } = await readLedgerTail(root, { entries: 1000, bytes: 512 * 1024 });
   const supported = hasTestEvidence(entries, tree, { basis: 'index' });
   const payload = { ok: supported || mode === 'warn', command: 'evidence check', claim: true, supported, mode, tree };
   if (supported) {

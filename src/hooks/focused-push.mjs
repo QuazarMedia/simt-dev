@@ -8,7 +8,8 @@
 // branch with no remote history, a manual run with no upstream - fails closed to the full
 // suite with the reason it runs.
 
-import { readLedger, recordRun } from '../ledger/index.mjs';
+import { gateConfigDigest, readLedgerTail, recordRun } from '../ledger/index.mjs';
+import { noteEvent } from '../state/events.mjs';
 import { runFocused } from '../testing/focused-run.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { tail } from '../util/text.mjs';
@@ -122,8 +123,16 @@ export async function focusedThreshold(root, pushed, { threshold = 1, commandTes
  * @param {string|null} [ctx.detail] the row's reason line; the threshold text when absent
  * @returns {Promise<object|null>} the report row, or null for the full suite
  */
-export async function focusedGate({ root, ledgerRoot, files, spec = null, timeoutMs, name, adr = null, subjectRevision = null, toolchain = {}, detail = null }) {
+export async function focusedGate({ root, ledgerRoot, files, spec = null, timeoutMs, name, adr = null, subjectRevision = null, toolchain = {}, detail = null, treeSnapshot = null, phase = null }) {
   const started = Date.now();
+  const cmdHint = `focused:${files.length} file(s)`;
+  const configDigest = gateConfigDigest({ gate: name, spec, files });
+  await noteEvent(ledgerRoot, {
+    kind: 'gate.started',
+    tree: treeSnapshot?.worktreeTree ?? null,
+    subject: cmdHint,
+    data: { gate: name, kind: 'test-focused', ...(phase !== null ? { phase } : {}), gateConfigDigest: configDigest },
+  });
   let focused = null;
   try {
     focused = await runFocused(root, { files, spec, timeoutMs });
@@ -145,6 +154,9 @@ export async function focusedGate({ root, ledgerRoot, files, spec = null, timeou
       revision: subjectRevision,
       toolchain,
       outcome: passed ? 'passed' : 'failed',
+      ...(treeSnapshot ? { worktreeTree: treeSnapshot.worktreeTree, indexTree: treeSnapshot.indexTree } : {}),
+      ...(phase !== null ? { phase } : {}),
+      gateConfigDigest: configDigest,
     });
   } catch {
     // Recorded by absence: the next evidence read for this tree has no line.
@@ -183,7 +195,7 @@ export async function rerunFailures(root, revision) {
   // A source file in the intervening commit means the question is no longer "do the
   // recorded failures still fail?" - that is the full suite's question, not a re-check.
   if (changed.some((f) => !isTestPath(f))) return null;
-  const { entries } = await readLedger(root).catch(() => ({ entries: [] }));
+  const { entries } = await readLedgerTail(root, { entries: 200, bytes: 256 * 1024 }).catch(() => ({ entries: [] }));
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
     if (entry.kind !== 'test' || entry.revision !== parent) continue;
@@ -226,7 +238,7 @@ function filesForIds(ids) {
  * @param {{files: string[], ids: string[], at: string}} ctx.rerun
  * @returns {Promise<object|null>} the report row, or null for the fall-through
  */
-export async function rerunGate({ root, ledgerRoot, spec = null, timeoutMs, name, adr = null, subjectRevision = null, toolchain = {}, rerun }) {
+export async function rerunGate({ root, ledgerRoot, spec = null, timeoutMs, name, adr = null, subjectRevision = null, toolchain = {}, rerun, treeSnapshot = null, phase = null }) {
   return focusedGate({
     root,
     ledgerRoot,
@@ -237,6 +249,8 @@ export async function rerunGate({ root, ledgerRoot, spec = null, timeoutMs, name
     adr,
     subjectRevision,
     toolchain,
+    treeSnapshot,
+    phase,
     detail: `re-run of ${rerun.ids.length} failing test(s) recorded at ${String(rerun.at).slice(0, 12)}; the intervening commit touches test files only`,
   });
 }

@@ -9,7 +9,7 @@
 import { extname, matchesGlob } from 'node:path';
 
 import { git, gitPaths, gitText } from '../sys/git.mjs';
-import { hasTestEvidence, readLedger } from '../ledger/index.mjs';
+import { hasTestEvidence, isGitOid, isZeroOid, readLedgerTail } from '../ledger/index.mjs';
 
 /**
  * The extension set a push may carry and still skip the `test` gate when the manifest
@@ -50,7 +50,7 @@ export function parsePushedRefs(text) {
     const parts = trimmed.split(' ');
     if (parts.length !== 4) return { refs: null, error: `unrecognized pre-push line: ${trimmed}` };
     const [ref, localSha, , remoteSha] = parts;
-    if (!/^[0-9a-f]{40}$/.test(localSha) || !/^[0-9a-f]{40}$/.test(remoteSha)) {
+    if (!isGitOid(localSha) || !isGitOid(remoteSha)) {
       return { refs: null, error: `unrecognized sha in pre-push line: ${trimmed}` };
     }
     refs.push({ ref, localSha, remoteSha });
@@ -128,14 +128,14 @@ export async function classifyPush(root, refs, { maxCommits, paths, extensions =
   if (refs.length === 0) {
     return { nonCode: false, reason: 'the push carries no readable ref list; running the full suite' };
   }
-  const deletions = refs.filter((r) => r.localSha === ZERO_SHA).length;
-  const branches = refs.filter((r) => r.localSha !== ZERO_SHA && !r.ref.startsWith('refs/tags/'));
-  const tags = refs.filter((r) => r.localSha !== ZERO_SHA && r.ref.startsWith('refs/tags/'));
+  const deletions = refs.filter((r) => isZeroOid(r.localSha)).length;
+  const branches = refs.filter((r) => !isZeroOid(r.localSha) && !r.ref.startsWith('refs/tags/'));
+  const tags = refs.filter((r) => !isZeroOid(r.localSha) && r.ref.startsWith('refs/tags/'));
 
   let commits = 0;
   const files = new Set();
   for (const { ref, localSha, remoteSha } of branches) {
-    if (remoteSha === ZERO_SHA) {
+    if (isZeroOid(remoteSha)) {
       return { nonCode: false, reason: `a new branch is being pushed (${ref}); its history cannot be diffed against the remote` };
     }
     let count, names;
@@ -238,20 +238,61 @@ export async function resolveNonCodeSkip(root, manifest, pushed) {
  * @param {string} [revision] the revision being pushed; HEAD for a manual run
  * @returns {Promise<{reason: string} | null>} null runs the suite; a reason skips the `test` gate
  */
-export async function resolveAlreadyPassedSkip(root, revision = 'HEAD') {
+export async function inspectAlreadyPassedSkip(root, revision = 'HEAD', { tailEntries = 500, tailBytes = 512 * 1024 } = {}) {
   let headTree;
   try {
     headTree = await gitText(root, ['rev-parse', `${revision}^{tree}`]);
-  } catch {
-    return null;
+  } catch (error) {
+    return { skip: null, warnings: [], diagnostic: `could not resolve ${revision}^{tree}: ${error.message}` };
   }
-  if (!/^[0-9a-f]{40}$/.test(headTree)) return null;
-  const { entries, errors } = await readLedger(root);
-  if (errors.length > 0) return null;
-  if (!hasTestEvidence(entries, headTree)) return null;
+  if (!isGitOid(headTree)) {
+    return { skip: null, warnings: [], diagnostic: `unrecognized tree oid for ${revision}` };
+  }
+  let tail;
+  try {
+    tail = await readLedgerTail(root, { entries: tailEntries, bytes: tailBytes });
+  } catch (error) {
+    return { skip: null, warnings: [], diagnostic: `could not read ledger tail: ${error.message}` };
+  }
+  const { entries, diagnostics = [], entryLineIndices = [] } = tail;
+  if (!hasTestEvidence(entries, headTree)) {
+    const diagnostic = diagnostics.length > 0
+      ? `no test evidence for ${headTree.slice(0, 12)} (${diagnostics.length} corrupt ledger line(s))`
+      : null;
+    return { skip: null, warnings: [], diagnostic };
+  }
+  let latestPassLine = -1;
+  for (let i = 0; i < entries.length; i += 1) {
+    const e = entries[i];
+    const subjectTree = typeof e?.subjectTree === 'string' ? e.subjectTree : e?.tree;
+    if (subjectTree === headTree && e.exit === 0 && e.outcome !== 'timeout' && e.outcome !== 'cancelled') {
+      latestPassLine = entryLineIndices[i] ?? i;
+    }
+  }
+  const affecting = diagnostics.filter((d) => d.lineIndex > latestPassLine || d.raw.includes(headTree));
+  if (affecting.length > 0) {
+    return {
+      skip: null,
+      warnings: [],
+      diagnostic: `refused skip for ${headTree.slice(0, 12)}: corrupt ledger tail record (${affecting[0].message})`,
+    };
+  }
+  const warnings = diagnostics.length > 0
+    ? [`ignored ${diagnostics.length} isolated corrupt older ledger line(s) before passing run`]
+    : [];
   return {
-    reason:
-      `already passing on current state: the test gate ran green on the tree of ${revision === 'HEAD' ? 'HEAD' : revision.slice(0, 12)} and nothing has changed since`,
-    adr: 'ADR-120',
+    skip: {
+      reason:
+        `already passing on current state: the test gate ran green on the tree of ${revision === 'HEAD' ? 'HEAD' : revision.slice(0, 12)} and nothing has changed since`,
+      adr: 'ADR-120',
+      ...(warnings.length > 0 ? { warnings } : {}),
+    },
+    warnings,
+    diagnostic: null,
   };
+}
+
+export async function resolveAlreadyPassedSkip(root, revision = 'HEAD') {
+  const result = await inspectAlreadyPassedSkip(root, revision);
+  return result.skip;
 }

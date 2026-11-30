@@ -371,7 +371,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --task "<text>"         the task text used for capability resolution
 --paths <globs>         comma-separated path globs used for path resolution
 --proof                 brief --json: report whether the packet proves what it kept
---strict                gate: refuse a change whose tests could not be proven
+--strict                gate: refuse a change whose tests could not be proven;
+                        plan lint: treat warnings as errors
 --precise              gate and tests --run: use bound symbols from a Git diff when supported
 --conservative         gate and tests --run: use the full file import closure
 --with-knowledge       impact: report declared knowledge dependencies of the target paths
@@ -501,16 +502,18 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         column (the first word). A lane is a subsystem whose files no
                         other lane owns, so two agents can take two lanes at once and
                         not edit the same file
---doc <name>            plan next|done / slice start|finish|abandon: disambiguate a slice id shared across two
+--doc <name>            plan / slice: disambiguate a slice id shared across two
                         tracked documents by naming the one you mean
 --strategy <name>       plan next|batch: selection strategy (order, critical-path, unblock, tier-first);
-                        slice finish: landing strategy (merge, squash, ff-only, branch)
+                        slice finish: landing strategy (merge, squash, ff-only, branch);
+                        slice sync: sync strategy (rebase, merge)
 --review                slice finish: transition into the review state and emit a review summary
 --message <text>        slice finish: override the generated ADR-230 commit message
 --reason <text>         slice block: explanation recorded on the blocked slice row
 --capacity <n>          plan batch: maximum number of conflict-free slices to select (default: 4)
 --allow-busy-lane       plan batch: allow selecting slices in lanes with an active slice or worktree
 --format <kind>         plan graph: output format (text, mermaid, json)
+--kind <name>           work setup / plan new: scope or document kind (plan, review, research)
 --template <name>       plan new: built-in preset name or repo-relative template JSON path
 --lanes <a,b>           plan new: comma-separated initial lane names
 --depends <ids>         plan add: dependency slice IDs for the new row

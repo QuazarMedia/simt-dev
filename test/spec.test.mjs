@@ -293,6 +293,30 @@ test('spec: an alias dispatches, and no alias spelling reaches help', async () =
   assert.doesNotMatch(cost.stderr, /unknown command/);
 });
 
+test('PS13: plan and slice specs carry all new subcommands and zero dead flags', () => {
+  const byPath = new Map(SPEC.map((row) => [row.path, row]));
+  for (const required of [
+    'plan batch', 'plan lint', 'plan graph', 'plan show', 'plan new', 'plan add',
+    'slice status', 'slice block', 'slice gc', 'slice brief',
+    'slice handoff', 'slice resume', 'slice sync', 'slice verify',
+  ]) {
+    assert.ok(byPath.has(required), `missing spec row for ${required}`);
+  }
+  for (const flag of ['diff', 'state', 'test']) {
+    assert.ok(!byPath.get('plan status').flags.includes(flag), `plan status still declares dead flag --${flag}`);
+    assert.ok(!byPath.get('plan next').flags.includes(flag), `plan next still declares dead flag --${flag}`);
+  }
+  for (const flag of ['test', 'type']) {
+    assert.ok(!byPath.get('slice start').flags.includes(flag), `slice start still declares dead flag --${flag}`);
+    assert.ok(!byPath.get('slice abandon').flags.includes(flag), `slice abandon still declares dead flag --${flag}`);
+  }
+  for (const row of SPEC) {
+    if ((row.path.startsWith('plan ') || row.path.startsWith('slice ')) && row.writes === 'repo') {
+      assert.ok((row.flags ?? []).includes('dry-run'), `${row.path} writes to repo without --dry-run`);
+    }
+  }
+});
+
 async function runCli(args) {
   try {
     const { stdout, stderr } = await exec(process.execPath, [resolve(HERE, '..', 'bin', 'simt.mjs'), ...args], {

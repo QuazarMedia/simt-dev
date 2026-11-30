@@ -319,12 +319,15 @@ async function hooksStatus(root, flags, command = 'agent-hooks status', install 
   // right now, so status reads the same opt-in and lesson state install reads: a file
   // that matches the preview is present, anything else is drift an install will rewrite.
   const { promptOptIn } = await import('../agenthooks/prompt.mjs');
+  const { readAgentHooksConfig, summarizeAgentHooksConfig } = await import('../agenthooks/custom.mjs');
   const { listPromotedLessons } = await import('../memory/lessons.mjs');
   const [optIn, promotedLessons] = await Promise.all([
     promptOptIn(root),
     listPromotedLessons(root).catch(() => []),
   ]);
   const hasLessons = promotedLessons.length > 0;
+  const agentHooks = summarizeAgentHooksConfig(readAgentHooksConfig(root));
+  const policyOverrides = Object.entries(agentHooks.policies).filter(([, mode]) => mode !== 'deny');
 
   for (const row of adapters()) {
     if (!scope.ids.includes(row.id)) continue;
@@ -356,7 +359,18 @@ async function hooksStatus(root, flags, command = 'agent-hooks status', install 
   }
 
   if (isJson(flags)) {
-    emitJson({ ok: problems.length === 0, command, root, harnesses: rows, problems });
+    emitJson({
+      ok: problems.length === 0,
+      command,
+      root,
+      harnesses: rows,
+      problems,
+      policyOverrides: Object.fromEntries(policyOverrides),
+      customRules: {
+        protectedPaths: agentHooks.protectedPaths.length,
+        blockedCommands: agentHooks.blockedCommands.length,
+      },
+    });
     return problems.length === 0 ? EXIT.OK : EXIT.FAIL;
   }
 
@@ -376,6 +390,14 @@ async function hooksStatus(root, flags, command = 'agent-hooks status', install 
     // otherwise conclude the packet arrives on every prompt.
     if (r.prompt) lines.push(`          ${' '.repeat(12)} prompt-submit: ${r.prompt}`);
     if (r.note) lines.push(`          ${' '.repeat(12)} ${r.note}`);
+  }
+  if (policyOverrides.length > 0) {
+    for (const [id, mode] of policyOverrides) {
+      lines.push(`POLICY   ${id.padEnd(12)} ${mode}`);
+    }
+  }
+  if (agentHooks.protectedPaths.length > 0 || agentHooks.blockedCommands.length > 0) {
+    lines.push(`CUSTOM   ${agentHooks.protectedPaths.length} protectedPaths, ${agentHooks.blockedCommands.length} blockedCommands`);
   }
   if (problems.length > 0) {
     lines.push('', 'problems:');

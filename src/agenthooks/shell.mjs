@@ -824,6 +824,69 @@ function leadingAssigns(words) {
   return out;
 }
 
+function stripLeadingAssigns(words) {
+  let i = words.length > 0 && basename(words[0]) === 'env' ? 1 : 0;
+  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i += 1;
+  return words.slice(i);
+}
+
+/**
+ * Normalised invocation AST `{ bin, sub, opts, rawArgs }` for one unwrapped command,
+ * used by `blockedCommands` matchers alongside git/rm-specific facts.
+ */
+export function invocationFromFact(fact, rawArgs = []) {
+  const opts = new Set();
+  for (const o of fact.opts ?? []) {
+    opts.add(o);
+    if (o.length === 1) opts.add(`-${o}`);
+  }
+  for (const w of rawArgs) {
+    if (w === '--') break;
+    if (w.startsWith('--')) opts.add(w.split('=')[0]);
+    else if (w.startsWith('-') && w.length > 1) {
+      opts.add(w);
+      for (const ch of w.slice(1)) {
+        opts.add(`-${ch}`);
+        opts.add(ch);
+      }
+    }
+  }
+  return { bin: 'git', sub: fact.sub ?? null, opts, rawArgs };
+}
+
+function parseInvocation(words, fact = null) {
+  const cmdWords = stripLeadingAssigns(words);
+  if (cmdWords.length === 0) return null;
+  const bin = basename(cmdWords[0]);
+  const rawArgs = cmdWords.slice(1);
+  if (fact !== null && fact.kind === 'git') {
+    return invocationFromFact(fact, rawArgs);
+  }
+  const opts = new Set();
+  const positionals = [];
+  let afterDoubleDash = false;
+  for (const w of rawArgs) {
+    if (!afterDoubleDash && w === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && w.startsWith('--')) {
+      opts.add(w.split('=')[0]);
+      continue;
+    }
+    if (!afterDoubleDash && w.startsWith('-') && w.length > 1) {
+      opts.add(w);
+      for (const ch of w.slice(1)) {
+        opts.add(`-${ch}`);
+        opts.add(ch);
+      }
+      continue;
+    }
+    positionals.push(w);
+  }
+  return { bin, sub: positionals[0] ?? null, opts, rawArgs };
+}
+
 /**
  * Every fact a policy can name that a command string carries, or null when it is not a
  * string.
@@ -831,8 +894,9 @@ function leadingAssigns(words) {
 export function commandFacts(text) {
   if (typeof text !== 'string') return null;
   const tokens = tokenize(text);
-  if (!tokens.ok) return { parsed: false, assigns: [], writes: [] };
+  if (!tokens.ok) return { parsed: false, assigns: [], writes: [], invocations: [] };
   const facts = [];
+  const invocations = [];
   const assigns = [];
   const writes = new Set(tokens.redirects);
   for (const words of tokens.commands) {
@@ -846,13 +910,15 @@ export function commandFacts(text) {
         facts.push({ ...fact, assigns: scope });
         for (const target of fact.writes ?? []) writes.add(target);
       }
+      const inv = parseInvocation(unwrapped, fact);
+      if (inv !== null) invocations.push(inv);
       if (unwrapped !== words) assigns.push(...leadingAssigns(unwrapped));
     }
     assigns.push(...leadingAssigns(words));
   }
   for (const r of tokens.redirects) writes.add(r);
   const names = tokens.commands.flat().map((word) => basename(word));
-  return { parsed: true, facts, names, assigns, writes: [...writes] };
+  return { parsed: true, facts, invocations, names, assigns, writes: [...writes] };
 }
 
 /**

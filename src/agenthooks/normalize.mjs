@@ -78,19 +78,21 @@ export function normaliseFacts({ facts = {}, harness = null } = {}) {
 export function mediate({ facts = {}, env = {}, harness = null, mediated = false } = {}) {
   const operation = normaliseFacts({ facts, harness });
   const assurance = mediated ? 'mediated' : 'observe-only';
+  const decision = decide({ event: 'pre-tool-use', facts, env });
 
-  if (!operation.classified) {
+  if (!operation.classified && decision.blocked.length === 0 && decision.warned.length === 0) {
     return mediated
       ? { verdict: 'deny', assurance, operation, reason: 'the call could not be classified, and a mediated boundary does not allow what it cannot name' }
       : { verdict: 'allow', assurance, operation, reason: 'unclassified call; this boundary observes and does not mediate' };
   }
 
-  const decision = decide({ event: 'pre-tool-use', facts, env });
   return {
     verdict: decision.decision === 'deny' ? 'deny' : 'allow',
     assurance,
     operation,
     blocked: decision.blocked,
+    warned: decision.warned,
+    warnings: decision.warnings,
     messages: decision.messages,
     // Present on every branch: a reader should distinguish "no reason to give" from "the key this
     // function is documented to return is missing", and only the refusals used to carry one.

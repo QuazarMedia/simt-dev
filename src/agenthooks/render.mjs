@@ -287,6 +287,31 @@ function applyText(value, text) {
 let baseAdaptersTableCache = null;
 let baseAdaptersListCache = null;
 
+function warnTemplateFor(h) {
+  if (h.deny?.hookSpecificOutput?.permissionDecision === 'deny') {
+    return (message) => ({
+      hookSpecificOutput: {
+        hookEventName: h.deny.hookSpecificOutput.hookEventName,
+        permissionDecision: 'allow',
+        additionalContext: message,
+      },
+    });
+  }
+  if (h.deny?.decision === 'deny' && h.prompt?.delivery?.hookSpecificOutput) {
+    return (message) => ({
+      decision: 'allow',
+      hookSpecificOutput: { additionalContext: message },
+    });
+  }
+  if (h.deny?.decision === 'deny' && h.prompt?.delivery?.hook_specific_output) {
+    return (message) => ({
+      decision: 'allow',
+      hook_specific_output: { additional_context: message },
+    });
+  }
+  return null;
+}
+
 const buildAdaptersTable = (root = null) => {
   const hooks = harnessHooks(root);
   const payloads = harnessPayloads(root);
@@ -299,6 +324,7 @@ const buildAdaptersTable = (root = null) => {
         extract: extractOf(payloads[id]),
         allow: () => applyText(h.allow, ''),
         deny: (message) => applyText(h.deny, message),
+        warn: warnTemplateFor(h),
         ...(h.prompt ? { prompt: { ...h.prompt, context: (text) => applyText(h.prompt.delivery, text) } } : {}),
         ...(h.post ? { post: { ...h.post, context: (text) => applyText(h.post.delivery, text) } } : {}),
       },
@@ -372,6 +398,9 @@ export function factsFrom(row, payload, { root } = {}) {
 /** The document to print for a decision, or null when there is nothing to say. */
 export function decisionJson(row, decision) {
   if (decision.decision === 'deny') return row.deny(decision.messages.join('\n'));
+  if (Array.isArray(decision.warnings) && decision.warnings.length > 0 && typeof row.warn === 'function') {
+    return row.warn(decision.warnings.join('\n'));
+  }
   // An allow prints nothing for a harness that reads silence as consent. Cursor is the
   // exception: its own install sets failClosed, which turns an empty stdout into a block,
   // so it answers an allow with the explicit document its deny template is paired with.

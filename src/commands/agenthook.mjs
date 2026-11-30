@@ -138,19 +138,23 @@ export async function agentHookCommand(args, flags) {
   // denials in a never-adopted repo are noise about someone else's policy, and
   // that is how an unadopted checkout accumulated 23 candidates nobody would
   // ever promote. The manifest is the adoption mark.
+  // Only actual denials record a hook-denial lesson; allowed responses (such as
+  // Cursor's explicit `{"permission":"allow"}`) must not pollute lessons.jsonl.
   if (root && (existsSync(join(root, MANIFEST_FILE)) || existsSync(join(root, MANIFEST_LEGACY)))) {
-    try {
-      const { recordHookDenial } = await import('../memory/lessons.mjs');
-      await recordHookDenial(root, {
-        harness: row.id,
-        event,
-        policies: decision.blocked,
-        messages: decision.messages,
-        command,
-        writes,
-      });
-    } catch {
-      // Recording a lesson candidate must never block or alter the hook decision.
+    if (decision.decision === 'deny') {
+      try {
+        const { recordHookDenial } = await import('../memory/lessons.mjs');
+        await recordHookDenial(root, {
+          harness: row.id,
+          event,
+          policies: decision.blocked,
+          messages: decision.messages,
+          command,
+          writes,
+        });
+      } catch {
+        // Recording a lesson candidate must never block or alter the hook decision.
+      }
     }
     // A policy decision is the wall's live input. Record only a decision a policy took
     // part in: writing an event for every allowed command would put an append on the hot
@@ -284,7 +288,24 @@ export async function planAgentHooks(root, { harness, harnesses = null } = {}) {
     typeof entry === 'string' && isAbsolute(entry) && entry.endsWith('.mjs')
       ? { node: process.execPath, entry }
       : null;
-  const shimText = renderAgentHookShim({ npm: (await readIfExists(join(root, 'package.json'))) !== null, fallback });
+  const pkgText = await readIfExists(join(root, 'package.json'));
+  let packageManager = null;
+  if (pkgText !== null) {
+    try {
+      const pkg = JSON.parse(pkgText);
+      const lockfiles = ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'package-lock.json']
+        .filter((file) => existsSync(join(root, file)));
+      const { resolveNodeRunner } = await import('../ecosystem/node-runner.mjs');
+      packageManager = resolveNodeRunner({
+        facts: [],
+        lockfiles,
+        packageManager: typeof pkg?.packageManager === 'string' ? pkg.packageManager : null,
+      }).id;
+    } catch {
+      packageManager = 'npm';
+    }
+  }
+  const shimText = renderAgentHookShim({ npm: pkgText !== null, packageManager, fallback });
   const shimBefore = await readBefore(join(root, AGENT_HOOK_SHIM));
   const shimAction = shimBefore === null ? 'create' : shimBefore === shimText ? 'unchanged' : 'update';
   const shim = { text: shimText, before: shimBefore, action: shimAction, row: { id: 'shim', path: AGENT_HOOK_SHIM, action: shimAction } };

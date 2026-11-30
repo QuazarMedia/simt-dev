@@ -201,6 +201,6 @@ export async function resolveGate(gate, { root, pkg, staged, commands, runner = 
     gate: name,
     kind: 'unknown',
     reason: `unknown gate kind "${gate.kind}"`,
-    remedy: `this is a bug in simt-dev; )}', ')}`,
+    remedy: `report unknown gate kind "${gate.kind}" as a bug in simt-dev`,
   };
 }

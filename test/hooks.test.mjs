@@ -873,6 +873,14 @@ test('dispatcher: a tag on an already-pushed commit skips the test gate', async 
   assert.doesNotMatch(gate.detail, /non-code/);
 });
 
+test('GH02: renderChainedShim rejects single quotes and resolveGate reports unknown kind cleanly', async () => {
+  assert.throws(() => renderChainedShim('post-commit', "hooks/'evil"), /cannot contain single quotes/);
+  const unknown = await resolveGate({ name: 'weird', kind: 'bogus' }, { root: '/tmp', commands: {} });
+  assert.equal(unknown.ok, false);
+  assert.doesNotMatch(unknown.remedy, /\)\}'/);
+  assert.match(unknown.remedy, /unknown gate kind "bogus"/);
+});
+
 test('structured gates.commands objects resolve through getGate and gateRunnable', async () => {
   const { gateCommandSpec } = await import('../src/hooks/gates.mjs');
   const { gateRunnable } = await import('../src/gates/index.mjs');

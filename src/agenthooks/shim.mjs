@@ -41,9 +41,11 @@ function sq(value) {
  *   tool call - a hook meant to guard the repository instead stops the person working in it.
  * @returns {string} POSIX sh source, LF-terminated, executable
  */
-export function renderAgentHookShim({ npm = true, version, fallback = null } = {}) {
+export function renderAgentHookShim({ npm = true, packageManager = null, version, fallback = null } = {}) {
   const v = version ?? packageVersion();
-  const install = npm ? `npm i -D ${PACKAGE_NAME}@${v}` : localInstall(v);
+  const addDev = { npm: 'npm i -D', pnpm: 'pnpm add -D', yarn: 'yarn add -D', bun: 'bun add -d' };
+  const pm = packageManager && addDev[packageManager] ? addDev[packageManager] : npm ? addDev.npm : null;
+  const install = pm ? `${pm} ${PACKAGE_NAME}@${v}` : localInstall(v);
   const D = '$';
 
   // Written only when the install could name an interpreter and an entry point. The paths

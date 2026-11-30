@@ -733,3 +733,65 @@ test('PS08: a dir lease covers files under the leased directory and ignores sibl
   const allowedSibling = decide({ event: 'pre-tool-use', facts: sibling, env: { SIMT_SESSION: 'other-session' } });
   assert.equal(allowedSibling.decision, 'allow');
 });
+
+test('GH02: allowed Cursor pre-tool-use writes zero entries to lessons.jsonl', async () => {
+  const { existsSync } = await import('node:fs');
+  const root = await repo({ 'simt.json': `${JSON.stringify({ id: 'fx' }, null, 2)}\n` });
+  const allowed = HOOK('cursor', shell.cursor('ls -la', root));
+  assert.equal(allowed.code, 0);
+  assert.equal(JSON.parse(allowed.stdout).permission, 'allow');
+  assert.equal(existsSync(join(root, '.simt', 'local', 'lessons.jsonl')), false);
+});
+
+test('GH02: slice worktree lease is enforced even when factsFor runs inside the worktree', async () => {
+  const { mkdir } = await import('node:fs/promises');
+  const main = await repo({ 'README.md': 'hi\n' });
+  await git(['init', '-q'], { cwd: main });
+  await git(['add', '.'], { cwd: main });
+  await git(['commit', '-q', '-m', 'init'], { cwd: main });
+  const wt = join(main, '.simt', 'local', 'worktrees', 'gh99');
+  await mkdir(join(main, '.simt', 'local', 'worktrees'), { recursive: true });
+  await git(['worktree', 'add', '-b', 'slice/gh99', wt], { cwd: main });
+  await writeLeases(main, [
+    {
+      resource: { kind: 'dir', id: '.simt/local/worktrees/gh99' },
+      holder: { session: 'owner-session', harness: null },
+      fence: 1,
+      acquiredAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+      kind: 'slice',
+      slice: 'GH99',
+    },
+  ]);
+
+  const inside = await factsFor(wt, { writes: [{ path: 'src/app.mjs' }] });
+  const denied = decide({ event: 'pre-tool-use', facts: inside, env: { SIMT_SESSION: 'intruder' } });
+  assert.equal(denied.decision, 'deny');
+  assert.deepEqual(denied.blocked, ['lease']);
+
+  const allowed = decide({ event: 'pre-tool-use', facts: inside, env: { SIMT_SESSION: 'owner-session' } });
+  assert.equal(allowed.decision, 'allow');
+});
+
+test('GH02: agent-hook shim detects package manager and opencode handles spaces in paths', async () => {
+  const { renderAgentHookShim } = await import('../src/agenthooks/shim.mjs');
+  const { parseOpencodeCommand, renderOpencodePlugin } = await import('../src/agenthooks/opencode.mjs');
+
+  const pnpmShim = renderAgentHookShim({ npm: true, packageManager: 'pnpm', version: '0.15.0' });
+  assert.match(pnpmShim, /pnpm add -D simt-dev@0\.15\.0/);
+
+  const parsedSpace = parseOpencodeCommand('/Applications/My Tools/agent-hook pre-tool-use --harness opencode');
+  assert.deepEqual(parsedSpace, {
+    bin: '/Applications/My Tools/agent-hook',
+    prefix: [],
+    rest: ['--harness', 'opencode'],
+  });
+  const parsedNode = parseOpencodeCommand('node bin/simt.mjs agent-hook pre-tool-use --harness opencode');
+  assert.deepEqual(parsedNode, {
+    bin: 'node',
+    prefix: ['bin/simt.mjs', 'agent-hook'],
+    rest: ['--harness', 'opencode'],
+  });
+  const plugin = renderOpencodePlugin({ command: '/Applications/My Tools/agent-hook pre-tool-use --harness opencode' });
+  assert.match(plugin, /const BIN = "\/Applications\/My Tools\/agent-hook";/);
+});

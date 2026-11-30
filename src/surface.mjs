@@ -100,6 +100,14 @@ export const DISPOSITIONS = [
     groups: ['studio'],
   },
   {
+    id: 'watch',
+    stability: 'optional',
+    owner: 'watch',
+    consumer: 'a developer or agent pre-warming index, checks, and focused gates on edit',
+    note: 'opt-in background file watcher and local state pre-warmer (ADR-283)',
+    groups: ['watch'],
+  },
+  {
     id: 'local-models',
     stability: 'optional',
     owner: 'local',

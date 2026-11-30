@@ -178,6 +178,9 @@ export const IMPLEMENTED = {
   // group and no default subcommand to resolve.
   status: async () => (await import('./status.mjs')).statusCommand,
   studio: async () => (await import('./studio.mjs')).studioCommand,
+  'watch start': async () => (await import('./watch.mjs')).watchStartCommand,
+  'watch status': async () => (await import('./watch.mjs')).watchStatusCommand,
+  'watch stop': async () => (await import('./watch.mjs')).watchStopCommand,
   'graph lint': async () => (await import('./graph.mjs')).lintCommand,
   'skills index': async () => (await import('./skills.mjs')).indexCommand,
   'skills find': async () => (await import('./skills.mjs')).findCommand,

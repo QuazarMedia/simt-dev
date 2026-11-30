@@ -23,8 +23,11 @@ through it. `simt mcp --list` prints the surface without reading stdin.
 | `knowledge_import` | Validate an exported packet as data: schema, version, expiry and revision digests. It executes nothing and treats every fact as text. |
 | `knowledge_why` | Why a claim is held: what it derives from, what depends on it, the conflicts that mention it, and its validity window. Reads declared claims only, so a clean scan certifies nothing. |
 | `lessons_discover` | Deduplicate discovery candidates by proposition and scope, and report the authority each one has actually earned. |
+| `plan_batch` | Select up to N conflict-free ready slices for parallel work, deferring busy lanes and file overlaps. |
 | `plan_done` | Preview the one-row rewrite for a slice. The write stays on the plan done command, behind --yes. |
-| `plan_next` | The next queued slice whose dependencies are complete; its design section only. Pass id for one slice whether or not it is ready. |
+| `plan_lint` | Static tracker lint: malformed rows, duplicate IDs, dependency cycles, unknown deps, and worktree drift. |
+| `plan_next` | Next ready slice in tier, wave or lane order, plus blocked, cycle and awaiting-review diagnostics. Pass id for one named slice. |
+| `plan_status` | Plan tracker progress across active and archived documents, with per-tier, per-wave and per-lane counts. |
 | `pr_body` | The pull request body: ledger evidence for this tree, the decisions the diff touches, gate state, and the ADR-008 verdict with what was not reviewed. |
 | `rules_list` | The rule catalogue, and which rules a repository actually receives. Pass root for the selection, not just the catalogue. |
 | `rules_why` | Why a rule exists: a rule id for the decisions that settled it, or an ADR id for the rules that repeat it. An uncited rule is a finding, reported so. |
@@ -33,6 +36,7 @@ through it. `simt mcp --list` prints the surface without reading stdin.
 | `skills_index` | Full skill catalogue: every skill with summary, size, stack tags and deferred flag. The fallback when brief returns nothing useful. |
 | `skills_show` | One skill body and the metadata needed to judge it: source path, the location it was read from, and its cited decisions. |
 | `skills_why` | The signal chain for one skill in one repository: its score, the reasons, whether the stack gate admits it, and what would select it. |
+| `slice_status` | Active tracked and prompt slices, worktrees (ahead/behind/dirty), lease TTLs, brief age, and lifecycle anomalies. |
 | `verify_contracts` | Evaluate obligations against observations, keeping pass, fail, unknown, unavailable, not-run and waived apart from a review verdict. |
 | `verify_documents` | Check a generated document against its pinned template, required sections, source scope and declared representation. |
 | `verify_plan` | The next observation worth making: which declared capability discharges the most unmet obligation inside the stated constraints, and why it stops when nothing admissible remains. Suggests only; executes nothing. |

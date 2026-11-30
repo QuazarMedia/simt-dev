@@ -98,12 +98,12 @@ async function briefTelemetry(main, slug, now) {
   }
 }
 
-export async function statusSlices(root, id, flags) {
+export async function collectSliceStatus(root, id = null, { doc = null } = {}) {
   const main = await mainCheckout(root);
   const sliceConfig = await loadSliceConfig(main);
   if (id) {
     const slugCheck = validateSliceId(id);
-    if (slugCheck.error) return fail(slugCheck.error, EXIT.USAGE, slugCheck.remedy);
+    if (slugCheck.error) return { error: slugCheck.error, code: EXIT.USAGE, remedy: slugCheck.remedy };
   }
   const now = Date.now();
   const mainHead = await gitText(main, ['rev-parse', 'HEAD']).catch(() => null);
@@ -141,7 +141,7 @@ export async function statusSlices(root, id, flags) {
 
   for (const slug of [...slugs].sort()) {
     if (filterSlug && slug !== filterSlug) continue;
-    const matchedTracked = slices.filter((s) => s.id.toLowerCase() === slug && (!flags.doc || s.docName.includes(flags.doc)));
+    const matchedTracked = slices.filter((s) => s.id.toLowerCase() === slug && (!doc || s.docName.includes(doc)));
     const record = records.find((r) => r.slug === slug) ?? null;
     const promptRecord = record && record.kind !== 'tracked' ? record : null;
     const primaryTracked =
@@ -197,8 +197,15 @@ export async function statusSlices(root, id, flags) {
   }
 
   if (filterSlug && items.length === 0) {
-    return fail(`no active slice, worktree, lease or brief for ${id}`, EXIT.USAGE, `run: ${CLI} slice status`);
+    return { error: `no active slice, worktree, lease or brief for ${id}`, code: EXIT.USAGE, remedy: `run: ${CLI} slice status` };
   }
+  return { root, slices: items, anomalies };
+}
+
+export async function statusSlices(root, id, flags) {
+  const result = await collectSliceStatus(root, id, { doc: flags.doc ?? null });
+  if (result.error) return fail(result.error, result.code, result.remedy);
+  const { slices: items, anomalies } = result;
 
   if (isJson(flags)) {
     emitJson({

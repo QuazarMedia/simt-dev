@@ -472,7 +472,10 @@ test('mcp: every revision lists rules, decisions, the kernel and the next slice'
     assert.deepEqual(resources.map((x) => x.uri), [...resources.map((x) => x.uri)].sort());
     for (const entry of resources) {
       assert.ok(
-        /^simt:\/\/(rules|decisions)\//.test(entry.uri) || entry.uri === 'simt://kernel' || entry.uri === 'simt://plan/next',
+        /^simt:\/\/(rules|decisions)\//.test(entry.uri) ||
+          entry.uri === 'simt://kernel' ||
+          entry.uri === 'simt://plan/next' ||
+          entry.uri === 'simt://plan/status',
         `${version} listed ${entry.uri}`,
       );
       assert.ok(entry.name && entry.mimeType === 'text/markdown' && Number.isInteger(entry.size));
@@ -482,6 +485,7 @@ test('mcp: every revision lists rules, decisions, the kernel and the next slice'
     // One fixed resource, not one per client or per revision: the kernel renders for any
     // root, so it is always listed.
     assert.ok(resources.some((x) => x.uri === 'simt://kernel'));
+    assert.ok(resources.some((x) => x.uri === 'simt://plan/status'));
   }
 });
 
@@ -498,11 +502,18 @@ test('mcp: only the newest revision carries the cache fields on a list', async (
   }
 });
 
-test('mcp: templates are listed, and they name the two schemes', async () => {
+test('mcp: templates are listed, and they name the schemes', async () => {
   for (const version of SUPPORTED_VERSIONS) {
     const r = await handle(at(version, 'resources/templates/list'), TOOLS);
     const uris = r.result.resourceTemplates.map((t) => t.uriTemplate);
-    assert.deepEqual(uris.sort(), ['simt://decisions/{adr}', 'simt://decisions/{source}/{adr}', 'simt://rules/{id}']);
+    assert.deepEqual(uris.sort(), [
+      'simt://decisions/{adr}',
+      'simt://decisions/{source}/{adr}',
+      'simt://plan/slices/{doc}/{id}',
+      'simt://plan/slices/{id}',
+      'simt://rules/{id}',
+      'simt://slice/{id}/brief',
+    ]);
   }
 });
 
@@ -681,9 +692,98 @@ test('mcp: simt-slice answers with and without an id, and points at the kernel',
   const named = await handle(at('2026-07-28', 'prompts/get', { name: 'simt-slice', arguments: { id: 'S38' } }), TOOLS);
   const namedText = named.result.messages[0].content.text;
   assert.match(namedText, /id "S38"/);
+  assert.match(namedText, /simt:\/\/slice\/S38\/brief/);
+  assert.match(namedText, /simt slice start S38 --yes/);
+  assert.match(namedText, /simt slice finish S38 --yes/);
+  assert.doesNotMatch(namedText, /path with no siblings/);
   // The rules the agent commits under are read as the resource the prompt names - the
   // same bytes an adopting repository's own agent would start from.
   assert.match(namedText, /simt:\/\/kernel/);
+});
+
+test('PS14: plan_next, plan_status, plan_batch, plan_lint, and slice_status match CLI views over MCP', async () => {
+  const { writeFile } = await import('node:fs/promises');
+  const root = await mkdtemp(join(tmpdir(), 'simt-ps14-mcp-'));
+  try {
+    await exec('git', ['init', '-q', '-b', 'main'], { cwd: root });
+    await exec('git', ['config', 'user.name', 'Test'], { cwd: root });
+    await exec('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
+    await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+    await writeFile(join(root, 'simt.json'), JSON.stringify({ profile: 'node' }), 'utf8');
+    await writeFile(join(root, 'docs', 'plans', '0001-demo.md'), [
+      '# Plan 0001: Demo',
+      '',
+      '## Waves',
+      '',
+      '| Wave | Slices | Exit criterion |',
+      '| --- | --- | --- |',
+      '| W1 | S01, S02 | done |',
+      '',
+      '| ID | State | Slice | Lane | Tier | Reviewer | Depends on | SHA / evidence |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| S01 | Queued | First slice | alpha | S | — | — | ready |',
+      '| S02 | Queued | Second slice | beta | M | — | S01 | blocked |',
+      '',
+      '### S01 — First slice',
+      '',
+      '- **Files:** `src/a.mjs`',
+      '- **Accept:** `node --test test/a.test.mjs`',
+      '',
+      '### S02 — Second slice',
+      '',
+      '- **Files:** `src/b.mjs`',
+      '- **Accept:** `node --test test/b.test.mjs`',
+      '',
+    ].join('\n'), 'utf8');
+    await exec('git', ['add', '-A'], { cwd: root });
+    await exec('git', ['commit', '-q', '-m', 'chore: init plan'], { cwd: root });
+
+    const nextReply = await handle(req('tools/call', {
+      name: 'plan_next',
+      arguments: { root, tier: 'S', wave: 'W1', lane: 'alpha', strategy: 'order' },
+    }), TOOLS);
+    assert.ok(!nextReply.result.isError);
+    const nextContent = nextReply.result.structuredContent;
+    assert.equal(nextContent.next.id, 'S01');
+    assert.equal(nextContent.selection.strategy, 'order');
+    assert.ok(Array.isArray(nextContent.blocked));
+    assert.ok(Array.isArray(nextContent.cycles));
+    assert.ok(Array.isArray(nextContent.awaitingReview));
+
+    const checks = [
+      ['plan_status', { root }, ['plan', 'status', '--root', root, '--json']],
+      ['plan_batch', { root, capacity: 2 }, ['plan', 'batch', '--root', root, '--capacity', '2', '--json']],
+      ['plan_lint', { root }, ['plan', 'lint', '--root', root, '--json']],
+      ['slice_status', { root }, ['slice', 'status', '--root', root, '--json']],
+    ];
+    for (const [toolName, args, cliArgs] of checks) {
+      const mcp = await handle(req('tools/call', { name: toolName, arguments: args }), TOOLS);
+      assert.ok(!mcp.result.isError, `${toolName} returned error: ${JSON.stringify(mcp.result)}`);
+      const { stdout } = await exec(process.execPath, [BIN, ...cliArgs]);
+      const cliPayload = JSON.parse(stdout);
+      delete cliPayload.schemaVersion;
+      delete cliPayload.command;
+      delete cliPayload.exitCode;
+      if (toolName !== 'plan_lint') delete cliPayload.ok;
+      assert.deepEqual(mcp.result.structuredContent, cliPayload, `${toolName} drifted from CLI`);
+    }
+
+    const statusRes = await handle(at('2026-07-28', 'resources/read', { uri: 'simt://plan/status' }), TOOLS, { root });
+    assert.match(statusRes.result.contents[0].text, /# Plan Status/);
+    assert.match(statusRes.result.contents[0].text, /0001-demo/);
+
+    const sliceRes = await handle(at('2026-07-28', 'resources/read', { uri: 'simt://plan/slices/S02' }), TOOLS, { root });
+    assert.match(sliceRes.result.contents[0].text, /### S02 — Second slice/);
+
+    const docSliceRes = await handle(at('2026-07-28', 'resources/read', { uri: 'simt://plan/slices/0001-demo/S01' }), TOOLS, { root });
+    assert.match(docSliceRes.result.contents[0].text, /### S01 — First slice/);
+
+    const briefRes = await handle(at('2026-07-28', 'resources/read', { uri: 'simt://slice/S01/brief' }), TOOLS, { root });
+    assert.match(briefRes.result.contents[0].text, /SLICE CONTRACT/);
+    assert.match(briefRes.result.contents[0].text, /S01/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('mcp: an unknown prompt is a method error naming the way to discover one', async () => {

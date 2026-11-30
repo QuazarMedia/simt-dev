@@ -136,12 +136,12 @@ command pages carry the flags; this table carries the promise.
 | `simt plan labels` | stable | adoption | none | — | — |
 | `simt plan list` | stable | adoption | none | — | — |
 | `simt plan next` | stable | adoption | none | `plan_next` | — |
-| `simt plan status` | stable | adoption | none | — | — |
+| `simt plan status` | stable | adoption | none | `plan_status` | — |
 | `simt plan add` | stable | adoption | repo | — | — |
 | `simt plan archive` | stable | adoption | repo | — | — |
-| `simt plan batch` | stable | adoption | none | — | — |
+| `simt plan batch` | stable | adoption | none | `plan_batch` | — |
 | `simt plan graph` | stable | adoption | none | — | — |
-| `simt plan lint` | stable | adoption | none | — | — |
+| `simt plan lint` | stable | adoption | none | `plan_lint` | — |
 | `simt plan new` | stable | adoption | repo | — | — |
 | `simt plan show` | stable | adoption | none | — | — |
 | `simt plugin` | optional | distribution | repo | — | `harness plugin` |
@@ -169,7 +169,7 @@ command pages carry the flags; this table carries the promise.
 | `simt slice handoff` | stable | adoption | repo | — | — |
 | `simt slice resume` | stable | adoption | repo | — | — |
 | `simt slice start` | stable | adoption | repo | — | `plan start` |
-| `simt slice status` | stable | adoption | none | — | — |
+| `simt slice status` | stable | adoption | none | `slice_status` | — |
 | `simt slice sync` | stable | adoption | repo | — | — |
 | `simt slice verify` | stable | adoption | none | — | — |
 | `simt status` | stable | adoption | none | — | — |

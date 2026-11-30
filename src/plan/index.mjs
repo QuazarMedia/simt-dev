@@ -164,7 +164,7 @@ function summarizeDocs(documents, format) {
   };
 }
 
-export async function planStatus(root, { active = false, archived = false, doc = null } = {}) {
+export async function planStatus(root, { active = false, archived = false, doc = null, loaded: preloaded = null } = {}) {
   if (active && archived) {
     return {
       root,
@@ -172,7 +172,7 @@ export async function planStatus(root, { active = false, archived = false, doc =
       remedy: `run: ${CLI} plan status --active  |  ${CLI} plan status --archived`,
     };
   }
-  const loaded = await loadPlanState(root);
+  const loaded = preloaded ?? await loadPlanState(root);
   if (loaded.error) return loaded;
   const { slices, docs, diagnostics, format } = loaded;
   const allDocuments = docs.map((d) => {
@@ -298,9 +298,10 @@ function publicSlice(slice) {
 }
 
 /** Every tracker row in board shape, without scanning or copying section bodies. */
-export async function planBoardSlices(root) {
-  const loaded = await loadPlanState(root);
+export async function planBoardSlices(root, { loaded: preloaded = null } = {}) {
+  const loaded = preloaded ?? await loadPlanState(root);
   if (loaded.error) return loaded;
+  const graph = buildPlanGraph(loaded.slices, loaded.format);
   return loaded.slices.map((slice) => ({
     key: slice.key,
     id: slice.id,
@@ -319,6 +320,7 @@ export async function planBoardSlices(root) {
     resolvedDeps: slice.resolvedDeps,
     unknownDependencies: slice.unknownDeps,
     duplicate: slice.duplicate,
+    inCycle: graph.inCycle.has(sliceKey(slice.docPath, slice.id)),
   }));
 }
 
@@ -349,9 +351,9 @@ function scopeNote(opts) {
 export async function planNext(
   root,
   id = null,
-  { tier = null, wave = null, lane = null, doc = null, strategy = null, includeArchived = null } = {},
+  { tier = null, wave = null, lane = null, doc = null, strategy = null, includeArchived = null, loaded: preloaded = null } = {},
 ) {
-  const loaded = await loadPlanState(root);
+  const loaded = preloaded ?? await loadPlanState(root);
   if (loaded.error) return loaded;
   const { slices, diagnostics, format, config } = loaded;
   const activeStrategy = strategy ?? config?.selection?.strategy ?? 'order';

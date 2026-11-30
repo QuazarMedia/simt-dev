@@ -17,7 +17,9 @@ export const CONTROL_ALLOWLIST = Object.freeze([
   'knowledge build',
   'slice start',
   'slice finish',
+  'slice abandon',
   'plan done',
+  'plan archive',
   'sync',
   'undo',
 ]);
@@ -72,7 +74,35 @@ function pathsFrom(value) {
   return value.filter((item) => typeof item === 'string');
 }
 
-/** The write plan is the diff the writer already produced, or the paths it named. */
+function sliceStateOf(document) {
+  if (document?.state !== undefined && document?.state !== null) return document.state;
+  if (document?.from !== undefined || document?.to !== undefined) {
+    return {
+      from: document.from ?? null,
+      to: document.to ?? null,
+      changed: document.wouldChange ?? document.changed ?? null,
+    };
+  }
+  return null;
+}
+
+function rowOf(document) {
+  if (
+    document?.afterLine === undefined &&
+    document?.beforeLine === undefined &&
+    document?.line === undefined
+  ) {
+    return null;
+  }
+  return {
+    doc: document.doc ?? null,
+    line: document.line ?? null,
+    before: document.beforeLine ?? null,
+    after: document.afterLine ?? null,
+  };
+}
+
+/** The write plan is the diff the writer already produced, or the slice/tracker preview it named. */
 export function planOf(document) {
   const patch = typeof document?.diff === 'string' ? document.diff : null;
   const patchPaths = patch
@@ -83,6 +113,16 @@ export function planOf(document) {
         .filter((entry) => entry && typeof entry.path === 'string')
         .map((entry) => ({ path: entry.path, before: entry.before ?? null, after: entry.after ?? null }))
     : patchPaths.map((path) => ({ path, patch }));
+  const archivePaths = document?.command === 'plan archive'
+    ? [document.from, document.to].filter((p) => typeof p === 'string' && p.length > 0)
+    : [];
+  const slicePaths = [
+    ...(typeof document?.worktree === 'string' && document.worktree.length > 0 ? [document.worktree] : []),
+    ...(typeof document?.brief === 'string' && document.brief.length > 0 ? [document.brief] : []),
+    ...(typeof document?.brief?.path === 'string' && document.brief.path.length > 0 ? [document.brief.path] : []),
+    ...(typeof document?.file === 'string' && document.file.length > 0 ? [document.file] : []),
+    ...archivePaths,
+  ];
   const files = [...new Set([
     ...diff.map((entry) => entry.path),
     ...pathsFrom(document?.written),
@@ -90,17 +130,46 @@ export function planOf(document) {
     ...pathsFrom(document?.paths),
     ...pathsFrom(document?.targets),
     ...pathsFrom(document?.files),
+    ...slicePaths,
     ...(Array.isArray(document?.changes)
       ? document.changes.map((change) => change?.path).filter((path) => typeof path === 'string')
       : []),
     ...(typeof document?.next === 'string' && typeof document?.manifest === 'string' ? [document.manifest] : []),
   ])].sort();
-  return {
+
+  const branch = document?.branch ?? document?.land?.branch ?? null;
+  const worktree = typeof document?.worktree === 'string' ? document.worktree : null;
+  const state = sliceStateOf(document);
+  const subject = typeof document?.subject === 'string' ? document.subject : null;
+  const refusal = document?.refusal ?? (document?.requiresForce === true ? 'force required' : null);
+  const row = rowOf(document);
+
+  const plan = {
     command: document?.command ?? null,
-    changed: document?.changed ?? (diff.length > 0 || files.length > 0),
+    changed: document?.changed ?? (diff.length > 0 || files.length > 0 || state?.changed === true),
     files,
     diff,
   };
+  if (branch !== null) plan.branch = branch;
+  if (worktree !== null) plan.worktree = worktree;
+  if (state !== null) plan.state = state;
+  if (subject !== null) plan.subject = subject;
+  if (refusal !== null) plan.refusal = refusal;
+  if (row !== null) plan.row = row;
+  if (Array.isArray(document?.staged)) plan.staged = document.staged;
+  if (Array.isArray(document?.committedFiles)) plan.committedFiles = document.committedFiles;
+  if (document?.leaseConflict) plan.leaseConflict = document.leaseConflict;
+  if (document?.command === 'plan archive') {
+    plan.archive = {
+      doc: document.doc ?? null,
+      from: document.from ?? null,
+      to: document.to ?? null,
+      rows: document.rows ?? null,
+      status: document.status ?? null,
+      unfinished: document.unfinished ?? 0,
+    };
+  }
+  return plan;
 }
 
 async function previewOf(command, args, flags, root) {

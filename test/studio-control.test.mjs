@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { CONTROL_ALLOWLIST, controlApply, controlPreview } from '../src/studio/control.mjs';
+import { CONTROL_ALLOWLIST, controlApply, controlPreview, planOf } from '../src/studio/control.mjs';
 import { simt } from './fixture.mjs';
 import { fixtureRepo, session, startStudio, treeDigest } from './studio-fixture.mjs';
 
@@ -73,7 +73,59 @@ test('the control route refuses an off-allowlist command before running it', asy
   assert.equal(refused.status, 403, JSON.stringify(refused.body));
   assert.equal(refused.body.ok, false);
   assert.match(refused.body.error, /allowlist/);
-  assert.deepEqual(CONTROL_ALLOWLIST, ['work setup', 'knowledge build', 'slice start', 'slice finish', 'plan done', 'sync', 'undo']);
+  assert.deepEqual(CONTROL_ALLOWLIST, [
+    'work setup',
+    'knowledge build',
+    'slice start',
+    'slice finish',
+    'slice abandon',
+    'plan done',
+    'plan archive',
+    'sync',
+    'undo',
+  ]);
+});
+
+test('PS15: planOf captures slice/tracker preview fields and rejects stale digests when tracker drifts', async () => {
+  const { mkdir } = await import('node:fs/promises');
+  const repo = await root({
+    'docs/plans/0001-demo.md': `# Demo
+
+| ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| S01 | First slice | api | S | — | Queued | — |
+`,
+  });
+  await mkdir(join(repo, '.simt', 'local'), { recursive: true });
+  await simt(['init', '--yes'], { cwd: repo });
+
+  const plan = planOf({
+    command: 'slice finish',
+    branch: 'slice/s01',
+    worktree: '.simt/local/worktrees/s01',
+    subject: 'feat(s01): First slice',
+    refusal: null,
+    state: { from: 'In progress', to: 'Complete', changed: true },
+  });
+  assert.equal(plan.branch, 'slice/s01');
+  assert.equal(plan.worktree, '.simt/local/worktrees/s01');
+  assert.equal(plan.subject, 'feat(s01): First slice');
+  assert.deepEqual(plan.state, { from: 'In progress', to: 'Complete', changed: true });
+
+  const preview = await controlPreview(repo, { command: 'plan done', args: ['S01'], flags: {} });
+  assert.equal(preview.ok, true, JSON.stringify(preview));
+  assert.equal(preview.plan.row?.doc, '0001-demo.md');
+
+  // Mutate the tracker note between preview and apply: ADR-227 digest must reject it.
+  await writeFile(join(repo, 'docs', 'plans', '0001-demo.md'), `# Demo
+
+| ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| S01 | First slice (edited) | api | S | — | Queued | — |
+`);
+  const stale = await controlApply(repo, { command: 'plan done', args: ['S01'], flags: {}, digest: preview.digest });
+  assert.equal(stale.ok, false);
+  assert.match(stale.error, /plan changed after preview/);
 });
 
 test('the applied write set equals the CLI writer for the same arguments', async () => {

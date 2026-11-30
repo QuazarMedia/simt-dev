@@ -347,7 +347,7 @@ backward-compatible; structured gate objects, `filters`, `profiles`, `agentHooks
 | GH02 | Complete | P0 fixes: Cursor allow-denial bug, lesson root order, leaseCovers, shim/resolve typos | agenthooks | M | S | — | 5813edc0b34180488bc3524c842238940d4aa5c4 · test: node --test test/agenthooks.test.mjs test/agenthooks-delivery.test.mjs test/hooks.test.mjs |
 | GH03 | Complete | Hardened shell parser and policy bypass closure with cached git aliases | agenthooks | L | S | GH02 | 56507ff65de7c83dc654b700d6db9240e865208d · test: node --test --test-concurrency=4 test/agenthooks.test.mjs test/agenthooks-audit.test.mjs |
 | GH04 | Complete | Fast atomic ledger: tail reads, phase-shared tree hash, SHA-256, `gate.started`, timing | ledger | L | S | GH01 | b2cb1ce2024576f61b97f9f2e738726f5a1b2852 · test: node --test --test-concurrency=4 test/ledger.test.mjs test/ledger-v2.test.mjs test/ledger-evidence.test.mjs |
-| GH05 | Queued | Pre-commit ledger skip cache and unified `slice finish` deduplication | ledger | M | S | GH04 | — |
+| GH05 | Complete | Pre-commit ledger skip cache and unified `slice finish` deduplication | ledger | M | S | GH04 | d3d1c801d857d85c106fcc8ba221e0db71b99ac4 · test: node --test --test-concurrency=4 test/hooks.test.mjs test/slice.test.mjs test/slice-finish.test.mjs |
 | GH06 | Queued | Lazy pre-push worktree materialization, clean-HEAD fast path, and ecosystem symlinks | dispatcher | L | S | GH04 | — |
 | GH07 | Queued | Streaming pathspec-filtered `secret-scan` with binary and line-size bounds | ledger | M | S | GH01 | — |
 | GH08 | Queued | Modularize `dispatcher.mjs` with phased parallel execution, `failFast`, and profiles | dispatcher | L | S | GH05, GH06 | — |

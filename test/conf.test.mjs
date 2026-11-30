@@ -311,3 +311,101 @@ test('conf validates command arity before touching the repository', async (t) =>
   }
   assert.deepEqual((await readdir(root)).sort(), ['.git', 'README.md'].sort());
 });
+
+test('conf show plans reports declared values and compiled defaults', async (t) => {
+  const root = await repo(t);
+  let payload = json(await simt(['conf', 'show', 'plans', '--root', root, '--json'], { env: ENV }));
+  assert.deepEqual({ value: payload.value, origin: payload.origin }, { value: null, origin: 'default' });
+  payload = json(await simt(['conf', 'show', 'plans.slice.landStrategy', '--root', root, '--json'], { env: ENV }));
+  assert.deepEqual({ value: payload.value, origin: payload.origin }, { value: 'merge', origin: 'default' });
+  payload = json(await simt(['conf', 'show', 'plans.columns.files', '--root', root, '--json'], { env: ENV }));
+  assert.equal(payload.origin, 'default');
+  assert.ok(payload.value.includes('files'));
+
+  await put(root, MANIFEST, `${JSON.stringify({ plans: { slice: { landStrategy: 'squash' } } }, null, 2)}\n`);
+  payload = json(await simt(['conf', 'show', 'plans.slice.landStrategy', '--root', root, '--json'], { env: ENV }));
+  assert.deepEqual({ value: payload.value, origin: payload.origin }, { value: 'squash', origin: 'manifest' });
+  payload = json(await simt(['conf', 'show', 'plans', '--root', root, '--json'], { env: ENV }));
+  assert.equal(payload.origin, 'manifest');
+  assert.deepEqual(payload.value, { slice: { landStrategy: 'squash' } });
+});
+
+test('conf set and unset plans.slice.landStrategy preview, write, journal and undo', async (t) => {
+  const root = await repo(t);
+  const preview = await simt(['conf', 'set', 'plans.slice.landStrategy', 'squash', '--root', root, '--diff'], { env: ENV });
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.match(preview.stdout, /would write one setting/);
+  await absent(join(root, MANIFEST));
+
+  const applied = await simt(['conf', 'set', 'plans.slice.landStrategy', 'squash', '--root', root, '--yes', '--json'], { env: ENV });
+  assert.equal(json(applied).written, true);
+  assert.deepEqual(JSON.parse(await readFile(join(root, MANIFEST), 'utf8')), { plans: { slice: { landStrategy: 'squash' } } });
+
+  const removed = await simt(['conf', 'unset', 'plans.slice.landStrategy', '--root', root, '--yes', '--json'], { env: ENV });
+  assert.equal(json(removed).changed, true);
+  assert.deepEqual(JSON.parse(await readFile(join(root, MANIFEST), 'utf8')), { plans: { slice: {} } });
+
+  const whole = await simt(['conf', 'unset', 'plans', '--root', root, '--yes', '--json'], { env: ENV });
+  assert.equal(json(whole).changed, true);
+  assert.deepEqual(JSON.parse(await readFile(join(root, MANIFEST), 'utf8')), {});
+
+  const undone = await simt(['undo', '--root', root, '--yes', '--json'], { env: ENV });
+  assert.equal(undone.code, 0, undone.stderr);
+  assert.ok(json(undone).restored.includes(MANIFEST));
+});
+
+test('conf set parses plans numbers and booleans as typed values', async (t) => {
+  const root = await repo(t);
+  await simt(['conf', 'set', 'plans.limits.maxFiles', '500', '--root', root, '--yes', '--json'], { env: ENV });
+  await simt(['conf', 'set', 'plans.slice.reviewGate', 'true', '--root', root, '--yes', '--json'], { env: ENV });
+  const manifest = JSON.parse(await readFile(join(root, MANIFEST), 'utf8'));
+  assert.equal(manifest.plans.limits.maxFiles, 500);
+  assert.equal(manifest.plans.slice.reviewGate, true);
+  const lint = await simt(['conf', 'lint', '--root', root, '--json'], { env: ENV });
+  assert.equal(json(lint).ok, true);
+});
+
+test('conf set accepts a contained external template through the same validation', async (t) => {
+  const root = await repo(t);
+  await put(root, 'templates/tracker.json', await readFile(new URL('../templates/plan/tracker.json', import.meta.url), 'utf8'));
+  const applied = await simt(['conf', 'set', 'plans.template', 'templates/tracker.json', '--root', root, '--yes', '--json'], { env: ENV });
+  assert.equal(json(applied).written, true);
+  const shown = await simt(['conf', 'show', 'plans.template', '--root', root, '--json'], { env: ENV });
+  assert.deepEqual({ value: json(shown).value, origin: json(shown).origin }, { value: 'templates/tracker.json', origin: 'manifest' });
+});
+
+test('conf refuses unknown plans keys, unknown strategies and escaping templates without writing', async (t) => {
+  const cases = [
+    { args: ['plans.slice.nope', 'x'], code: 2, match: /unknown configuration key/ },
+    { args: ['plans.slice.landStrategy', 'rebase'], code: 3, match: /landStrategy must be one of/ },
+    { args: ['plans.selection.strategy', 'random'], code: 3, match: /selection.strategy must be one of/ },
+    { args: ['plans.template', '../outside.json'], code: 3, match: /must not contain a "\.\." segment/ },
+    { args: ['plans.template', 'templates/missing.json'], code: 3, match: /could not be read/ },
+    { args: ['plans.limits.maxFiles', '0'], code: 3, match: /positive safe integer/ },
+    { args: ['plans.slice.reviewGate', 'maybe'], code: 2, match: /must be true or false/ },
+    { args: ['plans', '{'], code: 2, match: /must be JSON/ },
+    { args: ['plans', '[]'], code: 3, match: /plans must be an object/ },
+  ];
+  for (const entry of cases) {
+    const root = await repo(t);
+    const result = await simt(['conf', 'set', ...entry.args, '--root', root, '--yes', '--json'], { env: ENV });
+    assert.equal(result.code, entry.code, `${entry.args.join(' ')}: ${result.stdout} ${result.stderr}`);
+    assert.match(JSON.parse(result.stdout).error, entry.match);
+    await absent(join(root, MANIFEST));
+    await absent(join(root, '.gitignore'));
+    await absent(join(root, '.simt'));
+  }
+});
+
+test('conf lint and show report plans problems without touching the manifest', async (t) => {
+  const root = await repo(t, { plans: { slice: { landStrategy: 'rebase' } } });
+  const before = await readFile(join(root, MANIFEST), 'utf8');
+  for (const command of [['conf', 'lint'], ['conf', 'show', 'plans.slice.landStrategy']]) {
+    const result = await simt([...command, '--root', root, '--json'], { env: ENV });
+    assert.equal(result.code, 3);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.ok, false);
+    assert.ok(payload.problems.some((problem) => /landStrategy must be one of/.test(problem)));
+  }
+  assert.equal(await readFile(join(root, MANIFEST), 'utf8'), before);
+});

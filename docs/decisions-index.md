@@ -286,3 +286,5 @@ in [architecture/history.md](architecture/history.md).
 | [276](decisions/ADR-276-calibrated-log-odds-fusion.md) | Retrieval v4 fusion is calibrated log-odds with QPP as a calibration covariate | accepted · 2026-11-29 |
 | [277](decisions/ADR-277-conformal-sets-and-exact-leximin-packing.md) | Conformal retrieval sets, confidence reporting, and exact leximin brief packing | accepted · 2026-11-29 |
 | [278](decisions/ADR-278-opt-in-local-dense-channel.md) | Dense embedding channel stays opt-in behind the named local adapter | accepted · 2026-11-29 |
+| [279](decisions/ADR-279-a-slice-is-named-by-its-document-and-row-and-selection-is-deterministic.md) | A slice is named by its document and row, and selection is deterministic | accepted · 2026-11-30 |
+| [280](decisions/ADR-280-plans-configuration-is-typed-templates-are-data-and-the-slice-lifecycle-is-declared.md) | Plans configuration is typed, templates are data, and the slice lifecycle is declared | accepted · 2026-11-30 |

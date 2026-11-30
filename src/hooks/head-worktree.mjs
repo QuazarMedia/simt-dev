@@ -2,39 +2,147 @@
 //
 // A pre-push gate runs against the COMMITTED tree, not the working one. Uncommitted work
 // must not block the push of previous commits: a gate that fails on WIP the author has not
-// committed is blocking a push it does not own. The worktree is disposable and shares the
-// repository's object store, so `git worktree add` is cheap and needs no clone.
-//
-// It lives here rather than in `dispatcher.mjs` because the dispatcher is at the file-line
-// ceiling and the pre-push fix has to add to it; this module owns exactly the materialise,
-// clean up and fail-closed contract.
+// committed is blocking a push it does not own. When HEAD is clean and matches the pushed
+// revision, running directly in the checkout avoids worktree overhead altogether.
 
-import { mkdtemp, rm, stat, symlink } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
-import { git } from '../sys/git.mjs';
+import { MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
+import { git, gitText } from '../sys/git.mjs';
+
+const WORKSPACE_SKIP_DIRS = new Set(['.git', 'node_modules', '.simt', '.venv', 'venv', '.gradle', 'dist', 'build', 'target']);
+const MAX_NESTED_DEPTH = 3;
+
+async function pathExists(p) {
+  return stat(p).then(
+    () => true,
+    () => false,
+  );
+}
+
+async function linkExists(p) {
+  return lstat(p).then(
+    () => true,
+    () => false,
+  );
+}
+
+async function linkIfMissing(src, dest) {
+  if (!(await pathExists(src))) return false;
+  if (await linkExists(dest)) return false;
+  await mkdir(dirname(dest), { recursive: true }).catch(() => {});
+  return symlink(src, dest).then(
+    () => true,
+    () => false,
+  );
+}
+
+async function findNestedNodeModules(root, dir = root, depth = 0, found = []) {
+  if (depth >= MAX_NESTED_DEPTH) return found;
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return found;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    if (WORKSPACE_SKIP_DIRS.has(entry.name)) continue;
+    const sub = join(dir, entry.name);
+    const nm = join(sub, 'node_modules');
+    if (await pathExists(nm)) {
+      found.push(relative(root, nm));
+    }
+    await findNestedNodeModules(root, sub, depth + 1, found);
+  }
+  return found;
+}
+
+function isContainedRelative(rootReal, targetReal, rawRel) {
+  if (typeof rawRel !== 'string' || rawRel.trim() === '' || isAbsolute(rawRel)) return false;
+  const rel = relative(rootReal, targetReal);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+async function linkEcosystemCaches(root, worktreePath, declaredSymlinks = []) {
+  const candidates = new Set(['node_modules', '.venv', 'venv', '.gradle']);
+  for (const nested of await findNestedNodeModules(root)) {
+    candidates.add(nested);
+  }
+  for (const rel of candidates) {
+    // Only link nested node_modules if that package directory exists in the target revision.
+    if (rel.includes('/') && rel.endsWith('/node_modules')) {
+      const parentInTree = join(worktreePath, dirname(rel));
+      if (!(await pathExists(parentInTree))) continue;
+    }
+    await linkIfMissing(join(root, rel), join(worktreePath, rel));
+  }
+  if (!Array.isArray(declaredSymlinks) || declaredSymlinks.length === 0) return;
+  const rootReal = await realpath(root).catch(() => resolve(root));
+  for (const raw of declaredSymlinks) {
+    if (typeof raw !== 'string' || raw.trim() === '' || isAbsolute(raw)) continue;
+    const src = resolve(root, raw);
+    const relLexical = relative(resolve(root), src);
+    if (relLexical === '' || relLexical.startsWith('..') || isAbsolute(relLexical)) continue;
+    const srcReal = await realpath(src).catch(() => null);
+    if (srcReal === null || !isContainedRelative(rootReal, srcReal, raw)) continue;
+    await linkIfMissing(src, join(worktreePath, relLexical));
+  }
+}
+
+/**
+ * Read `simt.json` (or legacy `simt-dev.json`) directly from a git revision without
+ * materializing a full worktree.
+ */
+export async function readManifestAtRevision(root, revision) {
+  for (const file of [MANIFEST_FILE, MANIFEST_LEGACY]) {
+    let text;
+    try {
+      text = await git(root, ['show', `${revision}:${file}`]);
+    } catch (error) {
+      const msg = String(error?.stderr ?? error?.message ?? '');
+      if (/does not exist in|exists on disk, but not in/i.test(msg)) continue;
+      return { manifest: null, exists: false, error: msg.trim(), unreadableRevision: true };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      return { manifest: null, exists: true, error: `unparseable: ${error.message}` };
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { manifest: null, exists: true, error: 'manifest must be a JSON object' };
+    }
+    return { manifest: parsed, exists: true, error: null };
+  }
+  return { manifest: null, exists: false, error: null };
+}
+
+/**
+ * True when `revision` is the current `HEAD` commit AND the working tree has no tracked,
+ * staged, or untracked changes, so gates can run directly in `root` with zero worktree.
+ */
+export async function isCleanHead(root, revision) {
+  const head = await gitText(root, ['rev-parse', 'HEAD']).catch(() => null);
+  if (head === null) return false;
+  if (revision !== head && revision !== 'HEAD') return false;
+  try {
+    const status = await git(root, ['status', '--porcelain']);
+    return String(status) === '';
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Materialize a detached worktree at one revision so a gate runs against the tree being
- * pushed, not the working one. `node_modules` is symlinked in when the real root has one,
- * because a script gate resolves its runner and binaries from there and a fresh worktree
- * does not carry it.
- *
- * The revision is a parameter rather than `HEAD` because a push can deliver several refs,
- * and only one of them — often none of them — is the caller's HEAD. Running the gates at
- * HEAD reported a result about a tree the push did not carry.
- *
- * Fails closed: a revision this repository cannot check out (an unborn HEAD, an object
- * only the remote has, an unsupported object format) returns `{ path: null }` with the
- * reason, and the caller turns that into a gate failure rather than running against a
- * tree it cannot name.
- *
- * @param {string} root the real repository root
- * @param {string} revision a rev-parse expression: a commit sha, a ref, or HEAD
- * @returns {Promise<{path: string, error?: never}|{path: null, error: string}>}
+ * pushed, not the working one. Ecosystem directories (`node_modules`, nested workspace
+ * `node_modules`, `.venv`, `venv`, `.gradle`, and declared `gates.worktreeSymlinks`) are
+ * symlinked in when present in `root`.
  */
-async function materializeHeadWorktree(root, revision) {
+async function materializeHeadWorktree(root, revision, { symlinks = [] } = {}) {
   const path = await mkdtemp(join(tmpdir(), 'head-gate-'));
   try {
     await git(root, ['worktree', 'add', '--detach', path, revision]);
@@ -42,29 +150,10 @@ async function materializeHeadWorktree(root, revision) {
     await rm(path, { recursive: true, force: true }).catch(() => {});
     return { path: null, error: `git worktree add failed for ${revision}: ${String(error.stderr ?? error.message).trim()}` };
   }
-  const nodeModules = join(root, 'node_modules');
-  const installed = await stat(nodeModules).then(
-    () => true,
-    () => false,
-  );
-  if (installed) {
-    // Only a link that resolves: a dangling `node_modules` is an untracked path in a
-    // repository that does not ignore it, which changes the tree id of an otherwise
-    // clean checkout and left a passing pre-push run unable to match the tree it pushed.
-    await symlink(nodeModules, join(path, 'node_modules')).catch(() => {});
-  }
+  await linkEcosystemCaches(root, path, symlinks);
   return { path };
 }
 
-/**
- * Remove a pre-push worktree. `--force` because a gate may have left it dirty (a
- * formatter, a test that writes fixtures); the worktree is disposable, the real tree
- * is not. Falls back to `rm -rf` plus a prune when git cannot remove it (a lock, a
- * path in a state git does not expect), so a cleanup failure never leaks the tree.
- *
- * @param {string} root the real repository root
- * @param {string} path the worktree to remove
- */
 async function removeHeadWorktree(root, path) {
   await git(root, ['worktree', 'remove', '--force', path]).catch(async () => {
     await rm(path, { recursive: true, force: true }).catch(() => {});
@@ -75,18 +164,18 @@ async function removeHeadWorktree(root, path) {
 /**
  * Open the tree a pre-push run executes in, and the way to close it.
  *
- * The failure is a whole gate, not a message: the caller inserts it into the report and
- * returns, because a pre-push gate that cannot name its tree has nothing to run against.
- *
- * @param {string} root the real repository root
- * @param {string} [revision] the revision being pushed; HEAD for a manual run
- * @returns {Promise<
- *   {path: string, done: () => Promise<void>, gate?: never, error?: never} |
- *   {path: null, error: string, gate: object, done?: never}
- * >}
+ * Uses the clean-HEAD fast path when `allowCleanHead` is enabled, `revision === HEAD`,
+ * and `git status --porcelain` is empty; otherwise materializes a detached worktree.
  */
-export async function preparePushTree(root, revision = 'HEAD') {
-  const materialized = await materializeHeadWorktree(root, revision);
+export async function preparePushTree(root, revision = 'HEAD', { allowCleanHead = true, symlinks = [] } = {}) {
+  if (allowCleanHead && (await isCleanHead(root, revision))) {
+    return {
+      path: root,
+      cleanHead: true,
+      done: async () => {},
+    };
+  }
+  const materialized = await materializeHeadWorktree(root, revision, { symlinks });
   if (materialized.path === null) {
     return {
       path: null,
@@ -102,6 +191,7 @@ export async function preparePushTree(root, revision = 'HEAD') {
   }
   return {
     path: materialized.path,
+    cleanHead: false,
     done: () => removeHeadWorktree(root, materialized.path),
   };
 }

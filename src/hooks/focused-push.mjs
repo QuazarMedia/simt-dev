@@ -32,7 +32,7 @@ import { ZERO_SHA, parsePushedRefs } from './push-skip.mjs';
  *   `fullSuite` is the reason the threshold cannot apply; null means the push is small
  *   enough and `files` may be handed to the focused selection.
  */
-export async function focusedPush(root, pushed) {
+export async function focusedPush(root, pushed, { targetRefs = null } = {}) {
   if (pushed === undefined) {
     try {
       const count = await gitText(root, ['rev-list', '--count', '@{u}..HEAD']);
@@ -49,10 +49,12 @@ export async function focusedPush(root, pushed) {
   if (error !== null) {
     return { commits: 0, files: [], fullSuite: `the push carries no readable ref list (${error}); running the full suite` };
   }
+  const scopeSet = Array.isArray(targetRefs) && targetRefs.length > 0 ? new Set(targetRefs) : null;
+  const scopedRefs = scopeSet ? refs.filter((r) => scopeSet.has(r.ref)) : refs;
   // Branch refs are judged on their remote->local range, mirroring classifyPush: a force
   // push that drops commits is judged on the range it replaces, and a zero remote sha is
   // a new branch with nothing to diff against.
-  const branches = refs.filter((r) => r.localSha !== ZERO_SHA && !r.ref.startsWith('refs/tags/'));
+  const branches = scopedRefs.filter((r) => r.localSha !== ZERO_SHA && !r.ref.startsWith('refs/tags/'));
   if (branches.length === 0) {
     return { commits: 0, files: [], fullSuite: 'the push carries no branch ref with new commits; running the full suite' };
   }
@@ -93,9 +95,9 @@ export async function focusedPush(root, pushed) {
  * @param {{threshold?: number, commandTest?: boolean}} [options]
  * @returns {Promise<string[]|null>} the pushed files to focus on, or null for the full suite
  */
-export async function focusedThreshold(root, pushed, { threshold = 1, commandTest = false } = {}) {
+export async function focusedThreshold(root, pushed, { threshold = 1, commandTest = false, targetRefs = null } = {}) {
   if (commandTest) return null;
-  const { commits, files, fullSuite } = await focusedPush(root, pushed);
+  const { commits, files, fullSuite } = await focusedPush(root, pushed, { targetRefs });
   if (fullSuite !== null) return null;
   if (commits > threshold) return null;
   if (files.length === 0) return null;

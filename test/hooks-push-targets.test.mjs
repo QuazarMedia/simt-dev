@@ -176,4 +176,47 @@ test('a manual run states its basis and still uses the committed HEAD tree', asy
   assert.equal(result.targets[0].manual, true);
 });
 
+test('GH06: multi-ref push scopes resolveNonCodeSkip per target ref', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-gh06-multiref-'));
+  keepTemp(root);
+  await git(['init', '-q', '-b', 'main', '.'], { cwd: root });
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'fx', scripts: { test: 'exit 0' } }));
+  const m = {
+    id: 'fx',
+    gates: {
+      preCommit: [],
+      prePush: ['test'],
+      prePushSkipTest: { maxCommits: 3, paths: ['docs/**'] },
+    },
+  };
+  await writeFile(join(root, MANIFEST_FILE), JSON.stringify(m, null, 2));
+  await git(['add', '-A'], { cwd: root });
+  await git(['commit', '-qm', 'base'], { cwd: root });
+  const base = (await git(['rev-parse', 'HEAD'], { cwd: root })).stdout.trim();
+
+  await git(['checkout', '-q', '-b', 'docs-only', 'main'], { cwd: root });
+  await writeFile(join(root, 'README.md'), '# Docs\n');
+  await git(['add', '-A'], { cwd: root });
+  await git(['commit', '-qm', 'docs'], { cwd: root });
+  const docsSha = (await git(['rev-parse', 'HEAD'], { cwd: root })).stdout.trim();
+
+  await git(['checkout', '-q', '-b', 'code-branch', 'main'], { cwd: root });
+  await writeFile(join(root, 'app.mjs'), 'export const app = 1;\n');
+  await git(['add', '-A'], { cwd: root });
+  await git(['commit', '-qm', 'code'], { cwd: root });
+  const codeSha = (await git(['rev-parse', 'HEAD'], { cwd: root })).stdout.trim();
+
+  await git(['checkout', '-q', 'main'], { cwd: root });
+  const pushed = [
+    `refs/heads/docs-only ${docsSha} refs/heads/docs-only ${base}`,
+    `refs/heads/code-branch ${codeSha} refs/heads/code-branch ${base}`,
+  ].join('\n');
+  const result = await runGates('pre-push', { root, manifest: m, pushed });
+  assert.equal(result.failed, false);
+  const docsTarget = result.targets.find((t) => t.ref === 'refs/heads/docs-only');
+  const codeTarget = result.targets.find((t) => t.ref === 'refs/heads/code-branch');
+  assert.equal(docsTarget.gates[0].status, 'skipped');
+  assert.equal(codeTarget.gates[0].status, 'passed');
+});
+
 void rm;

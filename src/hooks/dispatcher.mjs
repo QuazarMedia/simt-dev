@@ -23,13 +23,11 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { GATES, getGate } from './gates.mjs';
-import { preparePushTree } from './head-worktree.mjs';
+import { preparePushTree, readManifestAtRevision } from './head-worktree.mjs';
 import { resolveGateCwd } from './cwd.mjs';
 import { resolveGate } from './resolve.mjs';
 import { resolveNodeRunner } from '../ecosystem/node-runner.mjs';
-import { readManifest } from '../projection/manifest.mjs';
-import { CLI } from '../name.mjs';
-import { MANIFEST_FILE } from '../name.mjs';
+import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { assertVersionPin } from '../package-version.mjs';
 import { createTreeSnapshotter, emitGateStarted, gateConfigDigest, recordRun } from '../ledger/index.mjs';
 import { isPreCommitCacheEnabled, maybePreCommitSkip, readPreCommitEntries } from './precommit-skip.mjs';
@@ -373,95 +371,100 @@ async function runPushTarget(root, callerManifest, target, pushed, notes) {
       failed: true,
     };
   }
-  const prepared = await preparePushTree(root, revision);
-  if (prepared.path === null) return { ref: label, revision, basis: null, gates: [prepared.gate], failed: true };
-  try {
-    // The declaration and the toolchain come from the tree the gates run in: a branch
-    // that changes simt.json changes what its own push is gated by, and the caller's
-    // checkout is not the authority on either.
-    const loaded = await readManifest(prepared.path);
-    if (loaded.exists && loaded.manifest === null) {
+  const loaded = await readManifestAtRevision(root, revision);
+  if (loaded.unreadableRevision) {
+    const failedPrep = await preparePushTree(root, revision, { allowCleanHead: false });
+    if (failedPrep.path === null) return { ref: label, revision, basis: null, gates: [failedPrep.gate], failed: true };
+    await failedPrep.done();
+  }
+  if (loaded.exists && loaded.manifest === null) {
+    return {
+      ref: label,
+      revision,
+      basis: 'revision',
+      gates: [
+        {
+          name: 'config',
+          status: 'failed',
+          detail: `${MANIFEST_FILE} in ${revision.slice(0, 12)} cannot be read: ${loaded.error}`,
+          remedy: 'fix the manifest in that revision and push it again',
+          adr: null,
+        },
+      ],
+      failed: true,
+    };
+  }
+  let basis = 'revision';
+  let basisManifest = loaded.manifest;
+  if (!loaded.exists) {
+    basis = 'caller';
+    basisManifest = callerManifest ?? null;
+    if (basisManifest === null) {
       return {
         ref: label,
         revision,
-        basis: 'revision',
+        basis: null,
         gates: [
           {
             name: 'config',
             status: 'failed',
-            detail: `${MANIFEST_FILE} in ${revision.slice(0, 12)} cannot be read: ${loaded.error}`,
-            remedy: 'fix the manifest in that revision and push it again',
+            detail: `neither ${revision.slice(0, 12)} nor the caller checkout carries ${MANIFEST_FILE}, so the gate list is unknown`,
+            remedy: `commit ${MANIFEST_FILE} into the pushed revision, then push again`,
             adr: null,
           },
         ],
         failed: true,
       };
     }
-    let basis = 'revision';
-    let basisManifest = loaded.manifest;
-    if (!loaded.exists) {
-      // A revision adopted before its manifest landed still has to be gated by
-      // something. The caller's declaration is the only one on offer, and the target
-      // row says so rather than claiming the revision declared it.
-      basis = 'caller';
-      basisManifest = callerManifest ?? null;
-      if (basisManifest === null) {
-        return {
-          ref: label,
-          revision,
-          basis: null,
-          gates: [
-            {
-              name: 'config',
-              status: 'failed',
-              detail: `neither ${revision.slice(0, 12)} nor the caller checkout carries ${MANIFEST_FILE}, so the gate list is unknown`,
-              remedy: `commit ${MANIFEST_FILE} into the pushed revision, then push again`,
-              adr: null,
-            },
-          ],
-          failed: true,
-        };
-      }
-      notes.push(`${revision.slice(0, 12)} carries no ${MANIFEST_FILE}; its gates are the caller checkout's declaration`);
-    }
-    const declaration = prepareDeclaration(basisManifest, 'prePush', 'pre-push');
-    if (declaration.result) {
-      return {
-        ref: label,
-        revision,
-        basis,
-        gates: declaration.result.gates,
-        failed: declaration.result.failed,
-        notes: declaration.result.notes ?? [],
-      };
-    }
-    // A non-code push skips `test` for every revision it carries (ADR-147); a tree the
-    // author already proved green skips it on that evidence (ADR-120), matched against
-    // the revision's own tree rather than HEAD's.
-    const skipTest =
-      (await resolveNonCodeSkip(root, basisManifest, pushed)) ?? (await resolveAlreadyPassedSkip(root, revision));
-    // A push at or below `gates.prePushFocusedCommits` runs only the tests that import
-    // its files; anything larger keeps the full suite (ADR-258). The declaration is the
-    // pushed revision's, like the skips above. A `test` gate the repository declared as
-    // a command cannot take file arguments, so it never focuses.
-    let focusTest = null;
-    if (skipTest === null && declaration.declared.includes('test')) {
-      const declared = basisManifest?.gates;
-      const thresholdValue = declared?.prePushFocusedCommits;
-      focusTest = await focusedThreshold(root, pushed, {
-        threshold: Number.isInteger(thresholdValue) && thresholdValue > 0 ? thresholdValue : 1,
-        commandTest: typeof declared?.commands?.test === 'string',
-      });
-    }
-    // A failed `test` run recorded at exactly one commit below the pushed HEAD, with a
-    // test-only commit in between, re-runs exactly the failing ids it recorded (ADR-258):
-    // a subset of whatever the threshold path would run, so it never widens the gate.
-    let rerun = null;
-    if (skipTest === null && declaration.declared.includes('test')) {
-      rerun = await rerunFailures(root, revision);
-    }
-    // The tree is materialised for every pre-push, including one that skips `test`: lint and
-    // format must see the commit being pushed, not the author's uncommitted edits.
+    notes.push(`${revision.slice(0, 12)} carries no ${MANIFEST_FILE}; its gates are the caller checkout's declaration`);
+  }
+  const declaration = prepareDeclaration(basisManifest, 'prePush', 'pre-push');
+  if (declaration.result) {
+    return {
+      ref: label,
+      revision,
+      basis,
+      gates: declaration.result.gates,
+      failed: declaration.result.failed,
+      notes: declaration.result.notes ?? [],
+    };
+  }
+  const skipTest =
+    (await resolveNonCodeSkip(root, basisManifest, pushed, { targetRefs: target.refs })) ??
+    (await resolveAlreadyPassedSkip(root, revision));
+  if (skipTest !== null && declaration.declared.every((name) => name === 'test')) {
+    return {
+      ref: label,
+      revision,
+      basis,
+      gates: declaration.declared.map((name) => ({
+        name,
+        status: 'skipped',
+        detail: skipTest.reason,
+        adr: skipTest.adr,
+        exitCode: null,
+      })),
+      failed: false,
+    };
+  }
+  let focusTest = null;
+  if (skipTest === null && declaration.declared.includes('test')) {
+    const declared = basisManifest?.gates;
+    const thresholdValue = declared?.prePushFocusedCommits;
+    focusTest = await focusedThreshold(root, pushed, {
+      threshold: Number.isInteger(thresholdValue) && thresholdValue > 0 ? thresholdValue : 1,
+      commandTest: typeof declared?.commands?.test === 'string',
+      targetRefs: target.refs,
+    });
+  }
+  let rerun = null;
+  if (skipTest === null && declaration.declared.includes('test')) {
+    rerun = await rerunFailures(root, revision);
+  }
+  const symlinks = Array.isArray(basisManifest?.gates?.worktreeSymlinks) ? basisManifest.gates.worktreeSymlinks : [];
+  const prepared = await preparePushTree(root, revision, { allowCleanHead: true, symlinks });
+  if (prepared.path === null) return { ref: label, revision, basis: null, gates: [prepared.gate], failed: true };
+  try {
     const run = await runGatesAt('pre-push', {
       root: prepared.path,
       ledgerRoot: root,
@@ -471,7 +474,6 @@ async function runPushTarget(root, callerManifest, target, pushed, notes) {
       skipTest,
       focusTest,
       rerun,
-      // Named on every ledger line: the revision whose tree this line is about.
       subjectRevision: revision,
     });
     return { ref: label, revision, basis, gates: run.gates, failed: run.failed };

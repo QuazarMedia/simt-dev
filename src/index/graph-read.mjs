@@ -253,11 +253,15 @@ export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPa
     const hits = scoreCommitRows(rows, task, { allowPath, limit, termWeights });
     return { hits, seeds: [] };
   }
-  const match = commitIrQuery(task);
+  const pruned = termWeights?.pruned;
+  const activeTask = pruned?.size
+    ? fieldQueryTerms(task).filter((t) => !pruned.has(t)).join(' ')
+    : task;
+  const match = commitIrQuery(activeTask);
   if (!match) return { hits: [], seeds: [] };
   if (termWeights) {
-    const { fieldQueryTerms, scoreFieldRows } = await import('./bm25f.mjs');
-    const terms = fieldQueryTerms(task);
+    const { fieldQueryTerms: getTerms, scoreFieldRows } = await import('./bm25f.mjs');
+    const terms = getTerms(activeTask);
     const { results, error } = await readSqliteBatch(root, [
       [
         `select sha, age, file_count, files_json, subject, body, -bm25(commit_fts, 0, 0, 0, 0, 2.0, 1.0) as score

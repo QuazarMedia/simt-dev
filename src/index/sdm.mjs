@@ -113,7 +113,9 @@ export function rerankWithSdm(ranking, rows, task, { topK = 32, termWeights = nu
   if (!Array.isArray(ranking) || !ranking.length || !Array.isArray(rows) || !rows.length) return ranking;
   const bigrams = sdmQueryBigrams(task);
   if (!bigrams.length) return ranking;
-  const getTermWeight = (term) => (termWeights instanceof Map ? (termWeights.get(term) ?? 1) : 1);
+  const getTermWeight = (term) => (termWeights instanceof Map
+    ? (termWeights.pruned?.has(term) ? 0 : (termWeights.get(term) ?? 1))
+    : 1);
   const bigramWeights = termWeights
     ? bigrams.map(([left, right]) => 0.5 * (getTermWeight(left) + getTermWeight(right)))
     : null;

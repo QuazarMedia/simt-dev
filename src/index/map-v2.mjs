@@ -984,6 +984,7 @@ export async function rankMapV2(root, graph, task, {
       expansion: effectiveFeedback.expansion,
       conceptExpansions: effectiveFeedback.conceptExpansions,
       ...(expansionSchedule ? { selective: expansionSchedule } : {}),
+      ...(queryWeightInfo?.distillation ? { queryDistillation: queryWeightInfo.distillation } : {}),
       ...(completionResult.applied.length ? { setCompletion: completionResult.applied } : {}),
     },
   };

@@ -149,3 +149,47 @@ test('resolveQueryTermWeights reads SQLite symbol vocab and v4 verbose queries k
   assert.equal(v3a.ranked[0].path, 'src/net/backoff.mjs');
   assert.equal(v4.ranked[0].path, 'src/net/backoff.mjs');
 });
+
+test('short <= 7 term queries preserve >= 0.85 weight on all non-boilerplate domain words', () => {
+  const shortRes = computeQueryTermWeights('fix invoice ledger tax rounding', {
+    identVocab: new Set(['invoice']),
+    stats: { N: 100, df: [40, 2, 3, 2, 4] },
+  });
+  assert.equal(shortRes.distillation.regime, 'short');
+  assert.equal(shortRes.distillation.prunedCount, 0);
+  assert.equal(shortRes.weights.get('fix'), 0.45);
+  for (const domainWord of ['invoice', 'ledger', 'tax', 'rounding']) {
+    assert.ok(shortRes.weights.get(domainWord) >= 0.85, `expected ${domainWord} >= 0.85, got ${shortRes.weights.get(domainWord)}`);
+  }
+});
+
+test('60-word verbose issue boosts subsystem-localized title identifiers >= 2.5x and caps at 20 terms', () => {
+  const verbosePrompt = [
+    'SIMT-E401 treasury reconciliation ledger drift in payoutBatchSettlement.',
+    'Please carefully review and inspect whether the config file option value data currently fails',
+    'when multiple workers check errors properly after a normal restart because old handlers',
+    'keep running background jobs across different modules without clear timeout warnings or status updates',
+    'during weekly audit verification passes across staging environments and automated runner queues.',
+  ].join(' ');
+  const dirCountsByTerm = new Map([
+    ['payoutbatchsettlement', new Map([['treasury', 5]])],
+    ['treasury', new Map([['treasury', 6]])],
+    ['error', new Map([['a', 4], ['b', 4], ['c', 4], ['d', 4], ['e', 4]])],
+    ['config', new Map([['a', 3], ['b', 3], ['c', 3], ['d', 3]])],
+  ]);
+  const res = computeQueryTermWeights(verbosePrompt, {
+    identVocab: new Set(['payoutbatchsettlement']),
+    pathStemVocab: new Set(['treasury']),
+    dirCountsByTerm,
+    stats: { N: 200, df: new Array(60).fill(50).map((d, i) => (i < 6 ? 2 : d)) },
+  });
+  assert.equal(res.distillation.regime, 'verbose');
+  assert.equal(res.weights.size, 20);
+  assert.equal(res.distillation.keptTerms.length, 20);
+  assert.ok(res.distillation.prunedCount > 0);
+  assert.ok(res.weights.pruned.size === res.distillation.prunedCount);
+
+  const idWeight = res.weights.get('payoutbatchsettlement');
+  const proseTerm = res.terms.find((t) => t.token === 'carefully' || t.token === 'please');
+  assert.ok(idWeight >= proseTerm.weight * 2.5, `expected ${idWeight} >= 2.5 * ${proseTerm.weight}`);
+});

@@ -1,0 +1,172 @@
+<figure class="prism" data-prism data-reveal>
+  <div class="prism__stage" data-prism-stage>
+    <svg class="prism__art" viewBox="0 90 800 620" dir="ltr" aria-hidden="true" focusable="false">
+      <defs>
+        <pattern id="prism-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+          <path class="prism__grid-line" d="M40 0H0V40" />
+        </pattern>
+        <radialGradient id="prism-core-glow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#ff8c42" stop-opacity="0.34" />
+          <stop offset="48%" stop-color="#c9a0ff" stop-opacity="0.16" />
+          <stop offset="100%" stop-color="#0f1021" stop-opacity="0" />
+        </radialGradient>
+        <linearGradient id="prism-facet-top" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#ffc766" stop-opacity="0.32" />
+          <stop offset="100%" stop-color="#ff8c42" stop-opacity="0.08" />
+        </linearGradient>
+        <linearGradient id="prism-facet-left" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#c9a0ff" stop-opacity="0.28" />
+          <stop offset="100%" stop-color="#221933" stop-opacity="0.48" />
+        </linearGradient>
+        <linearGradient id="prism-facet-right" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#98c4a7" stop-opacity="0.24" />
+          <stop offset="100%" stop-color="#15192b" stop-opacity="0.54" />
+        </linearGradient>
+        <linearGradient id="prism-facet-core" x1="20%" y1="0%" x2="80%" y2="100%">
+          <stop offset="0%" stop-color="#fff8f2" stop-opacity="0.14" />
+          <stop offset="50%" stop-color="#c9a0ff" stop-opacity="0.12" />
+          <stop offset="100%" stop-color="#ff8c42" stop-opacity="0.18" />
+        </linearGradient>
+      </defs>
+
+      <rect class="prism__grid" width="800" height="800" fill="url(#prism-grid)" />
+
+      <g class="prism__axes">
+        <line x1="400" y1="32" x2="400" y2="768" />
+        <line x1="32" y1="400" x2="768" y2="400" />
+        <line x1="180" y1="180" x2="620" y2="620" />
+        <line x1="620" y1="180" x2="180" y2="620" />
+      </g>
+
+      <g class="prism__orbits">
+        <circle cx="400" cy="400" r="150" />
+        <circle cx="400" cy="400" r="238" />
+        <circle cx="400" cy="400" r="332" />
+        <g class="prism__comet">
+          <circle cx="400" cy="162" r="4" />
+        </g>
+      </g>
+
+      <circle class="prism__halo" cx="400" cy="400" r="168" fill="url(#prism-core-glow)" />
+
+      <g class="prism__inputs">
+        <path class="prism__ribbon prism__ribbon--ember" d="M148 170C220 170 245 318 304 338" />
+        <path class="prism__ribbon prism__ribbon--violet" d="M148 312C218 312 236 364 286 376" />
+        <path class="prism__ribbon prism__ribbon--mint" d="M148 488C218 488 236 436 286 424" />
+        <path class="prism__ribbon prism__ribbon--rose" d="M148 630C220 630 245 482 304 462" />
+
+        <path class="prism__pulse prism__pulse--ember" pathLength="1" d="M148 170C220 170 245 318 304 338" />
+        <path class="prism__pulse prism__pulse--violet" pathLength="1" d="M148 312C218 312 236 364 286 376" />
+        <path class="prism__pulse prism__pulse--mint" pathLength="1" d="M148 488C218 488 236 436 286 424" />
+        <path class="prism__pulse prism__pulse--rose" pathLength="1" d="M148 630C220 630 245 482 304 462" />
+      </g>
+
+      <g class="prism__input-badges">
+        <g class="prism__badge prism__badge--ember" transform="translate(12 152)">
+          <rect width="136" height="36" rx="18" />
+          <circle cx="16" cy="18" r="4.5" />
+          <text x="76" y="22" text-anchor="middle">{{t "hero.prism.inputs.rules"}}</text>
+        </g>
+        <g class="prism__badge prism__badge--violet" transform="translate(12 294)">
+          <rect width="136" height="36" rx="18" />
+          <circle cx="16" cy="18" r="4.5" />
+          <text x="76" y="22" text-anchor="middle">{{t "hero.prism.inputs.skills"}}</text>
+        </g>
+        <g class="prism__badge prism__badge--mint" transform="translate(12 470)">
+          <rect width="136" height="36" rx="18" />
+          <circle cx="16" cy="18" r="4.5" />
+          <text x="76" y="22" text-anchor="middle">{{t "hero.prism.inputs.decisions"}}</text>
+        </g>
+        <g class="prism__badge prism__badge--rose" transform="translate(12 612)">
+          <rect width="136" height="36" rx="18" />
+          <circle cx="16" cy="18" r="4.5" />
+          <text x="76" y="22" text-anchor="middle">{{t "hero.prism.inputs.graph"}}</text>
+        </g>
+      </g>
+
+      <g class="prism__outputs">
+        <path class="prism__beam prism__beam--ember" d="M504 342C556 324 576 232 620 226" />
+        <path class="prism__beam prism__beam--violet" d="M516 400L620 400" />
+        <path class="prism__beam prism__beam--mint" d="M504 458C556 476 576 568 620 574" />
+
+        <path class="prism__beam-pulse prism__beam-pulse--ember" pathLength="1" d="M504 342C556 324 576 232 620 226" />
+        <path class="prism__beam-pulse prism__beam-pulse--violet" pathLength="1" d="M516 400L620 400" />
+        <path class="prism__beam-pulse prism__beam-pulse--mint" pathLength="1" d="M504 458C556 476 576 568 620 574" />
+      </g>
+
+      <g class="prism__portals">
+        <g class="prism__portal prism__portal--ember" transform="translate(620 186)">
+          <rect class="prism__portal-card" width="154" height="78" rx="16" />
+          <rect class="prism__portal-bar" x="14" y="14" width="28" height="4" rx="2" />
+          <text class="prism__portal-title" x="14" y="42" text-anchor="start">{{t "hero.prism.portals.cli"}}</text>
+          <text class="prism__portal-sub" x="14" y="61" text-anchor="start">simt brief · gate</text>
+          <circle class="prism__portal-dot" cx="132" cy="24" r="4.5" />
+        </g>
+        <g class="prism__portal prism__portal--violet" transform="translate(620 361)">
+          <rect class="prism__portal-card" width="154" height="78" rx="16" />
+          <rect class="prism__portal-bar" x="14" y="14" width="28" height="4" rx="2" />
+          <text class="prism__portal-title" x="14" y="42" text-anchor="start">{{t "hero.prism.portals.mcp"}}</text>
+          <text class="prism__portal-sub" x="14" y="61" text-anchor="start">read-only stdio</text>
+          <circle class="prism__portal-dot" cx="132" cy="24" r="4.5" />
+        </g>
+        <g class="prism__portal prism__portal--mint" transform="translate(620 536)">
+          <rect class="prism__portal-card" width="154" height="78" rx="16" />
+          <rect class="prism__portal-bar" x="14" y="14" width="28" height="4" rx="2" />
+          <text class="prism__portal-title" x="14" y="42" text-anchor="start">{{t "hero.prism.portals.hooks"}}</text>
+          <text class="prism__portal-sub" x="14" y="61" text-anchor="start">agent · git gates</text>
+          <circle class="prism__portal-dot" cx="132" cy="24" r="4.5" />
+        </g>
+      </g>
+
+      <g class="prism__crystal">
+        <polygon class="prism__facet" points="400,256 400,326 284,328" fill="url(#prism-facet-top)" />
+        <polygon class="prism__facet" points="400,256 516,328 400,326" fill="url(#prism-facet-top)" />
+        <polygon class="prism__facet" points="284,328 334,360 334,440 284,472" fill="url(#prism-facet-left)" />
+        <polygon class="prism__facet" points="516,328 466,360 466,440 516,472" fill="url(#prism-facet-right)" />
+        <polygon class="prism__facet" points="284,472 400,474 400,544" fill="url(#prism-facet-left)" />
+        <polygon class="prism__facet" points="516,472 400,544 400,474" fill="url(#prism-facet-right)" />
+        <polygon class="prism__core-face" points="400,326 466,360 466,440 400,474 334,440 334,360" fill="url(#prism-facet-core)" />
+        <polygon class="prism__crystal-shell" points="400,256 516,328 516,472 400,544 284,472 284,328" />
+
+        <g class="prism__lattice">
+          <line x1="368" y1="368" x2="432" y2="368" />
+          <line x1="368" y1="400" x2="432" y2="400" />
+          <line x1="368" y1="432" x2="432" y2="432" />
+          <line x1="368" y1="368" x2="368" y2="432" />
+          <line x1="400" y1="368" x2="400" y2="432" />
+          <line x1="432" y1="368" x2="432" y2="432" />
+          <circle cx="368" cy="368" r="3.5" />
+          <circle cx="400" cy="368" r="3.5" />
+          <circle cx="432" cy="368" r="3.5" />
+          <circle cx="368" cy="400" r="3.5" />
+          <circle class="prism__lattice-center" cx="400" cy="400" r="5.5" />
+          <circle cx="432" cy="400" r="3.5" />
+          <circle cx="368" cy="432" r="3.5" />
+          <circle cx="400" cy="432" r="3.5" />
+          <circle cx="432" cy="432" r="3.5" />
+        </g>
+      </g>
+    </svg>
+
+    <div class="prism__lantern" aria-hidden="true"></div>
+
+    <div class="prism__cards stagger" aria-hidden="true">
+      <div class="prism-card prism-card--brief">
+        <span class="prism-card__dot"></span>
+        <span class="prism-card__title">{{t "hero.prism.cards.brief.title"}}</span>
+        <span class="prism-card__meta">{{t "hero.prism.cards.brief.meta"}}</span>
+      </div>
+      <div class="prism-card prism-card--gate">
+        <span class="prism-card__dot"></span>
+        <span class="prism-card__title">{{t "hero.prism.cards.gate.title"}}</span>
+        <span class="prism-card__meta">{{t "hero.prism.cards.gate.meta"}}</span>
+      </div>
+      <div class="prism-card prism-card--surfaces">
+        <span class="prism-card__dot"></span>
+        <span class="prism-card__title">{{t "hero.prism.cards.surfaces.title"}}</span>
+        <span class="prism-card__meta">{{t "hero.prism.cards.surfaces.meta"}}</span>
+      </div>
+    </div>
+  </div>
+  <figcaption class="visually-hidden">{{t "hero.prismLabel"}}</figcaption>
+</figure>

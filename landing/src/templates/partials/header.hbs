@@ -1,0 +1,36 @@
+<header class="site-header" data-header>
+  <div class="container site-header__inner">
+    {{> brand}}
+    <nav class="site-nav" aria-label="{{text "a11y.primaryNav"}}">
+      <ul role="list">
+        <li><a href="#how" data-nav-link>{{t "nav.how"}}</a></li>
+        <li><a href="#brief" data-nav-link>{{t "nav.brief"}}</a></li>
+        <li><a href="#gates" data-nav-link>{{t "nav.gates"}}</a></li>
+        <li><a href="#surfaces" data-nav-link>{{t "nav.surfaces"}}</a></li>
+        <li><a href="#faq" data-nav-link>{{t "nav.faq"}}</a></li>
+      </ul>
+    </nav>
+    <div class="site-header__tools">
+      {{> locale-switch}}
+      <button
+        type="button"
+        class="icon-button"
+        data-theme-toggle
+        aria-label="{{text "a11y.themeToLight"}}"
+      >
+        {{icon "sun" class="icon--to-light"}}{{icon "moon" class="icon--to-dark"}}
+      </button>
+      <button
+        type="button"
+        class="icon-button"
+        data-motion-toggle
+        aria-label="{{text "a11y.motionPause"}}"
+      >
+        {{icon "pause" class="icon--pause"}}{{icon "play" class="icon--play"}}
+      </button>
+      <a class="button button--primary button--small site-header__cta" href="#install">
+        <span>{{t "nav.cta"}}</span>{{icon "arrow-right" class="icon--flip"}}
+      </a>
+    </div>
+  </div>
+</header>

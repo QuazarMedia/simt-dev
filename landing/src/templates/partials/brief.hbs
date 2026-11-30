@@ -1,0 +1,103 @@
+<section class="section brief" id="brief" aria-labelledby="brief-title">
+  <div class="container brief__grid">
+    <div class="brief__copy">
+      {{> section-head key="brief" id="brief" lede=true}}
+      <fieldset class="brief__options" data-reveal>
+        <legend class="brief__legend">{{t "brief.legend"}}</legend>
+        {{#each content.briefScenarios}}
+          <label class="brief-option">
+            <input
+              type="radio"
+              name="brief-scenario"
+              value="{{id}}"
+              aria-labelledby="brief-{{id}}-label"
+              aria-describedby="brief-{{id}}-body"
+              {{#if (eq @index 0)}}checked{{/if}}
+            />
+            <span class="brief-option__icon" aria-hidden="true">{{icon this.icon}}</span>
+            <span class="brief-option__text">
+              <span class="brief-option__label" id="brief-{{id}}-label">{{t "brief.scenarios" id "label"}}</span>
+              <span class="brief-option__body" id="brief-{{id}}-body">{{t "brief.scenarios" id "summary"}}</span>
+            </span>
+          </label>
+        {{/each}}
+      </fieldset>
+    </div>
+
+    <div class="brief__stage card card--rim" data-reveal>
+      <figure class="brief__visual">
+        <svg class="brief-graph" viewBox="0 0 520 340" dir="ltr" aria-hidden="true" focusable="false">
+          <defs>
+            <pattern id="brief-graph-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path class="brief-graph__grid-line" d="M32 0H0V32" />
+            </pattern>
+          </defs>
+          <rect class="brief-graph__grid" width="520" height="340" fill="url(#brief-graph-grid)" />
+          <g class="brief-graph__edges">
+            {{#each content.graphEdges}}
+              <line
+                class="brief-graph__edge"
+                x1="{{x1}}"
+                y1="{{y1}}"
+                x2="{{x2}}"
+                y2="{{y2}}"
+                data-scenarios="{{#each scenarios}}{{this}} {{/each}}"
+              />
+            {{/each}}
+          </g>
+          <g class="brief-graph__nodes">
+            {{#each content.graphNodes}}
+              <g
+                class="brief-graph__node brief-graph__node--{{kind}}"
+                data-scenarios="{{#each scenarios}}{{this}} {{/each}}"
+                transform="translate({{x}} {{y}})"
+              >
+                <circle class="brief-graph__halo" r="18" />
+                <circle class="brief-graph__dot" r="7.5" />
+                <text class="brief-graph__label" y="24" text-anchor="middle" dir="ltr">{{label}}</text>
+              </g>
+            {{/each}}
+          </g>
+        </svg>
+        <figcaption class="visually-hidden">{{t "brief.graphLabel"}}</figcaption>
+      </figure>
+
+      <div class="brief__packets">
+        {{#each content.briefScenarios}}
+          <article class="brief-packet" data-scenario="{{id}}">
+            <div class="brief-packet__head">
+              <code class="brief-packet__cmd" dir="ltr">{{command}}</code>
+              <span class="brief-packet__budget" dir="ltr">{{budget}}</span>
+            </div>
+            <div class="brief-packet__grid">
+              <div class="brief-packet__group">
+                <h3 class="brief-packet__label">{{t "brief.packetLabels.files"}}</h3>
+                <ul class="brief-packet__list" dir="ltr" role="list">
+                  {{#each files}}<li>{{this}}</li>{{/each}}
+                </ul>
+              </div>
+              <div class="brief-packet__group">
+                <h3 class="brief-packet__label">{{t "brief.packetLabels.tests"}}</h3>
+                <ul class="brief-packet__list" dir="ltr" role="list">
+                  {{#each tests}}<li>{{this}}</li>{{/each}}
+                </ul>
+              </div>
+              <div class="brief-packet__group">
+                <h3 class="brief-packet__label">{{t "brief.packetLabels.decisions"}}</h3>
+                <ul class="brief-packet__list" dir="ltr" role="list">
+                  {{#each decisions}}<li>{{this}}</li>{{/each}}
+                </ul>
+              </div>
+              <div class="brief-packet__group">
+                <h3 class="brief-packet__label">{{t "brief.packetLabels.commands"}}</h3>
+                <ul class="brief-packet__list" dir="ltr" role="list">
+                  {{#each commands}}<li>{{this}}</li>{{/each}}
+                </ul>
+              </div>
+            </div>
+          </article>
+        {{/each}}
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,129 @@
+.universe__card {
+  --card-radius: 32px;
+
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: clamp(32px, 5vw, 64px);
+  padding: clamp(28px, 5vw, 64px);
+  overflow: hidden;
+  background:
+    radial-gradient(60% 90% at 15% 50%, color-mix(in oklab, var(--ember) 12%, transparent), transparent 70%),
+    radial-gradient(50% 70% at 100% 0%, color-mix(in oklab, var(--violet) 12%, transparent), transparent 70%),
+    radial-gradient(45% 60% at 60% 100%, color-mix(in oklab, var(--mint) 8%, transparent), transparent 70%),
+    var(--surface);
+  box-shadow: var(--elevation-4);
+
+  .lite({ box-shadow: var(--elevation-2); });
+
+  @media (width < 860px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  @media (forced-colors: active) {
+    background: Canvas;
+    box-shadow: none;
+  }
+}
+
+.universe__visual {
+  position: relative;
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 100%;
+  max-width: 300px;
+  aspect-ratio: 1;
+}
+
+.universe__halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--ember),
+    transparent 24%,
+    var(--violet) 42%,
+    transparent 60%,
+    var(--mint) 78%,
+    transparent 92%,
+    var(--ember)
+  );
+  mask-image: radial-gradient(closest-side, transparent 93%, #000 94%, #000 99%, transparent);
+  opacity: 0.72;
+
+  .motion({ animation: universe-spin 24s linear infinite; });
+  .lite({ display: none; });
+
+  @media (forced-colors: active) {
+    display: none;
+  }
+}
+
+@keyframes universe-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+// Compass dial: one tick every 10° drawn with a repeating conic gradient.
+.universe__dial {
+  position: absolute;
+  inset: 12%;
+  border-radius: 50%;
+  background: repeating-conic-gradient(var(--outline-strong) 0 1deg, transparent 1deg 10deg);
+  mask-image: radial-gradient(closest-side, transparent 86%, #000 87%);
+
+  @media (forced-colors: active) {
+    display: none;
+  }
+}
+
+.universe__mark {
+  position: relative;
+  width: 46%;
+  height: 46%;
+  color: var(--ember);
+  filter: drop-shadow(0 0 24px color-mix(in oklab, var(--ember) 42%, transparent));
+
+  .motion({ animation: universe-settle 9s var(--ease-emphasis) infinite; });
+  .lite({ filter: none; });
+}
+
+@keyframes universe-settle {
+  0%,
+  60%,
+  100% {
+    transform: rotate(0deg);
+  }
+
+  70% {
+    transform: rotate(-16deg);
+  }
+
+  80% {
+    transform: rotate(9deg);
+  }
+
+  90% {
+    transform: rotate(-4deg);
+  }
+}
+
+.universe__copy > p:not(.eyebrow) {
+  margin-block-start: var(--space-4);
+  color: var(--text-muted);
+  font-size: 1.1rem;
+}
+
+.universe__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-block-start: var(--space-8);
+}
+
+.universe__copy > .universe__note {
+  color: var(--text-faint);
+  font-size: 0.92rem;
+}

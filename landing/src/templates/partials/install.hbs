@@ -1,0 +1,93 @@
+<section class="section install" id="install" aria-labelledby="install-title">
+  <div class="container">
+    {{> section-head key="install" id="install" lede=true}}
+
+    <div class="install__grid">
+      <div class="install__channels" data-reveal>
+        <fieldset class="install__tabs">
+          <legend class="visually-hidden">{{t "install.title"}}</legend>
+          {{#each content.installChannels}}
+            <label class="install-tab">
+              <input
+                type="radio"
+                name="install-channel"
+                value="{{id}}"
+                aria-labelledby="install-{{id}}-label"
+                {{#if (eq @index 0)}}checked{{/if}}
+              />
+              <span class="install-tab__icon" aria-hidden="true">{{icon this.icon}}</span>
+              <span class="install-tab__label" id="install-{{id}}-label">{{t "install.channels" id "label"}}</span>
+            </label>
+          {{/each}}
+        </fieldset>
+
+        <div class="install__panels">
+          {{#each content.installChannels}}
+            <div class="install-panel card card--rim" data-channel="{{id}}">
+              <div class="install-panel__meta">
+                <span class="install-panel__label">{{t "install.channels" id "label"}}</span>
+                <span class="install-panel__needs">{{t "install.channels" id "needs"}}</span>
+              </div>
+              <div class="install-panel__cmd">
+                <code dir="ltr">{{command}}</code>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy="{{command}}"
+                  aria-label="{{text "a11y.copyCommand"}}"
+                >
+                  {{icon "copy" class="copy-btn__copy"}}{{icon "check" class="copy-btn__check"}}
+                </button>
+                <span class="visually-hidden" data-copy-status aria-live="polite"></span>
+              </div>
+              {{#if altCommand}}
+                <div class="install-panel__alt">
+                  <span class="install-panel__alt-label">{{t "install.altLabel"}}</span>
+                  <div class="install-panel__cmd install-panel__cmd--alt">
+                    <code dir="ltr">{{altCommand}}</code>
+                    <button
+                      type="button"
+                      class="copy-btn"
+                      data-copy="{{altCommand}}"
+                      aria-label="{{text "a11y.copyCommand"}}"
+                    >
+                      {{icon "copy" class="copy-btn__copy"}}{{icon "check" class="copy-btn__check"}}
+                    </button>
+                    <span class="visually-hidden" data-copy-status aria-live="polite"></span>
+                  </div>
+                </div>
+              {{/if}}
+              <p class="install-panel__note">{{t "install.channels" id "note"}}</p>
+            </div>
+          {{/each}}
+        </div>
+      </div>
+
+      <div class="quickstart card card--accent-top" data-reveal>
+        <h3 class="quickstart__title">{{icon "terminal"}}<span>{{t "install.quickstartTitle"}}</span></h3>
+        <ol class="quickstart__steps" role="list">
+          {{#each content.quickstartSteps}}
+            <li class="quickstart__step">
+              <div class="quickstart__meta">
+                <span class="quickstart__num" aria-hidden="true">{{step @index}}</span>
+                <span class="quickstart__comment">{{t "install.quickstart" key}}</span>
+              </div>
+              <div class="quickstart__cmd">
+                <code dir="ltr">{{cmd}}</code>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy="{{cmd}}"
+                  aria-label="{{text "a11y.copyCommand"}}"
+                >
+                  {{icon "copy" class="copy-btn__copy"}}{{icon "check" class="copy-btn__check"}}
+                </button>
+                <span class="visually-hidden" data-copy-status aria-live="polite"></span>
+              </div>
+            </li>
+          {{/each}}
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>

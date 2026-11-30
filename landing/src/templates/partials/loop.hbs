@@ -1,0 +1,85 @@
+<section class="section loop" id="loop" aria-labelledby="loop-title" data-ambient>
+  <div class="container loop__grid">
+    <figure class="loop__visual" data-reveal>
+      <div class="loop__stage">
+        <svg class="loop-torus" viewBox="0 0 440 440" dir="ltr" aria-hidden="true" focusable="false">
+          <defs>
+            <radialGradient id="loop-torus-core" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#ffc766" stop-opacity="0.18" />
+              <stop offset="65%" stop-color="#c9a0ff" stop-opacity="0.06" />
+              <stop offset="100%" stop-color="#0f1021" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+
+          <circle class="loop-torus__glow" cx="220" cy="220" r="144" fill="url(#loop-torus-core)" />
+          <circle class="loop-torus__track" cx="220" cy="220" r="156" />
+          <circle class="loop-torus__inner-ring" cx="220" cy="220" r="96" />
+          <circle class="loop-torus__outer-ring" cx="220" cy="220" r="198" />
+
+          <g class="loop-torus__arcs">
+            <path class="loop-torus__arc loop-torus__arc--mint" d="M242 66A156 156 0 0 1 374 198" />
+            <path class="loop-torus__arc loop-torus__arc--gold" d="M374 242A156 156 0 0 1 242 374" />
+            <path class="loop-torus__arc loop-torus__arc--violet" d="M198 374A156 156 0 0 1 66 242" />
+            <path class="loop-torus__arc loop-torus__arc--ember" d="M66 198A156 156 0 0 1 198 66" />
+          </g>
+
+          <g class="loop-torus__arrows">
+            <polygon class="loop-torus__arrow loop-torus__arrow--mint" points="374,204 366,190 381,191" />
+            <polygon class="loop-torus__arrow loop-torus__arrow--gold" points="236,374 250,366 249,381" />
+            <polygon class="loop-torus__arrow loop-torus__arrow--violet" points="66,236 74,250 59,249" />
+            <polygon class="loop-torus__arrow loop-torus__arrow--ember" points="204,66 190,74 191,59" />
+          </g>
+
+          <g class="loop-torus__sparks">
+            <circle cx="220" cy="64" r="3.5" />
+            <circle cx="376" cy="220" r="3.5" />
+            <circle cx="220" cy="376" r="3.5" />
+            <circle cx="64" cy="220" r="3.5" />
+          </g>
+
+          <g class="loop-torus__stations">
+            <g class="loop-torus__station loop-torus__station--mint" transform="translate(220 64)">
+              <circle r="24" />
+              <text y="4" text-anchor="middle" dir="ltr">Test</text>
+            </g>
+            <g class="loop-torus__station loop-torus__station--gold" transform="translate(376 220)">
+              <circle r="24" />
+              <text y="4" text-anchor="middle" dir="ltr">Record</text>
+            </g>
+            <g class="loop-torus__station loop-torus__station--violet" transform="translate(220 376)">
+              <circle r="24" />
+              <text y="4" text-anchor="middle" dir="ltr">Learn</text>
+            </g>
+            <g class="loop-torus__station loop-torus__station--ember" transform="translate(64 220)">
+              <circle r="24" />
+              <text y="4" text-anchor="middle" dir="ltr">Brief</text>
+            </g>
+          </g>
+        </svg>
+
+        <div class="loop__seal" aria-hidden="true">
+          {{icon "eye" class="loop__seal-icon"}}
+          <span>{{t "loop.reviewBadge"}}</span>
+        </div>
+      </div>
+      <figcaption class="visually-hidden">{{t "loop.diagramLabel"}}</figcaption>
+    </figure>
+
+    <div class="loop__copy">
+      {{> section-head key="loop" id="loop" lede=true}}
+      <ol class="loop__stations stagger" role="list">
+        {{#each content.loopStations}}
+          <li class="loop-station loop-station--{{hue}} card card--outline" data-reveal>
+            <span class="loop-station__index" aria-hidden="true">{{step @index}}</span>
+            <span class="loop-station__icon" aria-hidden="true">{{icon this.icon}}</span>
+            <div class="loop-station__text">
+              <h3>{{t "loop.stations" id "title"}}</h3>
+              <p>{{t "loop.stations" id "body"}}</p>
+            </div>
+          </li>
+        {{/each}}
+      </ol>
+      <p class="loop__note" data-reveal>{{icon "lock"}}<span>{{t "loop.note"}}</span></p>
+    </div>
+  </div>
+</section>

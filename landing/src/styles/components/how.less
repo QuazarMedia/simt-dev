@@ -1,0 +1,399 @@
+.how__steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+
+  @media (width < 820px) {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 580px;
+  }
+}
+
+.how-step {
+  --card-radius: var(--radius-xl);
+  --step-hue: var(--ember);
+
+  &[data-hue="ember"],
+  &--ember,
+  &--init {
+    --step-hue: var(--ember);
+  }
+
+  &[data-hue="mint"],
+  &--mint,
+  &--index {
+    --step-hue: var(--mint);
+  }
+
+  &[data-hue="violet"],
+  &--violet,
+  &--brief {
+    --step-hue: var(--violet);
+  }
+
+  &[data-hue="gold"],
+  &--gold,
+  &--gate {
+    --step-hue: var(--gold);
+  }
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-5);
+  border: 1px solid var(--outline);
+  border-radius: var(--card-radius);
+  background: var(--surface);
+  box-shadow: var(--elevation-2);
+  transition:
+    transform var(--medium) var(--ease-emphasis),
+    border-color var(--medium) var(--ease-standard),
+    box-shadow var(--medium) var(--ease-standard);
+
+  &:hover {
+    border-color: color-mix(in oklab, var(--step-hue) 44%, var(--outline));
+    box-shadow: var(--elevation-4);
+
+    .motion({ transform: translateY(-4px); });
+  }
+
+  .lite({
+    box-shadow: none;
+    transform: none;
+  });
+
+  p {
+    color: var(--text-muted);
+  }
+
+  @media (forced-colors: active) {
+    border-color: CanvasText;
+    background: Canvas;
+    box-shadow: none;
+  }
+}
+
+.how-step__visual {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(circle at 50% 35%, color-mix(in oklab, var(--step-hue) 14%, transparent), transparent 72%),
+    var(--background);
+
+  svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  .lite({
+    background: var(--background);
+  });
+}
+
+// Step illustrations inside .how-step__visual
+.step-art {
+  rect,
+  circle,
+  polygon,
+  ellipse {
+    fill: var(--surface-raised);
+    stroke: var(--outline-strong);
+    stroke-width: 1.3;
+  }
+
+  path,
+  line {
+    fill: none;
+    stroke: var(--outline-strong);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  text {
+    fill: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+  }
+}
+
+.step-init__sources rect {
+  fill: var(--surface-terminal);
+  stroke: var(--outline);
+}
+
+.step-init__wires path {
+  stroke: color-mix(in oklab, var(--ember) 65%, var(--outline));
+}
+
+.step-init__prism {
+  polygon {
+    fill: color-mix(in oklab, var(--ember) 20%, var(--surface-raised));
+    stroke: var(--ember);
+  }
+
+  circle {
+    fill: var(--ember);
+    stroke: none;
+  }
+}
+
+.step-init__targets {
+  rect {
+    stroke: color-mix(in oklab, var(--mint) 46%, var(--outline));
+  }
+
+  circle {
+    fill: var(--mint);
+    stroke: none;
+  }
+
+  text {
+    fill: var(--text);
+  }
+}
+
+.step-index__edges line {
+  stroke: color-mix(in oklab, var(--mint) 48%, var(--outline));
+}
+
+.step-index__ast {
+  circle,
+  rect {
+    stroke: color-mix(in oklab, var(--mint) 54%, var(--outline));
+  }
+
+  text {
+    fill: var(--text);
+  }
+}
+
+.step-index__store {
+  ellipse,
+  path {
+    fill: color-mix(in oklab, var(--mint) 10%, var(--surface-terminal));
+    stroke: var(--mint);
+  }
+
+  .step-index__ring {
+    fill: none;
+    stroke: color-mix(in oklab, var(--mint) 50%, var(--outline));
+  }
+
+  text {
+    fill: var(--text);
+    font-weight: 600;
+  }
+
+  .step-index__bar {
+    fill: color-mix(in oklab, var(--mint) 48%, transparent);
+    stroke: none;
+  }
+}
+
+.step-brief__noise line {
+  stroke: var(--outline);
+  stroke-width: 2;
+  opacity: 0.7;
+}
+
+.step-brief__funnel {
+  polygon {
+    fill: color-mix(in oklab, var(--violet) 16%, var(--surface-terminal));
+    stroke: var(--violet);
+  }
+
+  circle {
+    fill: var(--surface-raised);
+    stroke: var(--violet);
+  }
+
+  text {
+    fill: var(--text);
+    font-weight: 600;
+  }
+
+  .step-brief__beam {
+    stroke: var(--violet);
+    stroke-width: 2;
+  }
+}
+
+.step-brief__packet {
+  rect {
+    fill: var(--surface-terminal);
+    stroke: color-mix(in oklab, var(--violet) 52%, var(--outline));
+  }
+
+  .step-brief__pill {
+    fill: color-mix(in oklab, var(--mint) 18%, transparent);
+    stroke: color-mix(in oklab, var(--mint) 45%, transparent);
+  }
+
+  .step-brief__tok {
+    fill: var(--mint);
+    font-size: 8.5px;
+    font-weight: 600;
+  }
+
+  .step-brief__key {
+    fill: var(--text-faint);
+    font-size: 8px;
+  }
+
+  .step-brief__row {
+    stroke: var(--outline-strong);
+    stroke-width: 2.5;
+  }
+
+  .step-brief__row--accent {
+    stroke: var(--violet);
+  }
+}
+
+.step-gate__track {
+  line {
+    stroke: color-mix(in oklab, var(--gold) 55%, var(--outline));
+    stroke-width: 2;
+  }
+
+  circle {
+    fill: var(--gold);
+    stroke: none;
+  }
+}
+
+.step-gate__arch {
+  path {
+    stroke: var(--gold);
+    stroke-width: 3;
+  }
+
+  rect {
+    fill: var(--surface-terminal);
+    stroke: var(--gold);
+  }
+
+  circle {
+    fill: var(--gold);
+    stroke: none;
+  }
+}
+
+.step-gate__receipt {
+  rect {
+    fill: var(--surface-terminal);
+    stroke: color-mix(in oklab, var(--mint) 52%, var(--outline));
+  }
+
+  .step-gate__seal {
+    fill: color-mix(in oklab, var(--mint) 18%, var(--surface-raised));
+    stroke: var(--mint);
+  }
+
+  .step-gate__check {
+    stroke: var(--mint);
+    stroke-width: 2.2;
+  }
+
+  .step-gate__sha {
+    stroke: var(--outline-strong);
+    stroke-width: 2;
+  }
+
+  text {
+    fill: var(--mint);
+    font-size: 8.5px;
+    font-weight: 600;
+  }
+}
+
+.how-step__copy {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+}
+
+.how-step__index {
+  position: absolute;
+  inset-block-start: -16px;
+  inset-inline-end: var(--space-2);
+  color: transparent;
+  font-family: var(--font-display);
+  font-size: 3.2rem;
+  font-weight: 700;
+  line-height: 1;
+  -webkit-text-stroke: 1px color-mix(in oklab, var(--step-hue) 48%, var(--outline-strong));
+  user-select: none;
+
+  @media (forced-colors: active) {
+    color: CanvasText;
+    -webkit-text-stroke: 0;
+    opacity: 0.4;
+  }
+}
+
+.how-step__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block-end: var(--space-3);
+  font-size: 1.32rem;
+
+  .icon {
+    color: var(--step-hue);
+  }
+}
+
+.how-step__cmd {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  margin-block-start: var(--space-4);
+  padding: 6px 12px;
+  border: 1px solid color-mix(in oklab, var(--step-hue) 34%, var(--outline));
+  border-radius: var(--radius-pill);
+  background: var(--surface-terminal);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  overflow-x: auto;
+  white-space: nowrap;
+  direction: ltr;
+  unicode-bidi: isolate;
+
+  &::before {
+    content: "$ ";
+    color: var(--step-hue);
+    user-select: none;
+  }
+}
+
+.how-step__detail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-start: auto;
+  padding-block-start: var(--space-4);
+  color: var(--text-faint);
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  letter-spacing: 0.02em;
+
+  &::before {
+    content: "";
+    flex: none;
+    width: 18px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--step-hue);
+  }
+}

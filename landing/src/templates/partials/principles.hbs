@@ -1,0 +1,14 @@
+<section class="section principles" id="principles" aria-labelledby="principles-title">
+  <div class="container">
+    {{> section-head key="principles" id="principles" lede=true}}
+    <ul class="principles__grid stagger" role="list">
+      {{#each content.principles}}
+        <li class="principle-card card card--rim" data-reveal>
+          <span class="principle-card__icon" aria-hidden="true">{{icon this.icon}}</span>
+          <h3 class="principle-card__title">{{t "principles.items" id "title"}}</h3>
+          <p class="principle-card__body">{{t "principles.items" id "body"}}</p>
+        </li>
+      {{/each}}
+    </ul>
+  </div>
+</section>

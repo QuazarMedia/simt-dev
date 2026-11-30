@@ -1,0 +1,84 @@
+<section class="section gates" id="gates" aria-labelledby="gates-title" data-ambient>
+  <div class="container">
+    {{> section-head key="gates" id="gates" lede=true}}
+
+    <figure class="gates__stage card card--rim" data-reveal>
+      <svg class="gates__art" viewBox="0 0 920 300" dir="ltr" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="gates-diagram-cube-top" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#98c4a7" stop-opacity="0.32" />
+            <stop offset="100%" stop-color="#222a3a" stop-opacity="0.7" />
+          </linearGradient>
+          <linearGradient id="gates-diagram-cube-left" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#20253a" stop-opacity="0.88" />
+            <stop offset="100%" stop-color="#121422" stop-opacity="0.95" />
+          </linearGradient>
+          <linearGradient id="gates-diagram-cube-right" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#2c334d" stop-opacity="0.88" />
+            <stop offset="100%" stop-color="#171929" stop-opacity="0.95" />
+          </linearGradient>
+        </defs>
+
+        <g class="gates-art__streams">
+          <path class="gates-art__lane" d="M138 118H712" />
+          <path class="gates-art__pulse" pathLength="1" d="M138 118H712" />
+          <path class="gates-art__divert" d="M266 118C266 176 286 226 322 226H464C490 226 500 176 510 132" />
+          <path class="gates-art__divert-pulse" pathLength="1" d="M266 118C266 176 286 226 322 226H464C490 226 500 176 510 132" />
+        </g>
+
+        <g class="gates-art__source" transform="translate(24 84)">
+          <rect width="114" height="68" rx="14" />
+          <text class="gates-art__kicker" x="16" y="26" dir="ltr">ACTION</text>
+          <text class="gates-art__label" x="16" y="48" dir="ltr">Write · Bash</text>
+        </g>
+
+        <g class="gates-art__arch gates-art__arch--violet" transform="translate(216 42)">
+          <path class="gates-art__pillar" d="M14 146V52a36 36 0 0 1 72 0v94" />
+          <rect class="gates-art__badge" x="0" y="6" width="100" height="24" rx="12" />
+          <text x="50" y="22" text-anchor="middle" dir="ltr">Before tools</text>
+          <circle class="gates-art__sensor" cx="50" cy="76" r="10" />
+          <path class="gates-art__sensor-mark" d="M46 76h8M50 72v8" />
+        </g>
+
+        <g class="gates-art__remedy" transform="translate(319 198)">
+          <rect width="168" height="56" rx="14" />
+          <circle cx="22" cy="28" r="5" />
+          <text class="gates-art__remedy-title" x="36" y="25" dir="ltr">Remedy bay</text>
+          <text class="gates-art__remedy-sub" x="36" y="42" dir="ltr">blocked -&gt; fix cmd</text>
+        </g>
+
+        <g class="gates-art__arch gates-art__arch--ember" transform="translate(490 42)">
+          <path class="gates-art__pillar" d="M14 146V52a36 36 0 0 1 72 0v94" />
+          <rect class="gates-art__badge" x="0" y="6" width="100" height="24" rx="12" />
+          <text x="50" y="22" text-anchor="middle" dir="ltr">At Git time</text>
+          <circle class="gates-art__sensor" cx="50" cy="76" r="10" />
+          <path class="gates-art__sensor-mark" d="M44 76l4 4 8-8" />
+        </g>
+
+        <g class="gates-art__repo" transform="translate(716 56)">
+          <polygon points="82,12 148,48 82,84 16,48" fill="url(#gates-diagram-cube-top)" />
+          <polygon points="16,48 82,84 82,160 16,124" fill="url(#gates-diagram-cube-left)" />
+          <polygon points="148,48 148,124 82,160 82,84" fill="url(#gates-diagram-cube-right)" />
+          <polygon class="gates-art__cube-wire" points="82,12 148,48 148,124 82,160 16,124 16,48" />
+          <circle class="gates-art__seal" cx="82" cy="48" r="16" />
+          <path class="gates-art__check" d="M74 48l5 5 11-11" />
+          <text class="gates-art__repo-title" x="82" y="184" text-anchor="middle" dir="ltr">Verified tree</text>
+        </g>
+      </svg>
+      <figcaption class="visually-hidden">{{t "gates.diagramLabel"}}</figcaption>
+    </figure>
+
+    <div class="gates__cards stagger">
+      {{#each content.gateCards}}
+        <article class="gate-card gate-card--{{hue}} card card--accent-top" data-reveal>
+          <div class="gate-card__head">
+            <span class="gate-card__icon" aria-hidden="true">{{icon this.icon}}</span>
+            <h3 class="gate-card__title">{{t "gates.cards" id "title"}}</h3>
+          </div>
+          <p class="gate-card__body">{{t "gates.cards" id "body"}}</p>
+          <code class="gate-card__cmd" dir="ltr">{{command}}</code>
+        </article>
+      {{/each}}
+    </div>
+  </div>
+</section>

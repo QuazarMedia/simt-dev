@@ -4,6 +4,9 @@ export const MAX_EXACT_ITEMS = 64;
 export const MAX_EXACT_BUDGET = 8192;
 export const MAX_SUBTASKS = 12;
 
+const REPR_WEIGHT = 0.20;
+const FACET_DIV_WEIGHT = 0.15;
+
 const POPCOUNT12 = new Uint8Array(1 << MAX_SUBTASKS);
 for (let i = 1; i < POPCOUNT12.length; i += 1) {
   POPCOUNT12[i] = POPCOUNT12[i >> 1] + (i & 1);
@@ -34,6 +37,20 @@ function buildEvaluator(model, hard, soft, { eps = 0.05, lambda = 0.35 } = {}) {
   const K = subtaskIds.length;
   const F = facetNames.length;
 
+  // Determine per-subtask max FILES relevance score so primary anchors are prioritized
+  // over cheap non-FILES lines (e.g., TESTS/CAUTIONS) under tight budgets.
+  const maxFileScore = new Float64Array(K);
+  for (const row of [...hard, ...soft]) {
+    if (row.section !== 'FILES') continue;
+    const uw = row.utilityWeight ?? 1;
+    for (const entry of row.subtasks) {
+      const bit = subtaskIdx.get(entry.subtask);
+      if (bit === undefined) continue;
+      const s = entry.score * uw;
+      if (s > maxFileScore[bit]) maxFileScore[bit] = s;
+    }
+  }
+
   const taskGroupIds = new Map();
   const facetGroupIds = new Map();
   const groupCounts = new Map();
@@ -62,49 +79,58 @@ function buildEvaluator(model, hard, soft, { eps = 0.05, lambda = 0.35 } = {}) {
 
   const encodeRow = (row, origIndex) => {
     let subtaskMask = 0;
+    let primaryMask = 0;
+    const uw = row.utilityWeight ?? 1;
     for (const entry of row.subtasks) {
       const bit = subtaskIdx.get(entry.subtask);
-      if (bit !== undefined) subtaskMask |= (1 << bit);
+      if (bit === undefined) continue;
+      subtaskMask |= (1 << bit);
+      if (row.section === 'FILES' && maxFileScore[bit] > 0 && entry.score * uw >= 0.75 * maxFileScore[bit] - 1e-12) {
+        primaryMask |= (1 << bit);
+      }
     }
     const taskEffects = [];
     const facetEffects = [];
     const floorEffects = [];
+    let facetMask = 0;
     for (const eff of row.effects) {
       if (eff.isFloor) {
-        floorEffects.push({ fIdx: facetIdx.get(eff.facet), weight: eff.facetWeight * row.utilityWeight });
+        floorEffects.push({ fIdx: facetIdx.get(eff.facet), weight: eff.facetWeight * uw });
         continue;
       }
       if (Number.isFinite(eff.subtask) && eff.subtask > 0) {
-        // Order-invariant weighted coverage inside log(eps + cov_k) preserves
-        // monotonicity and exact subset evaluation regardless of item order.
         taskEffects.push({
           kIdx: subtaskIdx.get(eff.subtask),
           gIdx: taskGroupIds.get(`t:${eff.subtask}:${eff.group}`),
           score: eff.score,
-          weightedScore: eff.score * eff.facetWeight * row.utilityWeight,
+          weightedScore: eff.score * eff.facetWeight * uw,
           taskWeight: eff.taskWeight,
-          facetWeight: eff.facetWeight * row.utilityWeight,
+          facetWeight: eff.facetWeight * uw,
         });
       }
+      const fBit = facetIdx.get(eff.facet);
+      if (fBit !== undefined && fBit < 31) facetMask |= (1 << fBit);
       facetEffects.push({
-        fIdx: facetIdx.get(eff.facet),
+        fIdx: fBit,
         gIdx: facetGroupIds.get(`f:${eff.facet}:${eff.group}`),
         score: eff.score,
-        weight: lambda * eff.facetWeight * row.utilityWeight,
+        weight: lambda * eff.facetWeight * uw,
       });
     }
     return {
       row,
       origIndex,
       cost: row.bytes,
+      primaryMask,
       subtaskMask,
+      facetMask,
       taskEffects,
       facetEffects,
       floorEffects,
     };
   };
 
-  // Compute exact Nash gain with zero heap allocations for upper-bound/pruning checks.
+  // Compute exact 4-term submodular gain with zero heap allocations for upper-bound/pruning checks.
   const evalDelta = (state, enc) => {
     let delta = 0;
     if (hasFloorEffects) {
@@ -120,7 +146,9 @@ function buildEvaluator(model, hard, soft, { eps = 0.05, lambda = 0.35 } = {}) {
       if (inc > 0) {
         const cur = state.taskCov[eff.kIdx];
         const wInc = inc * eff.facetWeight;
-        delta += eff.taskWeight * (Math.log(eps + cur + wInc) - Math.log(eps + cur));
+        const nashGain = eff.taskWeight * Math.log((eps + cur + wInc) / (eps + cur));
+        const reprGain = REPR_WEIGHT * eff.taskWeight * Math.log((1 + cur + wInc) / (1 + cur));
+        delta += nashGain + reprGain;
       }
     }
     for (let i = 0; i < enc.facetEffects.length; i += 1) {
@@ -131,6 +159,16 @@ function buildEvaluator(model, hard, soft, { eps = 0.05, lambda = 0.35 } = {}) {
         const cur = state.facetCov[eff.fIdx];
         delta += eff.weight * (Math.sqrt(cur + inc) - Math.sqrt(cur));
       }
+    }
+    const newFacets = enc.facetMask & ~state.facetHitMask;
+    if (newFacets !== 0) {
+      let bits = newFacets;
+      let count = 0;
+      while (bits) {
+        bits &= bits - 1;
+        count += 1;
+      }
+      delta += FACET_DIV_WEIGHT * count;
     }
     return delta;
   };
@@ -160,7 +198,10 @@ function buildEvaluator(model, hard, soft, { eps = 0.05, lambda = 0.35 } = {}) {
       if (inc > 0) {
         const cur = taskCov[eff.kIdx];
         const wInc = inc * eff.facetWeight;
-        if (needDelta) delta += eff.taskWeight * (Math.log(eps + cur + wInc) - Math.log(eps + cur));
+        if (needDelta) {
+          delta += eff.taskWeight * Math.log((eps + cur + wInc) / (eps + cur));
+          delta += REPR_WEIGHT * eff.taskWeight * Math.log((1 + cur + wInc) / (1 + cur));
+        }
         taskCov[eff.kIdx] = cur + wInc;
         if (taskGroupBest) taskGroupBest[eff.gIdx] = eff.score;
       }
@@ -176,9 +217,19 @@ function buildEvaluator(model, hard, soft, { eps = 0.05, lambda = 0.35 } = {}) {
         if (facetGroupBest) facetGroupBest[eff.gIdx] = eff.score;
       }
     }
+    const nextFacetHitMask = state.facetHitMask | enc.facetMask;
+    if (needDelta) {
+      let newFacets = enc.facetMask & ~state.facetHitMask;
+      while (newFacets) {
+        newFacets &= newFacets - 1;
+        delta += FACET_DIV_WEIGHT;
+      }
+    }
     return {
       bytes: state.bytes + enc.cost,
+      primaryMask: state.primaryMask | enc.primaryMask,
       mask: state.mask | enc.subtaskMask,
+      facetHitMask: nextFacetHitMask,
       nash: state.nash + delta,
       choice: enc.origIndex >= 0 ? (state.choice | (1n << BigInt(enc.origIndex))) : state.choice,
       taskCov,
@@ -191,7 +242,9 @@ function buildEvaluator(model, hard, soft, { eps = 0.05, lambda = 0.35 } = {}) {
 
   let initState = {
     bytes: 0,
+    primaryMask: 0,
     mask: 0,
+    facetHitMask: 0,
     nash: 0,
     choice: 0n,
     taskCov: new Float64Array(K),
@@ -208,6 +261,9 @@ function buildEvaluator(model, hard, soft, { eps = 0.05, lambda = 0.35 } = {}) {
 }
 
 function isBetterState(a, b) {
+  const pa = POPCOUNT12[a.primaryMask];
+  const pb = POPCOUNT12[b.primaryMask];
+  if (pa !== pb) return pa > pb;
   const fa = POPCOUNT12[a.mask];
   const fb = POPCOUNT12[b.mask];
   if (fa !== fb) return fa > fb;
@@ -218,13 +274,11 @@ function isBetterState(a, b) {
 }
 
 /**
- * Exact lexicographic DP packer:
- *   1. Maximises number of subtasks with coverage >= 1 (leximin floor)
- *   2. Maximises Nash welfare Sigma_k log(eps + cov_k) over remaining budget
- *   3. Exact byte cost (no bytes^0.75 distortion), deterministic item-order tie-break
- *
- * Returns `null` when bounds (items <= 64, budget <= 8192, subtasks <= 12) are exceeded
- * or when `covers` obligations require sequential obligation tracking.
+ * Anchor-first two-tier exact lexicographic DP packer:
+ *   1. Maximises subtasks covered by a primary FILES anchor (primaryMask)
+ *   2. Maximises total subtasks covered across all facets (subtaskMask)
+ *   3. Maximises 4-term submodular utility (Nash + repr + facet diversity)
+ *   4. Exact byte cost, deterministic item-order tie-break
  */
 export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda = 0.35 } = {}) {
   if (hard.length + soft.length > MAX_EXACT_ITEMS) return null;
@@ -240,6 +294,7 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
   const { K, initState, encodeRow, evalDelta, applyEncoded } = ctx;
   const emptyRefState = {
     ...initState,
+    facetHitMask: 0,
     taskCov: new Float64Array(initState.taskCov.length),
     facetCov: new Float64Array(initState.facetCov.length),
     floorHit: initState.floorHit ? new Uint8Array(initState.floorHit.length) : null,
@@ -249,6 +304,7 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
 
   const items = [];
   let maxBitsPerItem = 0;
+  let maxPrimaryBitsPerItem = 0;
   const minTaskScore = new Float64Array(K).fill(Infinity);
   for (let i = 0; i < soft.length; i += 1) {
     const row = soft[i];
@@ -264,6 +320,8 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
     }
     const bits = POPCOUNT12[enc.subtaskMask];
     if (bits > maxBitsPerItem) maxBitsPerItem = bits;
+    const pBits = POPCOUNT12[enc.primaryMask];
+    if (pBits > maxPrimaryBitsPerItem) maxPrimaryBitsPerItem = pBits;
     enc.firstBit = enc.subtaskMask === 0 ? K : Math.clz32(enc.subtaskMask & -enc.subtaskMask) ^ 31;
     items.push(enc);
   }
@@ -275,25 +333,41 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
     items[i].warmMaxGain = evalDelta(warmRefState, items[i]);
   }
 
-  items.sort((a, b) => a.firstBit - b.firstBit || a.cost - b.cost || a.origIndex - b.origIndex);
+  items.sort((a, b) => a.firstBit - b.firstBit || ((a.primaryMask === 0) - (b.primaryMask === 0)) || a.cost - b.cost || a.origIndex - b.origIndex);
 
   const N = items.length;
+  const suffixPrimaryMask = new Int32Array(N + 1);
   const suffixMask = new Int32Array(N + 1);
+  const minPrimaryFrom = Array.from({ length: N + 1 }, () => new Int32Array(K).fill(budget + 1));
   const minCostFrom = Array.from({ length: N + 1 }, () => new Int32Array(K).fill(budget + 1));
+  const minPrimaryCostOrder = Array.from({ length: N + 1 });
   const minCostOrder = Array.from({ length: N + 1 });
   for (let i = N - 1; i >= 0; i -= 1) {
+    suffixPrimaryMask[i] = suffixPrimaryMask[i + 1] | items[i].primaryMask;
     suffixMask[i] = suffixMask[i + 1] | items[i].subtaskMask;
+    const curP = minPrimaryFrom[i];
+    curP.set(minPrimaryFrom[i + 1]);
     const cur = minCostFrom[i];
     cur.set(minCostFrom[i + 1]);
+    const pm = items[i].primaryMask;
     const m = items[i].subtaskMask;
     const c = items[i].cost;
     for (let k = 0; k < K; k += 1) {
+      if ((pm & (1 << k)) !== 0 && c < curP[k]) curP[k] = c;
       if ((m & (1 << k)) !== 0 && c < cur[k]) cur[k] = c;
     }
   }
   for (let i = 0; i <= N; i += 1) {
-    const cur = minCostFrom[i];
+    const pOrder = [];
+    const curP = minPrimaryFrom[i];
+    for (let k = 0; k < K; k += 1) {
+      if (curP[k] <= budget) pOrder.push({ bit: 1 << k, cost: curP[k] });
+    }
+    pOrder.sort((a, b) => a.cost - b.cost);
+    minPrimaryCostOrder[i] = pOrder;
+
     const order = [];
+    const cur = minCostFrom[i];
     for (let k = 0; k < K; k += 1) {
       if (cur[k] <= budget) order.push({ bit: 1 << k, cost: cur[k] });
     }
@@ -301,11 +375,24 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
     minCostOrder[i] = order;
   }
 
-  // Fast greedy lower bound to seed bestFloor and bestState.
+  // Fast two-tier greedy lower bound: primary FILES anchors first, then remaining subtasks, then density fill.
   let bestState = initState;
   {
     let gState = initState;
     const picked = new Set();
+    for (let k = 0; k < K; k += 1) {
+      if ((gState.primaryMask & (1 << k)) !== 0) continue;
+      let bestIdx = -1;
+      for (let i = 0; i < N; i += 1) {
+        if (picked.has(i) || (items[i].primaryMask & (1 << k)) === 0) continue;
+        if (gState.bytes + items[i].cost > budget) continue;
+        if (bestIdx === -1 || items[i].cost < items[bestIdx].cost) bestIdx = i;
+      }
+      if (bestIdx >= 0) {
+        picked.add(bestIdx);
+        gState = applyEncoded(gState, items[bestIdx]);
+      }
+    }
     for (let k = 0; k < K; k += 1) {
       if ((gState.mask & (1 << k)) !== 0) continue;
       let bestIdx = -1;
@@ -339,11 +426,10 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
     if (isBetterState(gState, bestState)) bestState = gState;
   }
 
+  let bestPrimary = POPCOUNT12[bestState.primaryMask];
   let bestFloor = POPCOUNT12[bestState.mask];
 
-  // Precompute O(1) fractional knapsack Nash upper bound table indexed by (step, remBytes >> 8)
-  // using warmMaxGain, plus per-step uncovered-subtask cold-start bonus (sound for all steps).
-  const UB_SHIFT = 8;
+  const UB_SHIFT = 6;
   const UB_BUCKETS = (budget >> UB_SHIFT) + 2;
   const byRatio = items.map((enc, idx) => ({ idx, cost: enc.cost, gain: enc.warmMaxGain }))
     .sort((a, b) => {
@@ -351,26 +437,28 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
       const rb = b.cost === 0 ? Infinity : b.gain / b.cost;
       return rb - ra;
     });
-  const suffixUBWarm = Array.from({ length: N + 1 }, () => new Float64Array(UB_BUCKETS));
-  for (let step = 0; step <= N; step += 1) {
-    const row = suffixUBWarm[step];
-    for (let b = 0; b < UB_BUCKETS; b += 1) {
-      let cap = Math.min(budget, ((b + 1) << UB_SHIFT) - 1);
-      let ub = 0;
-      for (let j = 0; j < byRatio.length && cap > 0; j += 1) {
-        const entry = byRatio[j];
-        if (entry.idx < step) continue;
-        if (entry.cost <= cap) {
-          ub += entry.gain;
-          cap -= entry.cost;
-        } else {
-          ub += entry.gain * (cap / entry.cost);
-          break;
-        }
+  const ubCache = Array.from({ length: N + 1 }, () => new Float64Array(UB_BUCKETS).fill(-1));
+  const getUBWarm = (step, remBytes) => {
+    const b = remBytes >> UB_SHIFT;
+    const row = ubCache[step];
+    const cached = row[b];
+    if (cached >= 0) return cached;
+    let cap = Math.min(budget, ((b + 1) << UB_SHIFT) - 1);
+    let ub = 0;
+    for (let j = 0; j < byRatio.length && cap > 0; j += 1) {
+      const entry = byRatio[j];
+      if (entry.idx < step) continue;
+      if (entry.cost <= cap) {
+        ub += entry.gain;
+        cap -= entry.cost;
+      } else {
+        ub += entry.gain * (cap / entry.cost);
+        break;
       }
-      row[b] = ub;
     }
-  }
+    row[b] = ub;
+    return ub;
+  };
   const bitColdBonusFrom = Array.from({ length: N + 1 }, () => new Float64Array(K));
   for (let step = N - 1; step >= 0; step -= 1) {
     const cur = bitColdBonusFrom[step];
@@ -381,6 +469,7 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
       if ((enc.subtaskMask & (1 << k)) !== 0 && extra > cur[k]) cur[k] = extra;
     }
   }
+  const fullMask = (1 << K) - 1;
   const coldBonusForMask = (mask, step) => {
     if (mask === fullMask) return 0;
     const bonusRow = bitColdBonusFrom[step];
@@ -391,13 +480,11 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
     return bonus;
   };
 
-  const fullMask = (1 << K) - 1;
-  const reachableMaxFloor = (mask, step, remB) => {
+  const reachableMax = (mask, suffix, order, maxPerItem, minBound, step, remB) => {
     if (mask === fullMask) return K;
-    const union = mask | suffixMask[step];
-    if (POPCOUNT12[union] < bestFloor) return 0;
-    const order = minCostOrder[step];
-    if (maxBitsPerItem <= 1) {
+    const union = mask | suffix[step];
+    if (POPCOUNT12[union] < minBound) return 0;
+    if (maxPerItem <= 1) {
       let cap = remB;
       let count = POPCOUNT12[mask];
       for (let i = 0; i < order.length; i += 1) {
@@ -418,7 +505,8 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
     return POPCOUNT12[r];
   };
 
-  let frontier = new Map([[initState.mask, [initState]]]);
+  const initKey = (initState.primaryMask << MAX_SUBTASKS) | initState.mask;
+  let frontier = new Map([[initKey, [initState]]]);
 
   const mergeLists = (a, b) => {
     if (!a || !a.length) return b;
@@ -456,81 +544,115 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
         ib += 1;
       }
     }
-    while (ia < a.length) {
-      pushCandidate(a[ia]);
-      ia += 1;
-    }
-    while (ib < b.length) {
-      pushCandidate(b[ib]);
-      ib += 1;
-    }
+    while (ia < a.length) { pushCandidate(a[ia]); ia += 1; }
+    while (ib < b.length) { pushCandidate(b[ib]); ib += 1; }
     return merged;
   };
+
+  const maskOf = (key) => key & fullMask;
+  const primaryOf = (key) => key >> MAX_SUBTASKS;
 
   for (let i = 0; i < N; i += 1) {
     const enc = items[i];
     const nextFrontier = new Map();
     const nextStep = i + 1;
-    const ubWarmRow = suffixUBWarm[nextStep];
+    const pOrder = minPrimaryCostOrder[nextStep];
+    const fOrder = minCostOrder[nextStep];
     const itemBit = enc.origIndex >= 0 ? (1n << BigInt(enc.origIndex)) : 0n;
 
-    const addBucket = (mask, list) => {
+    const addBucket = (key, list) => {
       if (!list.length) return;
-      const existing = nextFrontier.get(mask);
-      nextFrontier.set(mask, existing ? mergeLists(existing, list) : list);
+      const existing = nextFrontier.get(key);
+      nextFrontier.set(key, existing ? mergeLists(existing, list) : list);
     };
 
-    for (const [mask, list] of frontier) {
+    for (const [key, list] of frontier) {
+      const pMask = primaryOf(key);
+      const mask = maskOf(key);
       const skipList = [];
       const takeList = [];
       let lastTakeNash = -Infinity;
+      const nextPMask = pMask | enc.primaryMask;
       const nextMask = mask | enc.subtaskMask;
-      const skipBonus = coldBonusForMask(mask, nextStep);
-      const takeBonus = coldBonusForMask(nextMask, nextStep);
+      const nextKey = (nextPMask << MAX_SUBTASKS) | nextMask;
+      const skipPossibleP = pMask === fullMask ? K : POPCOUNT12[pMask | suffixPrimaryMask[nextStep]];
+      const takePossibleP = nextPMask === fullMask ? K : POPCOUNT12[nextPMask | suffixPrimaryMask[nextStep]];
+      if (skipPossibleP < bestPrimary && takePossibleP < bestPrimary) continue;
+
+      const skipBonus = mask === fullMask ? 0 : coldBonusForMask(mask, nextStep);
+      const takeBonus = nextMask === fullMask ? 0 : (nextMask === mask ? skipBonus : coldBonusForMask(nextMask, nextStep));
       const maxCostBytes = budget - enc.cost;
 
       for (let p = 0; p < list.length; p += 1) {
         const s = list[p];
         const remSkip = budget - s.bytes;
-        const maxSkipFloor = reachableMaxFloor(mask, nextStep, remSkip);
-        if (maxSkipFloor > bestFloor || (maxSkipFloor === bestFloor && s.nash + ubWarmRow[remSkip >> UB_SHIFT] + skipBonus >= bestState.nash - 1e-11)) {
-          skipList.push(s);
+        if (skipPossibleP >= bestPrimary) {
+          const maxSkipP = pMask === fullMask
+            ? K
+            : (skipPossibleP === bestPrimary
+              ? reachableMax(pMask, suffixPrimaryMask, pOrder, maxPrimaryBitsPerItem, bestPrimary, nextStep, remSkip)
+              : skipPossibleP);
+          if (maxSkipP > bestPrimary) {
+            skipList.push(s);
+          } else if (maxSkipP === bestPrimary) {
+            const maxSkipF = mask === fullMask
+              ? K
+              : reachableMax(mask, suffixMask, fOrder, maxBitsPerItem, bestFloor, nextStep, remSkip);
+            if (maxSkipF > bestFloor || (maxSkipF === bestFloor && s.nash + getUBWarm(nextStep, remSkip) + skipBonus >= bestState.nash - 1e-11)) {
+              skipList.push(s);
+            }
+          }
         }
 
-        if (s.bytes <= maxCostBytes) {
+        if (takePossibleP >= bestPrimary && s.bytes <= maxCostBytes) {
           const nextBytes = s.bytes + enc.cost;
           const remTake = budget - nextBytes;
-          const maxTakeFloor = reachableMaxFloor(nextMask, nextStep, remTake);
-          if (maxTakeFloor >= bestFloor) {
-            const delta = evalDelta(s, enc);
-            const nextNash = s.nash + delta;
-            const nextChoice = s.choice | itemBit;
-            const takenFloor = POPCOUNT12[nextMask];
-            const beatsBest = takenFloor > bestFloor
-              || (takenFloor === bestFloor && (nextNash - bestState.nash > 1e-11
-                || (Math.abs(nextNash - bestState.nash) <= 1e-11 && (nextBytes < bestState.bytes
-                  || (nextBytes === bestState.bytes && compareChoiceOrder(nextChoice, bestState.choice) < 0)))));
-            const keepInFrontier = (maxTakeFloor > bestFloor
-              || nextNash + ubWarmRow[remTake >> UB_SHIFT] + takeBonus >= bestState.nash - 1e-11)
-              && nextNash > lastTakeNash + 1e-11;
+          const maxTakeP = nextPMask === fullMask
+            ? K
+            : reachableMax(nextPMask, suffixPrimaryMask, pOrder, maxPrimaryBitsPerItem, bestPrimary, nextStep, remTake);
+          if (maxTakeP >= bestPrimary) {
+            const maxTakeF = nextMask === fullMask
+              ? K
+              : reachableMax(nextMask, suffixMask, fOrder, maxBitsPerItem, 0, nextStep, remTake);
+            if (maxTakeP > bestPrimary || maxTakeF >= bestFloor) {
+              const ubTakeBound = maxTakeP === bestPrimary && maxTakeF === bestFloor
+                ? s.nash + enc.maxGain + getUBWarm(nextStep, remTake) + takeBonus
+                : Infinity;
+              if (ubTakeBound < bestState.nash - 1e-11) continue;
+              const delta = evalDelta(s, enc);
+              const nextNash = s.nash + delta;
+              const nextChoice = s.choice | itemBit;
+              const takenP = POPCOUNT12[nextPMask];
+              const takenF = POPCOUNT12[nextMask];
+              const beatsBest = takenP > bestPrimary
+                || (takenP === bestPrimary && (takenF > bestFloor
+                  || (takenF === bestFloor && (nextNash - bestState.nash > 1e-11
+                    || (Math.abs(nextNash - bestState.nash) <= 1e-11 && (nextBytes < bestState.bytes
+                      || (nextBytes === bestState.bytes && compareChoiceOrder(nextChoice, bestState.choice) < 0)))))));
+              const keepInFrontier = (maxTakeP > bestPrimary
+                || maxTakeF > bestFloor
+                || nextNash + getUBWarm(nextStep, remTake) + takeBonus >= bestState.nash - 1e-11)
+                && nextNash > lastTakeNash + 1e-11;
 
-            if (beatsBest || keepInFrontier) {
-              const taken = applyEncoded(s, enc, delta);
-              if (beatsBest) {
-                bestState = taken;
-                bestFloor = takenFloor;
-              }
-              if (keepInFrontier) {
-                takeList.push(taken);
-                lastTakeNash = nextNash;
+              if (beatsBest || keepInFrontier) {
+                const taken = applyEncoded(s, enc, delta);
+                if (beatsBest) {
+                  bestState = taken;
+                  bestPrimary = takenP;
+                  bestFloor = takenF;
+                }
+                if (keepInFrontier) {
+                  takeList.push(taken);
+                  lastTakeNash = nextNash;
+                }
               }
             }
           }
         }
       }
 
-      addBucket(mask, skipList);
-      addBucket(nextMask, takeList);
+      addBucket(key, skipList);
+      addBucket(nextKey, takeList);
     }
     frontier = nextFrontier;
   }
@@ -572,12 +694,14 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
     });
   }
 
+  const finalPrimary = POPCOUNT12[bestState.primaryMask];
   const finalFloor = POPCOUNT12[bestState.mask];
-  const utility = finalFloor * 1000 + bestState.nash;
+  const utility = finalPrimary * 100000 + finalFloor * 1000 + bestState.nash;
   return {
     trace,
     bytes: bestState.bytes,
     utility,
+    leximinPrimary: finalPrimary,
     leximinFloor: finalFloor,
     nashWelfare: bestState.nash,
     method: 'exact',

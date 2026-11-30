@@ -195,4 +195,19 @@ describe('brief/exact-pack (R15)', () => {
     const coveredRatio = tight.composite.subtaskCoverage.filter((c) => (c.facets.FILES?.kept ?? 0) >= 1).length / tight.composite.subtaskCoverage.length;
     assert.ok(coveredRatio >= 0.875, `expected >= 0.875 subtask FILES coverage at 1024B, got ${coveredRatio}`);
   });
+
+  it('picks primary FILES anchor over cheap TESTS line for uncovered subtask under tight budget', () => {
+    const items = [
+      { id: 'f:1:main', section: 'FILES', text: 's1 primary', bytes: 80, relevance: [{ subtask: 1, score: 1.0 }] },
+      { id: 't:2:cheap', section: 'TESTS', text: 't2 cheap', bytes: 24, relevance: [{ subtask: 2, score: 0.40 }] },
+      { id: 'f:2:main', section: 'FILES', text: 's2 primary', bytes: 72, relevance: [{ subtask: 2, score: 1.0 }] },
+      { id: 'f:1:extra', section: 'FILES', text: 's1 extra', bytes: 60, relevance: [{ subtask: 1, score: 0.50 }] },
+    ];
+    // Budget 160B fits f:1:main (80) + f:2:main (72) = 152B, whereas taking f:1:extra + t:2:cheap would starve f:2:main!
+    const res = packSubmodular(items, { budget: 160, algorithm: 'exact' });
+    assert.equal(res.method, 'exact');
+    assert.equal(res.leximinPrimary, 2);
+    assert.ok(res.kept.includes('f:1:main'));
+    assert.ok(res.kept.includes('f:2:main'));
+  });
 });

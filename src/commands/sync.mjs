@@ -40,6 +40,8 @@ import { lintDecisionCorpus } from '../memory/decide.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { repositoryIndexState } from '../decisions/index-doc.mjs';
 import { knowledgeInputFindings } from '../knowledge/inputs.mjs';
+import { planLint } from '../plan/lint.mjs';
+import { loadFormat } from '../plan/template.mjs';
 import { commandRoot } from '../repo-root.mjs';
 
 /** Findings `sync` reports and does not fail on.
@@ -696,6 +698,31 @@ export async function checkRepo(root, opts = {}) {
   // input is heard of. Absent directory raises nothing: a repo that never authored
   // inputs keeps its check exactly as it was.
   findings.push(...(await knowledgeInputFindings(root)));
+
+  // Plan tracker structural checks (malformed rows, duplicate IDs, dependency cycles,
+  // invalid `plans` config): skip quietly when no tracker files exist and `plans` is valid.
+  const planFormat = await loadFormat(root);
+  if (planFormat.error) {
+    findings.push({
+      file: MANIFEST_FILE,
+      status: 'plan-config-invalid',
+      detail: planFormat.error,
+      remedy: planFormat.remedy ?? `fix \`plans\` in ${MANIFEST_FILE} by hand`,
+    });
+  } else {
+    const lint = await planLint(root);
+    if (!lint.error) {
+      for (const f of lint.findings) {
+        if (f.code === 'malformed-row') {
+          findings.push({ file: f.path ?? MANIFEST_FILE, status: 'plan-malformed-row', detail: f.message, remedy: f.remedy });
+        } else if (f.code === 'duplicate-slice-id') {
+          findings.push({ file: f.path ?? MANIFEST_FILE, status: 'plan-duplicate-id', detail: f.message, remedy: f.remedy });
+        } else if (f.code === 'dependency-cycle') {
+          findings.push({ file: f.path ?? f.doc ?? MANIFEST_FILE, status: 'plan-dependency-cycle', detail: f.message, remedy: f.remedy });
+        }
+      }
+    }
+  }
 
   // `CHECK_NON_BLOCKING`, not the union. This is the gate whose exit code a repository
   // acts on, so a finding it reports and does not fail on is a decision recorded in a

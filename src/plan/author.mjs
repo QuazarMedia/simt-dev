@@ -1,7 +1,7 @@
 // Structured plan authoring (`plan new` and `plan add`).
 
 import { open, mkdir, readdir, readFile } from 'node:fs/promises';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 
 import { commitJournal, journaledWriteFile, recordCreatedFile } from '../journal.mjs';
 import { CLI } from '../name.mjs';

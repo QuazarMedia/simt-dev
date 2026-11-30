@@ -90,3 +90,50 @@ test('the body renders the four sections in one order, every time', async () => 
   assert.ok(text.endsWith('\n'));
   assert.equal(text, renderPrBody(await buildPrBody(root)));
 });
+
+test('PS16: changed plan slices appear with doc, id, state and sha', async () => {
+  const root = await repo();
+  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  const planPath = join(root, 'docs', 'plans', '0001-demo.md');
+  await writeFile(
+    planPath,
+    [
+      '# Demo plan',
+      '',
+      '| ID | Title | Depends on | State | SHA | Test |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| D1 | Ship it | - | Queued | - | - |',
+      '',
+    ].join('\n'),
+  );
+  await git(['-C', root, 'add', '-A']);
+  await git(['-C', root, 'commit', '-qm', 'add plan']);
+
+  await git(['-C', root, 'checkout', '-qb', 'slice/d1']);
+  await writeFile(
+    planPath,
+    [
+      '# Demo plan',
+      '',
+      '| ID | Title | Depends on | State | SHA | Test |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| D1 | Ship it | - | Complete | abc1234 | node --test |',
+      '',
+    ].join('\n'),
+  );
+  const report = await buildPrBody(root, { base: 'HEAD' });
+  assert.deepEqual(report.slices, [
+    {
+      doc: '0001-demo.md',
+      key: '0001-demo.md:D1',
+      id: 'D1',
+      title: 'Ship it',
+      from: 'queued',
+      state: 'complete',
+      sha: 'abc1234',
+    },
+  ]);
+  const text = renderPrBody(report);
+  assert.match(text, /## Changed slices/);
+  assert.match(text, /`0001-demo\.md` \*\*D1\*\* \(queued -> complete · abc1234\)/);
+});

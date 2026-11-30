@@ -45,7 +45,11 @@ import { BASIS_SQL, governanceBasis, governanceInputState } from '../index/gover
 import { candidatePaths } from '../index/live.mjs';
 import { sourceRoots } from '../index/govern.mjs';
 import { readSqliteRows } from '../index/persist.mjs';
-import { gitPaths } from '../sys/git.mjs';
+import { git, gitPaths } from '../sys/git.mjs';
+import { activeLeases, readLeases, withLeaseLock, writeLeases } from '../lease.mjs';
+import { loadFormat } from '../plan/template.mjs';
+import { collectSliceStatus } from './slice-ops.mjs';
+import { briefPlace, mainCheckout, recordPath, removeIfPresent } from './slice-shared.mjs';
 import { SPEC_PATHS } from './spec.mjs';
 import { applyPlan, change } from '../write/plan.mjs';
 
@@ -240,7 +244,94 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
   const manifestUnreadable = Boolean(result.error ?? result.manifest?.error) || findings.some((f) => f.id === 'manifest-unreadable');
   const decisionDiag = await decisionDiagnosis(root, withDiffs, manifestUnreadable);
   findings.push(...decisionDiag.findings);
+
+  const sliceDiag = await sliceDiagnosis(root, exists && manifestError === null && manifestState.problems.length === 0);
+  findings.push(...sliceDiag);
   return { findings, decisions: decisionDiag.summary };
+}
+
+async function sliceDiagnosis(root, checkPlanConfig) {
+  const findings = [];
+  if (checkPlanConfig) {
+    const planFormat = await loadFormat(root);
+    if (planFormat.error) {
+      findings.push({
+        id: 'plan-config-invalid',
+        severity: 'error',
+        detail: planFormat.error,
+        remedy: planFormat.remedy ?? `fix \`plans\` in ${MANIFEST_FILE} by hand`,
+        why: 'only a human knows the intended tracker template or directory layout',
+        safe: false,
+      });
+    }
+  }
+
+  const sliceStatus = await collectSliceStatus(root).catch(() => null);
+  if (!sliceStatus || sliceStatus.error) return findings;
+
+  let expiredLeases = 0;
+  for (const item of sliceStatus.slices) {
+    for (const anomaly of item.anomalies) {
+      if (anomaly.kind === 'expired-lease') {
+        expiredLeases += 1;
+      } else if (anomaly.kind === 'orphaned-worktree' && item.worktree) {
+        const wt = item.worktree;
+        const clean = wt.dirtyCount === 0 && wt.untrackedCount === 0 && wt.ahead === 0;
+        findings.push({
+          id: 'slice-orphaned-worktree',
+          severity: 'warning',
+          detail: `${wt.path} is orphaned (${wt.ahead} unmerged, ${wt.dirtyCount} dirty, ${wt.untrackedCount} untracked)`,
+          remedy: clean
+            ? `run: ${CLI} slice gc --yes (or ${CLI} doctor --fix --yes)`
+            : `inspect ${wt.path} and commit, finish, or remove it manually`,
+          why: clean ? null : 'worktree has uncommitted, untracked, or unmerged work that must be inspected before removal',
+          safe: clean,
+          ...(clean
+            ? {
+                apply: async (rt) => {
+                  const main = await mainCheckout(rt);
+                  const absWt = join(main, wt.path);
+                  await git(main, ['worktree', 'remove', absWt]);
+                  if (wt.branch && wt.branch !== 'HEAD') {
+                    await git(main, ['branch', '-d', wt.branch]).catch(() => {});
+                  }
+                  await removeIfPresent(briefPlace(main, item.slug).briefPath);
+                  await removeIfPresent(recordPath(main, item.slug));
+                },
+              }
+            : {}),
+        });
+      } else if (anomaly.kind === 'state-mismatch' || anomaly.kind === 'missing-worktree') {
+        findings.push({
+          id: 'slice-state-drift',
+          severity: 'warning',
+          detail: anomaly.detail,
+          remedy: `run: ${CLI} slice status (then reopen with ${CLI} slice start ${item.id} --reopen --yes or abandon with ${CLI} slice abandon ${item.id} --yes)`,
+          why: 'tracker state and local worktree state disagree and need a human decision',
+          safe: false,
+        });
+      }
+    }
+  }
+  if (expiredLeases > 0) {
+    findings.push({
+      id: 'slice-lease-expired',
+      severity: 'warning',
+      detail: `${expiredLeases} expired slice lease(s) remain in leases.json`,
+      remedy: `run: ${CLI} slice gc --yes (or ${CLI} doctor --fix --yes)`,
+      why: null,
+      safe: true,
+      apply: async (rt) => {
+        const main = await mainCheckout(rt);
+        await withLeaseLock(main, async () => {
+          const read = await readLeases(main);
+          if (read.error) throw new Error(read.error);
+          await writeLeases(main, activeLeases(read));
+        });
+      },
+    });
+  }
+  return findings;
 }
 
 async function decisionDiagnosis(root, withDiffs, manifestError = null) {
@@ -340,7 +431,7 @@ async function applySafeFixes(root, findings) {
       failed.push({ id: finding.id, error: error.message ?? String(error) });
     }
   }
-  if (fixed.length > 0) await commitJournal(root, 'doctor --fix', journal);
+  if (fixed.length > 0 && journal.length > 0) await commitJournal(root, 'doctor --fix', journal);
   return { applied: true, fixed, failed };
 }
 
@@ -397,7 +488,7 @@ export async function diagnose(root, args = {}) {
       : null;
   // An invalid manifest is a config failure even though the run completed: the finding
   // names it, and the exit code says the repository is not in a state a reader can act on.
-  const invalidConfig = findings.some((f) => f.id === 'manifest-invalid' || f.id === 'decision-config-invalid');
+  const invalidConfig = findings.some((f) => f.id === 'manifest-invalid' || f.id === 'decision-config-invalid' || f.id === 'plan-config-invalid');
   const code = failure || invalidConfig ? EXIT.CONFIG : EXIT.OK;
   return { result, ws, shared, decisions, findings: withFindingCauses(findings), failure, code };
 }

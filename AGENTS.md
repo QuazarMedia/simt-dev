@@ -135,7 +135,7 @@ agent, and confirm every instruction in it is one that agent can act on.
 
 <!-- simt:begin -->
 <!-- simt:generated -->
-<!-- simt:sha=1b4bec5abf7b7b61a26a396192e91aa8aa7f940e -->
+<!-- simt:sha=cf7853ee1fdf61e9223f2f7b0331e5e736b10206 -->
 <!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/work/decisions.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
 <!-- Generated content. Do not edit by hand - your changes are overwritten.
      Run `simt sync --yes` to regenerate, or `simt check` to see what is stale. -->
@@ -440,14 +440,23 @@ A worktree is the unit of isolation for concurrent work. The rules that keep it 
   concurrently; give each its own worktree and a slice whose files do not overlap.
 - **Start from the record, not from memory.** `simt slice start <id>` creates the
   worktree for the tracker row and returns its path; work in that path, not the main
-  checkout.
+  checkout. Read or refresh the slice contract with `simt slice brief <id>`.
+- **Keep in-flight slices verified and current.** Use `simt slice status` to inspect
+  active worktrees and leases, `simt slice sync <id> --yes` to rebase or merge the base
+  branch into the worktree, `simt slice verify <id>` to check extracted acceptance tests
+  and commands before landing, and `simt slice handoff <id> --yes` /
+  `simt slice resume <id> --yes` to carry bounded continuation state across sessions.
+- **Mark blockers and clean stale state explicitly.** Use `simt slice block <id>
+  --reason "<why>" --yes` when a slice is blocked, and `simt slice gc --yes` to prune
+  clean orphaned worktrees and expired leases.
 - **Finish from the main checkout.** `simt slice finish <id>` runs the declared gates
   and commits the staged work on the slice branch — or, when nothing is staged, lands
   the commit already on its branch — records the SHA in the main checkout's tracker,
-  merges the branch into the main checkout, and removes the worktree and its branch
-  (ADR-209, ADR-210). It refuses when run inside the worktree, because a worktree cannot
-  delete the directory that shell is standing in. A slice is not done when its worktree
-  is green — it is done when that one command has merged it.
+  merges the branch into the main checkout (or prepares a PR branch with `--strategy
+  branch`, or hands off to review with `--review`), and removes the worktree and its
+  branch (ADR-209, ADR-210). It refuses when run inside the worktree, because a worktree
+  cannot delete the directory that shell is standing in. A slice is not done when its
+  worktree is green — it is done when that one command has merged it.
 - **A kept worktree is a failure to report.** `finish` removes a worktree only when it
   can do so without discarding untracked work. A kept worktree and branch are named in
   its output; remove them once their contents are accounted for, and report what was

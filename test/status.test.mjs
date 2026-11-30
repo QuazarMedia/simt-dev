@@ -208,3 +208,84 @@ test('checkRepo writes nothing unless the CLI asks for the cache (PR21)', async 
   await checkRepo(root, { writeCache: true });
   assert.equal(existsSync(join(root, '.simt')), true, 'the CLI path still refreshes its cache');
 });
+
+test('PS16: check surfaces plan lint and plan config findings without writing', async (t) => {
+  const { checkRepo } = await import('../src/commands/sync.mjs');
+  const { existsSync } = await import('node:fs');
+  const root = await freshRoot(t);
+  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await writeFile(
+    join(root, 'docs', 'plans', '0001-broken.md'),
+    [
+      '# Plan 0001',
+      '',
+      '| ID | Title | Depends on | State | SHA | Test |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| S1 | First | S2 | Queued | - | - |',
+      '| S2 | Second | S1 | Queued | - | - |',
+      '| S1 | Duplicate | - | Queued | - | - |',
+      '| bad-row |',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  const res = await checkRepo(root, {});
+  const statuses = new Set(res.findings.map((f) => f.status));
+  assert.ok(statuses.has('plan-dependency-cycle'), [...statuses].join(', '));
+  assert.ok(statuses.has('plan-duplicate-id'), [...statuses].join(', '));
+  assert.ok(statuses.has('plan-malformed-row'), [...statuses].join(', '));
+  assert.equal(existsSync(join(root, '.simt')), false);
+
+  await writeFile(join(root, 'simt.json'), JSON.stringify({ plans: { unknownKey: true } }), 'utf8');
+  const cfg = await checkRepo(root, {});
+  assert.ok(cfg.findings.some((f) => f.status === 'plan-config-invalid'));
+});
+
+test('PS16: status snapshot separates active vs archived totals and includes active slices/worktrees', async (t) => {
+  const { statusSnapshot, renderSnapshot } = await import('../src/status-snapshot.mjs');
+  const root = await freshRoot(t);
+  await writeFile(join(root, 'package.json'), '{"name":"snap"}\n', 'utf8');
+  await mkdir(join(root, 'docs', 'plans', 'archive'), { recursive: true });
+  await writeFile(
+    join(root, 'docs', 'plans', '0002-active.md'),
+    [
+      '# Active Plan',
+      '',
+      '| ID | Title | Depends on | State | SHA | Test |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| A1 | Active done | - | Complete | abc1234 | ok |',
+      '| A2 | Active open | A1 | In progress | - | - |',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  await writeFile(
+    join(root, 'docs', 'plans', 'archive', '0001-old.md'),
+    [
+      '# Archived Plan',
+      '',
+      '| ID | Title | Depends on | State | SHA | Test |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| Z1 | Old done | - | Complete | def5678 | ok |',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  await git(['add', '-A'], { cwd: root });
+  await git(['commit', '-qm', 'base'], { cwd: root });
+  const wt = join(root, '.simt', 'local', 'worktrees', 'a2');
+  await git(['worktree', 'add', '-b', 'slice/a2', wt], { cwd: root });
+
+  const snap = await statusSnapshot(root, {});
+  assert.equal(snap.slices.active.progress.total, 2);
+  assert.equal(snap.slices.active.progress.done, 1);
+  assert.equal(snap.slices.archived.progress.total, 1);
+  assert.equal(snap.slices.archived.progress.done, 1);
+  assert.equal(snap.slices.activeSlices, 1);
+  assert.equal(snap.slices.activeWorktrees, 1);
+
+  const rendered = renderSnapshot(snap);
+  assert.match(rendered, /slices\s+0 ready \(50% done\)/);
+  assert.match(rendered, /archived 1 doc\(s\) \(1 done\)/);
+  assert.match(rendered, /1 active slice\(s\), 1 worktree\(s\)/);
+});

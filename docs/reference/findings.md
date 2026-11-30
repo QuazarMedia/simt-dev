@@ -67,6 +67,10 @@ the command that fixes it, and what a reader sees.
 | `PACK-MISSING` | The manifest declares a pack with no directory: every rule the pack carries is missing from this repository’s projection. |
 | `PACK-NAME-INVALID` | The manifest names a pack that cannot be a directory name: it escapes the pack directory or uses characters a path cannot hold. |
 | `PACK-UNPINNED` | The pack has no digest: nothing records which bytes it was declared at. Its rules still render, and the gate stays green. |
+| `PLAN-CONFIG-INVALID` | The plans configuration or configured tracker template in simt.json is malformed or resolves outside the repository. |
+| `PLAN-DEPENDENCY-CYCLE` | Two or more slices in a plan tracker form a circular dependency chain. |
+| `PLAN-DUPLICATE-ID` | Two rows in the same plan tracker document share the same slice ID. |
+| `PLAN-MALFORMED-ROW` | A tracker table row does not have enough cells to parse its required columns. |
 | `POINTER-BLOCKED` | The pointer file cannot be written where it belongs: something the tool does not own blocks the path. |
 | `POINTER-UNREAD` | The pointer aims at a file the reader will not read: it names a path no adopted surface documents. |
 | `PROSE-PARTIAL-SUPERSESSION` | An ADR states a partial supersession only in prose: "ruling N superseded by ADR-MMM" with no matching simt-supersedes frontmatter entry, so tooling cannot see the move. |

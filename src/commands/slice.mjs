@@ -4,8 +4,10 @@ import { CLI } from '../name.mjs';
 import { EXIT, fail } from '../output/index.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { abandonSlice } from './slice-abandon.mjs';
+import { handoffSlice, resumeSlice } from './slice-continuation.mjs';
 import { finishSlice } from './slice-finish.mjs';
 import { blockSlice, briefSlice, gcSlices, statusSlices } from './slice-ops.mjs';
+import { syncSlice, verifySlice } from './slice-verify.mjs';
 import {
   mainCheckout,
   places,
@@ -68,6 +70,26 @@ export async function sliceCommand(sub, args, flags) {
     const id = args[0];
     if (!id) return fail(`${CLI} slice brief needs a slice id`, EXIT.USAGE, `run: ${CLI} plan next`);
     return briefSlice(root, id, flags);
+  }
+  if (sub === 'handoff') {
+    const id = args[0];
+    if (!id) return fail(`${CLI} slice handoff needs a slice id`, EXIT.USAGE, `run: ${CLI} slice status`);
+    return handoffSlice(root, id, flags);
+  }
+  if (sub === 'resume') {
+    const id = args[0];
+    if (!id) return fail(`${CLI} slice resume needs a slice id`, EXIT.USAGE, `run: ${CLI} slice status`);
+    return resumeSlice(root, id, flags);
+  }
+  if (sub === 'sync') {
+    const id = args[0];
+    if (!id) return fail(`${CLI} slice sync needs a slice id`, EXIT.USAGE, `run: ${CLI} slice status`);
+    return syncSlice(root, id, flags);
+  }
+  if (sub === 'verify') {
+    const id = args[0];
+    if (!id) return fail(`${CLI} slice verify needs a slice id`, EXIT.USAGE, `run: ${CLI} slice status`);
+    return verifySlice(root, id, flags);
   }
   return fail(
     `unknown slice subcommand ${sub}`,

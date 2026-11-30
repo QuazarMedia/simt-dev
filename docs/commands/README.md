@@ -45,7 +45,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [review](review.md) | 1 |
 | [rules](rules.md) | 4 |
 | [skills](skills.md) | 8 |
-| [slice](slice.md) | 7 |
+| [slice](slice.md) | 11 |
 | [status](status.md) | 1 |
 | [studio](studio.md) | 1 |
 | [sync](sync.md) | 1 |
@@ -264,8 +264,12 @@ simt slice block <id> --reason "<text>" [--doc <name>] [--force] --yes          
 simt slice brief <id> [--refresh] [--budget <n>] [--doc <name>]                                                                              # read or rebuild a section-aware slice brief bounded by briefBudget
 simt slice finish <id> [--doc <name>] [--strategy merge|squash|ff-only|branch] [--review] [--state <name>] [--message <text>] --yes          # run the gates, commit or land the slice, record it, merge it and remove its worktree
 simt slice gc [--dry-run] --yes                                                                                                              # preview and prune orphaned worktrees, stale admin entries, dangling briefs, and expired leases
+simt slice handoff <id> [--doc <name>] [--session <id>] [--yes]                                                                              # build or write a secret-free simt.capsule/1 handoff capsule for a slice
+simt slice resume <id> [--doc <name>] [--session <id>] [--yes]                                                                               # revalidate a slice capsule or worktree state and optionally renew its lease
 simt slice start <id> [--doc <name>] [--base <ref>] [--ttl <seconds>] [--reopen] [--force] --yes  |  -- "<text>"                             # give a slice its worktree, branch and brief; -- starts one from a prompt, no row
 simt slice status [<id>] [--doc <name>]                                                                                                      # inspect active slices, worktrees, leases, briefs, and lifecycle anomalies
+simt slice sync <id> [--strategy rebase|merge] [--doc <name>] [--yes]                                                                        # rebase or merge main into a slice worktree, aborting cleanly on conflict
+simt slice verify <id> [--doc <name>]                                                                                                        # check slice acceptance items against command specs, diffs, and ledger evidence
 
 # status
 simt status [--line]                                                                                                                         # the repository snapshot, or one line of the last check

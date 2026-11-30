@@ -43,7 +43,7 @@ promise, a shipping decision, a prototype without one, and a frozen experimental
 
 ## Command inventory
 
-132 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
+136 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
 command pages carry the flags; this table carries the promise.
 
 | Command | Stability | Owner | Writes | MCP tool | Aliases |
@@ -166,8 +166,12 @@ command pages carry the flags; this table carries the promise.
 | `simt slice brief` | stable | adoption | none | — | — |
 | `simt slice finish` | stable | adoption | repo | — | `plan finish` |
 | `simt slice gc` | stable | adoption | repo | — | — |
+| `simt slice handoff` | stable | adoption | repo | — | — |
+| `simt slice resume` | stable | adoption | repo | — | — |
 | `simt slice start` | stable | adoption | repo | — | `plan start` |
 | `simt slice status` | stable | adoption | none | — | — |
+| `simt slice sync` | stable | adoption | repo | — | — |
+| `simt slice verify` | stable | adoption | none | — | — |
 | `simt status` | stable | adoption | none | — | — |
 | `simt studio` | optional | studio | none | — | — |
 | `simt sync` | stable | adoption | repo | — | — |

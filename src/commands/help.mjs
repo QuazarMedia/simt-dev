@@ -177,6 +177,10 @@ ${CLI} slice status [<id>]  inspect active slices, worktrees, leases, briefs, an
 ${CLI} slice block <id> --reason "<text>"
                            transition a slice to Blocked with a reason (dry-run unless --yes)
 ${CLI} slice brief <id>    read or --refresh the section-aware brief for a slice
+${CLI} slice handoff <id>  build or write a secret-free simt.capsule/1 handoff capsule
+${CLI} slice resume <id>   revalidate capsule, drift, stale ledger evidence, and lease
+${CLI} slice sync <id>     rebase or merge main into the slice worktree (aborts on conflict)
+${CLI} slice verify <id>   verify slice acceptance items against command spec and ledger
 ${CLI} slice gc            preview and prune orphaned clean worktrees, stale admin entries,
                            completed prompt records, dangling briefs, and expired leases
 ${CLI} lease [<paths>...]    claim files for one session and a TTL, or list the

@@ -468,6 +468,7 @@ export function syncDocExpansionInDb(db, {
 
   // Update only rows whose expansion strings changed or whose first_fts_rowid changed.
   const changedSet = new Set(changedPaths);
+  const touchedPaths = new Set();
   for (const [path, { sourceId }] of ids) {
     const firstRowid = firstFtsRowidBySource.get(sourceId) ?? existingState.get(sourceId)?.first_fts_rowid;
     if (!firstRowid) continue;
@@ -482,7 +483,9 @@ export function syncDocExpansionInDb(db, {
     }
     if (nextHistory !== (prev?.history_terms ?? '') || nextAnchor !== (prev?.anchor_terms ?? '') || changedSet.has(path) || rebuildAll) {
       updateFtsCols.run(nextHistory, nextAnchor, firstRowid);
+      touchedPaths.add(path);
     }
     upsertState.run(sourceId, firstRowid, nextHistory, nextAnchor);
   }
+  return touchedPaths;
 }

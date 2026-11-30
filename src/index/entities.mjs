@@ -5,6 +5,7 @@ import {
   BM25F_FIELDS, BM25F_WEIGHTS, LEGACY_BM25F_FIELDS, LEGACY_BM25F_WEIGHTS,
   V3_BM25F_FIELDS, V3_BM25F_WEIGHTS, fieldCandidateStatement, fieldProximity, fieldQueryTerms, queryPairs,
 } from './bm25f.mjs';
+import { searchBmwBm25F } from './bmw-index.mjs';
 import { readSqliteBatch } from './persist.mjs';
 import { readGraph, searchFtsBm25F } from './store.mjs';
 
@@ -219,7 +220,7 @@ const ASCII_ONLY = /^[\x00-\x7f]+$/;
 
 async function sqliteDirectoryAndProximity(root, terms, pairs, {
   dirtyPathSet = null, overlayFiles = null, overlaySymbols = null, useDirectory = true, includeProximity = false,
-  fields = V3_BM25F_FIELDS,
+  fields = V3_BM25F_FIELDS, expectedBuild = null, expectedTree = null,
 } = {}) {
   const paths = new Map();
   const names = new Map();
@@ -227,11 +228,22 @@ async function sqliteDirectoryAndProximity(root, terms, pairs, {
   const wantedSymbols = [...new Set(wanted.map((k) => k.replaceAll('::', '.')))];
   const allAsciiSymbols = wantedSymbols.every((k) => ASCII_ONLY.test(k));
   const doDir = useDirectory && terms.length > 0 && allAsciiSymbols;
-  const doProx = includeProximity && pairs.length > 0;
+  let doProx = includeProximity && pairs.length > 0;
+  let bmwProxRows = null;
+  if (doProx && root) {
+    const pairTerms = [...new Set(pairs.flat())];
+    const bmwProx = await searchBmwBm25F(root, pairTerms.join(' '), {
+      fields, limit: 96, hydrateRows: true, expectedBuild, expectedTree,
+    });
+    if (bmwProx) {
+      bmwProxRows = bmwProx.rows;
+      doProx = false;
+    }
+  }
   if (!doDir && !doProx) {
     return {
       directory: terms.length === 0 ? { paths, names, ok: true } : { ok: false },
-      proximity: { hits: new Map(), error: null },
+      proximity: { hits: bmwProxRows ? fieldProximity(bmwProxRows, pairs, { fields }) : new Map(), error: null },
     };
   }
   const runBatch = async (columns, weights) => {
@@ -299,10 +311,10 @@ async function sqliteDirectoryAndProximity(root, terms, pairs, {
       directory = { paths, names, ok: true };
     }
   }
-  const proxRows = doProx ? (results?.[proxIdx] ?? []) : [];
+  const proxRows = bmwProxRows ?? (doProx ? (results?.[proxIdx] ?? []) : []);
   return {
     directory,
-    proximity: { hits: doProx ? fieldProximity(proxRows, pairs, { fields }) : new Map(), error: doProx ? (error ?? null) : null },
+    proximity: { hits: (doProx || bmwProxRows) ? fieldProximity(proxRows, pairs, { fields }) : new Map(), error: doProx ? (error ?? null) : null },
   };
 }
 
@@ -316,6 +328,7 @@ export function exactEntityCandidates(task, graph) {
 export async function searchEntityCandidates(root, task, {
   files, symbols, csrView = null, fts, stats = null, fields = V3_BM25F_FIELDS,
   _sqliteSynced = false, _dirtyPathSet = null, _overlayFiles = null, _overlaySymbols = null,
+  expectedBuild = null, expectedTree = null,
 } = {}) {
   const pairs = queryPairs(task);
   const terms = queryEntities(task);
@@ -329,9 +342,11 @@ export async function searchEntityCandidates(root, task, {
       useDirectory: canUseSqliteDir,
       includeProximity: fts === undefined,
       fields,
+      expectedBuild,
+      expectedTree,
     }),
-    searchFtsBm25F(root, task, { fts, fields: metaFields, stats }),
-    searchFtsBm25F(root, task, { fts, fields: BODY, stats }),
+    searchFtsBm25F(root, task, { fts, fields: metaFields, stats, hydrateRows: false, expectedBuild, expectedTree }),
+    searchFtsBm25F(root, task, { fts, fields: BODY, stats, hydrateRows: false, expectedBuild, expectedTree }),
   ]);
   const proximity = fts === undefined ? sqliteRes.proximity : { hits: fieldProximity(fts, pairs, { fields }), error: fts.error };
   let dir = sqliteRes.directory;

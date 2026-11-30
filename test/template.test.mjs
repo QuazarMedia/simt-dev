@@ -96,6 +96,25 @@ test('a state cell is read by its longest matching word, and anything else is un
   assert.equal(format.canonical('a word no state claims'), null);
 });
 
+test('readState enforces word boundaries so prefixes never match unrelated words', async () => {
+  const root = await rootWith({
+    states: [
+      { id: 'open', write: 'Open', read: ['open'] },
+      { id: 'in', write: 'In', read: ['in'] },
+      { id: 'done', write: 'Done', read: ['done'], satisfies: true },
+    ],
+    ready: 'open',
+  });
+  const { format } = await loadFormat(root);
+  assert.equal(format.readState('donkey'), 'unknown');
+  assert.equal(format.readState('incomplete'), 'unknown');
+  assert.equal(format.readState('opened'), 'unknown');
+  assert.equal(format.readState('done (verified)'), 'done');
+  assert.equal(format.readState('done — verified'), 'done');
+  assert.equal(format.readState('in: progress'), 'in');
+  assert.equal(format.readState('`done`'), 'done');
+});
+
 test('the delivered tracker carries files and priority columns and a blocked role', async () => {
   const { format } = await loadFormat(await rootWith());
   assert.ok(format.filesHeaders.includes('files'));

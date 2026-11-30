@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+
+import {
+  loadPlanState,
+  planBoardSlices,
+  planDone,
+  planLabels,
+  planNext,
+  planStatus,
+  splitRow,
+} from '../src/plan/index.mjs';
+import { keepTemp } from './fixture.mjs';
+
+async function repo(files) {
+  const root = await mkdtemp(join(tmpdir(), 'simt-plan-parser-'));
+  keepTemp(root);
+  for (const [rel, body] of Object.entries(files)) {
+    const path = join(root, rel);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, body);
+  }
+  return root;
+}
+
+test('splitRow handles multi-backtick code spans and GFM code-span backslashes (PS02)', () => {
+  assert.deepEqual(
+    splitRow('| A1 | ``a ` | b`` | `c\\` | Queued |'),
+    ['A1', '``a ` | b``', '`c\\`', 'Queued'],
+  );
+  assert.deepEqual(
+    splitRow('| A1 | a \\| b | `unclosed | Queued |'),
+    ['A1', 'a \\| b', '`unclosed', 'Queued'],
+  );
+});
+
+test('parser handles short separators, outer-pipe-free tables, ~~~ fences, and variable fences (PS02)', async () => {
+  const root = await repo({
+    'docs/plans/0001-edge.md': `# Plan
+
+~~~markdown
+| ID | Slice | State |
+| - | - | - |
+| FAKE1 | inside tilde fence | Queued |
+~~~
+
+\`\`\`\`markdown
+\`\`\`
+| FAKE2 | inside 4-backtick fence | Queued |
+\`\`\`
+\`\`\`\`
+
+ID | Slice | Depends on | State
+-|-|-|-
+\`A1\` | \`\`\`inline\`\`\` note | — | Queued
+[A2](#a2) | linked | \`A1\`, [A1](#a1) | Queued
+`,
+  });
+  const state = await loadPlanState(root);
+  assert.deepEqual(state.slices.map((s) => s.id), ['A1', 'A2']);
+  assert.equal(state.slices[0].ready, true);
+  assert.deepEqual(state.slices[1].resolvedDeps.map((d) => d.id), ['A1', 'A1']);
+});
+
+test('cross-doc ; resets scope, leading-digit docNumber, and wave years do not alias (PS02)', async () => {
+  const root = await repo({
+    'docs/reviews/0002-rev.md': `# Review 2
+
+| ID | Slice | Depends on | State |
+| --- | --- | --- | --- |
+| S01 | first | — | Complete |
+| S02 | second | — | Complete |
+`,
+    'docs/plans/0005-plan.md': `# Plan 5
+
+| Wave | Slices |
+| --- | --- |
+| Phase 1 — 2026 | P1, P2 |
+
+| ID | Slice | Depends on | State |
+| --- | --- | --- | --- |
+| P1 | one | — | Complete |
+| P2 | two | review 2 S01; P1 | Queued |
+`,
+    'docs/plans/v2-plan-0009.md': `# V2 Plan
+
+| ID | Slice | State |
+| --- | --- | --- |
+| V1 | v1 | Queued |
+`,
+  });
+  const state = await loadPlanState(root);
+  const p2 = state.slices.find((s) => s.id === 'P2');
+  assert.deepEqual(p2.resolvedDeps.map((d) => `${d.doc}:${d.id}`), ['0002-rev.md:S01', '0005-plan.md:P1']);
+  assert.equal(p2.ready, true);
+  const vDoc = state.docs.find((d) => d.name === 'v2-plan-0009.md');
+  assert.equal(vDoc.number, null);
+
+  const byYear = await planNext(root, null, { wave: '2026' });
+  assert.equal(byYear.next, null);
+  const byWave = await planNext(root, null, { wave: '1' });
+  assert.equal(byWave.next.id, 'P2');
+});
+
+test('canonical <doc>:<id> identity and active vs archived scoping (PS02)', async () => {
+  const root = await repo({
+    'docs/plans/archive/0001-old.md': `# Old
+
+| ID | Slice | State |
+| --- | --- | --- |
+| A1 | archived queued | Queued |
+`,
+    'docs/plans/0002-live.md': `# Live
+
+| ID | Slice | State |
+| --- | --- | --- |
+| A1 | active queued | Queued |
+`,
+  });
+  const state = await loadPlanState(root);
+  assert.equal(state.slices.find((s) => s.docName === '0001-old.md').archived, true);
+  assert.equal(state.slices.find((s) => s.docName === '0002-live.md').key, '0002-live.md:A1');
+
+  const next = await planNext(root);
+  assert.equal(next.next.doc, '0002-live.md');
+  assert.equal(next.next.key, '0002-live.md:A1');
+  const named = await planNext(root, 'A1');
+  assert.equal(named.next.doc, '0002-live.md');
+
+  const canon = await planNext(root, '0001:A1');
+  assert.equal(canon.next.doc, '0001-old.md');
+  const done = await planDone(root, '0002-live.md:A1', { dryRun: true });
+  assert.equal(done.doc, '0002-live.md');
+  assert.equal(done.wouldChange, true);
+
+  const activeOnly = await planStatus(root, { active: true });
+  assert.equal(activeOnly.documents.length, 1);
+  assert.equal(activeOnly.documents[0].name, '0002-live.md');
+  const archOnly = await planStatus(root, { archived: true });
+  assert.equal(archOnly.documents.length, 1);
+  assert.equal(archOnly.documents[0].name, '0001-old.md');
+});
+
+test('duplicate IDs in one doc produce diagnostics and refuse writes instead of misreporting 2 docs (PS02)', async () => {
+  const root = await repo({
+    'docs/plans/0001-dup.md': `# Dup
+
+| ID | Slice | State |
+| --- | --- | --- |
+| D1 | first | Queued |
+| D1 | second | Queued |
+`,
+  });
+  const state = await loadPlanState(root);
+  assert.equal(state.diagnostics.length, 1);
+  assert.equal(state.diagnostics[0].code, 'duplicate-slice-id');
+  assert.deepEqual(state.diagnostics[0].lines, [5, 6]);
+  assert.equal(state.slices.every((s) => !s.ready), true);
+
+  const done = await planDone(root, 'D1', { dryRun: true });
+  assert.match(done.error, /duplicate slice id D1 in 0001-dup\.md/);
+});
+
+test('sectionFor supports backticked, bold, and h4 headings, and planLabels inspects all tables (PS02)', async () => {
+  const root = await repo({
+    'docs/plans/0001-multi.md': `# Multi
+
+| ID | Slice | State |
+| --- | --- | --- |
+| M1 | one | Queued |
+
+| ID | Slice | State | Sizing |
+| --- | --- | --- | --- |
+| M2 | two | Queued | S |
+
+### \`M1\` — backticked heading
+
+Body one.
+
+#### **M2** — bold h4 heading
+
+Body two.
+`,
+  });
+  const m1 = await planNext(root, 'M1');
+  assert.match(m1.next.section, /Body one\./);
+  const m2 = await planNext(root, 'M2');
+  assert.match(m2.next.section, /Body two\./);
+
+  const labels = await planLabels(root);
+  assert.equal(labels.documents[0].tables.length, 2);
+  assert.deepEqual(labels.documents[0].unmatched, ['sizing']);
+  const board = await planBoardSlices(root);
+  assert.equal(board.length, 2);
+  assert.equal('section' in board[0], false);
+});
+
+test('plans.limits enforces maxFiles, maxFileBytes, maxTotalBytes, and ignore (PS02)', async () => {
+  const root = await repo({
+    'simt.json': JSON.stringify({
+      plans: {
+        limits: { maxFiles: 1, maxFileBytes: 120, ignore: ['docs/plans/ignored-*.md'] },
+      },
+    }),
+    'docs/plans/ignored-big.md': `# Big\n${'x'.repeat(500)}\n`,
+    'docs/plans/0001-ok.md': '| ID | State |\n| --- | --- |\n| A1 | Queued |\n',
+  });
+  const ok = await loadPlanState(root);
+  assert.equal(ok.error, undefined);
+  assert.equal(ok.slices.length, 1);
+
+  await writeFile(join(root, 'docs/plans/0002-extra.md'), '| ID | State |\n| --- | --- |\n| A2 | Queued |\n');
+  const tooMany = await loadPlanState(root);
+  assert.match(tooMany.error, /exceeding plans\.limits\.maxFiles/);
+
+  await writeFile(join(root, 'simt.json'), JSON.stringify({ plans: { limits: { maxFiles: 10, maxFileBytes: 50 } } }));
+  const tooBig = await loadPlanState(root);
+  assert.match(tooBig.error, /exceeds plans\.limits\.maxFileBytes/);
+});

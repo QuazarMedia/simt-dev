@@ -164,7 +164,7 @@ test('fitMonotoneGam preserves monotone lookup tables, computes precision priors
   assert.equal(scored.contributions.length, GAM_FEATURES.length);
 });
 
-test('shuffled-noise history refuses adoption and v4 output equals v3 bytes', async () => {
+test('shuffled-noise history refuses adoption without disabling deterministic v4 channels', async () => {
   const noise = makeShuffledNoiseExamples(80);
   const cal = fitChannelCalibration(noise, { channels: ['bm25f'] });
   const gam = fitMonotoneGam(noise, cal);
@@ -190,13 +190,16 @@ test('shuffled-noise history refuses adoption and v4 output equals v3 bytes', as
   assert.equal(loaded.adopted, false);
 
   const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, cochange: true });
-  const v3Res = await rankMapV2(root, graph, 'verifySession', {
-    retrieval: 'v3', qppFusion: true, commitIr: true, conceptMap: true, sdm: true, hitsWalk: true, explain: true,
-  });
   const v4Res = await rankMapV2(root, graph, 'verifySession', {
     retrieval: 'v4', qppFusion: true, commitIr: true, conceptMap: true, sdm: true, hitsWalk: true, explain: true,
   });
-  assert.equal(JSON.stringify(v4Res), JSON.stringify(v3Res));
+  const deterministicOnlyRes = await rankMapV2(root, graph, 'verifySession', {
+    retrieval: 'v4', qppFusion: true, commitIr: true, conceptMap: true, sdm: true, hitsWalk: true, explain: true,
+    v4Levers: ['two-stage', 'selective-expansion', 'translation', 'commit-walk', 'change-grammar', 'query-terms', 'doc-expansion', 'diversify'],
+  });
+  assert.equal(JSON.stringify(v4Res), JSON.stringify(deterministicOnlyRes));
+  assert.equal(v4Res.evidence[0].gamContribs, undefined);
+  assert.equal(v4Res.evidence[0].natsExplain, undefined);
 });
 
 test('fitAndPersistLearning persists and reuses models in SQLite and rankMapV2 emits gamContribs when adopted', async () => {

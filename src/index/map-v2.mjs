@@ -29,6 +29,14 @@ const LIMIT = 30;
 const SEED_CAP = 12;
 const byScore = (a, b) => b.score - a.score || cmp(a.path, b.path);
 
+function arraysEqual(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 function centrality(files, edges) {
   const inbound = new Map();
   const outgoing = new Map();
@@ -502,16 +510,6 @@ export async function rankMapV2(root, graph, task, {
   const twoStage = retrieval === 'v4';
   const leverSet = twoStage && v4Levers ? new Set(v4Levers) : null;
   const leverOn = (name) => twoStage && (leverSet === null || leverSet.has(name));
-  if (twoStage && leverSet === null && !(calibration?.adopted)) {
-    const preRanker = ranker !== undefined ? ranker : await readRankerState(root);
-    if (preRanker && !preRanker.adopted && preRanker.adoption?.reason !== 'insufficient-holdout') {
-      return rankMapV2(root, graph, task, {
-        explain, queryVector, coupling, structure, exactOnly, feedbackEnabled, directional,
-        includeTests, preloadedBundle, commitIr, commitRows, conceptMap, conceptRows,
-        qppFusion, sdm, hitsWalk, retrieval: 'v3', outputLimit,
-      });
-    }
-  }
   const stage1Limit = (key) => (leverOn('two-stage') ? STAGE1_CAPS[key] : LIMIT);
   const allPaths = new Set(graph.files.map(({ path }) => path));
   const decisions = new Map();
@@ -535,9 +533,19 @@ export async function rankMapV2(root, graph, task, {
   const fts = graph.nativeLexical ? undefined : graph.fieldedRows;
   const overlayRows = graph.nativeLexical ? (graph.fieldedRows ?? []) : [];
   const activeBm25Fields = leverOn('doc-expansion') ? BM25F_FIELDS : V3_BM25F_FIELDS;
-  const bundle = graph.nativeLexical && preloadedBundle
+  const preloadedMatches = graph.nativeLexical
+    && preloadedBundle
+    && Array.isArray(preloadedBundle.fields)
+    && arraysEqual(preloadedBundle.fields, activeBm25Fields);
+  const bundle = preloadedMatches
     ? preloadedBundle
-    : await searchFtsBm25FBundle(root, task, { fts, fields: activeBm25Fields });
+    : (graph.nativeLexical && preloadedBundle && Array.isArray(preloadedBundle.rows)
+      ? {
+        ...preloadedBundle,
+        fields: activeBm25Fields,
+        hits: scoreFtsBm25F(preloadedBundle.rows, task, { fields: activeBm25Fields, stats: preloadedBundle.stats }),
+      }
+      : await searchFtsBm25FBundle(root, task, { fts, fields: activeBm25Fields }));
   const queryWeightInfo = leverOn('query-terms')
     ? await resolveQueryTermWeights(root, task, {
       stats: bundle.stats,

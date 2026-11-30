@@ -1,7 +1,7 @@
 // Compact, redacted atomic diagnostics store for `simt watch` and post-edit / prompt hooks (GH15, ADR-283).
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 
 import { redactText } from '../secrets.mjs';
 import { localRel } from '../state.mjs';
@@ -10,6 +10,7 @@ export const DIAGNOSTICS_FILE = localRel('diagnostics.json');
 const MAX_FILES = 64;
 const MAX_PER_FILE = 10;
 const MAX_MSG_CHARS = 240;
+const diagnosticsCache = new Map();
 
 function sanitizeMessage(msg) {
   const clean = redactText(String(msg ?? '').replace(/\s+/g, ' ').trim());
@@ -18,17 +19,27 @@ function sanitizeMessage(msg) {
 
 /** Read `.simt/local/diagnostics.json`, returning null if absent or unparseable. */
 export async function readDiagnostics(root) {
+  const path = join(root, DIAGNOSTICS_FILE);
+  const cacheKey = resolve(root);
   try {
-    const raw = await readFile(join(root, DIAGNOSTICS_FILE), 'utf8');
+    const st = await stat(path);
+    const sig = `${st.mtimeMs}:${st.size}:${st.ino}`;
+    const cached = diagnosticsCache.get(cacheKey);
+    if (cached && cached.sig === sig) return cached.doc;
+    const raw = await readFile(path, 'utf8');
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
+    const doc = parsed && typeof parsed === 'object' ? parsed : null;
+    diagnosticsCache.set(cacheKey, { sig, doc });
+    return doc;
   } catch {
+    diagnosticsCache.delete(cacheKey);
     return null;
   }
 }
 
 /** Atomically persist `.simt/local/diagnostics.json` with redacted, bounded entries. */
 export async function writeDiagnostics(root, doc) {
+  diagnosticsCache.delete(resolve(root));
   const path = join(root, DIAGNOSTICS_FILE);
   const filesOut = {};
   const entries = Object.entries(doc?.files ?? {}).slice(0, MAX_FILES);

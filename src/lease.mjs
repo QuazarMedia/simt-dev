@@ -160,6 +160,18 @@ export function canonicalLeasePath(root, input, { ignoreCase = false } = {}) {
   return ignoreCase ? slashed.toLowerCase() : slashed;
 }
 
+const leaseReadCache = new Map();
+
+async function fileSig(filePath) {
+  try {
+    const st = await stat(filePath);
+    return `${st.mtimeMs}:${st.size}:${st.ino}`;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return 'missing';
+    return `err:${error.code ?? error.message}`;
+  }
+}
+
 /**
  * Read the claims.
  *
@@ -172,9 +184,17 @@ export function canonicalLeasePath(root, input, { ignoreCase = false } = {}) {
  */
 export async function readLeases(root) {
   const path = join(root, LEASE_FILE);
+  const legacyPath = join(root, LEASE_FILE_LEGACY);
+  const cacheKey = resolve(root);
+  const sig = `${await fileSig(path)}|${await fileSig(legacyPath)}`;
+  const cached = leaseReadCache.get(cacheKey);
+  if (cached && cached.sig === sig) {
+    return cached.result;
+  }
+
   const candidates = [
     { name: LEASE_FILE, path },
-    { name: LEASE_FILE_LEGACY, path: join(root, LEASE_FILE_LEGACY) },
+    { name: LEASE_FILE_LEGACY, path: legacyPath },
   ];
   const documents = [];
 
@@ -214,7 +234,9 @@ export async function readLeases(root) {
       leases.push(lease);
     }
   }
-  return { path, leases, error: null };
+  const result = { path, leases, error: null };
+  leaseReadCache.set(cacheKey, { sig, result });
+  return result;
 }
 
 /**
@@ -237,6 +259,7 @@ export function activeLeases({ leases } = { leases: [] }, now = Date.now()) {
  * relying on right now.
  */
 export async function writeLeases(root, leases) {
+  leaseReadCache.delete(resolve(root));
   const path = join(root, LEASE_FILE);
   // v2 on disk: a resource, a holder and a fence, sorted by resource id so two writes of
   // the same claims produce the same bytes .

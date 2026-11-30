@@ -1,5 +1,7 @@
 // `simt watch` CLI handlers: foreground / --daemon start, status, and stop (GH15, ADR-283).
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -7,19 +9,11 @@ import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { readDiagnostics } from '../watch/diagnostics.mjs';
+import { isPidAlive } from '../watch/pid.mjs';
 import { WATCH_PID_FILE, readWatchPid, startWatchRunner, stopWatchDaemon } from '../watch/runner.mjs';
+import { WATCH_SOCK_FILE } from '../watch/socket.mjs';
 
 const BIN_PATH = fileURLToPath(new URL('../../bin/simt.mjs', import.meta.url));
-
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export async function watchStartCommand(args, flags) {
   if (args.length > 0) {
@@ -100,6 +94,7 @@ export async function watchStatusCommand(args, flags) {
   const root = commandRoot(flags);
   const [pidInfo, diagnostics] = await Promise.all([readWatchPid(root), readDiagnostics(root)]);
   const running = Boolean(pidInfo && isPidAlive(pidInfo.pid));
+  const socketActive = running && existsSync(join(root, WATCH_SOCK_FILE));
   const payload = {
     ok: true,
     command: 'watch status',
@@ -107,6 +102,7 @@ export async function watchStatusCommand(args, flags) {
     running,
     pid: running ? pidInfo.pid : null,
     startedAt: running ? pidInfo.startedAt : null,
+    socket: socketActive,
     failingGates: diagnostics?.failingGates ?? [],
     diagnosticFiles: Object.keys(diagnostics?.files ?? {}).length,
   };
@@ -116,6 +112,7 @@ export async function watchStatusCommand(args, flags) {
   }
   emit([
     `watch    ${running ? `running (pid ${payload.pid})` : 'stopped'}`,
+    `socket   ${socketActive ? WATCH_SOCK_FILE : 'inactive'}`,
     `gates    ${payload.failingGates.length === 0 ? 'clean' : `${payload.failingGates.join(', ')} failing`}`,
     `files    ${payload.diagnosticFiles} file(s) with diagnostics`,
   ].join('\n'));

@@ -140,7 +140,7 @@ export function renderOpencodePlugin({ command, prompt = false, post = false } =
 // command: ${String(command ?? '')}
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 
@@ -148,6 +148,8 @@ const BIN = ${JSON.stringify(bin)};
 const PREFIX = ${JSON.stringify(prefix)};
 const REST = ${JSON.stringify(rest)};
 const TIMEOUT_MS = 10000;
+const SOCKET_TIMEOUT_MS = 100;
+const MAX_SOCKET_BYTES = 1024 * 1024;
 
 export default {
   id: 'simt-dev',
@@ -155,15 +157,39 @@ export default {
     const root = ctx.location.directory;
     const sockPath = join(root, '.simt', 'local', 'watch.sock');
 
+    const socketCfg = () => {
+      try {
+        const doc = JSON.parse(readFileSync(join(root, 'simt.json'), 'utf8'));
+        const ah = doc?.agentHooks;
+        return {
+          enabled: ah?.socket !== false,
+          timeoutMs: Number.isInteger(ah?.timeoutMs) && ah.timeoutMs > 0 ? ah.timeoutMs : SOCKET_TIMEOUT_MS,
+        };
+      } catch {
+        return { enabled: true, timeoutMs: SOCKET_TIMEOUT_MS };
+      }
+    };
+
     const askSocket = (event, payload) =>
       new Promise((resolve) => {
         if (!existsSync(sockPath)) {
           resolve(null);
           return;
         }
+        const cfg = socketCfg();
+        if (!cfg.enabled) {
+          resolve(null);
+          return;
+        }
+        const wire = JSON.stringify({ kind: 'agent-hook', event, harness: 'opencode', root, payload }) + '\\n';
+        if (Buffer.byteLength(wire, 'utf8') > MAX_SOCKET_BYTES) {
+          resolve(null);
+          return;
+        }
         const sock = createConnection(sockPath);
         let settled = false;
-        let data = '';
+        let totalBytes = 0;
+        const chunks = [];
         const finish = (value) => {
           if (settled) return;
           settled = true;
@@ -171,10 +197,17 @@ export default {
           sock.destroy();
           resolve(value);
         };
-        const timer = setTimeout(() => finish(null), 2000);
+        const timer = setTimeout(() => finish(null), cfg.timeoutMs);
+        timer.unref?.();
         sock.on('error', () => finish(null));
         sock.on('data', (chunk) => {
-          data += chunk.toString('utf8');
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_SOCKET_BYTES) {
+            finish(null);
+            return;
+          }
+          chunks.push(chunk);
+          const data = Buffer.concat(chunks).toString('utf8');
           const nl = data.indexOf('\\n');
           if (nl === -1) return;
           try {
@@ -189,7 +222,7 @@ export default {
           }
         });
         sock.on('end', () => finish(null));
-        sock.write(JSON.stringify({ kind: 'agent-hook', event, harness: 'opencode', root, payload }) + '\\n');
+        sock.write(wire);
       });
 
     const askChild = (event, payload) =>

@@ -7,8 +7,8 @@
 //   4. Path-filtered non-mutating `watch.gates` + cancellable focused tests
 //   5. Atomic `.simt/local/diagnostics.json` updates & ADR-120 ledger pre-warming
 
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { readFile, rm, stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
 import { checkRepo } from '../commands/sync.mjs';
 import { resolveNodeRunner } from '../ecosystem/node-runner.mjs';
@@ -21,58 +21,15 @@ import { retrievalMode } from '../index/retrieval-mode.mjs';
 import { reindex } from '../index/store.mjs';
 import { createTreeSnapshotter, gateConfigDigest, recordRun } from '../ledger/index.mjs';
 import { readManifest } from '../projection/manifest.mjs';
-import { localRel } from '../state.mjs';
 import { appendEvent } from '../state/events.mjs';
 import { FocusedRunError, focusedRunTimeoutMs, runFocused } from '../testing/focused-run.mjs';
 import { gateTimeoutMs, toolchainIdentity } from '../util/gates.mjs';
 import { createWatcher } from './fs-watch.mjs';
 import { extractFileDiagnostics, writeDiagnostics } from './diagnostics.mjs';
+import { WATCH_PID_FILE, readWatchPid, stopWatchDaemon, writeWatchPid } from './pid.mjs';
+import { startWatchSocket } from './socket.mjs';
 
-export const WATCH_PID_FILE = localRel('watch.pid');
-
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function readWatchPid(root) {
-  try {
-    const raw = await readFile(join(root, WATCH_PID_FILE), 'utf8');
-    const data = JSON.parse(raw);
-    return data && typeof data === 'object' ? data : null;
-  } catch {
-    return null;
-  }
-}
-
-async function writeWatchPid(root, data) {
-  const path = join(root, WATCH_PID_FILE);
-  await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp-${process.pid}`;
-  await writeFile(tmp, `${JSON.stringify(data)}\n`, 'utf8');
-  await rename(tmp, path);
-}
-
-export async function stopWatchDaemon(root, { timeoutMs = 2000 } = {}) {
-  const info = await readWatchPid(root);
-  if (!info || !Number.isInteger(info.pid)) return { stopped: false, pid: null, reason: 'not running' };
-  if (!isPidAlive(info.pid)) {
-    await rm(join(root, WATCH_PID_FILE), { force: true }).catch(() => {});
-    return { stopped: false, pid: info.pid, reason: 'stale pid removed' };
-  }
-  try { process.kill(info.pid, 'SIGTERM'); } catch { /* exited concurrently */ }
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline && isPidAlive(info.pid)) {
-    await new Promise((r) => setTimeout(r, 40));
-  }
-  await rm(join(root, WATCH_PID_FILE), { force: true }).catch(() => {});
-  return { stopped: true, pid: info.pid, reason: 'stopped' };
-}
+export { WATCH_PID_FILE, readWatchPid, stopWatchDaemon };
 
 async function readPkgAndRunner(root) {
   let pkg = null;
@@ -127,6 +84,7 @@ export async function startWatchRunner({
   forcePoll = false,
   onEvent = null,
   writePid = true,
+  socket = true,
   onStop = null,
 } = {}) {
   const loaded = await readManifest(root);
@@ -345,6 +303,8 @@ export async function startWatchRunner({
     },
   });
 
+  let socketHandle = null;
+
   async function stop(reason = 'stopped') {
     if (closed) return;
     closed = true;
@@ -352,6 +312,10 @@ export async function startWatchRunner({
     idleTimer = null;
     if (activeAbort) activeAbort.abort();
     watcher.close();
+    if (socketHandle) {
+      await socketHandle.close().catch(() => {});
+      socketHandle = null;
+    }
     await chain.catch(() => {});
     if (writePid) {
       await rm(join(root, WATCH_PID_FILE), { force: true }).catch(() => {});
@@ -361,6 +325,10 @@ export async function startWatchRunner({
     onStop?.(reason);
   }
 
+  if (socket && manifest?.agentHooks?.socket !== false) {
+    socketHandle = await startWatchSocket({ root, onActivity: resetIdleTimer }).catch(() => null);
+  }
+
   if (writePid) {
     await writeWatchPid(root, {
       pid: process.pid,
@@ -368,6 +336,7 @@ export async function startWatchRunner({
       startedAt: Date.now(),
       debounceMs: effectiveDebounce,
       idleTimeoutMin: effectiveIdleMin,
+      sockPath: socketHandle?.sockPath ?? null,
     });
   }
   await watcher.start();
@@ -375,14 +344,17 @@ export async function startWatchRunner({
   await appendEvent(root, {
     kind: 'watch.started',
     subject: root,
-    data: { mode: watcher.mode, debounceMs: effectiveDebounce, idleTimeoutMin: effectiveIdleMin },
+    data: { mode: watcher.mode, debounceMs: effectiveDebounce, idleTimeoutMin: effectiveIdleMin, socket: Boolean(socketHandle) },
   }).catch(() => {});
-  onEvent?.({ type: 'started', mode: watcher.mode, debounceMs: effectiveDebounce });
+  onEvent?.({ type: 'started', mode: watcher.mode, debounceMs: effectiveDebounce, socket: Boolean(socketHandle) });
 
   return {
     stop,
     flush: () => watcher.flush(),
     waitIdle: () => chain,
+    get sockPath() {
+      return socketHandle?.sockPath ?? null;
+    },
     get mode() {
       return watcher.mode;
     },

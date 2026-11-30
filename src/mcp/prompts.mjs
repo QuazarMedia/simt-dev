@@ -98,8 +98,10 @@ function sliceText(id) {
     ? `id ${id}`
     : 'the next one whose dependencies are complete';
   const lead = id
-    ? `Call the \`plan_next\` tool with id "${id}" for the design and acceptance checks of exactly that slice.`
-    : 'Call the `plan_next` tool with no id: it returns the next queued slice whose dependencies are complete, with that slice\'s design section only.';
+    ? `Call the \`plan_next\` tool with id "${id}" for the design and acceptance checks of exactly that slice, and read \`simt://slice/${id}/brief\` (or call \`brief\`) for its slice contract and relevant files.`
+    : 'Call the `plan_next` tool with no id: it returns the next queued slice whose dependencies are complete, along with its design section, blocked items, and review queue.';
+  const startHint = id ? `simt slice start ${id} --yes` : 'simt slice start <id> --yes';
+  const finishHint = id ? `simt slice finish ${id} --yes` : 'simt slice finish <id> --yes';
   return `Implement one slice of this repository's plan, reading it through the simt tools.
 
 The slice: ${ask}
@@ -107,12 +109,12 @@ The slice: ${ask}
 1. ${lead}
 2. Read \`simt://kernel\` first: the rules this repository packs for its stack, and the
    ones it defers to \`simt rules show\`. They govern how you work here.
-3. Implement in the design's language, writing the regression test its acceptance check
+3. Start the slice worktree and brief with \`${startHint}\` (preview without \`--yes\`
+   first if inspecting). Work inside that worktree rather than the main checkout.
+4. Implement in the design's language, writing the regression test its acceptance check
    asks for as you go. A slice is done when its checks hold, not when the code runs.
-4. Run the tests the design names, then the full suite - the last both in place and
-   from a copy at a path with no siblings, because a suite that only passes at home has
-   not passed.
-5. Commit locally with a conventional subject and a body that records why, and report
-   the sha. Push only on explicit user approval.
+5. Run the focused tests the design and brief name, verify acceptance with
+   \`simt slice verify\`, and land the slice cleanly with \`${finishHint}\` (which runs
+   gates, commits locally, and records the SHA). Push only on explicit user approval.
 `;
 }

@@ -659,7 +659,7 @@ export async function assembleBrief({
     }
   }
 
-  const treePaths = need(['SKILLS', 'MCP']) ? (rawPaths ?? [...filePaths]) : null;
+  const treePaths = need(['SKILLS', 'MCP', 'CAUTIONS']) ? (rawPaths ?? [...filePaths]) : null;
   if (need(['SKILLS', 'CAUTIONS'])) {
     const loaded = await loadRegistry(null, flags);
     if (!loaded.ok) {

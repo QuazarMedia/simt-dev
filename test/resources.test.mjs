@@ -67,6 +67,36 @@ test('a rule is served as its frontmatter and body, and a decision record is ser
 
 test('the templates name the handles a finding already prints', () => {
   const names = RESOURCE_TEMPLATES.map((template) => template.uriTemplate);
-  assert.deepEqual(names, ['simt://rules/{id}', 'simt://decisions/{adr}', 'simt://decisions/{source}/{adr}']);
+  assert.deepEqual(names, [
+    'simt://rules/{id}',
+    'simt://decisions/{adr}',
+    'simt://decisions/{source}/{adr}',
+    'simt://plan/slices/{id}',
+    'simt://plan/slices/{doc}/{id}',
+    'simt://slice/{id}/brief',
+  ]);
   for (const template of RESOURCE_TEMPLATES) assert.equal(template.mimeType, 'text/markdown');
+});
+
+test('plan/status, plan/slices/*, and slice/*/brief enforce URI validation and refuse traversal', async () => {
+  const status = await readResource('simt://plan/status', HERE);
+  assert.ok(status && status.text.includes('# Plan Status'));
+
+  const slice = await readResource('simt://plan/slices/PS14', HERE);
+  assert.ok(slice && slice.text.includes('PS14'));
+
+  const traversal = [
+    'simt://plan/slices/..',
+    'simt://plan/slices/./PS14',
+    'simt://plan/slices/doc/..',
+    'simt://plan/slices/a/b/c',
+    'simt://plan/slices/%2e%2e/PS14',
+    'simt://slice/../brief',
+    'simt://slice/%2e%2e/brief',
+    'simt://slice/bad\\id/brief',
+    'simt://slice/PS14/other',
+  ];
+  for (const uri of traversal) {
+    assert.equal(await readResource(uri, HERE), null, `refused to reject ${uri}`);
+  }
 });

@@ -12,7 +12,8 @@ import { assembleBrief } from '../brief/assemble.mjs';
 import { SECTIONS, DEFAULT_BRIEF_BYTES } from '../brief/packet.mjs';
 import { federationAccess, readFederation } from '../federation/config.mjs';
 import { consult } from '../federation/query.mjs';
-import { planNext, planDone } from '../plan/index.mjs';
+import { planBatch, planDone, planLint, planNext, planStatus } from '../plan/index.mjs';
+import { collectSliceStatus } from '../commands/slice-ops.mjs';
 import { buildPrBody } from '../prbody.mjs';
 import { configPaths, readUserConfig, resolveWorkspace } from '../workspace.mjs';
 import { CLI } from '../name.mjs';
@@ -169,13 +170,138 @@ export const TOOLS_FACTS = [
   {
     outputSchema: output.plan_next,
     name: 'plan_next',
-    description: "The next queued slice whose dependencies are complete; its design section only. Pass id for one slice whether or not it is ready.",
+    description: "Next ready slice in tier, wave or lane order, plus blocked, cycle and awaiting-review diagnostics. Pass id for one named slice.",
     inputSchema: {
       type: 'object',
       properties: {
         root: { type: 'string', description: 'repository root; defaults to the editor cwd' },
         id: { type: 'string', description: 'slice id; when given, return that slice' },
         doc: { type: 'string', description: 'optional document name or prefix to disambiguate shared ids' },
+        tier: { type: 'string', description: 'filter ready slices by tier' },
+        wave: { type: 'string', description: 'filter ready slices by wave' },
+        lane: { type: 'string', description: 'filter ready slices by lane' },
+        strategy: { type: 'string', enum: ['order', 'critical-path', 'unblock', 'tier-first'], description: 'selection ranking strategy' },
+      },
+      required: [],
+    },
+    async run(args) {
+      const root = rootOf(args);
+      const str = (k) => (typeof args?.[k] === 'string' && args[k].length > 0 ? args[k] : null);
+      const result = await planNext(root, str('id'), {
+        doc: str('doc'),
+        tier: str('tier'),
+        wave: str('wave'),
+        lane: str('lane'),
+        strategy: str('strategy'),
+      });
+      if (result.error) throw Object.assign(new Error(result.error), { remedy: result.remedy ?? null });
+      return {
+        root: result.root,
+        next: result.next,
+        reason: result.reason,
+        awaitingReview: result.awaitingReview ?? [],
+        blocked: result.blocked ?? [],
+        cycles: result.cycles ?? [],
+        selection: result.selection ?? null,
+      };
+    },
+  },
+  {
+    outputSchema: output.plan_status,
+    name: 'plan_status',
+    description: 'Plan tracker progress across active and archived documents, with per-tier, per-wave and per-lane counts.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'repository root; defaults to the editor cwd' },
+        active: { type: 'boolean', description: 'show only active documents' },
+        archived: { type: 'boolean', description: 'show only archived documents' },
+        doc: { type: 'string', description: 'filter by document name or prefix' },
+      },
+      required: [],
+    },
+    async run(args) {
+      const root = rootOf(args);
+      const doc = typeof args?.doc === 'string' && args.doc.length > 0 ? args.doc : null;
+      const result = await planStatus(root, {
+        active: args?.active === true,
+        archived: args?.archived === true,
+        doc,
+      });
+      if (result.error) throw Object.assign(new Error(result.error), { remedy: result.remedy ?? null });
+      return result;
+    },
+  },
+  {
+    outputSchema: output.plan_batch,
+    name: 'plan_batch',
+    description: 'Select up to N conflict-free ready slices for parallel work, deferring busy lanes and file overlaps.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'repository root; defaults to the editor cwd' },
+        capacity: { type: 'integer', description: 'maximum conflict-free slices to select (default 4)' },
+        tier: { type: 'string', description: 'filter ready slices by tier' },
+        wave: { type: 'string', description: 'filter ready slices by wave' },
+        lane: { type: 'string', description: 'filter ready slices by lane' },
+        doc: { type: 'string', description: 'filter by document name or prefix' },
+        strategy: { type: 'string', enum: ['order', 'critical-path', 'unblock', 'tier-first'], description: 'selection ranking strategy' },
+        allowBusyLane: { type: 'boolean', description: 'allow selecting slices in lanes with active work' },
+      },
+      required: [],
+    },
+    async run(args) {
+      const root = rootOf(args);
+      const str = (k) => (typeof args?.[k] === 'string' && args[k].length > 0 ? args[k] : null);
+      const result = await planBatch(root, {
+        capacity: Number.isInteger(args?.capacity) ? args.capacity : 4,
+        tier: str('tier'),
+        wave: str('wave'),
+        lane: str('lane'),
+        doc: str('doc'),
+        strategy: str('strategy'),
+        allowBusyLane: args?.allowBusyLane === true,
+      });
+      if (result.error) throw Object.assign(new Error(result.error), { remedy: result.remedy ?? null });
+      return result;
+    },
+  },
+  {
+    outputSchema: output.plan_lint,
+    name: 'plan_lint',
+    description: 'Static tracker lint: malformed rows, duplicate IDs, dependency cycles, unknown deps, and worktree drift.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'repository root; defaults to the editor cwd' },
+        doc: { type: 'string', description: 'filter by document name or prefix' },
+        includeArchived: { type: 'boolean', description: 'also lint archived documents' },
+        strict: { type: 'boolean', description: 'treat warnings as blocking findings' },
+      },
+      required: [],
+    },
+    async run(args) {
+      const root = rootOf(args);
+      const doc = typeof args?.doc === 'string' && args.doc.length > 0 ? args.doc : null;
+      const result = await planLint(root, {
+        doc,
+        includeArchived: args?.includeArchived === true,
+        strict: args?.strict === true,
+      });
+      if (result.error) throw Object.assign(new Error(result.error), { remedy: result.remedy ?? null });
+      return result;
+    },
+  },
+  {
+    outputSchema: output.slice_status,
+    name: 'slice_status',
+    description: 'Active tracked and prompt slices, worktrees (ahead/behind/dirty), lease TTLs, brief age, and lifecycle anomalies.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string', description: 'repository root; defaults to the editor cwd' },
+        id: { type: 'string', description: 'optional slice id to inspect' },
+        doc: { type: 'string', description: 'optional document name or prefix' },
       },
       required: [],
     },
@@ -183,9 +309,9 @@ export const TOOLS_FACTS = [
       const root = rootOf(args);
       const id = typeof args?.id === 'string' && args.id.length > 0 ? args.id : null;
       const doc = typeof args?.doc === 'string' && args.doc.length > 0 ? args.doc : null;
-      const result = await planNext(root, id, { doc });
+      const result = await collectSliceStatus(root, id, { doc });
       if (result.error) throw Object.assign(new Error(result.error), { remedy: result.remedy ?? null });
-      return { root: result.root, next: result.next, reason: result.reason };
+      return result;
     },
   },
   {

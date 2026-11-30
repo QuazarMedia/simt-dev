@@ -443,3 +443,164 @@ test('GH02: deliverLessonRecall prioritizes options.root over payload cwd and re
   assert.ok(res.json, `expected lesson recall, got skipped: ${res.skipped}`);
   assert.match(res.paragraph, /0002-path-recall/);
 });
+
+test('GH13: trivial prompts skip delivery when skipTrivial is enabled and obey skipTrivial: false', async () => {
+  const { isTrivialPrompt } = await import('../src/agenthooks/prompt.mjs');
+  assert.equal(isTrivialPrompt('yes'), true);
+  assert.equal(isTrivialPrompt('lgtm!'), true);
+  assert.equal(isTrivialPrompt('commit'), true);
+  assert.equal(isTrivialPrompt('fix src/keep.mjs'), false);
+  assert.equal(isTrivialPrompt('check ADR-100'), false);
+
+  const root = await served();
+  for (const text of ['yes', 'ok', 'lgtm', 'commit']) {
+    const res = DELIVER('claude', prompt.claude(text, root));
+    assert.equal(res.code, 0, res.text);
+    assert.equal(res.stdout, '', `expected trivial prompt "${text}" to be skipped`);
+    assert.match(res.stderr, /trivial prompt skipped/);
+  }
+
+  const optOut = await served({ brief: {}, agentHooks: { prompt: { skipTrivial: false } } });
+  const unskipped = DELIVER('claude', prompt.claude('lgtm', optOut));
+  assert.equal(unskipped.code, 0, unskipped.text);
+  assert.doesNotMatch(unskipped.stderr, /trivial prompt skipped/);
+});
+
+test('GH13: sessionDedup delivers only delta context per session_id and prunes prompt-sessions.json', async () => {
+  const root = await repo({
+    [MANIFEST_FILE]: `${JSON.stringify({ id: 'fixture', surfaces: HARNESSES, brief: {} }, null, 2)}\n`,
+    'package.json': `${JSON.stringify({ name: 'fixture', version: '1.0.0', type: 'module', scripts: { test: 'node --test' } }, null, 2)}\n`,
+    'src/keep.mjs': 'export function keep(v) { return v; }\n',
+    'src/extra.mjs': 'export function extra(v) { return v + 1; }\n',
+  });
+  await git(['init', '-q', root]);
+  await git(['-C', root, 'add', '-A']);
+  await git(['-C', root, 'commit', '-qm', 'initial']);
+  cli(['index', '--root', root]);
+
+  const first = DELIVER('claude', JSON.stringify({
+    hook_event_name: 'UserPromptSubmit',
+    session_id: 'sess-a',
+    prompt: 'fix the keep helper in src/keep.mjs',
+    cwd: root,
+  }));
+  assert.equal(first.code, 0, first.text);
+  assert.ok(first.stdout !== '', 'first prompt in session should deliver packet');
+
+  const secondSame = DELIVER('claude', JSON.stringify({
+    hook_event_name: 'UserPromptSubmit',
+    session_id: 'sess-a',
+    prompt: 'fix the keep helper in src/keep.mjs',
+    cwd: root,
+  }));
+  assert.equal(secondSame.code, 0, secondSame.text);
+  assert.equal(secondSame.stdout, '', 'repeat prompt in same session should be deduplicated');
+  assert.match(secondSame.stderr, /session context already delivered/);
+
+  const otherSession = DELIVER('claude', JSON.stringify({
+    hook_event_name: 'UserPromptSubmit',
+    session_id: 'sess-b',
+    prompt: 'fix the keep helper in src/keep.mjs',
+    cwd: root,
+  }));
+  assert.equal(otherSession.code, 0, otherSession.text);
+  assert.ok(otherSession.stdout !== '', 'different session_id should receive full packet');
+
+  const sessions = JSON.parse(await readFile(join(root, '.simt', 'local', 'prompt-sessions.json'), 'utf8'));
+  assert.ok(sessions.sessions['sess-a'] && sessions.sessions['sess-b']);
+});
+
+test('GH13: includeGateStatus prepends failing gates and backgroundIndex spawns rate-limited refresh', async () => {
+  const { mkdir: mk } = await import('node:fs/promises');
+  const root = await served();
+  await mk(join(root, '.simt', 'local'), { recursive: true });
+  await writeFile(
+    join(root, '.simt', 'local', 'check.json'),
+    JSON.stringify({ version: 1, at: Date.now(), head: null, rulesOk: true, hooksOk: true, gatesRun: 1, gatesTotal: 1, blocking: 2, warnings: 0 }),
+  );
+  await writeFile(
+    join(root, '.simt', 'local', 'diagnostics.json'),
+    JSON.stringify({ v: 1, failingGates: ['test'] }),
+  );
+
+  const withStatus = DELIVER('claude', prompt.claude('fix the keep helper in src/keep.mjs', root));
+  assert.equal(withStatus.code, 0, withStatus.text);
+  const ctx = JSON.parse(withStatus.stdout).hookSpecificOutput.additionalContext;
+  assert.match(ctx, /^GATE STATUS: test failing; 2 blocking check finding\(s\)/);
+  assert.ok(Buffer.byteLength(ctx, 'utf8') <= 2048);
+
+  const coldBg = await repo({
+    [MANIFEST_FILE]: `${JSON.stringify({ id: 'fixture', surfaces: HARNESSES, brief: {}, agentHooks: { prompt: { backgroundIndex: true } } }, null, 2)}\n`,
+    'src/keep.mjs': 'export const keep = 1;\n',
+  });
+  await git(['init', '-q', coldBg]);
+  const bg1 = DELIVER('claude', prompt.claude('fix src/keep.mjs', coldBg));
+  assert.equal(bg1.code, 0, bg1.text);
+  assert.match(bg1.stderr, /background refresh started/);
+  const lock1 = JSON.parse(await readFile(join(coldBg, '.simt', 'local', 'index-refresh.lock'), 'utf8'));
+  assert.ok(Number.isFinite(lock1.startedAt));
+});
+
+test('GH13: post-tool-use micro-diagnostics detect secrets, fileLines, generated-region drift, and watcher diagnostics within 512B', async () => {
+  const { mkdir: mk } = await import('node:fs/promises');
+  const root = await repo({
+    [MANIFEST_FILE]: `${JSON.stringify({
+      id: 'fixture',
+      surfaces: HARNESSES,
+      agentHooks: { postEdit: { secrets: true, fileLines: true, generatedRegions: true, watcherDiagnostics: true } },
+    }, null, 2)}\n`,
+  });
+  await mk(join(root, '.simt', 'local'), { recursive: true });
+  await mk(join(root, 'src'), { recursive: true });
+
+  // 1. Secret + fileLines + watcher diagnostics combined & bounded <= 512 bytes
+  const bigBody = `${Array.from({ length: 405 }, (_, i) => `export const v${i} = ${i};`).join('\n')}\nconst token = "ghp_1234567890abcdef1234567890abcdef1234";\n`;
+  await writeFile(join(root, 'src', 'big.mjs'), bigBody);
+  await writeFile(
+    join(root, '.simt', 'local', 'diagnostics.json'),
+    JSON.stringify({ v: 1, files: { 'src/big.mjs': ['lint warning on line 406'] } }),
+  );
+
+  const postWrite = cli(['agent-hook', 'post-tool-use', '--harness', 'claude', '--root', root], {
+    input: JSON.stringify({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Write',
+      tool_input: { file_path: join(root, 'src', 'big.mjs'), content: bigBody },
+      cwd: root,
+    }),
+  });
+  assert.equal(postWrite.code, 0, postWrite.text);
+  const out = JSON.parse(postWrite.stdout);
+  const msg = out.hookSpecificOutput.additionalContext;
+  assert.ok(Buffer.byteLength(msg, 'utf8') <= 512, `diagnostic exceeded 512 bytes: ${Buffer.byteLength(msg, 'utf8')}`);
+  assert.match(msg, /secret:/);
+  assert.match(msg, /file-lines: src\/big\.mjs has 406 lines/);
+  assert.match(msg, /watcher: src\/big\.mjs/);
+
+  // 2. Malformed generated region in AGENTS.md
+  await writeFile(join(root, 'AGENTS.md'), '<!-- simt:begin -->\nunclosed generated block\n');
+  const postGen = cli(['agent-hook', 'post-tool-use', '--harness', 'claude', '--root', root], {
+    input: JSON.stringify({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Edit',
+      tool_input: { file_path: join(root, 'AGENTS.md'), new_string: 'unclosed generated block' },
+      cwd: root,
+    }),
+  });
+  assert.equal(postGen.code, 0, postGen.text);
+  const genMsg = JSON.parse(postGen.stdout).hookSpecificOutput.additionalContext;
+  assert.match(genMsg, /generated-region: AGENTS\.md/);
+
+  // 3. Clean short file produces no diagnostic injection
+  await writeFile(join(root, 'src', 'ok.mjs'), 'export const ok = 1;\n');
+  const cleanPost = cli(['agent-hook', 'post-tool-use', '--harness', 'claude', '--root', root], {
+    input: JSON.stringify({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Write',
+      tool_input: { file_path: join(root, 'src', 'ok.mjs'), content: 'export const ok = 1;\n' },
+      cwd: root,
+    }),
+  });
+  assert.equal(cleanPost.code, 0, cleanPost.text);
+  assert.equal(cleanPost.stdout, '');
+});

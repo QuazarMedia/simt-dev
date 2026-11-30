@@ -91,7 +91,7 @@ export async function planAgentHooks(root, { harness, harnesses = null } = {}) {
     promptOptIn(root),
     listPromotedLessons(root).catch(() => []),
   ]);
-  const hasLessons = promotedLessons.length > 0;
+  const hasPost = promotedLessons.length > 0 || optIn.postEdit === true;
   // The set is resolved by the caller (ADR-141): `--harness`, or the repository's own
   // `surfaces` declaration. `harness` remains for a single-id caller.
   const wanted = harnesses ?? (harness === undefined ? null : [harness]);
@@ -100,7 +100,7 @@ export async function planAgentHooks(root, { harness, harnesses = null } = {}) {
   for (const row of rows) {
     const path = hookPath(row.id);
     const existing = await readIfExists(join(root, path));
-    const result = rendered(row, existing, { prompt: optIn.optedIn, post: hasLessons });
+    const result = rendered(row, existing, { prompt: optIn.optedIn, post: hasPost });
     plan.push({
       id: row.id,
       path,
@@ -325,7 +325,7 @@ async function hooksStatus(root, flags, command = 'agent-hooks status', install 
     promptOptIn(root),
     listPromotedLessons(root).catch(() => []),
   ]);
-  const hasLessons = promotedLessons.length > 0;
+  const hasPost = promotedLessons.length > 0 || optIn.postEdit === true;
   const agentHooks = summarizeAgentHooksConfig(readAgentHooksConfig(root));
   const policyOverrides = Object.entries(agentHooks.policies).filter(([, mode]) => mode !== 'deny');
 
@@ -335,7 +335,7 @@ async function hooksStatus(root, flags, command = 'agent-hooks status', install 
     const existing = await readIfExists(join(root, path));
     const inspected = inspectHookConfig(row, existing, {
       prompt: optIn.optedIn,
-      post: hasLessons,
+      post: hasPost,
       install,
     });
     if (inspected.problem) problems.push(`${path} ${inspected.problem}`);

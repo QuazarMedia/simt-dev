@@ -25,6 +25,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
 import { decisionConfigProblems } from '../decisions/config.mjs';
+import { planConfigProblems } from '../plan/config.mjs';
 import { SUPPORTED_WORK_VERSIONS, WORK_VERSION, validateWork } from '../work/config.mjs';
 import { runnerSpecProblem } from '../testing/contract.mjs';
 import { architectureProblem, graphLimitsProblem } from './architecture.mjs';
@@ -135,7 +136,7 @@ export const KEYS = [
   { key: 'shared', owner: 'repo', since: '0.8.0', check: (v) => (isObject(v) ? null : 'shared must be an object') },
   // The overlay `plan/template.mjs` compiles over the default tracker body; an array
   // would be accepted by an object-typed read and then produce an empty template.
-  { key: 'plans', owner: 'repo', since: '0.7.0', check: (v) => (isObject(v) ? null : 'plans must be an object overlay') },
+  { key: 'plans', owner: 'repo', since: '0.7.0', check: (v) => planConfigProblems(v).join('; ') || null },
   // Null and absent both mean "the global standard applies" (manifestDrift's own
   // rule), and a list is what `init` writes. An object here is a shape nothing has
   // ever produced, so accepting it would be the validator blessing a typo.

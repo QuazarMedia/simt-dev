@@ -11,12 +11,14 @@
 // message a reader can act on.
 
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { DEFAULT_DIRECTORIES, loadFormat } from '../src/plan/template.mjs';
 import { tempDir } from './fixture.mjs';
+
+const DELIVERED = JSON.parse(await readFile(new URL('../templates/plan/tracker.json', import.meta.url), 'utf8'));
 
 async function rootWith(plans = null) {
   const root = await tempDir('template-');
@@ -92,4 +94,71 @@ test('a state cell is read by its longest matching word, and anything else is un
   assert.equal(format.readState('a word no state claims'), 'unknown');
   assert.equal(format.readState(''), 'unknown');
   assert.equal(format.canonical('a word no state claims'), null);
+});
+
+test('the delivered tracker carries files and priority columns and a blocked role', async () => {
+  const { format } = await loadFormat(await rootWith());
+  assert.ok(format.filesHeaders.includes('files'));
+  assert.ok(format.priorityHeaders.includes('priority'));
+  assert.equal(format.blockedWrite, 'Blocked');
+  assert.equal(format.readState('blocked'), 'blocked');
+});
+
+test('an external template replaces the delivered body and stays inside the repository', async () => {
+  const root = await rootWith({ template: 'templates/custom.json' });
+  await mkdir(join(root, 'templates'), { recursive: true });
+  await writeFile(join(root, 'templates', 'custom.json'), JSON.stringify({ ...structuredClone(DELIVERED), name: 'custom' }));
+  const { format, error, template, config } = await loadFormat(root);
+  assert.equal(error, undefined);
+  assert.equal(format.name, 'custom');
+  assert.equal(template.path, join(root, 'templates', 'custom.json'));
+  assert.equal(config.slice.landStrategy, 'merge');
+});
+
+test('a template path that escapes the repository is refused before it is read', async () => {
+  for (const value of ['../outside.json', '/tmp/outside.json', 'docs/../../out.json']) {
+    const { error } = await loadFormat(await rootWith({ template: value }));
+    assert.ok(error, value);
+  }
+  // A symlink inside the repository is still a read outside it once resolved.
+  const root = await rootWith({ template: 'link.json' });
+  const outside = await tempDir('template-outside-');
+  await writeFile(join(outside, 't.json'), JSON.stringify(DELIVERED));
+  await symlink(join(outside, 't.json'), join(root, 'link.json'));
+  const { error } = await loadFormat(root);
+  assert.match(error, /must stay inside the repository/);
+});
+
+test('a template file that cannot be read or parsed is refused with its own reason', async () => {
+  const missing = await loadFormat(await rootWith({ template: 'templates/missing.json' }));
+  assert.match(missing.error, /could not be read/);
+  const root = await rootWith({ template: 'bad.json' });
+  await writeFile(join(root, 'bad.json'), '{ nope');
+  assert.match((await loadFormat(root)).error, /is not valid JSON/);
+  const unknownPreset = await loadFormat(await rootWith({ template: 'no-such-preset' }));
+  assert.match(unknownPreset.error, /built-in template no-such-preset could not be read/);
+});
+
+test('configuration-only keys compile to policies and never enter the template', async () => {
+  const { format, config, error } = await loadFormat(await rootWith({
+    slice: { landStrategy: 'squash', reviewGate: true },
+    selection: { strategy: 'unblock' },
+    limits: { maxFiles: 10 },
+    archivableKinds: ['plans'],
+  }));
+  assert.equal(error, undefined);
+  assert.equal(format.name, 'tracker');
+  assert.equal(config.slice.landStrategy, 'squash');
+  assert.equal(config.slice.reviewGate, true);
+  assert.equal(config.selection.strategy, 'unblock');
+  assert.equal(config.limits.maxFiles, 10);
+  assert.deepEqual(config.archivableKinds, ['plans']);
+  assert.match((await loadFormat(await rootWith({ slice: { nope: 1 } }))).error, /slice has unknown nope/);
+  assert.match((await loadFormat(await rootWith({ selection: { strategy: 'random' } }))).error, /selection.strategy must be one of/);
+});
+
+test('an x- key belongs to the repository and is carried, not compiled', async () => {
+  const { error, format } = await loadFormat(await rootWith({ 'x-mine': { anything: true } }));
+  assert.equal(error, undefined);
+  assert.equal(format.name, 'tracker');
 });

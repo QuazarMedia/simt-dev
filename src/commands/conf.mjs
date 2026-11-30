@@ -15,6 +15,8 @@ import {
 import { commitJournal, ignoreJournal, journalIgnoreNext, journaledRemoveFile, journaledWriteFile } from '../journal.mjs';
 import { diffField, emitDiffs, readBefore } from '../diff.mjs';
 import { EXIT, fail, present, writeMode } from '../output/index.mjs';
+import { PLAN_CONFIG_KEYS, planConfigProblems } from '../plan/config.mjs';
+import { loadFormat } from '../plan/template.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { invalidateCheckCache } from '../status.mjs';
 
@@ -28,10 +30,36 @@ const KEYS = new Set([
   'decisions.historicalCutoff',
   'decisions.maxRecordBytes',
   'decisions.sources',
+  ...PLAN_CONFIG_KEYS,
 ]);
 const STRUCTURED = new Set(['decisions', 'decisions.sources']);
 const NUMERIC = new Set(['historicalCutoff', 'maxRecordBytes']);
 const NULLABLE = new Set(['template', 'index']);
+const PLAN_STRUCTURED = new Set([
+  'plans',
+  'plans.directories',
+  'plans.states',
+  'plans.columns',
+  'plans.id',
+  'plans.id.headers',
+  'plans.dependency',
+  'plans.dependency.empty',
+  'plans.wave',
+  'plans.wave.label',
+  'plans.wave.members',
+  'plans.section',
+  'plans.archivableKinds',
+  'plans.limits',
+  'plans.limits.ignore',
+  'plans.selection',
+  'plans.selection.tierOrder',
+  'plans.slice',
+]);
+const PLAN_NUMERIC = new Set(['depth', 'maxFiles', 'maxFileBytes', 'maxTotalBytes', 'leaseTtlSeconds', 'briefBudget']);
+const PLAN_BOOLEAN = new Set(['notes', 'includeArchived', 'reviewGate', 'cleanupBrief', 'requireAcceptance']);
+const PLAN_CONFIG_ROOTS = new Set(['template', 'archivableKinds', 'limits', 'selection', 'slice']);
+const isPlanKey = (key) => key === 'plans' || key.startsWith('plans.');
+const planStructured = (key) => PLAN_STRUCTURED.has(key) || key.startsWith('plans.columns.');
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const reason = (error) => String(error?.message ?? error).split('\n')[0];
 const keyList = [...KEYS].join(', ');
@@ -101,12 +129,70 @@ function renderShow(payload) {
   return lines.join('\n');
 }
 
+function declaredAt(value, path) {
+  let node = value;
+  for (const segment of path) {
+    if (!isObject(node) || !Object.hasOwn(node, segment)) return undefined;
+    node = node[segment];
+  }
+  return node;
+}
+
+function renderPlanShow(payload) {
+  const lines = [
+    `key        ${payload.key}`,
+    `value      ${JSON.stringify(payload.value)}`,
+    `origin     ${payload.origin}`,
+  ];
+  if (payload.ok === false) lines.push(...payload.problems.map((problem) => `problem    ${problem}`));
+  return lines.join('\n');
+}
+
+async function showPlan(root, loaded, key, flags) {
+  const problems = loaded.exists && loaded.manifest === null ? [...loaded.problems] : [];
+  const declared = loaded.manifest === null ? undefined : declaredAt(loaded.manifest, ['plans']);
+  if (declared !== undefined) problems.push(...planConfigProblems(declared));
+  let resolved = null;
+  if (problems.length === 0) {
+    resolved = await loadFormat(root);
+    if (resolved.error) problems.push(resolved.error);
+  }
+  let shown;
+  if (key === 'plans') {
+    shown = declared !== undefined ? { value: declared, origin: 'manifest' } : { value: null, origin: 'default' };
+  } else {
+    const path = key.slice('plans.'.length).split('.');
+    const value = declared === undefined ? undefined : declaredAt(declared, path);
+    if (value !== undefined) {
+      shown = { value, origin: 'manifest' };
+    } else {
+      // Config-only keys default from the compiled policies; template sections
+      // default from the delivered body the compiler actually read.
+      const defaults = resolved !== null && !resolved.error
+        ? (PLAN_CONFIG_ROOTS.has(path[0]) ? resolved.config : resolved.templateBody)
+        : null;
+      shown = { value: defaults === null ? null : declaredAt(defaults, path) ?? null, origin: 'default' };
+    }
+  }
+  const payload = {
+    ok: problems.length === 0,
+    command: 'conf show',
+    root,
+    key,
+    ...shown,
+    ...(problems.length === 0 ? {} : { problems }),
+  };
+  present(payload, () => renderPlanShow(payload), flags);
+  return problems.length === 0 ? EXIT.OK : EXIT.CONFIG;
+}
+
 export async function confShowCommand(args, flags) {
   if (args.length > 1) return fail('conf show takes at most one key', EXIT.USAGE, `run: ${CLI} conf show [key]`);
   const key = args[0] ?? 'decisions';
   if (!KEYS.has(key)) return unknownKey(key);
   const root = commandRoot(flags);
   const loaded = await loadManifest(root);
+  if (isPlanKey(key)) return showPlan(root, loaded, key, flags);
   const resolved = await resolveDecisionSources(root);
   const shown = shownValue(loaded.manifest, resolved, key);
   const payload = {
@@ -126,24 +212,65 @@ export async function confLintCommand(args, flags) {
   if (args.length > 0) return fail('conf lint takes no arguments', EXIT.USAGE, `run: ${CLI} conf lint`);
   const root = commandRoot(flags);
   const resolved = await resolveDecisionSources(root);
+  const problems = [...resolved.problems];
+  const loaded = await loadManifest(root);
+  if (loaded.exists && loaded.manifest === null) {
+    for (const problem of loaded.problems) if (!problems.includes(problem)) problems.push(problem);
+  } else {
+    const declared = loaded.manifest === null ? undefined : declaredAt(loaded.manifest, ['plans']);
+    if (declared !== undefined) {
+      const planProblems = planConfigProblems(declared);
+      problems.push(...planProblems);
+      if (planProblems.length === 0) {
+        const compiled = await loadFormat(root);
+        if (compiled.error) problems.push(compiled.error);
+      }
+    }
+  }
+  const ok = problems.length === 0;
   const payload = {
-    ok: resolved.ok,
+    ok,
     command: 'conf lint',
     root,
-    problems: resolved.problems,
+    problems,
     resolved: resolvedFacts(resolved),
   };
   present(
     payload,
-    () => resolved.ok
+    () => ok
       ? `ok  ${resolved.sources.length} decision source(s); configuration resolves inside the repository`
-      : ['invalid  decision configuration', ...resolved.problems.map((problem) => `problem  ${problem}`)].join('\n'),
+      : ['invalid  configuration', ...problems.map((problem) => `problem  ${problem}`)].join('\n'),
     flags,
   );
-  return resolved.ok ? EXIT.OK : EXIT.CONFIG;
+  return ok ? EXIT.OK : EXIT.CONFIG;
 }
 
 function parseValue(key, raw) {
+  if (isPlanKey(key)) {
+    const leaf = key.split('.').at(-1);
+    if (planStructured(key) || PLAN_NUMERIC.has(leaf)) {
+      try {
+        return { value: JSON.parse(raw) };
+      } catch (error) {
+        return { error: `${key} must be JSON: ${reason(error)}` };
+      }
+    }
+    if (PLAN_BOOLEAN.has(leaf)) {
+      if (raw === 'true') return { value: true };
+      if (raw === 'false') return { value: false };
+      return { error: `${key} must be true or false` };
+    }
+    if (raw.startsWith('"')) {
+      try {
+        const value = JSON.parse(raw);
+        if (typeof value !== 'string') return { error: `${key} must be a string` };
+        return { value };
+      } catch (error) {
+        return { error: `${key} must be a string: ${reason(error)}` };
+      }
+    }
+    return { value: raw };
+  }
   if (STRUCTURED.has(key) || NUMERIC.has(key.slice('decisions.'.length))) {
     try {
       return { value: JSON.parse(raw) };
@@ -167,21 +294,36 @@ function parseValue(key, raw) {
 
 function propose(manifest, key, value, unset) {
   const next = { ...manifest };
-  if (key === 'decisions') {
-    if (unset) delete next.decisions;
-    else next.decisions = value;
+  const [section, ...path] = key.split('.');
+  if (path.length === 0) {
+    if (unset) delete next[section];
+    else next[section] = value;
     return { next };
   }
-  const field = key.slice('decisions.'.length);
-  const current = next.decisions;
+  const current = next[section];
   if (unset && current === undefined) return { next: manifest };
   if (current !== undefined && !isObject(current)) {
-    return { error: `decisions must be an object before ${key} can be changed` };
+    return { error: `${section} must be an object before ${key} can be changed` };
   }
   const declaration = { ...(current ?? {}) };
-  if (unset) delete declaration[field];
-  else declaration[field] = value;
-  next.decisions = declaration;
+  let node = declaration;
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const segment = path[i];
+    const child = node[segment];
+    if (child === undefined) {
+      if (unset) return { next: manifest };
+      node[segment] = {};
+    } else if (!isObject(child)) {
+      return { error: `${section}.${path.slice(0, i + 1).join('.')} must be an object before ${key} can be changed` };
+    } else {
+      node[segment] = { ...child };
+    }
+    node = node[segment];
+  }
+  const leaf = path[path.length - 1];
+  if (unset) delete node[leaf];
+  else node[leaf] = value;
+  next[section] = declaration;
   return { next };
 }
 
@@ -237,7 +379,15 @@ async function writeConfig(sub, args, flags) {
 
   const manifest = loaded.manifest ?? {};
   const proposal = propose(manifest, key, value, sub === 'unset');
-  if (proposal.error) return fail(proposal.error, EXIT.CONFIG, `set ${key} to a valid value, or unset decisions as a whole`);
+  if (proposal.error) return fail(proposal.error, EXIT.CONFIG, `set ${key} to a valid value, or unset ${key.split('.')[0]} as a whole`);
+  if (Object.hasOwn(proposal.next, 'plans') && proposal.next.plans !== undefined) {
+    const problems = planConfigProblems(proposal.next.plans);
+    if (problems.length > 0) {
+      return fail(problems.join('; '), EXIT.CONFIG, 'repair the proposed plans configuration; nothing was written');
+    }
+    const compiled = await loadFormat(root, { declaration: proposal.next.plans });
+    if (compiled.error) return fail(compiled.error, EXIT.CONFIG, compiled.remedy);
+  }
   const changed = JSON.stringify(manifest) !== JSON.stringify(proposal.next);
   const resolved = await resolveDecisionDeclaration(root, proposal.next.decisions);
   if (!resolved.ok) {

@@ -8,25 +8,34 @@
 // key, because a key this tool does not write belongs to the repository.
 
 import { readFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CLI } from '../name.mjs';
 import { manifestPath, readManifest } from '../projection/manifest.mjs';
+import { within } from '../trust/paths.mjs';
+import {
+  compilePlanConfig,
+  DEFAULT_PLAN_TEMPLATE,
+  PLAN_COLUMN_KEYS,
+  PLAN_DEPENDENCY_KEYS,
+  PLAN_DIRECTORY_KEYS,
+  PLAN_ID_KEYS,
+  PLAN_SECTION_KEYS,
+  PLAN_STATE_KEYS,
+  PLAN_TEMPLATE_KEYS,
+  PLAN_WAVE_KEYS,
+  planConfigProblems,
+  planDefaults,
+  planTemplateOverlay,
+} from './config.mjs';
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BUILTIN_DIR = join(PACKAGE_ROOT, 'templates', 'plan');
+const MAX_PLAN_TEMPLATE_BYTES = 1024 * 1024;
 
-export const DEFAULT_TEMPLATE = 'tracker';
-
-const KNOWN = new Set(['$comment', 'name', 'directories', 'id', 'columns', 'states', 'ready', 'dependency', 'wave', 'section']);
-const ID_KEYS = new Set(['pattern', 'headers']);
-const COLUMN_KEYS = new Set(['state', 'depends', 'title', 'evidence', 'tier', 'lane', 'reviewer']);
-const DIRECTORY_KEYS = new Set(['kind', 'word', 'path']);
-const STATE_KEYS = new Set(['id', 'write', 'read', 'satisfies', 'role']);
-const DEPENDENCY_KEYS = new Set(['empty', 'separators', 'notes', 'group']);
-const WAVE_KEYS = new Set(['label', 'members']);
-const SECTION_KEYS = new Set(['depth']);
+export const DEFAULT_TEMPLATE = DEFAULT_PLAN_TEMPLATE;
 
 // Read once, at load. Help and the parser have to name the same directories,
 // and a second copy of this JSON in code would be the one that drifted.
@@ -61,17 +70,16 @@ function bad(source, message) {
 function overlay(base, extra) {
   const out = structuredClone(base);
   for (const [key, value] of Object.entries(extra)) {
-    if (value && typeof value === 'object' && !Array.isArray(value) && out[key] && typeof out[key] === 'object' && !Array.isArray(out[key])) {
-      out[key] = overlay(out[key], value);
-    } else {
-      out[key] = value;
-    }
+    const merged = value && typeof value === 'object' && !Array.isArray(value) && out[key] && typeof out[key] === 'object' && !Array.isArray(out[key])
+      ? overlay(out[key], value)
+      : value;
+    Object.defineProperty(out, key, { value: merged, enumerable: true, configurable: true, writable: true });
   }
   return out;
 }
 
 function unknownKeys(value, allowed) {
-  return Object.keys(value).filter((key) => !allowed.has(key));
+  return Object.keys(value).filter((key) => !allowed.has(key) && !key.startsWith('x-'));
 }
 
 function headers(source, value, field, { allowEmpty = false } = {}) {
@@ -123,7 +131,7 @@ function compileDirectories(source, value, root) {
     const entry = value[i];
     const where = `directories[${i}]`;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return bad(source, `${where} must be an object`);
-    const extra = unknownKeys(entry, DIRECTORY_KEYS);
+    const extra = unknownKeys(entry, PLAN_DIRECTORY_KEYS);
     if (extra.length > 0) return bad(source, `${where} has unknown ${extra.join(', ')}`);
     if (typeof entry.kind !== 'string' || !/^[a-z][a-z0-9-]*$/.test(entry.kind)) {
       return bad(source, `${where}.kind must be a lower-case word`);
@@ -159,7 +167,7 @@ function compileStates(source, value) {
     const entry = value[i];
     const where = `states[${i}]`;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return bad(source, `${where} must be an object`);
-    const extra = unknownKeys(entry, STATE_KEYS);
+    const extra = unknownKeys(entry, PLAN_STATE_KEYS);
     if (extra.length > 0) return bad(source, `${where} has unknown ${extra.join(', ')}`);
     if (typeof entry.id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(entry.id)) return bad(source, `${where}.id must be a lower-case word`);
     if (typeof entry.write !== 'string' || entry.write.trim() === '' || /[|\n\r]/.test(entry.write)) {
@@ -200,14 +208,14 @@ function compileStates(source, value) {
 
 function compile(body, source, root) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return bad(source, 'the template must be a JSON object');
-  const extra = unknownKeys(body, KNOWN);
+  const extra = unknownKeys(body, PLAN_TEMPLATE_KEYS);
   if (extra.length > 0) return bad(source, `unknown ${extra.join(', ')}`);
   for (const [key, allowed] of [
-    ['id', ID_KEYS],
-    ['columns', COLUMN_KEYS],
-    ['dependency', DEPENDENCY_KEYS],
-    ['wave', WAVE_KEYS],
-    ['section', SECTION_KEYS],
+    ['id', PLAN_ID_KEYS],
+    ['columns', PLAN_COLUMN_KEYS],
+    ['dependency', PLAN_DEPENDENCY_KEYS],
+    ['wave', PLAN_WAVE_KEYS],
+    ['section', PLAN_SECTION_KEYS],
   ]) {
     const value = body[key];
     if (value == null) return bad(source, `${key} is missing`);
@@ -237,6 +245,10 @@ function compile(body, source, root) {
   if (laneHeaders.error) return laneHeaders;
   const reviewerHeaders = headers(source, body.columns.reviewer, 'columns.reviewer', { allowEmpty: true });
   if (reviewerHeaders.error) return reviewerHeaders;
+  const filesHeaders = headers(source, body.columns.files, 'columns.files', { allowEmpty: true });
+  if (filesHeaders.error) return filesHeaders;
+  const priorityHeaders = headers(source, body.columns.priority, 'columns.priority', { allowEmpty: true });
+  if (priorityHeaders.error) return priorityHeaders;
   const waveLabel = headers(source, body.wave.label, 'wave.label');
   if (waveLabel.error) return waveLabel;
   const waveMembers = headers(source, body.wave.members, 'wave.members');
@@ -298,6 +310,7 @@ function compile(body, source, root) {
       // in-progress spelling it can read, and `plan done` fails closed on a
       // word the template never defined.
       startedWrite: roles.get('started') ?? null,
+      blockedWrite: roles.get('blocked') ?? null,
       roleIds,
       stateNames: states.stateNames,
       satisfies: states.satisfies,
@@ -314,6 +327,8 @@ function compile(body, source, root) {
       tierHeaders: tierHeaders.names,
       laneHeaders: laneHeaders.names,
       reviewerHeaders: reviewerHeaders.names,
+      filesHeaders: filesHeaders.names,
+      priorityHeaders: priorityHeaders.names,
       waveLabel: waveLabel.names,
       waveMembers: waveMembers.names,
       crossRe,
@@ -340,29 +355,108 @@ function compile(body, source, root) {
   };
 }
 
+async function readTemplateFile(root, value, manifest) {
+  const path = resolve(root, value);
+  const contained = within(root, path);
+  if (!contained.ok) return bad(`${manifest} plans`, `template must stay inside the repository: ${contained.reason}`);
+  let handle;
+  try {
+    handle = await open(path, 'r');
+  } catch (error) {
+    return bad(`${manifest} plans`, `template ${value} could not be read (${error.message})`);
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return bad(`${manifest} plans`, `template ${value} must name a regular file`);
+    if (info.size > MAX_PLAN_TEMPLATE_BYTES) return bad(`${manifest} plans`, `template ${value} exceeds ${MAX_PLAN_TEMPLATE_BYTES} bytes`);
+    const chunks = [];
+    const buffer = Buffer.alloc(64 * 1024);
+    let total = 0;
+    while (total <= MAX_PLAN_TEMPLATE_BYTES) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_PLAN_TEMPLATE_BYTES) return bad(`${manifest} plans`, `template ${value} exceeds ${MAX_PLAN_TEMPLATE_BYTES} bytes`);
+      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
+    }
+    try {
+      return { body: JSON.parse(Buffer.concat(chunks, total).toString('utf8')) };
+    } catch (error) {
+      return bad(value, `is not valid JSON (${error.message})`);
+    }
+  } catch (error) {
+    return bad(`${manifest} plans`, `template ${value} could not be read (${error.message})`);
+  } finally {
+    await handle.close();
+  }
+}
+
+function defaultFormat(root) {
+  return {
+    ...compile(DEFAULT_BODY, `the ${DEFAULT_TEMPLATE} plan template`, root),
+    config: planDefaults(),
+    template: { name: DEFAULT_TEMPLATE, path: null, source: `the ${DEFAULT_TEMPLATE} plan template` },
+    templateBody: structuredClone(DEFAULT_BODY),
+  };
+}
+
 /**
  * The format for this repository.
  *
  * The delivered template applies when the manifest has no `plans` key, and
- * when there is no manifest. The key overlays the delivered template: a
- * section it names replaces that section. A key that cannot be read is an
- * error. Falling back to the delivered template would index the wrong
- * directories and mark the wrong row.
+ * when there is no manifest. A selected template replaces the delivered body;
+ * inline template sections overlay it. Configuration-only keys never enter the
+ * compiler. A key that cannot be read is an error rather than a silent fallback.
  *
- * @returns {Promise<{format: object}|{error: string, remedy: string}>}
+ * @returns {Promise<{format: object, config: object, template: object, templateBody: object}|{error: string, remedy: string}>}
  */
-export async function loadFormat(root) {
+export async function loadFormat(root, options = {}) {
   if (!DEFAULT_BODY || typeof DEFAULT_BODY !== 'object') {
     return bad(`the ${DEFAULT_TEMPLATE} plan template`, 'is not a JSON object');
   }
-  const { manifest, exists, error } = await readManifest(root);
-  if (!error && (!exists || manifest?.plans == null)) {
-    return compile(DEFAULT_BODY, `the ${DEFAULT_TEMPLATE} plan template`, root);
-  }
+  // An explicit declaration (even undefined) means the caller already read the
+  // manifest; only an absent options key lets this function read it again.
+  const override = Object.hasOwn(options, 'declaration');
+  let declaration = options.declaration;
   const file = basename(await manifestPath(root));
-  if (error) return bad(file, error);
-  if (typeof manifest.plans !== 'object' || Array.isArray(manifest.plans)) {
-    return bad(`${file} plans`, 'must be an object');
+  if (!override) {
+    const { manifest, exists, error } = await readManifest(root);
+    if (error) return bad(file, error);
+    if (!exists || manifest === null) return defaultFormat(root);
+    if (!Object.hasOwn(manifest, 'plans') || manifest.plans === undefined) return defaultFormat(root);
+    declaration = manifest.plans;
   }
-  return compile(overlay(DEFAULT_BODY, manifest.plans), `${file} plans`, root);
+  if (declaration === undefined) return defaultFormat(root);
+  const problems = planConfigProblems(declaration);
+  if (problems.length > 0) return bad(`${file} plans`, problems[0]);
+
+  let body = DEFAULT_BODY;
+  let template = { name: DEFAULT_TEMPLATE, path: null, source: `the ${DEFAULT_TEMPLATE} plan template` };
+  if (declaration.template !== undefined) {
+    if (/^[a-z][a-z0-9-]*$/.test(declaration.template)) {
+      try {
+        body = readJson(join(BUILTIN_DIR, `${declaration.template}.json`));
+      } catch (error) {
+        return bad(`${file} plans`, `built-in template ${declaration.template} could not be read (${error.message})`);
+      }
+      template = { name: declaration.template, path: null, source: declaration.template };
+    } else {
+      const loaded = await readTemplateFile(root, declaration.template, file);
+      if (loaded.error) return loaded;
+      const templateProblems = planConfigProblems(loaded.body, { templateOnly: true });
+      if (templateProblems.length > 0) return bad(declaration.template, templateProblems[0]);
+      body = loaded.body;
+      template = { name: basename(declaration.template, '.json'), path: resolve(root, declaration.template), source: declaration.template };
+    }
+  }
+
+  const templateBody = overlay(body, planTemplateOverlay(declaration));
+  const compiled = compile(templateBody, `${file} plans`, root);
+  if (compiled.error) return compiled;
+  return {
+    ...compiled,
+    config: compilePlanConfig(declaration),
+    template,
+    templateBody,
+  };
 }

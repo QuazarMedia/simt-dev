@@ -7,6 +7,8 @@
 // the state the gate found. Staleness is HEAD-deep only: a new commit marks
 // the line, hand edits stay the documented blind spot.
 
+import './isolate.mjs';
+
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';

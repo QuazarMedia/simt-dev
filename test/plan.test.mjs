@@ -684,7 +684,7 @@ test('plan labels: reports the labels the template gives, beside the ones a docu
   const { stdout } = cli(['plan', 'labels', '--root', root]);
   assert.match(stdout, /template tracker/);
   assert.match(stdout, /tier\s+tier, model tier, class, effort/);
-  assert.match(stdout, /states\s+Queued, In progress, To review, Complete, Accepted/);
+  assert.match(stdout, /states\s+Queued, In progress, Blocked, To review, Complete, Accepted/);
   assert.match(stdout, /tier:\s+tier/);
 });
 

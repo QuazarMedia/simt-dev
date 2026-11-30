@@ -21,6 +21,8 @@
 // presence would not notice a resolver that returned everything, so `reject` is half
 // the corpus.
 
+import './isolate.mjs';
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFile } from 'node:child_process';

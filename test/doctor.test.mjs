@@ -7,6 +7,8 @@
 // config and a missing shared copy are not. The unsafe set is untouchable under
 // every flag combination, and the preview writes nothing.
 
+import './isolate.mjs';
+
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';

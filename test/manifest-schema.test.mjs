@@ -52,6 +52,17 @@ test('a key this tool does not know is not a problem', () => {
   assert.deepEqual(manifestProblems({ id: 'x', note: 'kept by hand' }), []);
 });
 
+test('the plans key is typed: unknown sections and impossible policies are named', () => {
+  assert.deepEqual(manifestProblems({ plans: { slice: { landStrategy: 'squash' } } }), []);
+  assert.deepEqual(manifestProblems({ plans: { 'x-mine': true } }), [], 'an x- key belongs to the repository');
+  assert.deepEqual(manifestProblems({ plans: [] }), ['plans must be an object']);
+  assert.deepEqual(manifestProblems({ plans: { colours: {} } }), ['unknown colours']);
+  assert.deepEqual(manifestProblems({ plans: { slice: { landStrategy: 'rebase' } } }), ['slice.landStrategy must be one of merge, squash, ff-only, branch']);
+  assert.deepEqual(manifestProblems({ plans: { selection: { strategy: 'random' } } }), ['selection.strategy must be one of order, critical-path, unblock, tier-first']);
+  assert.deepEqual(manifestProblems({ plans: { limits: { maxFiles: 0 } } }), ['limits.maxFiles must be a positive safe integer']);
+  assert.deepEqual(manifestProblems({ plans: { template: '../outside.json' } }), ['template must not contain a ".." segment']);
+});
+
 test('the manifest this repository carries has no problems', async () => {
   // The test that would have caught this table being written from memory: the first
   // draft called `limits.fileLines` a positive integer and `surfaces` an object, and

@@ -171,6 +171,8 @@ export const BOOL_FLAGS = new Set([
   'allow-busy-lane',
   // slice finish: transition into the review state instead of Complete.
   'review',
+  // slice start / brief: opt out of building a cold index (`--no-index`).
+  'index',
 ]);
 
 export const VALUE_FLAGS = new Set([

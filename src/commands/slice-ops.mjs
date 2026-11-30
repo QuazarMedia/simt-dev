@@ -1,12 +1,13 @@
 // Operational lifecycle commands for slices: `status`, `block`, and `gc`.
 
 import { existsSync } from 'node:fs';
-import { readdir, readFile, rm, stat } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
 
 import { readLeases, withLeaseLock, writeLeases } from '../lease.mjs';
 import { CLI } from '../name.mjs';
-import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
+import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
+import { assembleSliceBrief } from '../plan/brief.mjs';
 import { planDone } from '../plan/index.mjs';
 import { loadPlanState } from '../plan/state.mjs';
 import { loadFormat } from '../plan/template.mjs';
@@ -20,6 +21,7 @@ import {
   loadSliceConfig,
   mainCheckout,
   places,
+  readSliceRecord,
   recordBase,
   releaseSlice,
   removeIfPresent,
@@ -27,6 +29,7 @@ import {
   sliceSession,
   validateContainment,
   validateSliceId,
+  writeSliceRecord,
 } from './slice-shared.mjs';
 
 async function listDirSafe(dir) {
@@ -465,5 +468,118 @@ export async function gcSlices(root, flags) {
     `pruned   ${staleAdmin.length} stale git admin entry(s)`,
     ...(skippedWorktrees.length > 0 ? [`skipped  ${skippedWorktrees.map((s) => `${s.path} (${s.reason})`).join('; ')}`] : []),
   ].join('\n'));
+  return EXIT.OK;
+}
+
+export async function briefSlice(root, id, flags) {
+  const slugCheck = validateSliceId(id);
+  if (slugCheck.error) return fail(slugCheck.error, EXIT.USAGE, slugCheck.remedy);
+
+  const main = await mainCheckout(root);
+  const sliceConfig = await loadSliceConfig(main);
+  const contained = validateContainment(main, id, sliceConfig);
+  if (contained.error) return fail(contained.error, EXIT.USAGE, contained.remedy);
+
+  const budget = flags.budget !== undefined && flags.budget !== null && flags.budget !== ''
+    ? Number(flags.budget)
+    : (sliceConfig.briefBudget ?? 4096);
+  if (!Number.isSafeInteger(budget) || budget < 0) {
+    return fail(`invalid --budget ${JSON.stringify(flags.budget)}: expected a non-negative integer`, EXIT.USAGE, `example: run: ${CLI} slice brief ${id} --budget 4096`);
+  }
+
+  const docFilter = flags.doc ?? null;
+  const resolved = await resolveSlice(main, id, docFilter);
+  const record = resolved.error ? await readSliceRecord(main, id) : null;
+  const promptMode = record !== null && record.kind !== 'tracked';
+  if (resolved.error && !promptMode) {
+    return fail(resolved.error, EXIT.USAGE, resolved.remedy);
+  }
+
+  const title = promptMode ? record.title : resolved.slice.title;
+  const doc = promptMode ? null : resolved.slice.doc;
+  const { branch, worktree } = places(main, id, sliceConfig);
+  const { briefPath } = briefPlace(main, id);
+  const briefRel = relative(main, briefPath).split(sep).join('/');
+  const mainHead = await gitText(main, ['rev-parse', 'HEAD']).catch(() => null);
+
+  let existingText = null;
+  let briefMtime = null;
+  try {
+    const st = await stat(briefPath);
+    briefMtime = st.mtimeMs;
+    existingText = await readFile(briefPath, 'utf8');
+  } catch {
+    existingText = null;
+  }
+
+  let stale = existingText === null;
+  if (!stale && !promptMode && resolved.slice.path) {
+    const docStat = await stat(resolved.slice.path).catch(() => null);
+    if (docStat && briefMtime !== null && docStat.mtimeMs > briefMtime) stale = true;
+  }
+  if (!stale && record?.briefHead && mainHead && record.briefHead !== mainHead) {
+    stale = true;
+  }
+
+  if (existingText !== null && flags.refresh !== true) {
+    if (isJson(flags)) {
+      emitJson({
+        ok: true,
+        command: 'slice brief',
+        root,
+        id,
+        refreshed: false,
+        stale,
+        path: briefRel,
+        bytes: Buffer.byteLength(existingText, 'utf8'),
+        budget,
+        text: existingText,
+        ...(stale ? { remedy: `run: ${CLI} slice brief ${id} --refresh` } : {}),
+      });
+      return EXIT.OK;
+    }
+    if (stale) note(`note     brief is stale (tracker or HEAD moved); refresh with: ${CLI} slice brief ${id} --refresh`);
+    emit(existingText);
+    return EXIT.OK;
+  }
+
+  const assembled = await assembleSliceBrief({
+    main,
+    id,
+    title,
+    doc,
+    slice: promptMode ? null : resolved.slice,
+    worktree,
+    branch,
+    budget,
+    build: flags.index !== false,
+  });
+  await mkdir(dirname(briefPath), { recursive: true });
+  await writeFile(briefPath, assembled.text, 'utf8');
+  if (record !== null) {
+    await writeSliceRecord(main, id, { ...record, briefHead: mainHead }).catch(() => {});
+  }
+
+  if (assembled.fallback && assembled.cold) {
+    note(`note     index at ${main} is cold; brief carries SLICE CONTRACT only (run \`${CLI} index\` for retrieval)`);
+  }
+  if (isJson(flags)) {
+    emitJson({
+      ok: true,
+      command: 'slice brief',
+      root,
+      id,
+      refreshed: true,
+      stale: false,
+      path: briefRel,
+      bytes: assembled.bytes,
+      budget,
+      cold: assembled.cold,
+      fallback: assembled.fallback,
+      text: assembled.text,
+    });
+    return EXIT.OK;
+  }
+  emit(assembled.text);
   return EXIT.OK;
 }

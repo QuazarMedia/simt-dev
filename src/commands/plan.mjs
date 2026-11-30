@@ -175,12 +175,22 @@ function awaitingLines(result) {
   ];
 }
 
+function cycleLines(result) {
+  if (!result.cycles?.length) return [];
+  return [
+    '',
+    'cycles:',
+    ...result.cycles.map((cycle) => `  ${cycle.chain.join(' -> ')}`),
+  ];
+}
+
 async function runNext(root, id, flags) {
   const result = await planNext(root, id, {
     tier: flags.tier ?? null,
     wave: flags.wave ?? null,
     lane: flags.lane ?? null,
     doc: flags.doc ?? null,
+    strategy: flags.strategy ?? null,
     includeArchived: flags.includeArchived === true ? true : null,
   });
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
@@ -197,11 +207,13 @@ async function runNext(root, id, flags) {
         lines.push(`  ${row.id}  ${row.doc}  depends on: ${row.dependsOn || '(none)'}${unknown}`);
       }
     }
+    lines.push(...cycleLines(result));
     lines.push(...awaitingLines(result));
     emit(lines.join('\n'));
     return EXIT.OK;
   }
   const next = result.next;
+  const sel = result.selection;
   const head = [
     `repo     ${root}`,
     `slice    ${next.id}  ${next.doc}`,
@@ -212,8 +224,10 @@ async function runNext(root, id, flags) {
     ...(next.waves?.length ? [`wave     ${next.waves.join(", ")}`] : []),
     `depends  ${next.dependsOn || '(none)'}`,
     `bytes    ${next.sectionBytes}`,
+    ...(sel ? [`select   ${sel.strategy}  score=${sel.score}  unblocks=${sel.unblocks}  depth=${sel.criticalDepth}  tie=${sel.tieBreaker}`] : []),
     '',
     next.section || '(no section for this id)',
+    ...cycleLines(result),
     ...awaitingLines(result),
   ];
   emit(head.join('\n'));

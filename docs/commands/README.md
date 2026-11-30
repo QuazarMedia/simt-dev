@@ -224,7 +224,7 @@ simt plan archive <id>                                                          
 simt plan done <id> [<sha>] [--doc <name>] --yes                                                                                             # mark one tracker row complete, with its SHA and its evidence
 simt plan labels                                                                                                                             # the header each tracker column matched, and the labels this repository configured
 simt plan list [--all | --archived]                                                                                                          # list available plans, research and reviews, with archives counted unless requested
-simt plan next [<id>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>]                                                         # one ready slice's section, or the one named, inside a tier, a wave or a lane
+simt plan next [<id>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>] [--strategy <name>]                                     # one ready slice's section, or the one named, inside a tier, a wave or a lane
 simt plan status                                                                                                                             # count the tracker rows, the share of the plan done, and its tiers, waves and lanes
 
 # plugin

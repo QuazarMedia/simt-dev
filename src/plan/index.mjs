@@ -1,7 +1,14 @@
 // Plan and tracker index: thin public facade over parser, documents, and writer.
 
 import { CLI } from '../name.mjs';
+import { PLAN_SELECTION_STRATEGIES } from './config.mjs';
 import { readDocuments } from './documents.mjs';
+import {
+  buildPlanGraph,
+  compareByStrategy,
+  selectionInfo,
+  validateSelectionStrategy,
+} from './graph.mjs';
 import {
   compareSlice,
   findColumn,
@@ -13,6 +20,7 @@ import {
   parseDocument,
   parseSliceRef,
   sectionFor,
+  sliceKey,
   splitRow,
 } from './parser.mjs';
 import { loadFormat } from './template.mjs';
@@ -354,38 +362,87 @@ function scopeNote(opts) {
   return parts.length === 0 ? '' : ` in ${parts.join(' and ')}`;
 }
 
-export async function planNext(root, id = null, { tier = null, wave = null, lane = null, doc = null, includeArchived = null } = {}) {
+export async function planNext(
+  root,
+  id = null,
+  { tier = null, wave = null, lane = null, doc = null, strategy = null, includeArchived = null } = {},
+) {
   const loaded = await loadPlanState(root);
   if (loaded.error) return loaded;
   const { slices, diagnostics, format, config } = loaded;
+  const activeStrategy = strategy ?? config?.selection?.strategy ?? 'order';
+  if (!validateSelectionStrategy(activeStrategy)) {
+    return {
+      root,
+      error: `unknown selection strategy ${activeStrategy}`,
+      remedy: `use one of: ${PLAN_SELECTION_STRATEGIES.join(', ')}`,
+    };
+  }
+  const tierOrder = config?.selection?.tierOrder ?? [];
   const allowArchived = includeArchived === null ? Boolean(config?.selection?.includeArchived) : Boolean(includeArchived);
+  const graph = buildPlanGraph(slices, format);
   if (id) {
     const ref = parseSliceRef(id, doc);
     const hits = hitsFor(slices, id, doc, { includeArchived: allowArchived });
     if (hits.length === 0) return { root, ...missing(ref.id, ref.doc) };
     if (hits.length > 1) return { root, ...ambiguous(ref.id, hits) };
-    return { root, next: publicSlice(hits[0]), reason: null, diagnostics };
+    return {
+      root,
+      next: publicSlice(hits[0]),
+      selection: null,
+      cycles: graph.cyclesFor(hits),
+      reason: null,
+      diagnostics,
+    };
   }
   const candidatePool = allowArchived ? slices : slices.filter((slice) => !slice.archived);
   const scope = (slice) => inTier(slice, tier) && inWave(slice, wave) && inLane(slice, lane) && matchesDoc(slice, doc);
+  const scopedPool = candidatePool.filter(scope);
+  const cycles = graph.cyclesFor(scopedPool);
   const reviewState = format.roleIds.get('review') ?? null;
-  const awaiting = reviewState === null ? [] : candidatePool.filter((slice) => slice.state === reviewState && scope(slice));
+  const awaiting = reviewState === null ? [] : scopedPool.filter((slice) => slice.state === reviewState);
   const awaitingReview = () => awaiting.map((s) => ({ id: s.id, doc: s.docName, reviewer: s.reviewer === '' ? null : s.reviewer }));
-  const ready = candidatePool.filter((slice) => slice.ready && scope(slice)).sort(compareSlice);
-  if (ready.length > 0) return { root, next: publicSlice(ready[0]), reason: null, awaitingReview: awaitingReview(), diagnostics };
-  const waiting = candidatePool.filter((slice) => slice.state === format.ready && scope(slice)).sort(compareSlice);
+  const ready = scopedPool
+    .filter((slice) => graph.isReady(slice))
+    .sort((a, b) => compareByStrategy(a, b, graph, activeStrategy, tierOrder));
+  if (ready.length > 0) {
+    const chosen = ready[0];
+    return {
+      root,
+      next: publicSlice(chosen),
+      selection: selectionInfo(chosen, graph, activeStrategy, tierOrder),
+      cycles,
+      reason: null,
+      awaitingReview: awaitingReview(),
+      diagnostics,
+    };
+  }
+  const waiting = scopedPool
+    .filter((slice) => slice.state === format.ready && !graph.inCycle.has(sliceKey(slice.docPath, slice.id)))
+    .sort(compareSlice);
   const label = (format.stateNames[format.order.indexOf(format.ready)] ?? format.ready).toLowerCase();
   const where = scopeNote({ tier, wave, lane, doc });
-  const reason = waiting.length === 0 ? `no ${label} slices${where}` : `no ${label} slice has its dependencies complete${where}`;
+  const reason = waiting.length === 0
+    ? (cycles.length > 0 ? `dependency cycle blocks ${label} slices${where}` : `no ${label} slices${where}`)
+    : `no ${label} slice has its dependencies complete${where}`;
   return {
     root,
     next: null,
+    selection: null,
     reason,
     tier: tier ?? null,
     wave: wave ?? null,
     lane: lane ?? null,
     awaitingReview: awaitingReview(),
-    blocked: waiting.map((s) => ({ key: s.key, id: s.id, doc: s.docName, dependsOn: s.dependsOn, unknownDependencies: s.unknownDeps })),
+    blocked: waiting.map((s) => ({
+      key: s.key,
+      id: s.id,
+      doc: s.docName,
+      dependsOn: s.dependsOn,
+      unknownDependencies: s.unknownDeps,
+      blockers: graph.metricFor(s)?.blockers ?? [],
+    })),
+    cycles,
     diagnostics,
   };
 }

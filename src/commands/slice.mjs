@@ -5,7 +5,7 @@ import { EXIT, fail } from '../output/index.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { abandonSlice } from './slice-abandon.mjs';
 import { finishSlice } from './slice-finish.mjs';
-import { blockSlice, gcSlices, statusSlices } from './slice-ops.mjs';
+import { blockSlice, briefSlice, gcSlices, statusSlices } from './slice-ops.mjs';
 import {
   mainCheckout,
   places,
@@ -63,6 +63,11 @@ export async function sliceCommand(sub, args, flags) {
   }
   if (sub === 'gc') {
     return gcSlices(root, flags);
+  }
+  if (sub === 'brief') {
+    const id = args[0];
+    if (!id) return fail(`${CLI} slice brief needs a slice id`, EXIT.USAGE, `run: ${CLI} plan next`);
+    return briefSlice(root, id, flags);
   }
   return fail(
     `unknown slice subcommand ${sub}`,

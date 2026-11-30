@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative } from 'node:path';
 
-import { assembleBrief } from '../brief/assemble.mjs';
+import { assembleSliceBrief } from '../plan/brief.mjs';
 import { DEFAULT_TTL_SECONDS } from '../lease.mjs';
 import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
@@ -117,7 +117,6 @@ export async function startSlice(root, id, flags, prompt) {
   const { briefPath } = briefPlace(main, id);
   const leaseRel = sliceLeaseRel(main, worktree);
   const session = sliceSession(flags);
-  const task = `${id}: ${String(title ?? '').trim()}`;
   const apply = buildApplyHint(id, { promptMode, prompt, flags, session });
   const record = recordPath(main, id);
 
@@ -193,12 +192,28 @@ export async function startSlice(root, id, flags, prompt) {
     );
   }
 
-  const packet = await assembleBrief({ root: main, task });
-  if (packet.error) {
-    return fail(`the brief for ${id} could not be assembled: ${packet.error}`, EXIT.FAIL, `run: ${CLI} brief ${JSON.stringify(task)}`);
+  const briefBudget = flags.budget !== undefined && flags.budget !== null && flags.budget !== ''
+    ? Number(flags.budget)
+    : (sliceConfig.briefBudget ?? 4096);
+  if (!Number.isSafeInteger(briefBudget) || briefBudget < 0) {
+    return fail(`invalid --budget ${JSON.stringify(flags.budget)}: expected a non-negative integer`, EXIT.USAGE, `example: run: ${CLI} slice start ${id} --budget 4096 --yes`);
   }
-  if (packet.cold) {
-    return fail(`the index at ${main} is empty and will not build here`, EXIT.UNSUPPORTED, `run: ${CLI} index`);
+
+  const packet = await assembleSliceBrief({
+    main,
+    id,
+    title,
+    doc: promptMode ? null : resolvedSlice.doc,
+    slice: promptMode ? null : resolvedSlice,
+    worktree,
+    branch,
+    budget: briefBudget,
+    build: flags.index !== false,
+  });
+  if (packet.fallback && packet.cold) {
+    note(`note     index at ${main} is cold; brief carries SLICE CONTRACT only (run \`${CLI} index\` for retrieval)`);
+  } else if (packet.fallback && packet.error) {
+    note(`note     brief retrieval fell back to SLICE CONTRACT (${packet.error})`);
   }
 
   let lease = null;
@@ -245,7 +260,7 @@ export async function startSlice(root, id, flags, prompt) {
 
   try {
     await mkdir(dirname(briefPath), { recursive: true });
-    await writeFile(briefPath, packet.packed.text, 'utf8');
+    await writeFile(briefPath, packet.text, 'utf8');
     briefWritten = true;
   } catch (error) {
     await rollbackStart();
@@ -304,7 +319,7 @@ export async function startSlice(root, id, flags, prompt) {
     },
   });
 
-  const bytes = Buffer.byteLength(packet.packed.text);
+  const bytes = packet.bytes;
   if (session === null) note('note     no session: the slice is not leased; a second start will not see this one');
   if (isJson(flags)) {
     emitJson({

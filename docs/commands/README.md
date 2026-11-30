@@ -45,7 +45,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [review](review.md) | 1 |
 | [rules](rules.md) | 4 |
 | [skills](skills.md) | 8 |
-| [slice](slice.md) | 6 |
+| [slice](slice.md) | 7 |
 | [status](status.md) | 1 |
 | [studio](studio.md) | 1 |
 | [sync](sync.md) | 1 |
@@ -261,6 +261,7 @@ simt skills why <name>                                                          
 # slice
 simt slice abandon <id> [--doc <name>] [--force] --yes                                                                                       # remove a slice worktree, delete its branch, and return the row
 simt slice block <id> --reason "<text>" [--doc <name>] [--force] --yes                                                                       # mark a slice blocked with a reason and optionally release its lease
+simt slice brief <id> [--refresh] [--budget <n>] [--doc <name>]                                                                              # read or rebuild a section-aware slice brief bounded by briefBudget
 simt slice finish <id> [--doc <name>] [--strategy merge|squash|ff-only|branch] [--review] [--state <name>] [--message <text>] --yes          # run the gates, commit or land the slice, record it, merge it and remove its worktree
 simt slice gc [--dry-run] --yes                                                                                                              # preview and prune orphaned worktrees, stale admin entries, dangling briefs, and expired leases
 simt slice start <id> [--doc <name>] [--base <ref>] [--ttl <seconds>] [--reopen] [--force] --yes  |  -- "<text>"                             # give a slice its worktree, branch and brief; -- starts one from a prompt, no row

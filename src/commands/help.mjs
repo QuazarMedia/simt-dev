@@ -176,6 +176,7 @@ ${CLI} slice abandon <id>   remove the worktree, delete the branch, and return
 ${CLI} slice status [<id>]  inspect active slices, worktrees, leases, briefs, and anomalies
 ${CLI} slice block <id> --reason "<text>"
                            transition a slice to Blocked with a reason (dry-run unless --yes)
+${CLI} slice brief <id>    read or --refresh the section-aware brief for a slice
 ${CLI} slice gc            preview and prune orphaned clean worktrees, stale admin entries,
                            completed prompt records, dangling briefs, and expired leases
 ${CLI} lease [<paths>...]    claim files for one session and a TTL, or list the
@@ -355,7 +356,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --pretty                indent --json for a human
 --max-bytes <n>         hard ceiling on emitted bytes (0 = unlimited, default 0)
 --max-hops <n>          impact: cap the importer walk at n hops (a direct importer is 1)
---budget <n>            context budget for a brief (default 2048)
+--budget <n>            context budget for a brief (default 2048; slice brief default 4096)
 --only <section>        brief: emit only one section (skills)
 --all                   skills brief: the whole packet, no byte ceiling;
                         plan list: include active and archived documents
@@ -535,7 +536,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --replace               bench mine: delete task files the current mine does not
                         reproduce (off by default: mining is append-only; a
                         re-mine adds, it does not replace the corpus)
---refresh               distill / review: regenerate a proposal that is already cached
+--refresh               distill / review / slice brief: regenerate a cached proposal or brief
+--no-index              slice start / brief: assemble SLICE CONTRACT without building a cold index
 --learn                 compare: show the estate learning block even when no ledger
                         run, hook denial or no-value section would surface it
 --local                 distill / review: propose the answer from the configured

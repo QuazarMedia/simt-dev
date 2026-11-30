@@ -9,6 +9,7 @@ export const STAGE1_CAPS = Object.freeze({
   commit_ir: 80,
   commit_walk: 80,
   translation: 80,
+  code_lsa: 80,
   stem: 80,
   resolver: 80,
   pagerank: 80,
@@ -113,6 +114,12 @@ export const CORE_V4_CHANNELS = Object.freeze([
     id: 'translation',
     weight: 0.85,
     produce: (ctx) => ctx.translationHits ?? [],
+  },
+  {
+    id: 'code_lsa',
+    weight: 0.75,
+    maxPhi: 1.25,
+    produce: (ctx) => ctx.codeLsaHits ?? [],
   },
   {
     id: 'coupling',

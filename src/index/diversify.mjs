@@ -1,12 +1,21 @@
 import { dirname } from 'node:path';
 
 import { cmp } from '../util/sort.mjs';
+import { channelFamilyOf } from './phase-fusion.mjs';
 
 export const DIVERSIFY_DEFAULTS = Object.freeze({
   protectedHead: 3,
   windowEnd: 30,
-  lambda: 0.5,
+  beta: 0.25,
+  lambda: 0.45,
   coverageDecay: 0.85,
+});
+
+const FAMILY_PRIOR_WEIGHTS = Object.freeze({
+  concept: 0.40,
+  sub: 0.25,
+  role: 0.20,
+  family: 0.15,
 });
 
 function roleTemplateOf(path) {
@@ -17,6 +26,14 @@ function roleTemplateOf(path) {
   return `${dir}${tpl}`;
 }
 
+function fileKindOf(path) {
+  const lower = path.toLowerCase();
+  if (/(^|\/)(test|tests|spec|__tests__)(\/|$)|\.(test|spec)\./.test(lower)) return 'spec';
+  if (/(^|\/)docs?(\/|$)|\.(md|mdx|rst|txt)$/.test(lower)) return 'doc';
+  if (/\.(json|ya?ml|toml|ini|conf|lock)$|(^|\/)(package\.json|tsconfig|simt\.json)$/.test(lower)) return 'config';
+  return 'code';
+}
+
 function subsystemOf(path) {
   const d = dirname(path);
   if (!d || d === '.') return '.';
@@ -24,82 +41,127 @@ function subsystemOf(path) {
   return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : parts[0];
 }
 
+function buildFamilyMembership(lists) {
+  const map = new Map();
+  for (const list of lists ?? []) {
+    if (!list?.id || !Array.isArray(list.items) || (list.weight ?? 1) <= 0) continue;
+    const fam = channelFamilyOf(list.id);
+    const lim = Math.min(25, list.items.length);
+    for (let i = 0; i < lim; i += 1) {
+      const p = list.items[i]?.path;
+      if (!p) continue;
+      let set = map.get(p);
+      if (!set) { set = new Set(); map.set(p, set); }
+      set.add(fam);
+    }
+  }
+  return map;
+}
+
 function buildAspects(pool, {
   queryTerms = [],
   termWeights = null,
   docTokensByPath = null,
   grammarRoles = null,
+  lists = null,
+  coverageDecay = DIVERSIFY_DEFAULTS.coverageDecay,
 } = {}) {
-  const aspects = [];
+  const buckets = { concept: [], sub: [], role: [], family: [] };
 
-  // 1. Query key concepts
-  for (const term of queryTerms) {
-    if (!term) continue;
-    const w = termWeights?.get(term) ?? 1;
-    if (!(w > 0)) continue;
+  // 1. Top-8 query key concepts (weight 0.40)
+  const rankedTerms = [...new Set(queryTerms.filter(Boolean))]
+    .map((term) => ({ term, w: termWeights?.get(term) ?? 1 }))
+    .filter((t) => t.w > 0)
+    .sort((a, b) => b.w - a.w || cmp(a.term, b.term))
+    .slice(0, 8);
+  for (const { term, w } of rankedTerms) {
     const coveredBy = new Set();
     for (const row of pool) {
       if (docTokensByPath?.get(row.path)?.has(term)) coveredBy.add(row.path);
     }
-    if (coveredBy.size > 0) {
-      aspects.push({ id: `concept:${term}`, weight: w, coveredBy });
-    }
+    if (coveredBy.size > 0) buckets.concept.push({ id: `concept:${term}`, rawW: w, coveredBy });
   }
 
-  // 2. Subsystems (directory)
+  // 2. Directory subsystems (weight 0.25)
   const bySub = new Map();
   for (const row of pool) {
     const sub = subsystemOf(row.path);
     let set = bySub.get(sub);
-    if (!set) {
-      set = new Set();
-      bySub.set(sub, set);
-    }
+    if (!set) { set = new Set(); bySub.set(sub, set); }
     set.add(row.path);
   }
-  const subWeight = bySub.size > 0 ? 0.6 / bySub.size : 0;
   for (const [sub, coveredBy] of bySub) {
-    aspects.push({ id: `sub:${sub}`, weight: subWeight, coveredBy });
+    buckets.sub.push({ id: `sub:${sub}`, rawW: 1, coveredBy });
   }
 
-  // 3. Change-grammar roles
+  // 3. Grammar templates + file kinds {code, doc, config, spec} (weight 0.20)
   const byRole = new Map();
   for (const row of pool) {
-    const role = grammarRoles?.get(row.path) ?? roleTemplateOf(row.path);
-    if (!role) continue;
+    const role = grammarRoles?.get(row.path) ?? `${fileKindOf(row.path)}:${roleTemplateOf(row.path)}`;
     let set = byRole.get(role);
-    if (!set) {
-      set = new Set();
-      byRole.set(role, set);
-    }
+    if (!set) { set = new Set(); byRole.set(role, set); }
     set.add(row.path);
   }
-  const roleWeight = byRole.size > 0 ? 0.4 / byRole.size : 0;
   for (const [role, coveredBy] of byRole) {
-    aspects.push({ id: `role:${role}`, weight: roleWeight, coveredBy });
+    buckets.role.push({ id: `role:${role}`, rawW: 1, coveredBy });
   }
 
-  let sum = 0;
-  for (const a of aspects) sum += a.weight;
-  if (sum > 0) {
-    for (const a of aspects) a.weight /= sum;
+  // 4. Evidence family origins {F_lex, F_hist, F_sem, F_graph} (weight 0.15)
+  const famMap = buildFamilyMembership(lists);
+  const byFam = new Map();
+  for (const row of pool) {
+    const fams = row.families ?? famMap.get(row.path);
+    if (!fams) continue;
+    for (const fam of fams) {
+      let set = byFam.get(fam);
+      if (!set) { set = new Set(); byFam.set(fam, set); }
+      set.add(row.path);
+    }
+  }
+  for (const [fam, coveredBy] of byFam) {
+    buckets.family.push({ id: `family:${fam}`, rawW: 1, coveredBy });
+  }
+
+  // Normalize weights across present families using FAMILY_PRIOR_WEIGHTS
+  const aspects = [];
+  let totalFamMass = 0;
+  for (const [key, items] of Object.entries(buckets)) {
+    if (items.length > 0) totalFamMass += FAMILY_PRIOR_WEIGHTS[key];
+  }
+  if (!(totalFamMass > 0)) return aspects;
+
+  for (const [key, items] of Object.entries(buckets)) {
+    if (!items.length) continue;
+    const famShare = FAMILY_PRIOR_WEIGHTS[key] / totalFamMass;
+    let rawSum = 0;
+    for (const item of items) rawSum += item.rawW;
+    for (const item of items) {
+      aspects.push({
+        id: item.id,
+        weight: famShare * (item.rawW / (rawSum || 1)),
+        coveredBy: item.coveredBy,
+        vTgt: coverageDecay,
+      });
+    }
   }
   return aspects;
 }
 
 /**
- * Protected-head xQuAD diversification over ranks 4..30 (`protectedHead = 3`, `lambda = 0.5`).
- * Ranks 1..3 remain byte-identically fixed.
+ * `VRisker` CVaR risk-minimizing tail diversification over ranks `4..30`
+ * (`protectedHead = 3` strictly locked, `beta = 0.25`, `lambda = 0.45`).
  */
 export function diversifyRankedList(ranked, {
   protectedHead = DIVERSIFY_DEFAULTS.protectedHead,
   windowEnd = DIVERSIFY_DEFAULTS.windowEnd,
+  beta = DIVERSIFY_DEFAULTS.beta,
   lambda = DIVERSIFY_DEFAULTS.lambda,
   coverageDecay = DIVERSIFY_DEFAULTS.coverageDecay,
   queryTerms = [],
   termWeights = null,
   docTokensByPath = null,
   grammarRoles = null,
+  lists = null,
 } = {}) {
   if (!Array.isArray(ranked) || ranked.length <= protectedHead + 1) {
     return { ranked: ranked ?? [], diversified: [] };
@@ -115,15 +177,17 @@ export function diversifyRankedList(ranked, {
     termWeights,
     docTokensByPath,
     grammarRoles,
+    lists,
+    coverageDecay,
   });
-
   if (!aspects.length) {
     return { ranked, diversified: [] };
   }
 
-  // Track residual unmet probability per aspect after the fixed protected head
-  const unmet = new Float64Array(aspects.length);
-  for (let i = 0; i < aspects.length; i += 1) {
+  // Track satisfaction v(a | S) = 1 - prod_{d in S}(1 - cov(d, a))
+  const M = aspects.length;
+  const unmet = new Float64Array(M);
+  for (let i = 0; i < M; i += 1) {
     let rem = 1;
     for (const item of head) {
       if (aspects[i].coveredBy.has(item.path)) rem *= (1 - coverageDecay);
@@ -145,21 +209,36 @@ export function diversifyRankedList(ranked, {
 
   const selected = [];
   const diversified = [];
+  const losses = new Float64Array(M);
+  const sortedLosses = new Float64Array(M);
+  const tailRank = Math.max(0, Math.min(M - 1, Math.floor((1 - beta) * (M - 1))));
 
   while (remaining.length > 0) {
+    for (let i = 0; i < M; i += 1) {
+      const sat = 1 - unmet[i];
+      const l = Math.max(0, aspects[i].vTgt - sat);
+      losses[i] = l;
+      sortedLosses[i] = l;
+    }
+    sortedLosses.sort();
+    const zeta = sortedLosses[tailRank];
+
     let bestPos = 0;
     let bestObj = -Infinity;
-    let bestDivGain = 0;
+    let bestCvarGain = 0;
 
     for (let r = 0; r < remaining.length; r += 1) {
       const cand = remaining[r];
-      let divGain = 0;
-      for (let i = 0; i < aspects.length; i += 1) {
-        if (aspects[i].coveredBy.has(cand.item.path)) {
-          divGain += aspects[i].weight * unmet[i];
-        }
+      let cvarGain = 0;
+      for (let i = 0; i < M; i += 1) {
+        if (losses[i] < zeta - 1e-12) continue;
+        if (!aspects[i].coveredBy.has(cand.item.path)) continue;
+        const nextSat = 1 - unmet[i] * (1 - coverageDecay);
+        const nextLoss = Math.max(0, aspects[i].vTgt - nextSat);
+        cvarGain += aspects[i].weight * (losses[i] - nextLoss);
       }
-      const obj = (1 - lambda) * cand.rel + lambda * divGain;
+      cvarGain /= beta;
+      const obj = (1 - lambda) * cand.rel + lambda * cvarGain;
       if (
         obj > bestObj + 1e-12
         || (Math.abs(obj - bestObj) <= 1e-12
@@ -168,7 +247,7 @@ export function diversifyRankedList(ranked, {
       ) {
         bestObj = obj;
         bestPos = r;
-        bestDivGain = divGain;
+        bestCvarGain = cvarGain;
       }
     }
 
@@ -178,11 +257,11 @@ export function diversifyRankedList(ranked, {
       path: chosen.item.path,
       rank: protectedHead + selected.length,
       fromRank: protectedHead + chosen.origIdx + 1,
-      xquadScore: Math.round(bestObj * 1e6) / 1e6,
-      diversityGain: Math.round(bestDivGain * 1e6) / 1e6,
+      vriskerScore: Math.round(bestObj * 1e6) / 1e6,
+      cvarGain: Math.round(bestCvarGain * 1e6) / 1e6,
     });
 
-    for (let i = 0; i < aspects.length; i += 1) {
+    for (let i = 0; i < M; i += 1) {
       if (aspects[i].coveredBy.has(chosen.item.path)) {
         unmet[i] *= (1 - coverageDecay);
       }

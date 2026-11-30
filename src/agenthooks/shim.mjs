@@ -80,7 +80,27 @@ fi
 
 set -eu
 
-ROOT=\"${D}(git rev-parse --show-toplevel 2>/dev/null || pwd)\"
+ROOT=""
+PREV=""
+for ARG in "${D}@"; do
+  if [ "${D}PREV" = "--root" ]; then
+    ROOT="${D}ARG"
+    break
+  fi
+  case "${D}ARG" in
+    --root=*) ROOT="${D}{ARG#--root=}"; break ;;
+  esac
+  PREV="${D}ARG"
+done
+if [ -n "${D}ROOT" ] && [ -d "${D}ROOT/.simt/hooks" ]; then
+  :
+elif [ -n "${D}{CLAUDE_PROJECT_DIR:-}" ] && [ -d "${D}CLAUDE_PROJECT_DIR/.simt/hooks" ]; then
+  ROOT="${D}CLAUDE_PROJECT_DIR"
+elif [ -n "${D}{CURSOR_PROJECT_DIR:-}" ] && [ -d "${D}CURSOR_PROJECT_DIR/.simt/hooks" ]; then
+  ROOT="${D}CURSOR_PROJECT_DIR"
+else
+  ROOT="${D}(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+fi
 
 ${renderLocator(`agent-hook \"${D}@\" --root \"${D}ROOT\"`, {
     subject: 'the agent hook',

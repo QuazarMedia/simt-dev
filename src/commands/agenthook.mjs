@@ -28,19 +28,15 @@ import { isAbsolute, join } from 'node:path';
 import { commitJournal } from '../journal.mjs';
 import { applyPlan, change } from '../write/plan.mjs';
 import { AGENT_HOOK_SHIM, renderAgentHookShim } from '../agenthooks/shim.mjs';
-import { absoluteWrites } from '../agenthooks/facts.mjs';
+import { runAgentHook } from '../agenthooks/entry.mjs';
 import { diffField, emitDiffs, readBefore } from '../diff.mjs';
 
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
 import { CLI, MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
-import { ALLOW_ENV, EVENTS, POLICY_IDS, SESSION_ENV } from '../agenthooks/policy.mjs';
-import { decide, factsFor } from '../agenthooks/decide.mjs';
-import { repoRoot } from '../repo-root.mjs';
+import { EVENTS } from '../agenthooks/policy.mjs';
 import {
   adapter,
   adapters,
-  decisionJson,
-  factsFrom,
   hookPath,
   hookRows,
   inspectHookConfig,
@@ -50,148 +46,7 @@ import { commandRoot } from '../repo-root.mjs';
 import { noScopeLine, resolveHarnessScope } from '../agents/scope.mjs';
 
 export async function agentHookCommand(args, flags) {
-  const event = args[0];
-  if (!EVENTS.includes(event)) {
-    return fail(`unknown agent event \`${event ?? ''}\``, EXIT.FAIL, `known events: ${EVENTS.join(', ')}`);
-  }
-
-  const id = flags.harness ?? args[1];
-  const row = id ? adapter(id) : null;
-  if (row === null) {
-    return fail(
-      id === undefined ? `agent-hook needs --harness` : `unknown harness \`${id}\``,
-      EXIT.FAIL,
-      `--harness <id>, one of: ${adapters().map((a) => a.id).join(', ')}`,
-    );
-  }
-
-  const { payload, empty, error } = await readPayload();
-  if (empty || error) {
-    // Nothing to check is not a violation. A harness that calls the hook with nothing on
-    // stdin, or with a payload we cannot parse, has not told us that anything is wrong;
-    // blocking there would stop real work on no evidence, which is how a hook gets
-    // uninstalled the same afternoon it was installed.
-    note(`note     ${id}: ${empty ? 'no payload on stdin' : `payload is not JSON (${error})`}; nothing to check`);
-    return EXIT.OK;
-  }
-
-  // Delivery, not decision: the packet goes into the prompt and the exit code stays 0
-  // whatever happens. The module behind it is the one thing here that reads the
-  // repository, and the tool-call path above must not pay for it, so the door is a
-  // dynamic import that only this event opens.
-  if (event === 'prompt-submit') {
-    const { deliverPrompt } = await import('../agenthooks/prompt.mjs');
-    const delivered = await deliverPrompt(row, payload, { root: flags.root });
-    if (delivered.skipped) {
-      note(`note     ${id}: no packet delivered (${delivered.skipped})`);
-      return EXIT.OK;
-    }
-    emit(JSON.stringify(delivered.json));
-    return EXIT.OK;
-  }
-
-  if (event === 'post-tool-use') {
-    const { deliverLessonRecall } = await import('../memory/lessons.mjs');
-    const recalled = await deliverLessonRecall(row, payload, { root: flags.root });
-    if (recalled.skipped) {
-      note(`note     ${id}: no lesson recalled (${recalled.skipped})`);
-      return EXIT.OK;
-    }
-    emit(JSON.stringify(recalled.json));
-    return EXIT.OK;
-  }
-
-  // `--root` outranks the payload: a packaged hook runs from the plugin directory and the
-  // harness's environment variable names the project, so a payload cwd that is the plugin's
-  // own working directory must not win. The repository-install path passes no flag, and the
-  // payload's cwd is what the harness reports. The answer is then resolved to the
-  // repository's top level: a harness reports the directory it happens to be in, and an
-  // agent works from subdirectories, so every repository-relative fact (the lease file,
-  // `.gitmodules`) must resolve against the root git itself uses, not the cwd.
-  const { root: payloadRoot, command, writes, session: payloadSession } = factsFrom(row, payload, { root: flags.root });
-  const root = repoRoot(payloadRoot);
-  const writesAbsolute = absoluteWrites(payloadRoot, writes);
-  const facts = await factsFor(root, { command, writes: writesAbsolute, cwd: payloadRoot });
-  // Harness hook processes rarely carry SIMT_SESSION, so the payload's own
-  // session id is the fallback: without it an agent is blocked by its own
-  // lease. The environment still wins when it names one.
-  const session =
-    typeof process.env[SESSION_ENV] === 'string' && process.env[SESSION_ENV] !== ''
-      ? process.env[SESSION_ENV]
-      : (payloadSession ?? '');
-  const decision = decide({ event, facts, env: { ...process.env, [SESSION_ENV]: session } });
-
-  // Both notes are about a conclusion the author is about to draw: a lift that did
-  // nothing because of a typo, and a lift that is the reason the command they expected to
-  // be stopped was not.
-  if (decision.unknown.length > 0) {
-    note(`note     ${ALLOW_ENV} names no policy: ${decision.unknown.join(', ')}; known: ${POLICY_IDS.join(', ')}`);
-  }
-  if (decision.lifted.length > 0) {
-    note(`note     allowed by ${ALLOW_ENV}: ${decision.lifted.join(', ')}`);
-  }
-
-  const json = decisionJson(row, decision);
-  if (json === null) return EXIT.OK;
-
-  // A denial is recorded only for a repository that adopted the tool: hook
-  // denials in a never-adopted repo are noise about someone else's policy, and
-  // that is how an unadopted checkout accumulated 23 candidates nobody would
-  // ever promote. The manifest is the adoption mark.
-  // Only actual denials record a hook-denial lesson; allowed responses (such as
-  // Cursor's explicit `{"permission":"allow"}`) must not pollute lessons.jsonl.
-  if (root && (existsSync(join(root, MANIFEST_FILE)) || existsSync(join(root, MANIFEST_LEGACY)))) {
-    if (decision.decision === 'deny') {
-      try {
-        const { recordHookDenial } = await import('../memory/lessons.mjs');
-        await recordHookDenial(root, {
-          harness: row.id,
-          event,
-          policies: decision.blocked,
-          messages: decision.messages,
-          command,
-          writes,
-        });
-      } catch {
-        // Recording a lesson candidate must never block or alter the hook decision.
-      }
-    }
-    // A policy decision is the wall's live input. Record only a decision a policy took
-    // part in: writing an event for every allowed command would put an append on the hot
-    // path for events no rule fired on. The append is best-effort for the same reason the
-    // lesson is - it must never change the verdict.
-    if (decision.blocked.length > 0 || decision.lifted.length > 0) {
-      try {
-        const { appendEvent } = await import('../state/events.mjs');
-        await appendEvent(root, {
-          kind: 'policy.decided',
-          harness: row.id,
-          subject: command ?? event,
-          data: {
-            decision: decision.decision,
-            event,
-            blocked: decision.blocked,
-            lifted: decision.lifted,
-            unknown: decision.unknown,
-            adrs: decision.adrs,
-            messages: decision.messages,
-          },
-        });
-      } catch {
-        // A missing event is a gap in the wall, not a different policy answer.
-      }
-    }
-  }
-
-  if (decision.decision === 'deny') {
-    emit(JSON.stringify(json));
-    for (const message of decision.messages) note(`blocked  ${message}`);
-    return row.denyExit;
-  }
-  // An allow is a document only for a harness that reads silence as a block; for those
-  // the exit stays 0, because the deny exit is the one every harness reads as refuse.
-  emit(JSON.stringify(json));
-  return EXIT.OK;
+  return await runAgentHook(args, flags);
 }
 
 export async function agentHooksCommand(sub, args, flags, { command = null, install = 'agent-hooks install' } = {}) {

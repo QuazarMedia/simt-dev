@@ -21,4 +21,14 @@ if (!satisfiesMinimum(process.versions.node)) {
   process.exit(5);
 }
 
-await import('../src/cli.mjs');
+if (process.argv[2] === 'agent-hook') {
+  const { runAgentHookEntry } = await import('../src/agenthooks/entry.mjs');
+  const code = await runAgentHookEntry(process.argv.slice(3));
+  if (code !== null) {
+    process.exitCode = code;
+  } else {
+    await import('../src/cli.mjs');
+  }
+} else {
+  await import('../src/cli.mjs');
+}

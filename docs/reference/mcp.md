@@ -1,10 +1,12 @@
 # MCP surface
 
-Rendered from the command spec by `simt docs commands --yes`; do not edit by hand.
+Rendered from the command spec and MCP registries by `simt docs commands --yes`; do not edit by hand.
 
 `simt mcp` serves JSON-RPC over stdio. The surface is read-only: a tool answers from the same
 functions the commands call, and a flag absent from a tool's allowlist is not reachable
 through it. `simt mcp --list` prints the surface without reading stdin.
+
+## Tools
 
 | Tool | Answers |
 | --- | --- |
@@ -46,10 +48,31 @@ through it. `simt mcp --list` prints the surface without reading stdin.
 | `work_inspect` | What a repository work consists of: artifact kinds, activities, execution loci, and five validation capabilities that keep declared, available and authorized apart. Derived from paths and the manifest; nothing is executed. |
 | `work_packet` | The proof-bearing task packet: mandatory units kept, citations required, and an over-budget packet reported as incomplete rather than trimmed. |
 
-Two prompts (`simt-brief`, `simt-slice`) and two resources (`rules`, `decisions`) sit beside
-the tools. A prompt is a template the client renders; a resource is a document it can attach.
-Neither writes.
+## Prompts
+
+A prompt is a read-only template the client renders into an agent workflow.
+
+| Prompt | Arguments | Description |
+| --- | --- | --- |
+| `simt-brief` | `task` (required) | Start a task from the pre-assembled brief packet, and work from what it selected and why. |
+| `simt-slice` | `id` (optional) | Implement the next ready slice of the working plan, or the named one. |
+
+## Resources and templates
+
+A resource is a read-only markdown document the client can attach directly.
+
+| URI / template | Kind | Description |
+| --- | --- | --- |
+| `simt://kernel` | fixed | The rules this repository packs in kernel mode, with the deferrals named by their fetch command |
+| `simt://plan/status` | fixed | Active and archived plan tracker counts and progress summary |
+| `simt://plan/next` | fixed | The next queued slice whose dependencies are complete |
+| `simt://rules/{id}` | template | One rule as this tool projects it: its frontmatter, its body and its decision citations. |
+| `simt://decisions/{adr}` | template | One package decision record, including the rulings and the reasons they were given. |
+| `simt://decisions/{source}/{adr}` | template | One package or repository decision record, addressed by source and ADR ID. |
+| `simt://plan/slices/{id}` | template | One tracked slice design section by slice ID. |
+| `simt://plan/slices/{doc}/{id}` | template | One tracked slice design section disambiguated by document name or prefix. |
+| `simt://slice/{id}/brief` | template | Cached or read-only assembled SLICE CONTRACT brief for a slice. |
 
 The tool list is declared on the command spec (`mcp: { name, flags }` on a row), so a tool and
 its command cannot disagree about which flags exist. `test/mcp*.test.mjs` holds the list
-against the spec, and the docs test holds this page against both.
+against the spec, and `test/docs.test.mjs` holds this page against tools, prompts, and resources.

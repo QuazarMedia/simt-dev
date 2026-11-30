@@ -81,15 +81,16 @@ function briefText(task) {
 
 The task: ${ask}
 
-1. Call the \`brief\` tool with this task. It returns the pre-assembled packet: the kind
-   of task, the commands that kind needs, the files the index ranks highest, the tests
-   covering them, the decisions governing them and the skills that apply.
-2. Work from the packet. Where something you need was cut to fit the budget, the packet
-   names the tool that fetches it - call that tool instead of guessing.
-3. Make the change, then prove it by running the packet's focused test before anything
-   broader.
+1. Call the \`brief\` tool with this task. It returns the pre-assembled packet: task kind,
+   runner commands, ranked files and symbol spans, covering tests, governing decisions,
+   matched skills, lessons, and cautions.
+2. Before editing shared interfaces or governed files, call \`impact\` (or run
+   \`simt why <file>\`) to verify blast radius and governing decisions. Where something
+   was cut from the packet, call the tool it names instead of guessing.
+3. Make the narrowest change that solves the task, run the packet's focused tests through
+   the repository's own runner, and verify drift/policy with the \`check\` tool.
 
-Report what changed and the evidence, not a summary of the effort.
+Report what changed and the exact verification evidence, not a summary of the effort.
 `;
 }
 
@@ -99,7 +100,7 @@ function sliceText(id) {
     : 'the next one whose dependencies are complete';
   const lead = id
     ? `Call the \`plan_next\` tool with id "${id}" for the design and acceptance checks of exactly that slice, and read \`simt://slice/${id}/brief\` (or call \`brief\`) for its slice contract and relevant files.`
-    : 'Call the `plan_next` tool with no id: it returns the next queued slice whose dependencies are complete, along with its design section, blocked items, and review queue.';
+    : 'Call the `plan_next` tool with no id: it returns the next queued slice whose dependencies are complete, along with its design section, blocked items, and review queue. (Use `plan_batch` when coordinating parallel slices, and `slice_status` to check active worktrees.)';
   const startHint = id ? `simt slice start ${id} --yes` : 'simt slice start <id> --yes';
   const finishHint = id ? `simt slice finish ${id} --yes` : 'simt slice finish <id> --yes';
   return `Implement one slice of this repository's plan, reading it through the simt tools.
@@ -114,7 +115,8 @@ The slice: ${ask}
 4. Implement in the design's language, writing the regression test its acceptance check
    asks for as you go. A slice is done when its checks hold, not when the code runs.
 5. Run the focused tests the design and brief name, verify acceptance with
-   \`simt slice verify\`, and land the slice cleanly with \`${finishHint}\` (which runs
-   gates, commits locally, and records the SHA). Push only on explicit user approval.
+   \`simt slice verify\`, check drift with \`check\`, and run \`${finishHint}\` from the
+   main checkout (never inside the worktree) to run gates, commit locally, record the
+   SHA, merge, and clean up. Push only on explicit user approval.
 `;
 }

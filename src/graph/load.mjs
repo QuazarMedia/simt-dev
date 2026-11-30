@@ -831,7 +831,7 @@ export async function measureSkill(full) {
  * order. Path and length are in the hash so moving a byte between two files or renaming
  * one changes it; the content is in the hash so two same-size bodies do not collide.
  */
-function digestOfFiles(files) {
+export function digestOfFiles(files) {
   const hash = createHash('sha256');
   for (const [rel, data] of [...files].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
     hash.update(`${rel}\0${data.byteLength}\0`, 'utf8');

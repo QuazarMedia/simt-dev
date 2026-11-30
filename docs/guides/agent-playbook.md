@@ -1,165 +1,162 @@
-# Agent playbook: how and when to use each module
+# Agent playbook: how and when to use every capability
 
 An agent working in an adopted repository should use `simt` as its primary orientation,
-retrieval, validation and memory layer rather than scanning the tree by hand. Every
-read-only command supports `--json` (and `--max-bytes <n>`) or can be called over stdio
+retrieval, governance, planning, validation, and memory layer rather than scanning files
+by hand. Every read-only CLI command accepts `--json` and `--max-bytes <n>`, and paired
+read-only MCP tools and `simt://` resources call the exact same deterministic functions
 through `simt mcp`.
+
+Need live flags or a newly added command? Run `simt help <group>`, `simt help <command>`,
+`simt help --all`, `simt help --json`, or `simt mcp --list`.
 
 ## Decision tree: which command to run when
 
 | Situation | First command | If you need more |
 | --- | --- | --- |
-| New task, no context yet | `simt brief "<task>"` | `simt map --task "<task>"` for broader file ranking |
-| About to edit a file | `simt why <file>` | `simt impact <file>` for blast radius |
-| Need to know what tests to run | `simt tests <file>` | `simt gate --changed` to run them |
-| Rule violation or error | `simt lessons list` | `simt rules why <rule-id>` for the decision |
-| Working from a plan | `simt plan next` | `--tier <class>` / `--wave <name>` / `--lane <name>` to stay inside one; `simt plan done <id> <sha> --yes` when finished |
-| Before committing | `simt check` | `simt evidence` to verify test claims |
-| Opening a pull request | `simt pr-body` | `--base <ref>` to diff against another fork point |
-| Repository adoption | `simt init --yes` | `simt doctor` to verify stack detection |
-| Multi-repo workspace | `simt compare` | `simt shared plan` to find deduplication opportunities |
-| Local model available | `simt local doctor` | `simt index --embed` to build vector embeddings |
+| New task, no context yet | `simt brief "<task>"` | `simt map --task "<task>" --level signatures` |
+| About to edit a file or symbol | `simt why <path\|symbol>` | `simt impact <target> --max-hops 2` · `simt impact --changed` |
+| Need exact tests to run | `simt tests <file>` | `simt gate --changed` (add `--precise` or `--conservative`) |
+| Working from a plan | `simt plan next` | `simt plan batch --capacity N` · `simt plan graph` · `simt plan lint` |
+| Authoring a plan or row | `simt plan new "<title>" --yes` | `simt plan add <doc> <id> "<title>" --yes` · `simt plan archive <doc> --yes` |
+| Building an isolated slice | `simt slice start <id> --yes` | `simt slice brief\|status\|sync\|verify\|handoff\|resume\|finish` |
+| Rule or ADR question | `simt rules why <ADR\|rule>` | `simt rules show <id>` · `simt decide "<title>" --yes` · `simt conf show` |
+| Before committing | `simt check` | `simt evidence` · `simt review` · `simt explain <CODE>` |
+| Opening a pull request | `simt pr-body` | `--base <ref>` to compare against another base ref |
+| Failure or lesson lookup | `simt lessons list` | `simt lessons capture` · `simt lessons review <id> --yes` |
+| Adoption, hooks & harnesses | `simt init --yes` | `simt doctor` · `simt agents install --yes` · `simt mcp install --yes` |
+| Multi-repo workspace | `simt workspace compare` | `simt workspace share` · `simt workspace install --yes` |
+| Live local inspection | `simt studio` | `simt status` · `simt tokens` · `simt local doctor` |
+| Reversing a simt write | `simt undo --yes` | Preview without `--yes` first; reverts only untouched files |
 
-## 1. Start of task — orient in one call instead of broad exploration
+## 1. Orient in one call instead of broad exploration
 
-1. **Assemble the task packet first.** Run `simt brief "<task>"` (or call MCP `brief`, or
-   read the packet injected automatically when `agent-hooks install --yes` wired
-   `prompt-submit`). Within `--budget 2048` bytes (pass `--budget 0` for unlimited or
-   `--explain` to see why items were kept or cut), the packet gives:
-   - `TASK`: the classified task kind (`bugfix`, `feature`, `refactor`, `test`, `docs`,
-     `config`) and the evidence behind it.
-   - `COMMANDS`: the exact `build`, `test`, `lint`, `format`, `typecheck`, and focused
-     test templates for this repository.
-   - `FILES`: top files ranked under retrieval `v3` by QPP-weighted adaptive fusion across BM25F (including `invocations` and `string_literals` with top-32 Sequential Dependence), entity anchors, bounded `commit_fts` history, repo-mined `concept_map` expansion, HITS hub/authority directional walks, and co-change/lexical coupling. Files longer than 200 lines emit bound symbol-scope line spans (`path:L1-L2 sym`). Pass `--retrieval v2` or `--retrieval v1` to switch ranking policy on the same cache without rebuilding.
-   - `SUBTASKS`, `--subtask <n>`, `--nash`, `--scopes`, `--seen`: multi-clause prompts decompose into numbered subtasks (drill down with `--subtask <n>`). Use `--nash` for Nash Social Welfare packing under tight budgets, `--scopes` to enable symbol-scope spans in `v2`, and `--seen <paths|ledger>` to down-weight unchanged items from prior turns.
-   - `TESTS`: the test files mapped to those likely files.
-   - `DECISIONS`, `SKILLS`, `LESSONS`, `CAUTIONS`, and `FEDERATION`: governing ADRs,
-     matched skills, promoted lessons for those paths, active worktree/hook cautions, and
-     any structural answer from a declared external code-graph server.
-2. **Pull the next tracker slice when working from a plan.** Instead of reading a multi-thousand-line
-   plan in `docs/plans/` or `docs/reviews/`, run `simt plan next` (or MCP `plan_next`) to
-   load only the next queued slice (~1 KB) whose dependencies are already `Complete` or
-   `Accepted`. Add `--tier <class>`, `--wave <name>` or `--lane <name>` to keep the answer
-   inside one class, one wave or one subsystem; a filter that matches nothing says so
-   rather than answering from the whole tracker. `simt plan status` reports how much of
-   each tracker is done and what remains.
-
-**When to use `--json` format.** When piping output to other tools or when the agent needs
-structured data, add `--json` to any read-only command. For example, `simt brief "<task>" --json`
-returns a JSON object with `task`, `commands`, `files`, `tests`, `decisions`, `skills`,
-`lessons`, `cautions`, and `federation` fields that can be programmatically consumed.
-
-## 2. Before editing — query the graph, blast radius, and governance
-
-1. **Rank files or symbols at the right granularity.** When `brief`'s file list is too
-   narrow or the task evolves, run `simt map --task "<task>" --level outline` for paths,
-   `--level names` for exported symbols, or `--level signatures` for declaration lines.
-   Pass `--embed` when `local.embed` is configured in `simt.json` and clears the +10-point
-   recall@10 bar. With `--json`, `basis` says what the ranking answers: `no-task` when no
-   task was given, `matched` when a path or symbol matches the task's words, and
-   `unmatched` when none does, leaving `files` as graph-proximity or BM25 body context
-   rather than matches. `unmatched` replaces the former `graph-only` value; scripts that
-   compare `basis === 'graph-only'` must update.
-2. **Check blast radius before changing a shared file or export.** Run
-   `simt impact <file|symbol>` to see every direct and transitive importer, the tests
-   covering them, the governing rules and ADRs, and any sibling repository in the
-   workspace that imports that symbol.
-3. **Read the governance on a path before changing its behaviour.** Run `simt why <path>`
-   to list every ADR whose `simt-affects` matches the file, every scoped rule, skill,
-   gate, and promoted lesson. Run `simt why` with no path to audit the repository for
-   `UNRESOLVED-AFFECTS` tokens.
-4. **Resolve deferred rules and citations on demand.** When `simt.json` sets
-   `"mode": "kernel"`, only `hard` and `command` rules are loaded at session start;
-   `convention` and `style` rules are listed by ID at the foot of the projection. Fetch a
-   deferred rule with `simt rules show <id>`, and read any cited `ADR-NNN` with
-   `simt rules why ADR-NNN` (or MCP `rules_why`) to see its rulings and whether any ruling
-   was superseded or narrowed.
-5. **Load skills progressively (Tier 0 → Tier 1 → Tier 2).** Never read every skill file
-   upfront:
-   - Tier 0: `simt skills index` (or MCP `skills_index`) lists one line per skill.
-   - Tier 1: `simt brief "<task>" --only skills` (or MCP `skills_brief`) ranks compatible
-     skills within budget (`--plan` emits a fetch plan without bodies).
-   - Tier 2: `simt skills show <name> --max-bytes 8192` (or MCP `skills_show`) loads only
-     the chosen skill's body.
-
-**Optimal retrieval strategy.** For best performance, use this sequence:
-1. `simt brief "<task>"` — gets the most relevant files and tests in one call
-2. If more files are needed, `simt map --task "<task>" --level outline` — broader ranking
-3. If you need to understand a specific file's impact, `simt impact <file>` — blast radius
-4. If you need to understand governance, `simt why <file>` — ADRs and rules
-
-6. **Review an operation before it runs.** Ask for the bundle instead of the transcript:
-   `simt action review --input <bundle.json>` (MCP `action_review`) names the contract, the
-   semantic delta, the target incarnation, the authorization and the postconditions, and says
-   which check is still missing. An adapter descriptor is validated as data with
-   `simt adapter check --input <descriptor.json>` (MCP `adapter_check`), which keeps
-   observe-only apart from execute. Neither runs the operation, and an untrusted descriptor is
-   refused before anything could.
-## 3. During implementation — validate incrementally under dual gates
-
-1. **Keep the local index current.** After adding, renaming, or changing exports/imports,
+1. **Assemble the task brief first.** Run `simt brief "<task>"` (or MCP `brief`, or read
+   the injected brief when `simt agent-hooks install --yes` wired prompt submission).
+   Within `--budget 2048` bytes (`--budget 0` for unlimited, `--explain` to inspect why
+   each item was kept or cut, `--only <section>` to isolate one section), the packet
+   returns:
+   - `TASK`: classified task kind (`bugfix`, `feature`, `refactor`, `test`, `docs`,
+     `config`) and its evidence.
+   - `COMMANDS`: exact `build`, `test`, `lint`, `format`, `typecheck`, and focused test
+     templates for the repository.
+   - `FILES`: ranked files under retrieval `v3` (default) combining BM25F (including
+     invocations and string literals), entity anchors, bounded `commit_fts` history,
+     repo-mined `concept_map`, HITS directional walks, and co-change/lexical coupling,
+     emitting bound symbol-scope line spans (`path:L1-L2 sym`) for large files. Pass
+     `--retrieval v4` for opt-in calibrated log-odds fusion with conformal/leximin
+     packing, or `--retrieval v2` / `v1` to switch policies on the same SQLite cache with
+     zero rebuild.
+   - `SUBTASKS`, `--subtask <n>`, `--nash`, `--scopes`, `--seen`: multi-clause prompts
+     decompose into numbered subtasks (`--subtask <n>` drills into one); `--nash` enables
+     fair packing across subtasks/facets; `--seen <paths|ledger>` down-weights unchanged
+     items already loaded earlier in the session.
+   - `TESTS`, `DECISIONS`, `SKILLS`, `LESSONS`, `CAUTIONS`, and `FEDERATION`: mapped
+     tests, governing ADRs, matched skills, promoted lessons, active worktree/hook
+     cautions, and structural answers from any declared external code-graph server.
+2. **Keep the cache fresh.** If a brief warns that the index is cold or behind `HEAD`,
    run `simt index`. It hashes tracked blobs via `git ls-files --stage` and re-extracts
-   only changed files in under 300 ms.
-2. **Run only the tests your change reaches.** Use `simt tests <path>` to inspect which
-   tests cover a file (via import edges, naming conventions, or coverage records; add
-   `--cochange` to include historical co-change pairs). Run `simt gate --changed` (or
-   `simt gate <path...>`) to execute only the tests reachable from the diff, with gate
-   output compacted so every failure line survives while passing noise is trimmed.
-3. **Respect agent-time hooks and learn from failures.** With `simt agent-hooks install --yes`,
-   `pre-tool-use` blocks unapproved `git push`, history rewrites (`--no-verify`,
-   `--amend`, `reset --hard`, `rebase`), and direct edits to generated regions before the
-   tool executes. When a test or gate fails, `post-tool-use` hashes the normalised first
-   error line against `docs/lessons/*.md` and injects the matching lesson into context.
+   only changed files. Query the open cache directly with `simt index --open`,
+   `simt index --search "<task>"`, or `simt index --rank "<task>"`.
 
-**Incremental validation workflow.** After each meaningful code change:
-1. Run `simt tests <changed-file>` to see which tests cover your changes
-2. Run `simt gate --changed` to execute only the affected tests
-3. If a test fails, check `simt lessons list` for known issues and their remedies
-4. If the failure is new, fix it and consider promoting the lesson with `simt lessons review <id> --yes`
+## 2. Inspect blast radius, governance, and skills progressively
 
-## 4. Before committing and closing a slice — verify drift, evidence, and memory
+1. **Rank files or symbols at the right granularity.** Run
+   `simt map --task "<task>" --level outline|names|signatures`. In `--json` mode, `basis`
+   reports `no-task`, `matched`, or `unmatched` (graph-proximity/body context when no
+   path or symbol matched task words). Add `--embed` only when `local.embed` is
+   configured in `simt.json`.
+2. **Trace blast radius before changing shared code.** Run
+   `simt impact <file|symbol|file#symbol>...`, `simt impact --changed`, or
+   `simt impact --task "<prompt>"`. Narrow output with `--only importers|tests|cochange|
+   conceptual|governs|owners|consumers`, cap traversal with `--max-hops <n>`, and include
+   declared knowledge dependencies with `--with-knowledge`.
+3. **Inspect governance across any subject.** Run `simt why <subject>...` or
+   `simt why --changed`. Subjects can be file paths, symbols, `ADR-NNN`, `rule:<id>`,
+   `skill:<name>`, or finding codes. Run `simt why` bare to audit `UNRESOLVED-AFFECTS`.
+4. **Resolve rules, ADRs, and typed configuration.** In `"mode": "kernel"`, fetch
+   deferred rules on demand with `simt rules show <id>`, read decision chains with
+   `simt rules why <source:ADR-NNN>` (or MCP `rules_why`), and inspect or edit typed
+   `decisions.*` and `plans.*` settings with `simt conf show|set|unset|lint`.
+5. **Load skills progressively (Tier 0 -> Tier 1 -> Tier 2):**
+   - Tier 0: `simt skills index` (MCP `skills_index`) — one line per skill.
+   - Tier 1: `simt brief "<task>" --only skills` or `simt skills brief --task "<task>"`
+     (MCP `skills_brief`) — ranked compatible skills and byte sizes without bodies.
+   - Tier 2: `simt skills show <name> --max-bytes 8192` (MCP `skills_show`) — full body
+     for the chosen skill only.
 
-1. **Run the repository gate.** Run `simt check` (or MCP `check`). Fix any reported
-   `DRIFT` with `simt sync --yes`, and resolve any rule checker or manifest findings.
-2. **Verify execution evidence matches the current tree.** Run `simt evidence` to confirm
-   that the tests and gates you plan to cite were recorded against the current
-   `git write-tree` digest in `.simt/ledger.jsonl`. Any file edit invalidates earlier
-   evidence.    `simt evidence validate --input <evidence.json>` (MCP `evidence_validate`) checks a claim's
-   state and its chain of custody, and `simt verify status --input <closure.json>` (MCP
-   `verify_status`) closes recorded obligations without turning an unreachable verifier into a
-   pass.
-3. **Record decisions, lessons, and tracker state:**
-   - If the change alters what the repository or tool believes, scaffold an ADR with
-     `simt decide "<title>" [--supersedes ADR-NNN[:<ruling>]] --yes`.
-   - If a failing gate or test was fixed during the session, inspect captured candidates
-     with `simt lessons list` and promote reusable ones with
-     `simt lessons review <id> --yes`.
-   - After committing locally (never push without explicit approval per `ADR-001`), close
-     the tracker slice with `simt plan done <id> <sha> --test "<cmd>" --yes`.
+## 3. Plan, parallelize, and execute slices in isolated worktrees
 
-**Pre-commit checklist.** Before committing, run this sequence:
-1. `simt check` — verify no drift and all rules pass
-2. `simt evidence` — confirm test runs are recorded against current tree
-3. `simt lessons list` — check for any unreviewed lesson candidates
-4. `git commit` — commit locally (never push without explicit approval)
-5. `simt plan done <id> <sha> --yes` — close the tracker slice if working from a plan
+1. **Read and validate plans.** Run `simt plan status`, `simt plan list [--all|--archived]`,
+   `simt plan lint [--strict]`, and `simt plan graph [--format text|mermaid|json]`.
+2. **Pick single or parallel work:**
+   - Single agent: `simt plan next [<id>] [--tier <t>] [--wave <w>] [--lane <l>] [--doc
+     <name>] [--strategy order|critical-path|unblock|tier-first]` (MCP `plan_next`).
+     Address ambiguous IDs across documents as `<doc>:<id>`.
+   - Multiple agents: `simt plan batch [--capacity <n>]` (MCP `plan_batch`) selects
+     conflict-free ready slices across disjoint lanes, excluding leased or overlapping
+     paths.
+   - Inspect one slice in full: `simt plan show <id>` (or MCP `simt://plan/slices/{id}`).
+3. **Author plans through the tool.** Use `simt plan new "<title>" [--kind
+   plan|review|research] --yes` and `simt plan add <doc> <id> "<title>" --yes` instead of
+   hand-formatting markdown tables, and archive finished plans with
+   `simt plan archive <doc> --yes`.
+4. **Run the full slice worktree lifecycle:**
+   - **Start:** `simt slice start <id> --yes` (or prompt mode
+     `simt slice start -- "<task>" --yes`) creates a branch, worktree, and `SLICE CONTRACT`
+     brief (`simt slice brief <id> [--refresh]`). Work only inside that worktree.
+   - **Manage in-flight work:** `simt slice status` (MCP `slice_status`) inspects active
+     worktrees and leases; `simt slice sync <id> --yes` rebases or merges main cleanly;
+     `simt slice block <id> --reason "<why>" --yes` records blockers;
+     `simt slice handoff <id> --yes` and `simt slice resume <id> --yes` persist and
+     revalidate secret-free continuation capsules; `simt slice gc --yes` prunes clean
+     orphaned worktrees and expired leases.
+   - **Verify & land:** run `simt slice verify <id>`, then run
+     `simt slice finish <id> --yes` **from the main checkout** (never inside the worktree)
+     to run gates, commit or land the branch, record the SHA, merge (or `--strategy branch`
+     / `--review`), and remove the worktree and branch.
+   - **Manual row updates:** use `simt plan done <id> <sha> --test "<cmd>" --yes` only
+     when recording completion outside `slice finish` or setting `--state "to review"`.
 
-## 5. When the task is about knowledge, work or proof itself
+## 4. Validate incrementally under dual gates and evidence
 
-These doors answer from a JSON document passed with `--input`, and the matching MCP tool takes
-the same document as an object. They report; they do not mutate.
+1. **Run diff-affected tests.** Use `simt tests <path>` to inspect covering tests (add
+   `--cochange` for historical co-change pairs) and `simt gate --changed` to execute only
+   tests reachable from the diff (`--precise` narrows via bound symbols; `--conservative`
+   uses full file import closure).
+2. **Respect dual checkpoints.** `simt agent-hooks install --yes` enforces pre-tool
+   policies (unapproved `git push`, history rewrites, file leases, generated-region edits)
+   and matches post-tool failures against promoted lessons; inspect any payload judgment
+   with `simt agent-hooks explain --harness <id>`. `simt hooks install --yes` installs
+   Git-time gates backed by the tree-SHA evidence ledger.
+3. **Verify drift, evidence, and reviews before landing:**
+   - `simt check` (MCP `check`) checks projection drift, manifest, and policy rules; fix
+     projection drift with `simt sync --yes`.
+   - `simt evidence` verifies that cited test runs match the current `git write-tree`
+     digest, and `simt evidence check <msg-file>` validates commit-message evidence.
+   - `simt review` drafts the ADR-008 staged-diff verdict (`BLOCK`,
+     `APPROVE WITH RESIDUAL RISK`, or `APPROVE`).
+   - `simt pr-body [--base <ref>]` (MCP `pr_body`) compiles PR evidence, decisions, and
+     gate state.
+   - Record new rulings with `simt decide "<title>" [--supersedes ADR-NNN[:<ruling>]]
+     --yes`, capture/promote lessons with `simt lessons capture` / `simt lessons list` /
+     `simt lessons review <id> --yes`, and commit locally (push only on explicit approval).
 
-- **Knowledge.** `simt knowledge rank`, `impact`, `derivations`, `debt` and `sections` rank
-  evidence units, trace typed edges, name what a source change puts in question, order stale
-  knowledge by consequence per effort, and split a long document into retrievable units.
-- **Work.** `simt work inspect` describes what the repository's work consists of;
-  `simt work schedule`, `handoff`, `resume` and `graduate` sequence ready tasks, build a resume
-  capsule, revalidate it, and decide whether repeated traces can become a procedure.
-- **Proof.** `simt work packet --input <packet.json>` (MCP `work_packet`) returns the packet
-  with uncited units rejected rather than trimmed. `simt verify contracts`, `documents` and
-  `procedures` check obligation results, a generated document, and a procedure's imports and
-  prerequisites.
-- **Discovery.** `simt lessons discover --input <candidates.json>` deduplicates candidates and
-  reports the authority each has earned.
-- **Retrieval.** `simt index --search "<task>"` and `--rank "<task>"` answer from the open
-  cache; `simt index --open` reports its counts and staleness without rebuilding it.
+## 5. MCP surface and read-only JSON doors
+
+- **MCP server (`simt mcp`):** configure per-harness project entries with
+  `simt mcp status` and `simt mcp install --yes`. List live tools with `simt mcp --list`.
+  Clients get read-only tools matching CLI facts, two workflow prompts (`simt-brief`,
+  `simt-slice`), and read-only `simt://` resources (`simt://kernel`, `simt://plan/status`,
+  `simt://plan/next`, `simt://plan/slices/{id}`, `simt://plan/slices/{doc}/{id}`,
+  `simt://slice/{id}/brief`, `simt://rules/{id}`, `simt://decisions/{adr}`,
+  `simt://decisions/{source}/{adr}`).
+- **Knowledge doors (`--input <file>` or `--scope <id>`):** `simt knowledge build --yes`,
+  `why`, `rank`, `impact`, `derivations`, `debt`, `sections`, `export`, and `import`.
+- **Verification doors:** `simt verify plan`, `select`, `run --yes`, `status`,
+  `contracts`, `documents`, and `procedures`.
+- **Work, action, adapter, overlay & custody doors:** `simt work inspect|setup|schedule|
+  handoff|resume|graduate|packet`, `simt action status|review`, `simt adapter check`,
+  `simt lessons discover`, `simt index overlay`, and `simt evidence validate`.
+- **Local inspection & benchmarking:** `simt studio` opens the loopback-only dashboard
+  without mutating files; `simt bench` mines real Git history and measures retrieval or
+  rule uplift.

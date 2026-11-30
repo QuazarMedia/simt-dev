@@ -260,7 +260,7 @@ simt skills why <name>                                                          
 
 # slice
 simt slice abandon <id> [--doc <name>] --yes                                                                                                 # remove a slice worktree, delete its branch, and return the row
-simt slice finish <id> [--doc <name>] --yes                                                                                                  # run the gates, commit or land the slice, record it, merge it and remove its worktree
+simt slice finish <id> [--doc <name>] [--strategy merge|squash|ff-only|branch] [--review] [--state <name>] [--message <text>] --yes          # run the gates, commit or land the slice, record it, merge it and remove its worktree
 simt slice start <id> [--doc <name>] [--base <ref>] [--ttl <seconds>] [--reopen] [--force] --yes  |  -- "<text>"                             # give a slice its worktree, branch and brief; -- starts one from a prompt, no row
 
 # status

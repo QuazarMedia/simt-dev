@@ -1,8 +1,7 @@
 // `simt slice finish`: run gates, commit or land the slice, record evidence, merge and clean up.
 
 import { existsSync } from 'node:fs';
-import { unlink } from 'node:fs/promises';
-import { relative } from 'node:path';
+import { relative, sep } from 'node:path';
 
 import { renderGateReport, runGates } from '../hooks/dispatcher.mjs';
 import { GATES } from '../hooks/gates.mjs';
@@ -10,13 +9,18 @@ import { indexTreeId, passEntryForGate, readLedger } from '../ledger/index.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
 import { assertVersionPin } from '../package-version.mjs';
+import { PLAN_LAND_STRATEGIES } from '../plan/config.mjs';
 import { planDone } from '../plan/index.mjs';
+import { loadFormat } from '../plan/template.mjs';
 import { readManifest } from '../projection/manifest.mjs';
 import { git, gitPaths, gitText } from '../sys/git.mjs';
 import {
-  CO_AUTHOR,
   TYPE,
+  briefPlace,
+  buildSliceCommitMessage,
   emitSliceTransition,
+  extractAcceptance,
+  gitStatusZ,
   isMainCheckout,
   landSlice,
   loadSliceConfig,
@@ -25,6 +29,7 @@ import {
   readSliceRecord,
   recordPath,
   releaseSlice,
+  removeIfPresent,
   resolveSlice,
   sliceSession,
   subjectFor,
@@ -62,10 +67,9 @@ function cachedResult({ name, at }) {
 }
 
 async function committedSlice(work, main, { staged = false } = {}) {
-  const status = String(await gitText(work, ['status', '--porcelain', '--untracked-files=no']).catch(() => ''))
-    .split('\n')
-    .filter(Boolean);
-  const dirty = status.map((line) => line.slice(2).trim());
+  const entries = await gitStatusZ(work, ['--untracked-files=no']);
+  const dirty = entries.map((e) => e.path);
+  const unstaged = entries.filter((e) => e.y !== ' ').map((e) => e.path);
   const sha = await gitText(work, ['rev-parse', 'HEAD']).catch(() => null);
   const mainHead = await gitText(main, ['rev-parse', 'HEAD']).catch(() => null);
   if (sha === null || mainHead === null) {
@@ -78,10 +82,28 @@ async function committedSlice(work, main, { staged = false } = {}) {
   if (ahead > 0) {
     if (dirtyError) return dirtyError;
     const subject = await gitText(work, ['log', '-1', '--format=%s']).catch(() => '');
-    return { sha, subject };
+    return { sha, subject, mainHead };
   }
-  if (staged) return null;
+  if (staged) {
+    if (unstaged.length > 0) {
+      return { error: `${work} has unstaged changes (${unstaged.slice(0, 3).join(', ')})` };
+    }
+    return null;
+  }
   return dirtyError ?? { error: `${work} has nothing staged and no commits ahead of ${main}` };
+}
+
+function buildFinishApplyHint(id, { docFilter, strategy, type, flags, test }) {
+  const parts = [`${CLI} slice finish ${id}`];
+  if (docFilter) parts.push(`--doc ${JSON.stringify(docFilter)}`);
+  if (flags.strategy) parts.push(`--strategy ${strategy}`);
+  if (flags.type) parts.push(`--type ${type}`);
+  if (flags.review) parts.push('--review');
+  if (flags.state) parts.push(`--state ${JSON.stringify(String(flags.state))}`);
+  if (flags.message) parts.push(`--message ${JSON.stringify(String(flags.message))}`);
+  if (test) parts.push(`--test ${JSON.stringify(test)}`);
+  parts.push('--yes');
+  return `run: ${parts.join(' ')}`;
 }
 
 export async function finishSlice(root, id, flags) {
@@ -93,6 +115,15 @@ export async function finishSlice(root, id, flags) {
   const sliceConfig = await loadSliceConfig(main);
   const contained = validateContainment(main, id, sliceConfig);
   if (contained.error) return fail(contained.error, EXIT.USAGE, contained.remedy);
+
+  const strategy = String(flags.strategy ?? sliceConfig.landStrategy ?? 'merge');
+  if (!PLAN_LAND_STRATEGIES.includes(strategy)) {
+    return fail(
+      `unknown landing strategy ${JSON.stringify(strategy)}`,
+      EXIT.USAGE,
+      `use one of: ${PLAN_LAND_STRATEGIES.join(', ')}`,
+    );
+  }
 
   const docFilter = flags.doc ?? null;
   const resolved = await resolveSlice(main, id, docFilter);
@@ -115,18 +146,47 @@ export async function finishSlice(root, id, flags) {
   }
   const test = flags.test ?? null;
 
+  let targetState = null;
+  let isReview = flags.review === true;
+  if (!promptMode) {
+    const loadedFmt = await loadFormat(main);
+    if (loadedFmt.error) return fail(loadedFmt.error, EXIT.USAGE, loadedFmt.remedy);
+    const fmt = loadedFmt.format;
+    const reviewRoleId = fmt.roleIds?.get('review');
+    const reviewDisplay = (reviewRoleId ? fmt.canonical(reviewRoleId) : null) ?? fmt.canonical('review') ?? 'To review';
+    if (flags.state) {
+      const canonical = fmt.canonical(flags.state);
+      if (!canonical) {
+        return fail(`unknown state ${flags.state}`, EXIT.USAGE, `states: ${fmt.stateNames.join(', ')}`);
+      }
+      targetState = canonical;
+      if (canonical === reviewDisplay) isReview = true;
+    } else if (flags.review === true) {
+      targetState = reviewDisplay;
+    } else if (
+      sliceConfig.reviewGate === true &&
+      resolved.slice.reviewer &&
+      !['none', '—', '-'].includes(String(resolved.slice.reviewer).toLowerCase())
+    ) {
+      targetState = reviewDisplay;
+      isReview = true;
+    }
+  }
+
   const manifest = await readManifest(work);
   if (manifest.error) {
     return fail(`${MANIFEST_FILE}: ${manifest.error}`, EXIT.CONFIG, `fix ${MANIFEST_FILE}, or run: ${CLI} init`);
   }
   const declared = manifest.manifest?.gates?.preCommit ?? [];
-  const docOpt = docFilter ? ` --doc ${JSON.stringify(docFilter)}` : '';
-  const apply = `run: ${CLI} slice finish ${id}${docOpt}${test ? ` --test ${JSON.stringify(test)}` : ''} --yes`;
+  const apply = buildFinishApplyHint(id, { docFilter, strategy, type, flags, test });
 
   const staged = await gitPaths(work, ['diff', '--cached', '--name-only']).catch(() => []);
   const split = await splitGates(work, declared, manifest.manifest);
   const committed = worktreeExists
     ? await committedSlice(work, main, { staged: staged.length > 0 })
+    : null;
+  const committedFiles = committed?.sha
+    ? (await gitPaths(work, ['diff', '--name-only', '--diff-filter=ACMR', `${committed.mainHead}..HEAD`]).catch(() => []))
     : null;
   const refusal = worktreeExists ? committed?.error ?? null : noWorktree;
   const subject = committed?.sha ? committed.subject : subjectFor(type, id, title);
@@ -134,7 +194,7 @@ export async function finishSlice(root, id, flags) {
   if (!mode.apply) {
     let row = null;
     if (!promptMode) {
-      row = await planDone(main, id, { doc: resolved.slice.doc, sha: null, test, dryRun: true });
+      row = await planDone(main, id, { doc: resolved.slice.doc, state: targetState, sha: null, test, dryRun: true });
       if (row.error) return fail(row.error, EXIT.USAGE, row.remedy ?? `run: ${CLI} plan status`);
     }
     const stateLine = promptMode ? `state    (no tracker row; recorded at ${recRel})` : `state    ${row.from} -> ${row.to}`;
@@ -150,12 +210,15 @@ export async function finishSlice(root, id, flags) {
         root,
         id,
         dryRun: true,
+        strategy,
+        review: isReview,
         subject,
         staged,
+        committedFiles,
         refusal,
         gates: { event: 'pre-commit', declared, skipped: split.skipped.map((s) => s.name) },
         state: stateJson,
-        land: existsSync(worktree) ? { from: main, branch, merge: true, remove: true } : null,
+        land: existsSync(worktree) ? { from: main, branch, strategy, merge: strategy !== 'branch', remove: strategy !== 'branch' } : null,
         remedy: apply,
       });
       return EXIT.OK;
@@ -165,6 +228,10 @@ export async function finishSlice(root, id, flags) {
       : refusal !== null
         ? `finish refuses: ${refusal}`
         : null;
+    const landDesc =
+      strategy === 'branch'
+        ? `${branch} stays ready for PR (no merge into ${main})`
+        : `${branch} -> ${main} (${strategy}), then remove the worktree (on apply from the main checkout)`;
     const lines = [
       `repo     ${root}`,
       `slice    ${id}  ${doc}`,
@@ -173,7 +240,7 @@ export async function finishSlice(root, id, flags) {
       `staged   ${staged.length} file(s)${committedLine ? `  (${committedLine})` : ''}`,
       `subject  ${subject}`,
       stateLine,
-      `land     ${branch} -> ${main}, then remove the worktree (on apply from the main checkout)`,
+      `land     ${landDesc}`,
       `apply    ${apply}`,
     ];
     emit(lines.join('\n'));
@@ -191,15 +258,14 @@ export async function finishSlice(root, id, flags) {
     return fail(noWorktree, EXIT.USAGE, `run: ${CLI} slice start ${id}`);
   }
 
-  const rowRel = promptMode ? null : relative(main, resolved.slice.path);
-  const porcelainPath = (line) => line.slice(2).trim();
-  const mainDirty = String(await gitText(main, ['status', '--porcelain', '--untracked-files=no']).catch(() => ''))
-    .split('\n')
-    .filter(Boolean)
-    .filter((line) => rowRel === null || porcelainPath(line) !== rowRel);
+  const rowRel = promptMode ? null : relative(main, resolved.slice.path).split(sep).join('/');
+  const mainDirtyEntries = await gitStatusZ(main, ['--untracked-files=no']);
+  const mainDirty = mainDirtyEntries
+    .map((e) => e.path)
+    .filter((p) => rowRel === null || p !== rowRel);
   if (mainDirty.length > 0) {
     return fail(
-      `the main checkout has uncommitted changes (${mainDirty.slice(0, 3).map(porcelainPath).join(', ')}), so the slice cannot be merged into it`,
+      `the main checkout has uncommitted changes (${mainDirty.slice(0, 3).join(', ')}), so the slice cannot be merged into it`,
       EXIT.USAGE,
       `commit or stash them, then rerun: ${apply}`,
     );
@@ -222,10 +288,16 @@ export async function finishSlice(root, id, flags) {
     split.fresh.length === declared.length
       ? manifest.manifest
       : { ...manifest.manifest, gates: { ...(manifest.manifest?.gates ?? {}), preCommit: split.fresh } };
+  const diffRange = committed?.sha ? `${committed.mainHead}..HEAD` : null;
   const freshGates =
     split.fresh.length === 0 && declared.length > 0
       ? { event: 'pre-commit', gates: [], failed: false, notes: [] }
-      : await runGates('pre-commit', { root: work, manifest: manifestForGates });
+      : await runGates('pre-commit', {
+          root: work,
+          manifest: manifestForGates,
+          files: committedFiles,
+          diffRange,
+        });
   if (freshGates.error) return fail(freshGates.error, EXIT.USAGE);
 
   let skipped = split.skipped;
@@ -238,6 +310,8 @@ export async function finishSlice(root, id, flags) {
         const rerun = await runGates('pre-commit', {
           root: work,
           manifest: { ...manifest.manifest, gates: { ...(manifest.manifest?.gates ?? {}), preCommit: stale.map((s) => s.name) } },
+          files: committedFiles,
+          diffRange,
         });
         if (rerun.error) return fail(rerun.error, EXIT.USAGE);
         freshGates.gates.push(...rerun.gates);
@@ -272,22 +346,39 @@ export async function finishSlice(root, id, flags) {
     return EXIT.FAIL;
   }
 
+  const commitMessage = buildSliceCommitMessage({
+    subject,
+    id,
+    title,
+    doc: promptMode ? null : resolved.slice.doc,
+    section: promptMode ? null : resolved.slice.section,
+    test,
+    gates,
+    message: flags.message ?? null,
+    style: sliceConfig.commitStyle,
+  });
+
   let sha = committed?.sha ?? null;
   if (committed === null) {
-    const message = `${subject}\n\n${CO_AUTHOR}`;
     try {
-      await git(work, ['commit', '-m', message]);
+      await git(work, ['commit', '-m', commitMessage]);
       sha = await gitText(work, ['rev-parse', 'HEAD']);
     } catch (error) {
       const detail = String(error.stderr ?? error.message ?? error).trim().split('\n')[0];
-      return fail(`the gates passed but the commit failed: ${detail}`, EXIT.FAIL, `run: git -C ${work} commit -m ${JSON.stringify(message)}`);
+      return fail(`the gates passed but the commit failed: ${detail}`, EXIT.FAIL, `run: git -C ${work} commit -m ${JSON.stringify(subject)}`);
     }
   }
+
+  const mainHead = committed?.mainHead ?? (await gitText(main, ['rev-parse', 'HEAD']).catch(() => null));
+  const diffstat = isReview && mainHead
+    ? await gitText(work, ['diff', '--stat', `${mainHead}..HEAD`]).catch(() => '')
+    : null;
+  const acceptance = isReview && !promptMode ? extractAcceptance(resolved.slice.section) : null;
 
   let row = null;
   if (!promptMode) {
     try {
-      row = await planDone(main, id, { doc: resolved.slice.doc, sha, test, dryRun: false });
+      row = await planDone(main, id, { doc: resolved.slice.doc, state: targetState, sha, test, dryRun: false });
     } catch (error) {
       row = { error: String(error?.message ?? error) };
     }
@@ -300,17 +391,27 @@ export async function finishSlice(root, id, flags) {
     }
   }
 
-  const land = await landSlice(main, { branch, worktree, row: promptMode ? null : row.file });
+  const land = await landSlice(main, {
+    branch,
+    worktree,
+    row: promptMode ? null : row.file,
+    strategy,
+    message: commitMessage,
+    rowMessage: `chore(plan): record ${id.toLowerCase()} (${sha.slice(0, 7)})`,
+  });
   if (land.error) {
     return fail(
-      `${sha} is committed${promptMode ? '' : ' and the row recorded'}, but the merge into ${main} failed: ${land.error}`,
+      `${sha} is committed${promptMode ? '' : ' and the row recorded'}, but landing into ${main} (${strategy}) failed: ${land.error}`,
       EXIT.FAIL,
-      `commit the tracker row if it is still uncommitted, then run: git -C ${main} merge --no-ff ${branch}`,
+      `inspect git status in ${main} and resolve before retrying`,
     );
   }
 
-  if (!promptMode) {
-    await unlink(recordPath(main, id)).catch(() => {});
+  if (strategy !== 'branch') {
+    await removeIfPresent(recordPath(main, id));
+    if (sliceConfig.cleanupBrief === true) {
+      await removeIfPresent(briefPlace(main, id).briefPath);
+    }
   }
 
   const session = sliceSession(flags);
@@ -328,8 +429,18 @@ export async function finishSlice(root, id, flags) {
       to: promptMode ? 'complete' : row.to,
       sha,
       merge: land.mergeSha,
+      strategy,
     },
   });
+
+  const reviewSummary = isReview
+    ? {
+        reviewer: promptMode ? null : resolved.slice.reviewer,
+        diffstat: diffstat ?? '',
+        acceptance,
+        gates: gates.gates.map((g) => ({ name: g.name, status: g.status })),
+      }
+    : null;
 
   for (const s of skipped) note(`note     ${s.name}: already passed on this tree; not re-run`);
   if (isJson(flags)) {
@@ -339,10 +450,14 @@ export async function finishSlice(root, id, flags) {
       root,
       id,
       title,
+      strategy,
       commit: { sha, subject },
       gates: gates.gates,
       staged,
+      committedFiles,
+      ...(reviewSummary ? { review: reviewSummary } : {}),
       land: {
+        strategy,
         merge: land.mergeSha,
         head: land.head,
         worktree: land.worktreeRemoved ? 'removed' : 'kept',
@@ -370,11 +485,20 @@ export async function finishSlice(root, id, flags) {
     lines.push(`state    (no tracker row; recorded at ${recRel})`);
   } else {
     lines.push(`state    ${row.from} -> ${row.to}`);
-    lines.push(`record   ${relative(main, row.file)} line ${row.line}  (committed with the merge)`);
+    lines.push(`record   ${relative(main, row.file)} line ${row.line}  (${strategy === 'branch' ? 'updated in main checkout' : 'committed with the land'})`);
     if (row.evidenceRecorded) lines.push(`evidence ${sha}${test ? `  test: ${test}` : ''}`);
     else if (row.evidenceNote) lines.push(`note     ${row.evidenceNote}`);
   }
-  lines.push(`merge    ${land.mergeSha}  ${branch} -> ${land.head}`);
+  if (reviewSummary) {
+    lines.push(`review   reviewer: ${reviewSummary.reviewer ?? '(unassigned)'}`);
+    if (reviewSummary.acceptance) lines.push(`accept   ${reviewSummary.acceptance}`);
+    if (reviewSummary.diffstat) lines.push(`diffstat ${reviewSummary.diffstat.split('\n').pop()?.trim() ?? reviewSummary.diffstat}`);
+  }
+  lines.push(
+    land.mergeSha === null
+      ? `branch   ${branch} ready (${strategy} strategy; not merged into ${land.head})`
+      : `merge    ${land.mergeSha}  ${branch} -> ${land.head} (${strategy})`,
+  );
   lines.push(
     land.worktreeRemoved
       ? `removed  ${relative(main, worktree)}`

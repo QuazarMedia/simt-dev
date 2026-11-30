@@ -2,6 +2,7 @@
 
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { SESSION_ENV } from '../agenthooks/policy.mjs';
@@ -86,6 +87,91 @@ export async function isMainCheckout(root, main) {
 export function gitDetail(error) {
   const detail = String(error?.stderr ?? '').trim() || String(error?.message ?? error).trim();
   return detail.split('\n')[0];
+}
+
+export function parseStatusZ(raw) {
+  const tokens = String(raw ?? '').split('\0');
+  const entries = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (!token) continue;
+    const x = token[0] ?? ' ';
+    const y = token[1] ?? ' ';
+    const path = token.slice(3);
+    let origPath = null;
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
+      origPath = tokens[i + 1] ?? null;
+      i += 1;
+    }
+    entries.push({ x, y, path, origPath });
+  }
+  return entries;
+}
+
+export async function gitStatusZ(root, extraArgs = []) {
+  const raw = await git(root, ['status', '--porcelain=v1', '-z', ...extraArgs], { allowFailure: true });
+  if (raw === null) return [];
+  return parseStatusZ(raw);
+}
+
+function wrapText(prefix, text, width = 72) {
+  const words = String(text ?? '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (words.length === 0) return prefix.trimEnd();
+  const lines = [];
+  let line = prefix;
+  for (const word of words) {
+    const candidate = line === prefix ? `${line}${word}` : `${line} ${word}`;
+    if (candidate.length > width && line !== prefix) {
+      lines.push(line);
+      line = `  ${word}`;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line.trim() !== '') lines.push(line);
+  return lines.join('\n');
+}
+
+export function extractAcceptance(section) {
+  const text = String(section ?? '');
+  const m = /(?:^|\n)(?:\*\*Acceptance\.?\*\*|Acceptance:?)\s*([\s\S]*?)(?=\n#{1,6}\s|\n\*\*[A-Z]|\n*$)/i.exec(text);
+  if (!m) return null;
+  return m[1].replace(/\s+/g, ' ').trim() || null;
+}
+
+export function buildSliceCommitMessage({ subject, id, title, doc = null, section = null, test = null, gates = null, message = null, style = 'adr-230' }) {
+  if (typeof message === 'string' && message.trim() !== '') {
+    const body = message.trimEnd();
+    return body.includes('Co-Authored-By:') ? body : `${body}\n\n${CO_AUTHOR}`;
+  }
+  if (style === 'conventional') {
+    return `${subject}\n\n${CO_AUTHOR}`;
+  }
+  const cleanTitle = String(title ?? '').replace(/\s+/g, ' ').trim() || id;
+  const what = wrapText('What: ', `${cleanTitle}.`);
+  const sectionText = String(section ?? '')
+    .replace(/^#{1,6}\s+.*$/gm, '')
+    .replace(/\*\*Acceptance[\s\S]*$/i, '')
+    .trim();
+  const firstPara = sectionText.split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).find(Boolean);
+  const whyText = firstPara
+    ? `${firstPara.slice(0, 200)}${firstPara.length > 200 ? '...' : ''}`
+    : `Implements ${id}${doc ? ` from ${doc}` : ''}.`;
+  const why = wrapText('Why: ', whyText);
+
+  const evidenceParts = [];
+  if (test) evidenceParts.push(test);
+  if (gates?.gates?.length > 0) {
+    evidenceParts.push(`gates: ${gates.gates.map((g) => `${g.name}=${g.status}`).join(', ')}`);
+  }
+  const evidence = evidenceParts.length > 0 ? wrapText('Evidence: ', evidenceParts.join('; ')) : null;
+
+  const adrs = [...new Set((String(section ?? '').match(/\bADR-\d{3}\b/g) ?? []))];
+  const refs = [id, ...adrs];
+  if (doc) refs.push(doc.replace(/\.md$/i, ''));
+  const trailers = [`Refs: ${refs.join(', ')}`, CO_AUTHOR].join('\n');
+
+  return [subject, what, why, evidence, trailers].filter(Boolean).join('\n\n');
 }
 
 export async function loadSliceConfig(main) {
@@ -349,36 +435,92 @@ export async function emitSliceTransition(main, { subject, session = null, data 
   });
 }
 
-export async function landSlice(main, { branch, worktree, row }) {
+export async function landSlice(main, { branch, worktree, row, strategy = 'merge', message = null, rowMessage = null }) {
   const head = await gitText(main, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => null);
   if (head === null || head === 'HEAD') {
     return { error: 'the main checkout has no branch checked out' };
   }
-  try {
-    await git(main, ['merge', '--no-ff', '--no-commit', branch]);
-  } catch (error) {
-    await git(main, ['merge', '--abort']).catch(() => {});
-    return { error: gitDetail(error) };
+  if (strategy === 'branch') {
+    return {
+      mergeSha: null,
+      head,
+      strategy,
+      worktreeRemoved: false,
+      worktreeReason: 'kept for branch strategy',
+      branchDeleted: false,
+      branchReason: 'kept for branch strategy',
+    };
   }
-  const merging = await gitText(main, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).catch(() => null);
-  if (merging === null) {
-    return { error: `${branch} has no commits that ${head} does not already have` };
-  }
-  if (row !== null) {
+
+  let mergeSha = null;
+  if (strategy === 'ff-only') {
     try {
-      await git(main, ['add', '--', relative(main, row)]);
+      await git(main, ['merge', '--ff-only', branch]);
+      mergeSha = await gitText(main, ['rev-parse', 'HEAD']);
+    } catch (error) {
+      return { error: gitDetail(error) };
+    }
+    if (row !== null) {
+      try {
+        await git(main, ['add', '--', relative(main, row)]);
+        await git(main, ['commit', '-m', rowMessage ?? `chore(plan): record ${branch}`]);
+        mergeSha = await gitText(main, ['rev-parse', 'HEAD']);
+      } catch (error) {
+        return { error: `the tracker row could not be committed after fast-forward: ${gitDetail(error)}` };
+      }
+    }
+  } else if (strategy === 'squash') {
+    try {
+      await git(main, ['merge', '--squash', branch]);
+    } catch (error) {
+      await git(main, ['reset', '--merge']).catch(() => {});
+      return { error: gitDetail(error) };
+    }
+    const staged = await git(main, ['diff', '--cached', '--name-only'], { allowFailure: true });
+    if (!String(staged ?? '').trim()) {
+      return { error: `${branch} has no commits that ${head} does not already have` };
+    }
+    if (row !== null) {
+      try {
+        await git(main, ['add', '--', relative(main, row)]);
+      } catch (error) {
+        await git(main, ['reset', '--merge']).catch(() => {});
+        return { error: `the tracker row could not be staged: ${gitDetail(error)}` };
+      }
+    }
+    try {
+      await git(main, ['commit', '-m', message ?? `chore(slice): squash ${branch}\n\n${CO_AUTHOR}`]);
+      mergeSha = await gitText(main, ['rev-parse', 'HEAD']);
+    } catch (error) {
+      await git(main, ['reset', '--merge']).catch(() => {});
+      return { error: `the squash commit could not be created: ${gitDetail(error)}` };
+    }
+  } else {
+    try {
+      await git(main, ['merge', '--no-ff', '--no-commit', branch]);
     } catch (error) {
       await git(main, ['merge', '--abort']).catch(() => {});
-      return { error: `the tracker row could not be staged: ${gitDetail(error)}` };
+      return { error: gitDetail(error) };
     }
-  }
-  let mergeSha;
-  try {
-    await git(main, ['commit', '--no-edit']);
-    mergeSha = await gitText(main, ['rev-parse', 'HEAD']);
-  } catch (error) {
-    await git(main, ['merge', '--abort']).catch(() => {});
-    return { error: `the merge could not be committed: ${gitDetail(error)}` };
+    const merging = await gitText(main, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).catch(() => null);
+    if (merging === null) {
+      return { error: `${branch} has no commits that ${head} does not already have` };
+    }
+    if (row !== null) {
+      try {
+        await git(main, ['add', '--', relative(main, row)]);
+      } catch (error) {
+        await git(main, ['merge', '--abort']).catch(() => {});
+        return { error: `the tracker row could not be staged: ${gitDetail(error)}` };
+      }
+    }
+    try {
+      await git(main, ['commit', '--no-edit']);
+      mergeSha = await gitText(main, ['rev-parse', 'HEAD']);
+    } catch (error) {
+      await git(main, ['merge', '--abort']).catch(() => {});
+      return { error: `the merge could not be committed: ${gitDetail(error)}` };
+    }
   }
 
   let worktreeRemoved = false;
@@ -392,12 +534,17 @@ export async function landSlice(main, { branch, worktree, row }) {
   let branchDeleted = false;
   let branchReason = worktreeRemoved ? null : 'the branch is still checked out in the worktree';
   if (worktreeRemoved) {
+    const deleteFlag = strategy === 'squash' ? '-D' : '-d';
     try {
-      await git(main, ['branch', '-d', branch]);
+      await git(main, ['branch', deleteFlag, branch]);
       branchDeleted = true;
     } catch (error) {
       branchReason = gitDetail(error);
     }
   }
-  return { mergeSha, head, worktreeRemoved, worktreeReason, branchDeleted, branchReason };
+  return { mergeSha, head, strategy, worktreeRemoved, worktreeReason, branchDeleted, branchReason };
+}
+
+export async function removeIfPresent(filePath) {
+  await unlink(filePath).catch(() => {});
 }

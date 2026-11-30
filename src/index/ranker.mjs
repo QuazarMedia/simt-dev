@@ -3,8 +3,9 @@ import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS } from './bm25f.mjs';
 import {
-  CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY, fitChannelCalibration,
-  fuseCalibratedChannels, sigmoid,
+  CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY,
+  cordScaleProbabilities, extractTop1Features, fitChannelCalibration,
+  fuseCalibratedChannels, predictTop1Cord,
 } from './calibrate.mjs';
 import { readSqliteRows } from './persist.mjs';
 import {
@@ -587,8 +588,27 @@ export function fitAndPersistLearning(db, {
   };
   const adoption = evaluateGamAdoption(built.examples, ranker, calibration);
   const holdoutEx = built.examples.filter((ex) => ex.fold === 'holdout');
-  const conformal = fitConformalThreshold(holdoutEx.length ? holdoutEx : built.examples, {
-    getCandidateProb: (cand) => sigmoid(Number(cand.baseScore ?? cand.v3Score ?? 0) - 1),
+  const confEx = holdoutEx.length ? holdoutEx : built.examples;
+  const cordProbCache = new WeakMap();
+  const conformal = fitConformalThreshold(confEx, {
+    top1Ece: calibration.metrics.holdoutTop1Ece,
+    cord: calibration.cord,
+    getCandidateProb: (cand, ex) => {
+      let map = cordProbCache.get(ex);
+      if (!map) {
+        const sorted = [...(ex.candidates ?? [])].map((c) => ({
+          path: c.path,
+          score: Number(c.baseScore ?? c.v3Score ?? 0),
+          familyCount: c.familyConsensusCount ?? inferFamilyCount(c.channels),
+          tier1Anchor: Boolean(c.features?.tier1Anchor || (c.channels?.entity?.rank === 1 && (c.channels?.entity?.score ?? 0) >= 1)),
+        })).sort((a, b) => b.score - a.score || cmp(a.path, b.path));
+        const p1 = predictTop1Cord(calibration.cord?.weights, extractTop1Features(sorted));
+        const probs = cordScaleProbabilities(sorted.map((s) => s.score), p1, calibration.cord?.alphaT ?? 1);
+        map = new Map(sorted.map((s, idx) => [s.path, probs[idx]]));
+        cordProbCache.set(ex, map);
+      }
+      return map.get(cand.path) ?? 0;
+    },
   });
   const summary = {
     ...adoption,

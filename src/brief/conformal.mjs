@@ -1,3 +1,8 @@
+import {
+  cordScaleProbabilities,
+  extractTop1Features,
+  predictTop1Cord,
+} from '../index/calibrate.mjs';
 import { readSqliteRows } from '../index/persist.mjs';
 import { cmp } from '../util/sort.mjs';
 
@@ -10,12 +15,14 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
 /**
  * Split-conformal calibration over held-out examples:
- * non-conformity score s_i = 1 - max_{d in positives} P_hat(d).
+ * non-conformity score s_i = 1 - max_{d in positives} P_CORD(d).
  * Threshold tau_hat is the ceil((n + 1) * (1 - alpha)) / n quantile.
  */
 export function fitConformalThreshold(holdoutExamples, {
   alpha = DEFAULT_CONFORMAL_ALPHA,
   getCandidateProb = null,
+  top1Ece = null,
+  cord = null,
 } = {}) {
   const scores = [];
   for (const ex of holdoutExamples ?? []) {
@@ -32,12 +39,14 @@ export function fitConformalThreshold(holdoutExamples, {
   const n = scores.length;
   if (n === 0) {
     return {
-      version: 1,
+      version: 2,
       alpha,
       tau: 1,
       threshold: 0,
       sampleCount: 0,
       coverage: 1,
+      ...(top1Ece !== null ? { top1Ece } : {}),
+      ...(cord !== null ? { cord } : {}),
     };
   }
   scores.sort((a, b) => a - b);
@@ -46,12 +55,14 @@ export function fitConformalThreshold(holdoutExamples, {
   const covered = scores.filter((s) => s <= tau).length;
 
   return {
-    version: 1,
+    version: 2,
     alpha,
     tau,
     threshold: round6(clamp01(1 - tau)),
     sampleCount: n,
     coverage: round4(covered / n),
+    ...(top1Ece !== null ? { top1Ece } : {}),
+    ...(cord !== null ? { cord } : {}),
   };
 }
 
@@ -89,7 +100,7 @@ function calibratedProbForRow(row, maxScore) {
 }
 
 /**
- * Form the conformal prediction set `{ d : P_hat(d) >= 1 - tau }` and select the
+ * Form the conformal prediction set `{ d : P_CORD(d) >= 1 - tau }` and select the
  * confidence-adaptive brief mode (`deep` for 1-2 files, `breadth` for > 6, else `balanced`).
  */
 export function conformalPredictionSet(ranked, conformalState) {
@@ -98,11 +109,25 @@ export function conformalPredictionSet(ranked, conformalState) {
   const tau = conformalState?.tau ?? 1;
   const threshold = clamp01(1 - tau);
 
-  const maxScore = list.reduce((m, r) => Math.max(m, r?.rank ?? r?.score ?? 0), 0);
-  const scored = list.map((row) => ({
-    ...row,
-    prob: round4(calibratedProbForRow(row, maxScore)),
-  }));
+  let scored;
+  const hasExplicitProbs = list.some((r) => typeof r?.prob === 'number' || typeof r?.calibratedProbability === 'number');
+  if (!hasExplicitProbs && list.length > 0 && conformalState?.cord?.weights) {
+    const rawScores = list.map((r) => Number(r?.rank ?? r?.score ?? 0));
+    const feat = extractTop1Features(list.map((r, i) => ({
+      score: rawScores[i],
+      familyCount: r?.familyConsensusCount ?? 0,
+      tier1Anchor: Boolean(r?.resolver),
+    })));
+    const p1 = predictTop1Cord(conformalState.cord.weights, feat);
+    const scaled = cordScaleProbabilities(rawScores, p1, conformalState.cord.alphaT);
+    scored = list.map((row, i) => ({ ...row, prob: scaled[i] }));
+  } else {
+    const maxScore = list.reduce((m, r) => Math.max(m, r?.rank ?? r?.score ?? 0), 0);
+    scored = list.map((row) => ({
+      ...row,
+      prob: round4(calibratedProbForRow(row, maxScore)),
+    }));
+  }
 
   const set = scored
     .filter((row) => row.prob >= threshold - 1e-12)
@@ -123,6 +148,10 @@ export function conformalPredictionSet(ranked, conformalState) {
   };
 }
 
+/**
+ * Load persisted split-conformal state decoupled from GAM adoption (`eta = 0` still
+ * supplies valid CORD conformal sets when `sampleCount >= 10` and `top1Ece <= 0.05`).
+ */
 export async function readConformalState(root) {
   if (!root) return null;
   const { rows, error } = await readSqliteRows(
@@ -138,7 +167,13 @@ export async function readConformalState(root) {
   if (!rawConf) return null;
   try {
     const conf = JSON.parse(rawConf);
+    if (!((conf?.sampleCount ?? 0) >= 10)) return null;
+    if ((conf.version ?? 1) >= 2) {
+      if (conf.top1Ece != null && conf.top1Ece > 0.05) return null;
+      return conf;
+    }
     const adopt = rawAdopt ? JSON.parse(rawAdopt) : null;
+    if (adopt && adopt.holdoutTop1Ece != null && adopt.holdoutTop1Ece <= 0.05) return conf;
     if (adopt && adopt.adopted !== 1 && adopt.adopted !== true) return null;
     return conf;
   } catch {

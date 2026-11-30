@@ -4,6 +4,35 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Full harness support for **Qoder**, **Pi** (`pi-coding-agent`), and **Mistral Vibe**:
+  - Data-driven harness records (`harnesses/qoder.json`, `harnesses/pi.json`, `harnesses/vibe.json`) wired through rule projection, context loaders, hooks, payload extraction, post-tool lesson recall, MCP config, skills, subagents, and plugins.
+  - Qoder per-rule projection (`.qoder/rules/*.md` with documented frontmatter), `settings.json` hooks and `mcpServers` (including HTTP transport), `.qoder/agents/*.md` subagents, `.qoder/skills`, and `.qoder-plugin/` packages.
+  - Pi JS extension hooks (`.pi/extensions/simt-dev.js` for `tool_call`, `before_agent_start`, and `tool_result`, with `oldText`/`newText` and `edits[]` region guards), `.pi/mcp.json`, `.pi/skills`, and `pi-package` bundles.
+  - Mistral Vibe TOML hooks (`.vibe/hooks.toml` with `pre_tool`, `pre_agent`, and `post_tool` delivery), `[[mcp_servers]]` TOML array-table install/status in `.vibe/config.toml`, `.vibe/agents/*.toml` subagents, `.vibe/skills`, and Agent Plugins 1.0 packages.
+- Retrieval v4/v5 index, fusion, calibration, and packing upgrades (`x02`–`x15`):
+  - `HyperCodeWalk` heterogeneous hypergraph diffusion (`src/index/hyper-csr.mjs`, `src/index/hyper-walk.mjs`).
+  - `CodeLSA` rank-64 SPPMI-SVD semantic channel and morphological identifier bridge (`src/index/code-lsa.mjs`, `src/index/svd.mjs`, `src/index/morph.mjs`).
+  - Length-conditioned query term distillation, CCAE expansion, and churn-damped `doc-expansion`.
+  - Binary Block-Max WAND and BMMS BM25F lexical engine (`src/index/bmw-format.mjs`, `src/index/bmw-index.mjs`) and `SIMTCSR2` entity hashes, reverse edges, and conceptual neighbors (`src/index/csr-v2-sections.mjs`).
+  - `PhaseGraph` DBSF rank-score energy fusion with 4-family consensus (`src/index/phase-fusion.mjs`), serve-parity leakage-free training pipeline (`src/index/training-channels.mjs`), `ResLambdaGAM` bounded residual MRR `LambdaLoss` + asymmetric `RiskLoss`, and smooth tiered shrinkage adoption guard (`src/index/ranker-guard.mjs`).
+  - Out-of-fold margin-entropy top-1 calibration (`CORD`/`ZAEC`) & conformal sizing, `VRisker` CVaR risk-minimizing tail diversification (ranks 4..30), anchor-first two-tier exact leximin submodular packer, and precision-gated role projection with inter-subtask nugget deduplication.
+- Typed `plans` configuration, external tracker templates, and lifecycle rulings (`ADR-279`, `ADR-280`): `simt.json` `plans` is validated against one shared key table with `simt conf`, templates resolve as built-in presets or repo-contained JSON data files, and the default tracker template adds optional `files`/`priority` columns and a `blocked` state role.
+- Standalone static multi-language landing site under `landing/` for `dev.simt.app` (EN/FR/AR with RTL support, interactive SVG illustrations, and Cloudflare Workers static assets).
+
+### Changed
+
+- `agents/simt-agent.md` gives explicit precedence to `simt` commands (`plan status`, `plan list`, `plan next`, `why`) over raw file searches when `simt` directly answers the question (`simt.lock.json` updated to match).
+- `docs/research/0004`–`0008` status lines updated to reflect current plan completion state.
+
+### Fixed
+
+- Retrieval v4/v5 fixes: decoupled the GAM fallback cliff, isolated R09 preload, wired qualification suite v5, and broke a circular `V4_METADATA` initialization.
+- Git test fixtures (`test/fixture.mjs`, `test/isolate.mjs`) strip inherited `GIT_DIR`/`GIT_WORK_TREE` selectors and require `ensureGit` to create repository-local ownership rather than adopting an ancestor repository (`ADR-031`).
+
 ## [0.15.0] — 2026-11-29
 
 Retrieval v4 lands as an opt-in channel with v3 retained as the default (ADR-274 to

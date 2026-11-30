@@ -25,6 +25,7 @@ import { computeHitsScores } from './hits.mjs';
 export { selectiveExpansionWeights };
 import { conceptualPartners } from './lexical.mjs';
 import { rankByFileGraph } from './map.mjs';
+import { fusePhaseChannels } from './phase-fusion.mjs';
 import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { resolveQueryTermWeights } from './query-terms.mjs';
@@ -86,7 +87,7 @@ export function prepareMapStructure(graph) {
   return { nodes, byName, links: directionalGraph([...edges, ...cochange]) };
 }
 
-function prepareSeededStructure(graph, seedPaths) {
+export function prepareSeededStructure(graph, seedPaths) {
   if (graph.csrView && !graph._dirtyBinding) {
     return graph.csrView.seededSymbolStructure(seedPaths);
   }
@@ -235,7 +236,7 @@ function fastPathTokens(segment) {
   return tokens;
 }
 
-function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false, isMetaDoc = isMetaDocPath, limit = LIMIT } = {}) {
+export function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false, isMetaDoc = isMetaDocPath, limit = LIMIT } = {}) {
   const raw = String(task ?? '');
   const scopeMatch = raw.trim().match(/^[a-z]+\(([^)]+)\):/i);
   const scopeTokens = scopeMatch
@@ -415,7 +416,7 @@ function dirOfPath(path) {
   return slash > 0 ? path.slice(0, slash) : '';
 }
 
-function subsystemCohesionDirs(files, seeds) {
+export function subsystemCohesionDirs(files, seeds) {
   const dirSizes = new Map();
   for (const entry of files) {
     const path = typeof entry === 'string' ? entry : entry.path;
@@ -749,7 +750,7 @@ export async function rankMapV2(root, graph, task, {
     leverOn('calibrated-fusion')
       ? (calibration !== undefined ? Promise.resolve(calibration) : readCalibrationState(root))
       : Promise.resolve(null),
-    leverOn('gam-ranker')
+    leverOn('gam-ranker') || leverOn('res-lambda-gam') || leverOn('phase-fusion')
       ? (ranker !== undefined ? Promise.resolve(ranker) : readRankerState(root))
       : Promise.resolve(null),
   ]);
@@ -855,18 +856,23 @@ export async function rankMapV2(root, graph, task, {
     lists.push({ id: 'centrality', weight: 1, items: centrality(allowedSet, graph.edges) });
   }
   const tier = new Map(exact.map(({ path, tier: value }) => [path, value]));
-  const calState = leverOn('calibrated-fusion') && loadedCalibration?.adopted ? loadedCalibration : null;
+  const usePhaseFusion = leverOn('phase-fusion');
+  const calState = !usePhaseFusion && leverOn('calibrated-fusion') && loadedCalibration?.adopted ? loadedCalibration : null;
   const calibrated = calState
     ? fuseCalibratedChannels(lists, calState.model, { adopted: true })
     : null;
-  const fusion = calibrated?.adopted
-    ? { ranked: calibrated.ranked, qpp: null }
-    : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null });
+  const fusion = usePhaseFusion
+    ? fusePhaseChannels(lists, { familyWeights: loadedRanker?.familyWeights ?? loadedRanker?.adoption?.familyWeights ?? null })
+    : (calibrated?.adopted
+      ? { ranked: calibrated.ranked, qpp: null }
+      : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null }));
   let sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
   let docTokensByPath = null;
   let qTerms = null;
-  if (leverOn('gam-ranker') || leverOn('diversify')) {
+  const useGam = leverOn('gam-ranker') || leverOn('res-lambda-gam');
+  const useDiversify = leverOn('diversify') || leverOn('vrisker');
+  if (useGam || useDiversify) {
     qTerms = new Set(fieldQueryTerms(task));
     docTokensByPath = new Map();
     for (const r of entityRows ?? overlayRows ?? []) {
@@ -883,10 +889,7 @@ export async function rankMapV2(root, graph, task, {
       }
     }
   }
-  if (leverOn('gam-ranker') && loadedRanker?.adopted && loadedRanker?.model) {
-    const filesByPath = cleanCsr
-      ? { get: (p) => cleanCsr.fileInfo(p) }
-      : new Map((graph.files ?? []).map((f) => [f.path, f]));
+  if (useGam && loadedRanker?.adopted && loadedRanker?.model) {
     const preCompletions = loadedGrammar.length > 0
       ? completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3 })
       : [];
@@ -895,10 +898,10 @@ export async function rankMapV2(root, graph, task, {
       : null;
     sorted = applyGamRanker(sorted, {
       rankerModel: loadedRanker.model,
-      calibratedContribs: calibrated?.contributions ?? null,
+      eta: loadedRanker.adoption?.eta ?? 1,
+      lists,
+      phaseContribs: fusion.phaseContribs ?? null,
       entities,
-      filesByPath,
-      hitsMap,
       grammarConfMap,
       qTermsCount: qTerms.size,
       docTokensByPath,
@@ -915,11 +918,12 @@ export async function rankMapV2(root, graph, task, {
       { protectedHead: 3 },
     )
     : { ranked: sorted, applied: [] };
-  const diversifyResult = leverOn('diversify')
+  const diversifyResult = useDiversify
     ? diversifyRankedList(completionResult.ranked, {
       queryTerms: [...(qTerms ?? [])],
       termWeights,
       docTokensByPath,
+      lists,
     })
     : { ranked: completionResult.ranked, diversified: [] };
   const ranked = (leverOn('two-stage')
@@ -930,7 +934,15 @@ export async function rankMapV2(root, graph, task, {
     return contrib ? { ...row, prob: contrib.prob } : row;
   });
   const evidence = explain
-    ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path)), activeBm25Fields), effectiveFeedback, fusion.qpp, activeBm25Fields)
+    ? explainRanks(
+      ranked,
+      lists,
+      matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path)), activeBm25Fields),
+      effectiveFeedback,
+      fusion.qpp,
+      activeBm25Fields,
+      fusion.phaseContribs ?? null,
+    )
     : [];
   if (explain && calibrated?.contributions) {
     for (const entry of evidence) {
@@ -948,6 +960,9 @@ export async function rankMapV2(root, graph, task, {
     for (const entry of evidence) {
       const row = byPath.get(entry.path);
       if (!row || !row.gamContribs) continue;
+      entry.baseScore = row.baseScore;
+      entry.residualDelta = row.residualDelta;
+      entry.eta = row.eta;
       entry.gamScore = row.gamScore;
       entry.gamContribs = row.gamContribs;
     }

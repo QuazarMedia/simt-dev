@@ -11,6 +11,7 @@ import {
   conformalPredictionSet,
   evaluateConformalCoverage,
   fitConformalThreshold,
+  readConformalState,
 } from '../src/brief/conformal.mjs';
 import { assembleCompositeBrief } from '../src/brief/multi.mjs';
 import { decomposePrompt } from '../src/brief/decompose.mjs';
@@ -161,5 +162,16 @@ describe('brief/conformal (R14)', () => {
     );
     const compV4Tight = await assembleCompositeBrief({ root: tmp, task: multiPrompt, parts, paths: null, budget: compV3.packed.after, flags: {}, build: false, commands: [], section: null, retrieval: 'v4', recordSeen: false });
     assert.ok(compV4Tight.packed.after <= compV3.packed.after, `expected v4 composite bytes (${compV4Tight.packed.after}) <= tight cap (${compV3.packed.after})`);
+
+    // X10: Decoupled readConformalState returns version 2 conformal_v4 even when ranker_adoption_v4.adopted === 0 (eta = 0)
+    const db3 = new DatabaseSync(dbPath);
+    writeLearningState(db3, 'ranker_adoption_v4', { adopted: 0, eta: 0, holdoutTop1Ece: 0.028 });
+    writeLearningState(db3, CONFORMAL_STATE_KEY, { version: 2, alpha: 0.1, tau: 0.25, threshold: 0.75, sampleCount: 50, coverage: 0.9, top1Ece: 0.028 });
+    db3.close();
+    const decoupledState = await readConformalState(tmp);
+    assert.ok(decoupledState);
+    assert.equal(decoupledState.version, 2);
+    const decoupledBrief = await assembleBrief({ root: tmp, task: 'renderWidget0', retrieval: 'v4', build: false, recordSeen: false });
+    assert.ok(decoupledBrief.confidence);
   });
 });

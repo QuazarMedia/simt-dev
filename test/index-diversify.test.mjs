@@ -71,3 +71,50 @@ test('diversifyRankedList leaves lists with <= 4 items unchanged and preserves i
   assert.deepEqual(out.ranked.slice(0, 3), long.slice(0, 3));
   assert.deepEqual(out.ranked.slice(30), long.slice(30));
 });
+
+test('X11 VRisker CVaR promotes uncovered doc/config roles and orthogonal evidence families into ranks 4..6', () => {
+  const ranked = [
+    { path: 'src/a/one.mjs', rank: 10.0 },
+    { path: 'src/a/two.mjs', rank: 9.5 },
+    { path: 'src/a/three.mjs', rank: 9.0 },
+    ...Array.from({ length: 8 }, (_, i) => ({
+      path: `src/a/dup-${i}.mjs`,
+      rank: 6.5 - i * 0.05,
+    })),
+    { path: 'docs/guide.md', rank: 5.9 },
+    { path: 'src/b/handler.mjs', rank: 5.8 },
+    { path: 'config/flags.json', rank: 5.7 },
+  ];
+
+  const lists = [
+    {
+      id: 'bm25f',
+      items: ranked.slice(0, 11).map((r) => ({ path: r.path, score: r.rank })),
+    },
+    {
+      id: 'code_lsa',
+      items: [{ path: 'src/b/handler.mjs', score: 0.92 }],
+    },
+    {
+      id: 'commit_walk',
+      items: [{ path: 'docs/guide.md', score: 0.85 }, { path: 'config/flags.json', score: 0.7 }],
+    },
+  ];
+
+  const res = diversifyRankedList(ranked, {
+    queryTerms: ['guide', 'handler', 'flags'],
+    docTokensByPath: new Map([
+      ['docs/guide.md', new Set(['guide'])],
+      ['src/b/handler.mjs', new Set(['handler'])],
+      ['config/flags.json', new Set(['flags'])],
+    ]),
+    lists,
+  });
+
+  // Ranks 1..3 strictly preserved
+  assert.deepEqual(res.ranked.slice(0, 3), ranked.slice(0, 3));
+  const top6 = new Set(res.ranked.slice(0, 6).map((r) => r.path));
+  assert.ok(top6.has('docs/guide.md'), 'uncovered doc role should promote into ranks 4..6');
+  assert.ok(top6.has('src/b/handler.mjs'), 'uncovered src/b + code_lsa family should promote into ranks 4..6');
+  assert.ok(top6.has('config/flags.json'), 'uncovered config role should promote into ranks 4..6');
+});

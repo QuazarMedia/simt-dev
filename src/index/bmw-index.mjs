@@ -1,4 +1,4 @@
-// Binary Block-Max WAND & Double-Windowed BMMS exact BM25F evaluator (Plan 0008 X14).
+// Binary Block-Max WAND & Double-Windowed BMMS exact BM25F evaluator.
 
 import { open } from 'node:fs/promises';
 

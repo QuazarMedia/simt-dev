@@ -234,7 +234,8 @@ export async function assembleBrief({
   v4Levers = null,
 } = {}) {
   const effectiveV4Levers = v4Levers ?? flags?.v4Levers ?? null;
-  const useConformal = retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
+  const isV4OrHigher = retrieval === 'v4' || retrieval === 'v5';
+  const useConformal = isV4OrHigher && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
   if (workScope !== null) return assembleScopedBrief({ root, task, budget, workScope, retrieval });
   const effectiveSeen = seen ?? flags?.seen ?? null;
   const isV3 = isV3OrHigher(retrieval);
@@ -290,11 +291,11 @@ export async function assembleBrief({
       embed: flags?.embed === true,
     }),
     isV3 && searching ? searchFtsBm25FBundle(root, task, {
-      fields: retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('doc-expansion'))
+      fields: isV4OrHigher && (!effectiveV4Levers || effectiveV4Levers.includes('doc-expansion'))
         ? BM25F_FIELDS
         : V3_BM25F_FIELDS,
     }).catch(() => null) : null,
-    retrieval === 'v4' && searching ? readConformalState(root) : null,
+    isV4OrHigher && searching ? readConformalState(root) : null,
   ]);
   if (graph.cold) {
     return { cold: true, broken: graph.broken === true, indexError: graph.indexError ?? null };

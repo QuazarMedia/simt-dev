@@ -24,6 +24,17 @@ import { resolveLiveScopes, selectFileScopes } from './scopes.mjs';
 import { applySeenWeights, loadSeenState, saveSeenLedger } from './session.mjs';
 
 const TOP_FILES = 3;
+const POOL_FILES = 8;
+const MIN_GRAMMAR_CONFIDENCE = 0.55;
+const MIN_GRAMMAR_LIFT = 3.0;
+const MIN_GRAMMAR_SUPPORT = 3;
+const HUB_DISCOUNT_ALPHA = 0.35;
+const HUB_QUERY_STOPWORDS = new Set([
+  'a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'into', 'of', 'on', 'or', 'the', 'to', 'with',
+  'add', 'change', 'check', 'code', 'create', 'delete', 'disable', 'doc', 'docs', 'enable', 'ensure',
+  'file', 'files', 'fix', 'function', 'handle', 'implement', 'improve', 'make', 'module', 'prevent',
+  'refactor', 'remove', 'support', 'test', 'tests', 'update', 'use', 'verify', 'write',
+]);
 
 function compact(value, limit) {
   const text = String(value).replace(/\s+/gu, ' ').trim();
@@ -183,11 +194,66 @@ function matchesProjectedRole(role, path, root) {
   return false;
 }
 
-function projectWithGrammar(role, anchors, rankedPaths, grammarRules, eligible, byPath, { graph, tests, include, root }) {
-  const fallback = projectByRole(role, anchors, rankedPaths, { graph, tests, include, root });
-  if (!grammarRules?.length || role === 'code') {
-    return { projected: fallback, grammarMatches: new Map() };
+function isExplicitArtifactOnlyQuery(query, role) {
+  if (role === 'code') return false;
+  const text = String(query ?? '').replace(/^\s*(?:[-*+•]|\d+[.)])\s+/u, '').trim();
+  if (!text) return false;
+  // Conventional commit prefixes for code changes often mention config/test/doc nouns incidentally.
+  if (/^(?:fix|feat|refactor|perf|build|ci|style)(?:\([^)]*\))?:/iu.test(text)) return false;
+  const clauses = text.split(/\s+(?:and|then|plus)\s+|;\s*/iu).map((c) => c.trim()).filter(Boolean);
+  if (clauses.length > 1 && classifyArtifactRole(clauses[0]) === 'code') return false;
+  if (role === 'tests') {
+    return /^(?:add|write|update|fix|create|extend|restore)\s+(?:[\w-]+\s+){0,3}(?:tests?|specs?|test\s+coverage)\b|\b(?:tests?|specs?)\s+for\b/iu.test(text);
   }
+  if (role === 'docs') {
+    return /^(?:add|write|update|document|explain|describe|edit|revise)\s+(?:[\w-]+\s+){0,3}(?:doc|docs|documentation|guide|readme|changelog)\b|^document\b|\bin\s+the\s+(?:doc|docs|documentation|guide|readme)\b/iu.test(text);
+  }
+  if (role === 'config') {
+    return /^(?:add|write|update|edit|enable|disable|configure|set)\s+(?:[\w-]+\s+){0,3}(?:config|configuration|settings?|yaml|toml|json)\b|\bin\s+(?:the\s+)?(?:config|configuration|settings)\b/iu.test(text);
+  }
+  return false;
+}
+
+function hasAnchorRelation(anchor, target, { tests, graph }) {
+  if (testsFor(anchor, tests).includes(target)) return true;
+  for (const edge of graph.edges ?? []) {
+    if ((edge.src === anchor && edge.dst === target) || (edge.src === target && edge.dst === anchor)) {
+      return true;
+    }
+  }
+  for (const edge of graph.cochange ?? []) {
+    if ((edge.src === anchor && edge.dst === target) || (edge.src === target && edge.dst === anchor)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function targetCorroborated(target, anchor, queryTokens, { tests, graph }) {
+  if (hasAnchorRelation(anchor, target, { tests, graph })) return true;
+  const anchorStem = stemOf(anchor);
+  const targetTokens = new Set([...tokenize(target), stemOf(target)].filter(Boolean));
+  if (anchorStem && (stemOf(target) === anchorStem || targetTokens.has(anchorStem))) return true;
+  for (const tok of queryTokens) {
+    if (tok.length >= 2 && targetTokens.has(tok)) return true;
+  }
+  return false;
+}
+
+function projectWithGrammar(role, anchors, rankedPaths, grammarRules, eligible, byPath, {
+  graph, tests, include, root, taskQuery = '', precisionGate = false, useGrammar = true,
+}) {
+  const fallback = projectByRole(role, anchors, rankedPaths, { graph, tests, include, root });
+  if (role === 'code') {
+    return { projected: fallback, grammarMatches: new Map(), explicitArtifactOnly: false, companionPaths: new Set() };
+  }
+  if (!precisionGate) {
+    if (!grammarRules?.length) return { projected: fallback, grammarMatches: new Map(), explicitArtifactOnly: true, companionPaths: new Set() };
+  }
+  const queryTokens = new Set(tokenize(taskQuery).filter((t) => !HUB_QUERY_STOPWORDS.has(t)));
+  const explicitArtifactOnly = precisionGate
+    ? isExplicitArtifactOnlyQuery(taskQuery, role) && !(rankedPaths[0] && matchesProjectedRole(role, rankedPaths[0], root))
+    : true;
   const anchorRows = anchors.map((path, i) => ({
     path,
     i,
@@ -200,38 +266,157 @@ function projectWithGrammar(role, anchors, rankedPaths, grammarRules, eligible, 
     (!hasResolved || r.resolver > 0) && (topRank <= 0 || r.rank >= topRank * 0.5 || r.i === 0)
   ));
   const grammarMatches = new Map();
-  for (const { path: anchor, i, rank } of strongAnchors) {
-    const anchorWeight = topRank > 0 ? Math.max(0.25, rank / topRank) : 1 / (1 + 0.25 * i);
-    for (const rule of grammarRules) {
-      const target = instantiateRule(rule, anchor);
-      if (!target || target === anchor) continue;
-      if (!eligible.has(target) || !include({ path: target })) continue;
-      if (!matchesProjectedRole(role, target, root)) continue;
-      const weight = rule.confidence * anchorWeight;
-      const prev = grammarMatches.get(target);
-      if (!prev || weight > prev.weight) {
-        grammarMatches.set(target, { target, weight, anchor, rule });
+  if (useGrammar && grammarRules?.length) {
+    for (const { path: anchor, i, rank } of strongAnchors) {
+      const anchorWeight = topRank > 0 ? Math.max(0.25, rank / topRank) : 1 / (1 + 0.25 * i);
+      for (const rule of grammarRules) {
+        if (precisionGate) {
+          if (rule.confidence < MIN_GRAMMAR_CONFIDENCE || rule.lift < MIN_GRAMMAR_LIFT || rule.support < MIN_GRAMMAR_SUPPORT) {
+            continue;
+          }
+        }
+        const target = instantiateRule(rule, anchor);
+        if (!target || target === anchor) continue;
+        if (!eligible.has(target) || !include({ path: target })) continue;
+        if (!matchesProjectedRole(role, target, root)) continue;
+        if (precisionGate && !targetCorroborated(target, anchor, queryTokens, { tests, graph })) continue;
+        const weight = rule.confidence * anchorWeight;
+        const prev = grammarMatches.get(target);
+        if (!prev || weight > prev.weight) {
+          grammarMatches.set(target, { target, weight, anchor, rule });
+        }
       }
     }
   }
-  if (!grammarMatches.size) return { projected: fallback, grammarMatches };
   const fromGrammar = [...grammarMatches.values()]
     .sort((a, b) => b.weight - a.weight || b.rule.lift - a.rule.lift || b.rule.support - a.rule.support || cmp(a.target, b.target))
     .map((m) => m.target);
-  const seen = new Set(fromGrammar);
-  const projected = [...fromGrammar];
+
+  if (explicitArtifactOnly) {
+    if (!fromGrammar.length) return { projected: fallback, grammarMatches, explicitArtifactOnly, companionPaths: new Set() };
+    const seen = new Set(fromGrammar);
+    const projected = [...fromGrammar];
+    for (const path of fallback) {
+      if (!seen.has(path)) {
+        seen.add(path);
+        projected.push(path);
+      }
+    }
+    return { projected, grammarMatches, explicitArtifactOnly, companionPaths: new Set() };
+  }
+
+  // Keep rank-1 (and a strong secondary resolver hit) ahead of companion artifacts
+  // so mixed code+test/doc/config subtasks do not displace their primary code target.
+  const eligibleRanked = rankedPaths.filter((p) => include({ path: p }));
+  const protectedHead = [];
+  if (eligibleRanked[0]) protectedHead.push(eligibleRanked[0]);
+  if (eligibleRanked[1]) {
+    const r0 = byPath.get(eligibleRanked[0])?.rank ?? 0;
+    const r1 = byPath.get(eligibleRanked[1]);
+    if ((r1?.resolver ?? 0) > 0 && (r0 <= 0 || (r1?.rank ?? 0) >= r0 * 0.75)) {
+      protectedHead.push(eligibleRanked[1]);
+    }
+  }
+  const seen = new Set(protectedHead);
+  const projected = [...protectedHead];
+  const roleCompanions = [
+    ...fromGrammar,
+    ...fallback.filter((p) => matchesProjectedRole(role, p, root)),
+  ];
+  const companionPaths = new Set();
+  for (const path of roleCompanions) {
+    if (!seen.has(path)) {
+      seen.add(path);
+      projected.push(path);
+      companionPaths.add(path);
+    }
+  }
+  for (const path of eligibleRanked) {
+    if (!seen.has(path)) {
+      seen.add(path);
+      projected.push(path);
+    }
+  }
   for (const path of fallback) {
     if (!seen.has(path)) {
       seen.add(path);
       projected.push(path);
     }
   }
-  return { projected, grammarMatches };
+  return { projected, grammarMatches, explicitArtifactOnly, companionPaths };
+}
+
+function contentTokensOf(query) {
+  return new Set(tokenize(query).filter((t) => t.length >= 2 && !HUB_QUERY_STOPWORDS.has(t)));
+}
+
+function queriesDisjoint(tokensA, tokensB) {
+  if (!tokensA.size || !tokensB.size) return false;
+  for (const tok of tokensA) {
+    if (tokensB.has(tok)) return false;
+  }
+  return true;
+}
+
+function isSubtaskExplicitAnchor(task, row) {
+  if ((row.resolver ?? 0) > 0) return true;
+  return (task.anchors ?? []).some(
+    (a) => a.path === row.path && (a.kind === 'path' || a.kind === 'suffix' || a.kind === 'symbol'),
+  );
+}
+
+function deduplicateSubtaskHubs(subtasks, metaByIndex, root) {
+  if (subtasks.length < 2) return;
+  const tokens = subtasks.map((t) => contentTokensOf(t.query));
+  const topTwo = subtasks.map((t) => new Set(t.files.slice(0, 2).map((f) => f.path)));
+
+  for (let k = 0; k < subtasks.length; k += 1) {
+    const task = subtasks[k];
+    if (task.files.length < 2) continue;
+    let changed = false;
+    const adjusted = task.files.map((row) => {
+      if (isSubtaskExplicitAnchor(task, row)) return row;
+      let otherSubtaskOverlap = 0;
+      for (let j = 0; j < subtasks.length; j += 1) {
+        if (j === k) continue;
+        if (!queriesDisjoint(tokens[k], tokens[j])) continue;
+        if (topTwo[j].has(row.path)) otherSubtaskOverlap += 1;
+      }
+      if (otherSubtaskOverlap === 0) return row;
+      changed = true;
+      const factor = 1 / (1 + HUB_DISCOUNT_ALPHA * otherSubtaskOverlap);
+      return {
+        ...row,
+        rank: (row.rank ?? row.score ?? 0) * factor,
+        ...(typeof row.score === 'number' ? { score: row.score * factor } : {}),
+      };
+    });
+    if (!changed) continue;
+    const meta = metaByIndex[k];
+    const headRank = task.files[0]?.rank ?? task.files[0]?.score ?? 1;
+    const rolePriority = (row) => (meta?.explicitArtifactOnly && matchesProjectedRole(meta.role, row.path, root) ? 1 : 0);
+    const effectiveSortScore = (row, idx) => {
+      const base = row.rank ?? row.score ?? 0;
+      if (!meta?.explicitArtifactOnly && meta?.companionPaths?.has(row.path)) {
+        return Math.max(base, headRank * 0.85 - idx * 1e-4);
+      }
+      return base;
+    };
+    const indexed = adjusted.map((row, idx) => ({ row, idx, sortScore: effectiveSortScore(row, idx) }));
+    indexed.sort((a, b) => (
+      rolePriority(b.row) - rolePriority(a.row)
+      || (isSubtaskExplicitAnchor(task, b.row) ? 1 : 0) - (isSubtaskExplicitAnchor(task, a.row) ? 1 : 0)
+      || b.sortScore - a.sortScore
+      || cmp(a.row.path, b.row.path)
+    ));
+    task.files = indexed.map((entry) => entry.row);
+  }
 }
 
 async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, v4Levers = null } = {}) {
   const queries = new Map();
-  const useRoleProjection = retrieval === 'v4' && (!v4Levers || v4Levers.includes('role-projection'));
+  const isV4OrHigher = retrieval === 'v4' || retrieval === 'v5';
+  const useRoleProjection = isV4OrHigher && (!v4Levers || v4Levers.includes('role-projection'));
   const grammarRules = useRoleProjection ? await readChangeGrammar(root) : [];
   const v3Options = v3
     ? {
@@ -242,16 +427,21 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       hitsWalk: true,
       ...(retrieval ? { retrieval } : {}),
       ...(v4Levers ? { v4Levers } : {}),
-      ...(retrieval === 'v4' && embed ? { embed: true, allowRemote } : {}),
+      ...(isV4OrHigher && embed ? { embed: true, allowRemote } : {}),
     }
     : {};
-  return Promise.all(tasks.map(async (task) => {
-    if (!task.query) return { ...task, files: [], feedback: null, evidence: [] };
+  const metaByIndex = [];
+  const results = await Promise.all(tasks.map(async (task, taskIdx) => {
+    if (!task.query) {
+      metaByIndex[taskIdx] = { role: 'code', explicitArtifactOnly: false };
+      return { ...task, files: [], feedback: null, evidence: [] };
+    }
     const excluded = new Set(task.excludedPaths);
     const include = ({ path }) => !excluded.has(path) && (allowed === null || allowed.has(path));
     const explicit = task.anchors.filter(({ kind }) => kind === 'path' || kind === 'suffix');
     if (explicit.length) {
       const paths = [...new Set(explicit.map(({ path }) => path))].filter((path) => include({ path })).slice(0, TOP_FILES);
+      metaByIndex[taskIdx] = { role: 'code', explicitArtifactOnly: false };
       return { ...task, files: paths.map((path) => ({ path, rank: 1, resolver: 1 })),
         feedback: { reason: 'exact-anchor', expansion: [] },
         evidence: paths.map((path) => ({ path, channels: { entity: { matches: explicit.filter((row) => row.path === path) } } })),
@@ -280,7 +470,10 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
     const byPath = new Map(rank.ranked.map((row) => [row.path, row]));
     const rankedPaths = [...new Set([...anchored, ...rank.ranked.map(({ path }) => path)])];
     const seedAnchors = rankedPaths.slice(0, TOP_FILES);
-    let { projected, grammarMatches } = projectWithGrammar(role, seedAnchors, rankedPaths, grammarRules, eligible, byPath, { graph, tests, include, root });
+    let { projected, grammarMatches, explicitArtifactOnly, companionPaths } = projectWithGrammar(
+      role, seedAnchors, rankedPaths, grammarRules, eligible, byPath,
+      { graph, tests, include, root, taskQuery: task.query, precisionGate: isV4OrHigher, useGrammar: useRoleProjection },
+    );
     if (role === 'tests' && !projected.some((path) => isTestPath(path, root))) {
       const withTests = await rankMapV2(root, local, task.query, {
         explain: true,
@@ -288,17 +481,19 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
         includeTests: true,
         ...v3Options,
       });
-      ({ projected, grammarMatches } = projectWithGrammar(
+      ({ projected, grammarMatches, explicitArtifactOnly, companionPaths } = projectWithGrammar(
         role,
         seedAnchors,
         withTests.ranked.map(({ path }) => path),
         grammarRules,
         eligible,
         byPath,
-        { graph, tests, include, root },
+        { graph, tests, include, root, taskQuery: task.query, precisionGate: isV4OrHigher, useGrammar: useRoleProjection },
       ));
     }
-    const candidates = projected.slice(0, TOP_FILES).map((path) =>
+    metaByIndex[taskIdx] = { role, explicitArtifactOnly, companionPaths };
+    const poolLimit = isV4OrHigher ? POOL_FILES : TOP_FILES;
+    const candidates = projected.slice(0, poolLimit).map((path) =>
       byPath.get(path) ?? { path, rank: grammarMatches.get(path)?.weight ?? 0, resolver: Number(anchored.includes(path)) });
     const selected = new Set(candidates.map(({ path }) => path));
     const evidence = rank.evidence.filter(({ path }) => selected.has(path));
@@ -317,12 +512,24 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
     }
     return { ...task, files: candidates, feedback: rank.feedback, evidence };
   }));
+  if (isV4OrHigher && results.length >= 2) {
+    deduplicateSubtaskHubs(results, metaByIndex, root);
+  }
+  for (const task of results) {
+    if (task.files.length > TOP_FILES) {
+      task.files = task.files.slice(0, TOP_FILES);
+      const kept = new Set(task.files.map(({ path }) => path));
+      task.evidence = task.evidence.filter(({ path }) => kept.has(path));
+    }
+  }
+  return results;
 }
 
 export async function assembleCompositeBrief({
   root, task, parts, paths, budget, flags, build, commands, section, subtask = null, retrieval = 'v3', nash = false, scopeSpans = false, seen = null, recordSeen = true, v4Levers = null,
 }) {
-  const isV3 = retrieval === 'v3' || retrieval === 'v4';
+  const isV4OrHigher = retrieval === 'v4' || retrieval === 'v5';
+  const isV3 = retrieval === 'v3' || isV4OrHigher;
   const effectiveV4Levers = v4Levers ?? flags?.v4Levers ?? null;
   const need = (facets) => section === null || facets.includes(section);
   const pre = flags?._preloaded;
@@ -437,8 +644,10 @@ export async function assembleCompositeBrief({
         (ids) => {
           const query = ids.length ? ids.map((value) => byId.get(value).query).join(' ') : subject.query;
           const fileScopes = scopeSpans ? (pathScopes.get(path) ?? []) : [];
-          return [2, 1, 0].map((maxSymbols) =>
+          const variants = [2, 1, 0].map((maxSymbols) =>
             compactScopedFileLine(path, fileScopes, symbols.get(path) ?? [], query, { entrypoints, subtasks: ids, maxSymbols }));
+          if (budget <= 1536 && tasks.length >= 2) variants.push(taggedLine(path, ids));
+          return variants;
         },
       );
       const reachable = isTestPath(path, root) ? [path] : transitiveTestsFor(path, tests, graph.edges, root, sortedFilePaths);
@@ -479,8 +688,8 @@ export async function assembleCompositeBrief({
   const { items, summary: seenSummary } = await applySeenWeights(rawItems, seenState);
   const drillDown = detailCommands(task, tasks, { paths: named, selected: subtask, retrieval: isV3 ? retrieval : 'v2' });
   const footerBytes = Math.min(350, Math.floor(budget / 4));
-  const useExactPack = retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('exact-pack'));
-  const useConformal = retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
+  const useExactPack = isV4OrHigher && (!effectiveV4Levers || effectiveV4Levers.includes('exact-pack') || effectiveV4Levers.includes('anchor-pack'));
+  const useConformal = isV4OrHigher && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
   const packed = buildCompactPacket(items, {
     budget,
     footer: drillFooter(tasks, drillDown, footerBytes),

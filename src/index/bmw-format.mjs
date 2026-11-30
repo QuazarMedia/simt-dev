@@ -1,4 +1,4 @@
-// Binary format SIMTBMW1 & incremental SIMTBWD1 builder/reader (Plan 0008 X14).
+// Binary format SIMTBMW1 & incremental SIMTBWD1 builder/reader for pread BM25F.
 //
 // Format SIMTBMW1 (8-byte aligned, little-endian):
 //   Header (80 bytes):

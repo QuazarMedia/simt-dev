@@ -10,13 +10,22 @@ import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import {
+  DEFAULT_FAMILY_WEIGHTS,
+  DEFAULT_RESIDUAL_L2,
+  DEFAULT_RESIDUAL_LR,
+  DEFAULT_RESIDUAL_ROUNDS,
   GAM_FEATURES,
+  SHIPPED_GAM_PRIOR,
+  SHRINKAGE_ETA,
+  computeDeltaMax,
   computeHistoricalPrecisionPriors,
   evaluateGamAdoption,
   fitAndPersistLearning,
   fitMonotoneGam,
   readRankerState,
   scoreGamCandidate,
+  scoreResLambdaCandidate,
+  tuneFamilyWeights,
 } from '../src/index/ranker.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
@@ -26,44 +35,45 @@ function makeStructuredExamples(count) {
   const examples = [];
   for (let i = 0; i < count; i += 1) {
     const fold = i < Math.floor(count * 0.7) ? 'train' : 'holdout';
+    const oofFold = fold === 'train' ? Math.floor((i * 5) / Math.floor(count * 0.7)) : null;
     const candidates = [];
-    // Deliberately put a topic-magnet distractor at v3Order[0], and true gold at v3Order[2]
-    // with strong keyConceptCoverage, grammarConf, recency, and bm25f/commit_walk signals.
+    // Deliberately put a topic-magnet distractor at baseScore top-1, and true gold at rank 3
+    // with strong keyConceptCoverage, grammarConf, recency, and bm25f/commit_walk/code_lsa signals.
     for (let c = 0; c < 10; c += 1) {
       const isGold = c === 2;
       const isMagnet = c === 0;
       candidates.push({
         path: isMagnet ? 'src/magnet.mjs' : `src/mod-${c}.mjs`,
         label: isGold ? 1 : 0,
+        inStage1: true,
         inV3Pool: true,
         v3Rank: c + 1,
-        v3Score: 10 - c,
+        baseScore: 10 - c * 0.3,
+        v3Score: 10 - c * 0.3,
         channels: {
           bm25f: { rank: isGold ? 1 : (isMagnet ? 3 : c + 2), score: isGold ? 9 : 2 },
           commit_walk: { rank: isGold ? 1 : c + 2, score: isGold ? 5 : 1 },
+          code_lsa: { rank: isGold ? 1 : c + 2, score: isGold ? 0.9 : 0.1 },
           entity: isGold ? { rank: 1, score: 1 } : undefined,
         },
         features: {
           kindPrior: 1.0,
-          depth: 2,
-          bytes: 300,
-          authority: isGold ? 0.5 : 0.1,
           grammarConf: isGold ? 0.85 : 0.0,
           recency: isGold ? 0.9 : 0.1,
+          commitCount: isMagnet ? 200 : 5,
           keyConceptCoverage: isGold ? 0.95 : 0.1,
+          tier1Anchor: isGold ? 1 : 0,
+          symbolDirectHit: isGold ? 1 : 0,
         },
       });
     }
     examples.push({
       sha: `s-${i}`,
       fold,
+      oofFold,
       positives: ['src/mod-2.mjs'],
+      stage1Order: ['src/magnet.mjs', 'src/mod-1.mjs', 'src/mod-2.mjs', 'src/mod-3.mjs'],
       v3Order: ['src/magnet.mjs', 'src/mod-1.mjs', 'src/mod-2.mjs', 'src/mod-3.mjs'],
-      channelQpp: {
-        bm25f: { phi: 1.1 },
-        commit_walk: { phi: 0.9 },
-        entity: { phi: 1.0 },
-      },
       candidates,
     });
   }
@@ -88,19 +98,19 @@ function makeShuffledNoiseExamples(count) {
     const candidates = Array.from({ length: 8 }, (_, c) => ({
       path: `src/mod-${c}.mjs`,
       label: c === goldIdx ? 1 : 0,
+      inStage1: true,
       inV3Pool: true,
       v3Rank: c === goldIdx ? 1 : c + 2,
+      baseScore: c === goldIdx ? 5 : 1,
       v3Score: c === goldIdx ? 5 : 1,
       channels: {
         bm25f: { rank: Math.floor(rand() * 8) + 1, score: rand() },
       },
       features: {
         kindPrior: rand(),
-        depth: 2 + Math.floor(rand() * 4),
-        bytes: 100 + Math.floor(rand() * 1000),
-        authority: rand(),
         grammarConf: rand(),
         recency: rand(),
+        commitCount: Math.floor(rand() * 50),
         keyConceptCoverage: rand(),
       },
     }));
@@ -108,27 +118,59 @@ function makeShuffledNoiseExamples(count) {
       sha: `noise-${i}`,
       fold,
       positives: [`src/mod-${goldIdx}.mjs`],
+      stage1Order: v3Order,
       v3Order,
-      channelQpp: { bm25f: { phi: 0.6 + rand() * 0.5 } },
       candidates,
     });
   }
   return examples;
 }
 
-test('fitMonotoneGam preserves monotone lookup tables, computes precision priors, and fits 300 commits <= 3 s', () => {
+test('ResLambdaGAM round-0 / eta=0 preserves S_base to 1e-6 and deltaMax scales with stdTop10', () => {
+  for (const def of GAM_FEATURES) {
+    assert.ok(def.bins <= 8);
+    assert.ok(SHIPPED_GAM_PRIOR[def.name].every((v) => v === 0));
+  }
+  const examples = makeStructuredExamples(40);
+  const round0 = fitMonotoneGam(examples, null, { rounds: 0 });
+  const round120 = fitMonotoneGam(examples, null);
+  const pool = examples[0].candidates;
+  const dm = computeDeltaMax(pool.map((c) => c.baseScore));
+  assert.ok(dm > 0);
+  for (const c of pool) {
+    const fv = {
+      baseMarginToTop1: 0,
+      familyConsensus: 3,
+      bm25fVsHistBalance: 0.2,
+      codeLsaScore: c.channels.code_lsa.score,
+      hyperWalk2Hop: 0.5,
+      grammarConf: c.features.grammarConf,
+      keyConceptCoverage: c.features.keyConceptCoverage,
+      kindPrior: c.features.kindPrior,
+      churnNormalizedRecency: 0.5,
+      historicalPrecisionPrior: 0.5,
+      tier1Anchor: c.features.tier1Anchor,
+      symbolDirectHit: c.features.symbolDirectHit,
+    };
+    const r0 = scoreResLambdaCandidate(c.baseScore, fv, round0, { deltaMax: dm, eta: 1 });
+    assert.ok(Math.abs(r0.score - c.baseScore) <= 1e-6);
+    const e0 = scoreResLambdaCandidate(c.baseScore, fv, round120, { deltaMax: dm, eta: 0 });
+    assert.ok(Math.abs(e0.score - c.baseScore) <= 1e-6);
+  }
+});
+
+test('fitMonotoneGam preserves monotone lookup tables, lifts MRR >= +0.15 on topic-magnet trap, and fits 300 commits <= 1.2 s', () => {
   const examples = makeStructuredExamples(300);
   const t0 = performance.now();
-  const calibration = fitChannelCalibration(examples, { channels: ['bm25f', 'commit_walk', 'entity'] });
-  const gam = fitMonotoneGam(examples, calibration);
+  const gam = fitMonotoneGam(examples);
   const elapsedMs = performance.now() - t0;
 
-  assert.ok(elapsedMs <= 3000, `expected 300-commit GAM refit <= 3000ms, got ${elapsedMs.toFixed(1)}ms`);
-  assert.equal(gam.rounds, 200);
-  assert.equal(gam.learningRate, 0.05);
-  assert.equal(gam.l2, 0.1);
+  assert.ok(elapsedMs <= 1200, `expected 300-commit ResLambdaGAM refit <= 1200ms, got ${elapsedMs.toFixed(1)}ms`);
+  assert.equal(gam.rounds, DEFAULT_RESIDUAL_ROUNDS);
+  assert.equal(gam.learningRate, DEFAULT_RESIDUAL_LR);
+  assert.equal(gam.l2, DEFAULT_RESIDUAL_L2);
 
-  // Verify historical precision prior damps the topic-magnet at v3Order[0]
+  // Verify historical precision prior damps the topic-magnet at stage1Order[0]
   const priors = computeHistoricalPrecisionPriors(examples.filter((e) => e.fold === 'train'));
   assert.ok(priors['src/magnet.mjs'] < 0.05);
 
@@ -143,23 +185,25 @@ test('fitMonotoneGam preserves monotone lookup tables, computes precision priors
     }
   }
 
-  const adoption = evaluateGamAdoption(examples, gam, calibration);
+  const adoption = evaluateGamAdoption(examples, gam);
   assert.equal(adoption.adopted, 1);
+  assert.ok(adoption.deltaMrrMean >= 0.15, `expected MRR lift >= +0.15, got ${adoption.deltaMrrMean}`);
   assert.ok(adoption.deltaMrrLower95 > 0);
-  assert.ok(adoption.regressionRate <= 0.02);
+  assert.equal(adoption.regressionRate, 0);
 
   const scored = scoreGamCandidate({
-    calibratedLogOdds: 3.0,
-    tier1Anchor: 1,
-    tier2Anchor: 0,
-    kindPrior: 1.0,
-    depth: 2,
-    bytes: 300,
-    authority: 0.5,
+    baseMarginToTop1: -0.2,
+    familyConsensus: 3,
+    bm25fVsHistBalance: 0.1,
+    codeLsaScore: 0.9,
+    hyperWalk2Hop: 0.8,
     grammarConf: 0.85,
-    recency: 0.9,
     keyConceptCoverage: 0.95,
+    kindPrior: 1.0,
+    churnNormalizedRecency: 0.8,
     historicalPrecisionPrior: 0.9,
+    tier1Anchor: 1,
+    symbolDirectHit: 1,
   }, gam);
   assert.equal(scored.contributions.length, GAM_FEATURES.length);
 });
@@ -202,7 +246,7 @@ test('shuffled-noise history refuses adoption without disabling deterministic v4
   assert.equal(v4Res.evidence[0].natsExplain, undefined);
 });
 
-test('fitAndPersistLearning persists and reuses models in SQLite and rankMapV2 emits gamContribs when adopted', async () => {
+test('fitAndPersistLearning persists and reuses models in SQLite and rankMapV2 emits ResLambdaGAM explain fields', async () => {
   const root = await tempDir('index-ranker-live-');
   await mkdir(join(root, 'src'), { recursive: true });
   await writeFile(join(root, 'src', 'alpha.mjs'), 'export function alphaFlow(x) { return x + 1; }\n');
@@ -217,7 +261,6 @@ test('fitAndPersistLearning persists and reuses models in SQLite and rankMapV2 e
 
   const db = new DatabaseSync(join(root, SQLITE_FILE));
   try {
-    // Re-running with 0 new commits reuses stored artefacts
     const reused = fitAndPersistLearning(db, {
       root,
       commitRecords: Array.from({ length: 10 }, (_, i) => ({
@@ -226,19 +269,121 @@ test('fitAndPersistLearning persists and reuses models in SQLite and rankMapV2 e
         subject: `fix alphaFlow ${i}`,
       })),
     });
-    assert.equal(reused.reused, false); // dummy-0 != real HEAD -> history-rewritten refit
+    assert.equal(reused.reused, false);
   } finally {
     db.close();
   }
 
   const examples = makeStructuredExamples(40);
-  const cal = fitChannelCalibration(examples, { channels: ['bm25f'] });
-  const gam = fitMonotoneGam(examples, cal);
+  const gam = fitMonotoneGam(examples);
   const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, cochange: true });
   const explained = await rankMapV2(root, graph, 'alphaFlow', {
     retrieval: 'v4', qppFusion: true, commitIr: true, conceptMap: true, sdm: true, hitsWalk: true, explain: true,
-    calibration: { model: cal, adopted: true },
-    ranker: { model: gam, adopted: true },
+    v4Levers: ['two-stage', 'phase-fusion', 'res-lambda-gam', 'query-terms', 'doc-expansion'],
+    ranker: { model: gam, adopted: true, adoption: { eta: 0.75 } },
   });
-  assert.ok(explained.evidence[0].gamContribs.length === GAM_FEATURES.length);
+  const ev = explained.evidence[0];
+  assert.equal(ev.gamContribs.length, GAM_FEATURES.length);
+  assert.equal(typeof ev.baseScore, 'number');
+  assert.equal(typeof ev.residualDelta, 'number');
+  assert.equal(ev.eta, 0.75);
+});
+
+test('X09 shrinkage guard selects eta = 0.5 when eta = 1.0 exceeds 1.5% severe drops and keeps eta = 0 on noise', () => {
+  assert.deepEqual(SHRINKAGE_ETA, [0.0, 0.25, 0.5, 0.75, 1.0]);
+  // Construct a synthetic fitted model that rewards codeLsaScore bin 7 by +0.9 and leaves others at 0
+  const tables = Object.fromEntries(GAM_FEATURES.map((f) => [f.name, new Array(f.bins).fill(0)]));
+  tables.codeLsaScore[7] = 0.9;
+  const model = { version: 2, tables, precisionPriors: {} };
+
+  const holdout = [];
+  for (let i = 0; i < 100; i += 1) {
+    const isDropCase = i >= 97; // 3% of holdout queries drop at eta=1.0 & 0.75, safe at eta=0.5
+    const goldScore = isDropCase ? 9.40 : 9.0;
+    const distScore = isDropCase ? 9.0 : 9.25;
+    const candidates = [
+      {
+        path: 'src/gold.mjs',
+        label: 1,
+        inStage1: true,
+        baseScore: goldScore,
+        channels: { code_lsa: { rank: isDropCase ? 5 : 1, score: isDropCase ? 0.0 : 0.99 } },
+        features: {},
+      },
+      {
+        path: 'src/dist.mjs',
+        label: 0,
+        inStage1: true,
+        baseScore: distScore,
+        channels: { code_lsa: { rank: isDropCase ? 1 : 5, score: isDropCase ? 0.99 : 0.0 } },
+        features: {},
+      },
+      { path: 'src/pad1.mjs', label: 0, inStage1: true, baseScore: 7.0, channels: {}, features: {} },
+    ];
+    holdout.push({
+      sha: `shrink-${i}`,
+      fold: 'holdout',
+      positives: ['src/gold.mjs'],
+      stage1Order: isDropCase ? ['src/gold.mjs', 'src/dist.mjs', 'src/pad1.mjs'] : ['src/dist.mjs', 'src/gold.mjs', 'src/pad1.mjs'],
+      v3Order: isDropCase ? ['src/gold.mjs', 'src/dist.mjs', 'src/pad1.mjs'] : ['src/dist.mjs', 'src/gold.mjs', 'src/pad1.mjs'],
+      candidates,
+    });
+  }
+
+  const adoption = evaluateGamAdoption(holdout, model);
+  assert.equal(adoption.adopted, 1);
+  assert.equal(adoption.eta, 0.5);
+  assert.ok(adoption.severeDropRate <= 0.015);
+  assert.ok(adoption.deltaMrrLower95 > 0);
+
+  // On shuffled noise, both eta and family weights fall back cleanly
+  const noise = makeShuffledNoiseExamples(80);
+  const noiseAdoption = evaluateGamAdoption(noise, fitMonotoneGam(noise));
+  assert.equal(noiseAdoption.adopted, 0);
+  assert.equal(noiseAdoption.eta, 0);
+  const noiseFam = tuneFamilyWeights(noise);
+  assert.equal(noiseFam.adopted, 0);
+  assert.deepEqual(noiseFam.familyWeights, DEFAULT_FAMILY_WEIGHTS);
+});
+
+test('X09 simplex family weight tuner boosts rich-history family without severe drops', () => {
+  const examples = [];
+  for (let i = 0; i < 60; i += 1) {
+    const fold = i < 40 ? 'train' : 'holdout';
+    const candidates = [
+      {
+        path: 'src/lex-trap.mjs',
+        label: 0,
+        inStage1: true,
+        baseScore: 5.05,
+        channels: { bm25f: { rank: 1, score: 9 }, commit_walk: { rank: 8, score: 0 } },
+      },
+      {
+        path: 'src/hist-gold.mjs',
+        label: 1,
+        inStage1: true,
+        baseScore: 5.0,
+        channels: { bm25f: { rank: 5, score: 1 }, commit_walk: { rank: 1, score: 9 } },
+      },
+      {
+        path: 'src/other.mjs',
+        label: 0,
+        inStage1: true,
+        baseScore: 3.0,
+        channels: { bm25f: { rank: 3, score: 2 } },
+      },
+    ];
+    examples.push({
+      sha: `fam-${i}`,
+      fold,
+      positives: ['src/hist-gold.mjs'],
+      stage1Order: ['src/lex-trap.mjs', 'src/hist-gold.mjs', 'src/other.mjs'],
+      v3Order: ['src/lex-trap.mjs', 'src/hist-gold.mjs', 'src/other.mjs'],
+      candidates,
+    });
+  }
+  const tuned = tuneFamilyWeights(examples);
+  assert.equal(tuned.adopted, 1);
+  assert.ok(tuned.alphaMix > 0);
+  assert.ok(tuned.familyWeights.F_hist > tuned.familyWeights.F_lex);
 });

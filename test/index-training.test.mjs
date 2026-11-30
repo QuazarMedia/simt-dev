@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 
+import { buildCodeLsa, encodeCodeLsaBuffer, writeCodeLsa } from '../src/index/code-lsa.mjs';
+import { buildCommitFtsRows, writeCommitFts } from '../src/index/commit-ir.mjs';
+import { buildHyperGraph, encodeHyperCsrBuffer, writeHyperCsr } from '../src/index/hyper-csr.mjs';
+import { loadLiveGraph } from '../src/index/live.mjs';
+import { rankMapV2 } from '../src/index/map-v2.mjs';
+import { SQLITE_FILE } from '../src/index/persist.mjs';
+import { reindex } from '../src/index/store.mjs';
 import {
   LEARNING_STATE_DDL,
+  TRAINING_POOL_LIMIT,
   assignRollingOriginFolds,
   buildTrainingSet,
   readLearningState,
@@ -12,6 +22,8 @@ import {
   shouldRefitModels,
   writeLearningState,
 } from '../src/index/training.mjs';
+import { writeTranslationModel } from '../src/index/translation.mjs';
+import { ensureGit, tempDir } from './fixture.mjs';
 
 test('assignRollingOriginFolds is a pure function of commit order with 70/30 oldest-train split', () => {
   const commits = Array.from({ length: 10 }, (_, i) => ({ sha: `sha-${i}` }));
@@ -23,7 +35,12 @@ test('assignRollingOriginFolds is a pure function of commit order with 70/30 old
     first.map((c) => c.fold),
     ['holdout', 'holdout', 'holdout', 'train', 'train', 'train', 'train', 'train', 'train', 'train'],
   );
-  assert.deepEqual(first.map((c) => c.chronoIdx), [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+  // Verify 5-fold temporal OOF assignment on train and null on holdout
+  assert.deepEqual(
+    first.map((c) => c.oofFold),
+    [null, null, null, 4, 3, 2, 2, 1, 0, 0],
+  );
+  assert.equal(TRAINING_POOL_LIMIT, 120);
 });
 
 test('shouldRefitModels enforces the >= 25 new commits gate', () => {
@@ -109,9 +126,140 @@ test('leave-one-out leakage check: removing or mutating a commit or newer commit
   const rerun = buildTrainingSet({ commitRecords: replaced, ftsRows, files, force: true });
   const targetAfter = rerun.examples.find((e) => e.sha === 'sha-1' && e.view === 'subject');
   assert.deepEqual(
-    { v3Order: targetAfter.v3Order, channelQpp: targetAfter.channelQpp, candidates: targetAfter.candidates },
-    { v3Order: targetEx.v3Order, channelQpp: targetEx.channelQpp, candidates: targetEx.candidates },
+    {
+      stage1Order: targetAfter.stage1Order,
+      v3Order: targetAfter.v3Order,
+      channelQpp: targetAfter.channelQpp,
+      candidates: targetAfter.candidates,
+    },
+    {
+      stage1Order: targetEx.stage1Order,
+      v3Order: targetEx.v3Order,
+      channelQpp: targetEx.channelQpp,
+      candidates: targetEx.candidates,
+    },
   );
+  // Explicitly verify hyper_walk (commit_walk), translation, code_lsa, and baseScore are byte-identical
+  for (let idx = 0; idx < targetEx.candidates.length; idx += 1) {
+    const a = targetEx.candidates[idx];
+    const b = targetAfter.candidates[idx];
+    assert.equal(a.baseScore, b.baseScore);
+    assert.deepEqual(a.channels.commit_walk ?? null, b.channels.commit_walk ?? null);
+    assert.deepEqual(a.channels.translation ?? null, b.channels.translation ?? null);
+    assert.deepEqual(a.channels.code_lsa ?? null, b.channels.code_lsa ?? null);
+  }
+});
+
+test('train/serve parity: newest holdout commit agrees with live rankMapV2 within 1e-4 on >= 98% of candidates', async () => {
+  const root = await tempDir('simt-x07-parity-');
+  const srcDir = join(root, 'src');
+  await mkdir(srcDir, { recursive: true });
+
+  const fileDefs = [
+    ['src/auth/token.mjs', 'export function verifyToken(jwt) { return checkSignature(jwt); }\n'],
+    ['src/auth/session.mjs', 'export function refreshSession(tok) { return verifyToken(tok); }\n'],
+    ['src/billing/invoice.mjs', 'export function totalInvoice(items) { return items.reduce((a, b) => a + b, 0); }\n'],
+    ['src/billing/ledger.mjs', 'export function postLedger(entry) { return totalInvoice(entry.items); }\n'],
+    ['src/cache/store.mjs', 'export function evictKey(cache, key) { return cache.delete(key); }\n'],
+    ['src/cache/lru.mjs', 'export function touchLru(cache, key) { return evictKey(cache, key); }\n'],
+    ['src/router/dispatch.mjs', 'export function dispatchRoute(req) { return req.path; }\n'],
+    ['src/metrics/gauge.mjs', 'export function recordGauge(name, val) { return name + val; }\n'],
+  ];
+  for (const [rel, body] of fileDefs) {
+    await mkdir(join(root, rel.split('/').slice(0, -1).join('/')), { recursive: true });
+    await writeFile(join(root, rel), body, 'utf8');
+  }
+  await ensureGit(root);
+  await reindex(root);
+
+  const parentCommits = [
+    { sha: 'p-1', paths: ['src/auth/token.mjs', 'src/auth/session.mjs'], subject: 'validate auth session expiry', body: 'enforce verifyToken clock skew', hunks: [{ path: 'src/auth/token.mjs', line: 1, text: 'verifyToken checkSignature' }] },
+    { sha: 'p-2', paths: ['src/auth/session.mjs', 'src/auth/token.mjs'], subject: 'renew sliding session ttl', body: 'refreshSession token rotation', hunks: [{ path: 'src/auth/session.mjs', line: 1, text: 'refreshSession verifyToken' }] },
+    { sha: 'p-3', paths: ['src/billing/invoice.mjs', 'src/billing/ledger.mjs'], subject: 'fix invoice rounding drift', body: 'totalInvoice decimal precision', hunks: [{ path: 'src/billing/invoice.mjs', line: 1, text: 'totalInvoice postLedger' }] },
+    { sha: 'p-4', paths: ['src/cache/store.mjs', 'src/cache/lru.mjs'], subject: 'evict stale lru entries', body: 'evictKey cache capacity', hunks: [{ path: 'src/cache/store.mjs', line: 1, text: 'evictKey touchLru' }] },
+    { sha: 'p-5', paths: ['src/billing/ledger.mjs', 'src/billing/invoice.mjs'], subject: 'reconcile ledger tax subtotal', body: 'postLedger totalInvoice', hunks: [{ path: 'src/billing/ledger.mjs', line: 1, text: 'postLedger totalInvoice' }] },
+    { sha: 'p-6', paths: ['src/auth/token.mjs', 'src/router/dispatch.mjs'], subject: 'guard route auth token', body: 'verifyToken dispatchRoute', hunks: [{ path: 'src/router/dispatch.mjs', line: 1, text: 'dispatchRoute verifyToken' }] },
+  ];
+  const headCommit = {
+    sha: 'head-0',
+    paths: ['src/auth/token.mjs', 'src/auth/session.mjs'],
+    subject: 'fix expired jwt verifyToken session refresh',
+    body: '',
+    hunks: [{ path: 'src/auth/token.mjs', line: 1, text: 'verifyToken refreshSession' }],
+  };
+  const allCommits = [headCommit, ...parentCommits];
+
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  let ftsRows;
+  let files;
+  let symbols;
+  let edges;
+  let symbolEdges;
+  try {
+    ftsRows = db.prepare(
+      `select f.kind, substr(n.key, 6) as ref, f.path_tokens, f.symbol_names, f.qual_names,
+              f.signatures, f.headings, f.body, f.invocations, f.string_literals,
+              f.history_terms, f.anchor_terms
+       from fts f join nodes n on n.id = f.node_id order by ref, f.rowid`,
+    ).all();
+    files = db.prepare("select path, bytes, json_extract(props, '$.lines') as lines, json_extract(props, '$.decision') as decision from sources where kind = 'blob' order by path").all();
+    symbols = db.prepare("select s.path, n.name, n.line, json_extract(n.props, '$.exported') as exported from nodes n join sources s on s.id = n.source_id where s.kind = 'blob' and n.kind = 'symbol' order by s.path, n.line, n.name").all();
+    edges = db.prepare("select substr(ns.key, 6) as src, e.dst_key as dst, e.kind, e.weight from edges e join nodes ns on ns.id = e.src_id where coalesce(e.props, '') = '' order by src, dst, e.kind").all();
+    symbolEdges = db.prepare("select src.key as src, e.kind, e.dst_key as dst, s.path from edges e join nodes src on src.id = e.src_id join sources s on s.id = e.owner_source_id where e.props is not null and e.props != '' order by src, dst, e.kind").all();
+
+    writeCommitFts(db, buildCommitFtsRows(parentCommits, { root }));
+    writeTranslationModel(db, parentCommits, { root });
+    const lsa = buildCodeLsa({ files: ftsRows.map((r) => ({ ...r, path: r.ref })), commitRecords: parentCommits, root });
+    await writeCodeLsa(root, encodeCodeLsaBuffer(lsa));
+    const hcg = buildHyperGraph({ filePaths: files.map((f) => f.path), commitRecords: parentCommits, symbols, edges, root });
+    await writeHyperCsr(root, encodeHyperCsrBuffer(hcg));
+  } finally {
+    db.close();
+  }
+
+  const built = buildTrainingSet({ commitRecords: allCommits, ftsRows, files, symbols, edges, symbolEdges, root, force: true });
+  const headEx = built.examples.find((e) => e.sha === 'head-0' && e.view === 'subject');
+  assert.ok(headEx);
+
+  const liveGraph = await loadLiveGraph(root, { nativeLexical: true, binding: true });
+  const live = await rankMapV2(root, liveGraph, headCommit.subject, {
+    retrieval: 'v5',
+    commitIr: true,
+    conceptMap: true,
+    qppFusion: true,
+    sdm: true,
+    hitsWalk: true,
+    explain: true,
+    calibration: null,
+    ranker: null,
+    grammarRows: [],
+  });
+
+  const liveRankByPath = new Map(live.ranked.map((r, i) => [r.path, { pos: i + 1, score: r.rank }]));
+  const liveEvByPath = new Map(live.evidence.map((e) => [e.path, e]));
+
+  let matchedScores = 0;
+  const total = headEx.candidates.length;
+  assert.ok(total >= 4);
+  for (const cand of headEx.candidates) {
+    const liveRow = liveRankByPath.get(cand.path);
+    const liveScore = liveRow?.score ?? 0;
+    if (Math.abs(cand.baseScore - liveScore) <= 1e-4) matchedScores += 1;
+
+    // Also verify per-channel ranks match on shared channels
+    const ev = liveEvByPath.get(cand.path);
+    if (ev?.channels) {
+      for (const ch of ['bm25f', 'stem', 'resolver', 'directional', 'commit_ir', 'commit_walk', 'translation', 'code_lsa']) {
+        const liveCh = ev.channels[ch];
+        const trainCh = cand.channels[ch];
+        if (liveCh && trainCh) {
+          assert.equal(trainCh.rank, liveCh.rank, `channel ${ch} rank mismatch on ${cand.path}`);
+        }
+      }
+    }
+  }
+  const parityRatio = matchedScores / total;
+  assert.ok(parityRatio >= 0.98, `train/serve baseScore parity ${matchedScores}/${total} (${(parityRatio * 100).toFixed(1)}%) < 98%`);
 });
 
 test('300-commit training set builds in <= 2.0 s and persists state in learning_state', () => {

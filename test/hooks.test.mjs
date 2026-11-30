@@ -872,3 +872,25 @@ test('dispatcher: a tag on an already-pushed commit skips the test gate', async 
   assert.match(gate.detail, /tag push: 1 tag\(s\) already delivered/);
   assert.doesNotMatch(gate.detail, /non-code/);
 });
+
+test('structured gates.commands objects resolve through getGate and gateRunnable', async () => {
+  const { gateCommandSpec } = await import('../src/hooks/gates.mjs');
+  const { gateRunnable } = await import('../src/gates/index.mjs');
+  const commands = {
+    format: { cmd: 'ruff format {files}', staged: true, extensions: ['.py'] },
+    'test@py': { cmd: 'pytest -q', paths: ['py/**'] },
+  };
+  assert.deepEqual(gateCommandSpec(commands.format), {
+    cmd: 'ruff format {files}',
+    staged: true,
+    extensions: ['.py'],
+    paths: null,
+    timeout: null,
+    cwd: null,
+  });
+  const scoped = getGate('test@py', commands);
+  assert.equal(scoped.kind, 'command');
+  assert.equal(scoped.scope, 'py');
+  assert.equal(gateRunnable(scoped, { commands }).runnable, true);
+  assert.equal(gateRunnable(GATES.format, { commands }).runnable, true);
+});

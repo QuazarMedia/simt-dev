@@ -119,18 +119,53 @@ function gateScope(name) {
   return { base: name.slice(0, at), scope: name.slice(at + 1) };
 }
 
+/**
+ * Normalize a `gates.commands.<name>` entry (string or structured object) into
+ * its canonical command specification, or null when empty/invalid.
+ */
+export function gateCommandSpec(entry) {
+  if (typeof entry === 'string') {
+    const cmd = entry.trim();
+    return cmd === '' ? null : { cmd, staged: false, extensions: null, paths: null, timeout: null, cwd: null };
+  }
+  if (entry !== null && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.cmd === 'string') {
+    const cmd = entry.cmd.trim();
+    if (cmd === '') return null;
+    return {
+      cmd,
+      staged: entry.staged === true,
+      extensions: Array.isArray(entry.extensions) ? entry.extensions : null,
+      paths: Array.isArray(entry.paths) ? entry.paths : null,
+      timeout: Number.isInteger(entry.timeout) && entry.timeout >= 0 ? entry.timeout : null,
+      cwd: typeof entry.cwd === 'string' && entry.cwd.trim() !== '' ? entry.cwd.trim() : null,
+    };
+  }
+  return null;
+}
+
+export function gateCommandText(entry) {
+  return gateCommandSpec(entry)?.cmd ?? null;
+}
+
 export function getGate(name, commands = {}) {
   const declared = GATES[name];
   if (declared) return declared;
   const scoped = gateScope(name);
   if (scoped) {
     const base = GATES[scoped.base];
-    const cmd = commands?.[name];
+    const spec = gateCommandSpec(commands?.[name]);
     // A scoped id is only a gate when its own command is declared: falling back to the
     // unscoped command would run the Node script under the Go scope and report a pass for
     // a suite that never ran.
-    if (base && typeof cmd === 'string' && cmd.trim() !== '') {
-      return { ...base, name, scope: scoped.scope, kind: 'command', why: `${base.why} (scope: ${scoped.scope})` };
+    if (base && spec !== null) {
+      return {
+        ...base,
+        name,
+        scope: scoped.scope,
+        kind: 'command',
+        staged: spec.staged,
+        why: `${base.why} (scope: ${scoped.scope})`,
+      };
     }
     return null;
   }
@@ -138,9 +173,15 @@ export function getGate(name, commands = {}) {
   // no central row knows it. The manifest is the source of truth for a repo's gates, and
   // a name that resolves to a declared command must not read as unknown. Synthesized, not
   // added to GATES: the central table stays the estate's gates, the record supplies the rest.
-  const cmd = commands?.[name];
-  if (typeof cmd === 'string' && cmd.trim() !== '') {
-    return { name, kind: 'command', adr: 'ADR-010', why: 'declared by the repository under gates.commands' };
+  const spec = gateCommandSpec(commands?.[name]);
+  if (spec !== null) {
+    return {
+      name,
+      kind: 'command',
+      staged: spec.staged,
+      adr: 'ADR-010',
+      why: 'declared by the repository under gates.commands',
+    };
   }
   return null;
 }

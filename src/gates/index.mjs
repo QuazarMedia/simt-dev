@@ -1,4 +1,4 @@
-import { getGate } from '../hooks/gates.mjs';
+import { gateCommandSpec, getGate } from '../hooks/gates.mjs';
 import { runScript } from '../ecosystem/node-runner.mjs';
 import { ecosystemGateRows } from '../ecosystem/records.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
@@ -92,10 +92,11 @@ export function gateRunnable(gate, capability = {}) {
   // A declared command satisfies the gate whatever its kind, because that is the
   // dispatcher's own precedence and the two must never disagree about one manifest.
   const declared = capability.commands?.[gate.name];
-  if (declared) {
-    return declared.trim() === ''
+  if (declared !== undefined) {
+    const spec = gateCommandSpec(declared);
+    return spec === null
       ? { runnable: false, why: `gates.commands["${gate.name}"] is empty` }
-      : { runnable: true, why: `runs: ${declared}` };
+      : { runnable: true, why: `runs: ${spec.cmd}` };
   }
 
   if (gate.kind === 'builtin') {

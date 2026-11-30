@@ -176,11 +176,15 @@ export const SPEC = [
   { path: 'slice brief', usage: '<id> [--refresh] [--budget <n>] [--doc <name>]', summary: 'read or rebuild a section-aware slice brief bounded by briefBudget', flags: ["refresh","budget","doc","index"], },
   { path: 'slice finish', usage: '<id> [--doc <name>] [--strategy merge|squash|ff-only|branch] [--review] [--state <name>] [--message <text>] --yes', summary: 'run the gates, commit or land the slice, record it, merge it and remove its worktree', writes: 'repo', aliases: ['plan finish'], flags: ["yes","dry-run","doc","strategy","review","state","message","session","test","type"], values: { strategy: ['merge', 'squash', 'ff-only', 'branch'] }, },
   { path: 'slice gc', usage: '[--dry-run] --yes', summary: 'preview and prune orphaned worktrees, stale admin entries, dangling briefs, and expired leases', writes: 'repo', flags: ["yes","dry-run"], },
+  { path: 'slice handoff', usage: '<id> [--doc <name>] [--session <id>] [--yes]', summary: 'build or write a secret-free simt.capsule/1 handoff capsule for a slice', writes: 'repo', flags: ["yes","dry-run","doc","session"], },
+  { path: 'slice resume', usage: '<id> [--doc <name>] [--session <id>] [--yes]', summary: 'revalidate a slice capsule or worktree state and optionally renew its lease', writes: 'repo', flags: ["yes","dry-run","doc","session"], },
   // Both halves write, so a bare `slice` has no read to default to.
   // `start` is the default because with the id it is missing it fails with a usage error
   // before anything is created - the one default here that cannot mutate.
   { path: 'slice start', usage: '<id> [--doc <name>] [--base <ref>] [--ttl <seconds>] [--reopen] [--force] --yes  |  -- "<text>"', summary: 'give a slice its worktree, branch and brief; -- starts one from a prompt, no row', writes: 'repo', defaultFor: 'slice', aliases: ['plan start'], flags: ["yes","dry-run","id","doc","base","ttl","reopen","force","budget","index","session","test","type"], },
   { path: 'slice status', usage: '[<id>] [--doc <name>]', summary: 'inspect active slices, worktrees, leases, briefs, and lifecycle anomalies', flags: ["doc"], },
+  { path: 'slice sync', usage: '<id> [--strategy rebase|merge] [--doc <name>] [--yes]', summary: 'rebase or merge main into a slice worktree, aborting cleanly on conflict', writes: 'repo', flags: ["yes","dry-run","doc","strategy"], values: { strategy: ['rebase', 'merge'] }, },
+  { path: 'slice verify', usage: '<id> [--doc <name>]', summary: 'check slice acceptance items against command specs, diffs, and ledger evidence', flags: ["doc"], },
   { path: 'status', usage: '[--line]', summary: 'the repository snapshot, or one line of the last check', flags: ["line"], },
   { path: 'studio', usage: '[--port <n>] [--no-open]', summary: 'serve the local dashboard over a loopback socket, guarded by a one-time token', flags: ["port","open"], },
   // `--check` is the spelling bare `sync` replaced: the command already reports before it

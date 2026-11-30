@@ -112,6 +112,10 @@ const JSON_COMMANDS = {
   'slice status': [],
   'slice gc': [],
   'slice brief': ['no-such-slice'],
+  'slice handoff': ['no-such-slice'],
+  'slice resume': ['no-such-slice'],
+  'slice sync': ['no-such-slice'],
+  'slice verify': ['no-such-slice'],
   // No claim file on a fresh fixture: the list is an empty one, exit 0 (R54).
   lease: { root: 'r' },
   // Reads the directory that holds the repositories rather than one of them, so it is

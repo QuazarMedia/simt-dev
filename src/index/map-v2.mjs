@@ -871,7 +871,8 @@ export async function rankMapV2(root, graph, task, {
   let docTokensByPath = null;
   let qTerms = null;
   const useGam = leverOn('gam-ranker') || leverOn('res-lambda-gam');
-  if (useGam || leverOn('diversify')) {
+  const useDiversify = leverOn('diversify') || leverOn('vrisker');
+  if (useGam || useDiversify) {
     qTerms = new Set(fieldQueryTerms(task));
     docTokensByPath = new Map();
     for (const r of entityRows ?? overlayRows ?? []) {
@@ -917,11 +918,12 @@ export async function rankMapV2(root, graph, task, {
       { protectedHead: 3 },
     )
     : { ranked: sorted, applied: [] };
-  const diversifyResult = leverOn('diversify')
+  const diversifyResult = useDiversify
     ? diversifyRankedList(completionResult.ranked, {
       queryTerms: [...(qTerms ?? [])],
       termWeights,
       docTokensByPath,
+      lists,
     })
     : { ranked: completionResult.ranked, diversified: [] };
   const ranked = (leverOn('two-stage')

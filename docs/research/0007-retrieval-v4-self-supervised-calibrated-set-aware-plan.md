@@ -1,6 +1,6 @@
 # Plan 0007 — Retrieval v4: Self-Supervised, Calibrated and Set-Aware Deterministic Retrieval
 
-Status: **planned (0/26 complete)** · created 2026-11-28 · baseline `b5c9ad15`
+Status: **complete — 26 of 26 rows Complete** · created 2026-11-28 · baseline `b5c9ad15`
 Depends on: [plan 0006](0006-retrieval-v2-default-and-v3-intelligence-plan.md) (24/24 Complete · [benchmark report](evidence/0006-benchmark-report.md)), `ADR-252`, `ADR-267` and `ADR-268`.
 Owner: **simt-dev**. Grounded in a live code audit at `b5c9ad15`, a read-only per-task failure trace of retrieval v3 over the mined-commit stratum ([evidence](evidence/0007-v3-failure-analysis.md)), the Plan 0006 paired report, and primary IR / software-engineering literature.
 Smallest independently valuable implementation slice: **R01**, which makes the benchmark measure what it claims (the composite `full-v3` arm currently runs retrieval v2) and freezes v3 rankings byte-for-byte as the no-regression reference. Authoring this plan does not complete any slice.

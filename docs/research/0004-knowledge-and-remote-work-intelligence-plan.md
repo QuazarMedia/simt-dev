@@ -1,6 +1,6 @@
 # Plan 0004 — simt-dev for knowledge repositories and remote agent work
 
-Status: **proposed — investigation complete; W01–W52 queued** · created 2026-10-20 · baseline `9f426de`
+Status: **complete — 52 of 52 rows Complete** · created 2026-10-20 · baseline `9f426de`
 Depends on: [plan 0003](0003-intelligence-amplifier-research-plan.md), completed with acceptance evidence; review 0002 and plan 0002 remain inherited prerequisites.
 Owner: **simt-dev**. The two example repositories inspected in §1.1 are read-only investigation examples and eventual opt-in pilots, not dependencies of this package's tests.
 Smallest independently valuable implementation slice: **W01**, an honest predecessor and compatibility report; then **W02**, a non-code outcome corpus. Authoring this plan does not complete either slice.

@@ -2,11 +2,13 @@ import { relative } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
 import {
   formatCounts,
+  planAdd,
   planBatch,
   planDone,
   planGraph,
   planLabels,
   planLint,
+  planNew,
   planNext,
   planShow,
   planStatus,
@@ -34,6 +36,17 @@ export async function planCommand(sub, args, flags) {
   if (sub === 'show') {
     if (!args[0]) return fail('plan show needs a slice id', EXIT.USAGE, `run: ${CLI} plan status`);
     return runShow(root, args[0], flags);
+  }
+  if (sub === 'new') {
+    const title = args.join(' ').trim();
+    if (!title) return fail('plan new needs a document title', EXIT.USAGE, `run: ${CLI} plan new "<title>"`);
+    return runNew(root, title, flags);
+  }
+  if (sub === 'add') {
+    if (args.length < 3) {
+      return fail('plan add needs <doc> <id> "<title>"', EXIT.USAGE, `run: ${CLI} plan add <doc> <id> "<title>"`);
+    }
+    return runAdd(root, args[0], args[1], args.slice(2).join(' '), flags);
   }
   if (sub === 'archive') {
     if (!args[0]) return fail('plan archive needs a slice id or a document name', EXIT.USAGE, `run: ${CLI} plan status`);
@@ -478,5 +491,59 @@ async function runShow(root, id, flags) {
     s.section || '(no section for this id)',
   ];
   emit(lines.join('\n'));
+  return EXIT.OK;
+}
+
+async function runNew(root, title, flags) {
+  const mode = writeMode(flags);
+  const result = await planNew(root, title, {
+    kind: flags.kind ?? null,
+    template: flags.template ?? null,
+    lanes: flags.lanes ?? null,
+    dryRun: !mode.apply,
+  });
+  if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
+  const diffs = flags.diff === true ? [{ path: result.path, before: null, after: result.text }] : [];
+  if (isJson(flags)) {
+    emitJson({ ok: true, command: 'plan new', ...result, ...diffField(diffs, flags) });
+    return EXIT.OK;
+  }
+  const lines = [
+    `repo     ${root}`,
+    `${result.dryRun ? 'dry-run' : 'created'}  ${result.path}  (kind=${result.kind}, template=${result.template})`,
+    ...(result.remedy ? [`apply    ${result.remedy}`] : []),
+  ];
+  emit(lines.join('\n'));
+  emitDiffs(diffs, flags);
+  return EXIT.OK;
+}
+
+async function runAdd(root, docRef, id, title, flags) {
+  const mode = writeMode(flags);
+  const result = await planAdd(root, docRef, id, title, {
+    depends: flags.depends ?? null,
+    tier: flags.tier ?? null,
+    lane: flags.lane ?? null,
+    reviewer: flags.reviewer ?? null,
+    wave: flags.wave ?? null,
+    force: Boolean(flags.force),
+    dryRun: !mode.apply,
+  });
+  if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
+  const diffs = flags.diff === true && result.before !== undefined
+    ? [{ path: result.path, before: result.before, after: result.after }]
+    : [];
+  if (isJson(flags)) {
+    emitJson({ ok: true, command: 'plan add', ...result, ...diffField(diffs, flags) });
+    return EXIT.OK;
+  }
+  const lines = [
+    `repo     ${root}`,
+    `${result.dryRun ? 'dry-run' : 'added'}    ${result.id}  ${result.doc}  line ${result.rowLine}`,
+    `row      ${result.rowText}`,
+    ...(result.remedy ? [`apply    ${result.remedy}`] : []),
+  ];
+  emit(lines.join('\n'));
+  emitDiffs(diffs, flags);
   return EXIT.OK;
 }

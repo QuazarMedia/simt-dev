@@ -362,7 +362,7 @@ Introduce `src/plan/graph.mjs`, `src/plan/lint.mjs`, and `src/plan/author.mjs`:
 | PS04 | Complete | Dependency DAG engine: Tarjan cycle detection, critical-path and unlock-impact ranking, configurable selection strategies | graph | L | — | PS02 | c1abe9804fbcf968abfba238271a83abf76a971b · test: node --test test/plan-graph.test.mjs test/plan.test.mjs |
 | PS05 | Complete | Multi-agent parallel batch scheduler (`simt plan batch`) with lane, lease, and file-overlap exclusion | graph | L | — | PS04 | 8070fab2e419d10b65ced0b79c688a74101f108f · test: node --test test/plan-batch.test.mjs test/plan.test.mjs |
 | PS06 | Complete | Static tracker linter (`simt plan lint`), `simt plan graph`, `simt plan show`, and basis-keyed plan cache | graph | M | — | PS03, PS04 | e3f0c81d76a3ffd7e63386ba57e126e2ab340128 · test: node --test test/plan-lint.test.mjs test/plan-cache.test.mjs |
-| PS07 | Queued | Structured plan authoring (`simt plan new`, `simt plan add`) with templates and write-lock safety | graph | M | — | PS01, PS03 | — |
+| PS07 | Complete | Structured plan authoring (`simt plan new`, `simt plan add`) with templates and write-lock safety | graph | M | — | PS01, PS03 | 88fc59960063e0c5163eb9f78512d3a14ef7c78b · test: node --test test/plan-author.test.mjs |
 | PS08 | Queued | Slice security and state-machine guards, `--doc`/`--base`/`--ttl`, dir-lease hook enforcement, and `slice.transitioned` events | slice | L | — | PS02, PS03 | — |
 | PS09 | Queued | Harden `slice finish`: `-z` porcelain, unstaged guard, committed-diff gates, ADR-230 commits, landing strategies, review handoff | slice | L | — | PS08 | — |
 | PS10 | Queued | Harden `slice abandon` and add `simt slice status`, `simt slice block`, and `simt slice gc` | slice | M | — | PS08 | — |

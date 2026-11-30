@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { test } from 'node:test';
+
+import { planAdd, planLint, planNew } from '../src/plan/index.mjs';
+import { keepTemp } from './fixture.mjs';
+
+const BIN = resolve('bin/simt.mjs');
+
+async function repo(files = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'simt-plan-author-'));
+  keepTemp(root);
+  for (const [rel, body] of Object.entries(files)) {
+    const path = join(root, rel);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, body);
+  }
+  return root;
+}
+
+function cli(args) {
+  try {
+    const stdout = execFileSync(process.execPath, [BIN, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, NO_COLOR: '1' },
+    });
+    return { code: 0, stdout, stderr: '' };
+  } catch (error) {
+    return { code: error.status ?? 1, stdout: error.stdout ?? '', stderr: error.stderr ?? '' };
+  }
+}
+
+test('planNew allocates sequential numbers across active and archived dirs, previews before --yes, and round-trips through undo (PS07)', async () => {
+  const root = await repo({
+    'docs/plans/0002-active.md': '# Plan 0002\n',
+    'docs/plans/archive/0005-old.md': '# Plan 0005\n',
+  });
+
+  const preview = cli(['plan', 'new', 'Cache Layer', '--lanes', 'cache,api', '--diff', '--root', root]);
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.match(preview.stdout, /dry-run\s+docs\/plans\/0006-cache-layer\.md/);
+  assert.equal(existsSync(join(root, 'docs/plans/0006-cache-layer.md')), false);
+
+  const created = cli(['plan', 'new', 'Cache Layer', '--lanes', 'cache,api', '--yes', '--root', root]);
+  assert.equal(created.code, 0, created.stderr);
+  assert.match(created.stdout, /created\s+docs\/plans\/0006-cache-layer\.md/);
+  const file = join(root, 'docs/plans/0006-cache-layer.md');
+  assert.equal(existsSync(file), true);
+  const body = await readFile(file, 'utf8');
+  assert.match(body, /^# Plan 0006 — Cache Layer/);
+  assert.match(body, /Lanes: cache, api/);
+
+  // Passes planLint cleanly.
+  const lint = await planLint(root);
+  assert.equal(lint.ok, true, JSON.stringify(lint.findings));
+
+  // Round-trips through undo.
+  const undone = cli(['undo', '--yes', '--root', root]);
+  assert.equal(undone.code, 0, undone.stderr);
+  assert.equal(existsSync(file), false);
+});
+
+test('planNew respects custom repository templates and kind selection (PS07)', async () => {
+  const root = await repo({
+    'templates/custom.json': JSON.stringify({
+      name: 'custom-tpl',
+      directories: [
+        { kind: 'rfcs', word: 'rfc', path: 'docs/rfcs' },
+      ],
+      id: { pattern: '^R[0-9]{2}$', headers: ['id'] },
+      columns: {
+        state: ['status'],
+        depends: ['needs'],
+        title: ['deliverable'],
+        evidence: ['proof'],
+        tier: [],
+        lane: [],
+        reviewer: [],
+        files: [],
+        priority: [],
+      },
+      states: [
+        { id: 'queued', write: 'Open', read: ['open'] },
+        { id: 'done', write: 'Closed', read: ['closed'], satisfies: true },
+      ],
+      ready: 'queued',
+      dependency: { empty: ['none'], separators: ',', notes: true, group: '^wave\\s+(.+)$' },
+      wave: { label: ['wave'], members: ['items'] },
+      section: { depth: 3 },
+    }),
+  });
+
+  const res = await planNew(root, 'Custom Spec', {
+    template: 'templates/custom.json',
+    kind: 'rfcs',
+    dryRun: false,
+  });
+  assert.equal(res.created, true, res.error);
+  assert.equal(res.path, 'docs/rfcs/0001-custom-spec.md');
+  const body = await readFile(join(root, res.path), 'utf8');
+  assert.match(body, /^# Rfc 0001 — Custom Spec/);
+  assert.match(body, /\| ID \| Deliverable \| Needs \| Status \| Proof \|/);
+  assert.match(body, /\| R01 \|/);
+});
+
+test('planAdd preserves column order, rejects duplicates/bad IDs/unknown deps, updates waves, and handles concurrent writes (PS07)', async () => {
+  const root = await repo({
+    'docs/plans/0001-work.md': `# Work
+
+## Waves
+
+| Wave | Slices |
+| --- | --- |
+| **0: core** | S01 |
+
+## Tracker
+
+| ID | State | Slice | Lane | Tier | Depends on | SHA / evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| S01 | Queued | init | core | M | — | — |
+
+### S01 — init
+
+**Accept.** passes.
+`,
+  });
+
+  // Reject bad ID
+  const badId = await planAdd(root, '0001', 'bad_id_!!!', 'Bad');
+  assert.match(badId.error ?? '', /does not match template pattern/);
+
+  // Reject duplicate ID
+  const dup = await planAdd(root, '0001', 'S01', 'Dup');
+  assert.match(dup.error ?? '', /duplicate slice id S01/);
+
+  // Reject unknown dependency unless --force
+  const badDep = await planAdd(root, '0001', 'S02', 'Follow', { depends: 'NOPE' });
+  assert.match(badDep.error ?? '', /unknown dependency "NOPE"/);
+
+  // Preview with --diff does not modify disk
+  const preview = cli(['plan', 'add', '0001', 'S02', 'Second', '--depends', 'S01', '--tier', 'L', '--lane', 'core', '--wave', '0', '--diff', '--root', root]);
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.match(preview.stdout, /dry-run\s+S02\s+0001-work\.md/);
+  assert.doesNotMatch(await readFile(join(root, 'docs/plans/0001-work.md'), 'utf8'), /\| S02 \|/);
+
+  // Concurrent writes both land cleanly under withWriteLock
+  const [r1, r2] = await Promise.all([
+    planAdd(root, '0001', 'S02', 'Second', { depends: 'S01', tier: 'L', lane: 'core', wave: '0', dryRun: false }),
+    planAdd(root, '0001', 'S03', 'Third', { depends: 'S01', tier: 'S', lane: 'ui', wave: '1', dryRun: false }),
+  ]);
+  assert.equal(r1.changed, true, r1.error);
+  assert.equal(r2.changed, true, r2.error);
+
+  const finalBody = await readFile(join(root, 'docs/plans/0001-work.md'), 'utf8');
+  // Column order preserved: ID | State | Slice | Lane | Tier | Depends on | SHA / evidence
+  assert.match(finalBody, /\| S02 \| Queued \| Second \| core \| L \| S01 \| — \|/);
+  assert.match(finalBody, /\| S03 \| Queued \| Third \| ui \| S \| S01 \| — \|/);
+  assert.match(finalBody, /\*\*0: core\*\* \| S01, S02/);
+  assert.match(finalBody, /\*\*1\*\* \| S03/);
+
+  const lint = await planLint(root);
+  assert.equal(lint.ok, true, JSON.stringify(lint.findings));
+});

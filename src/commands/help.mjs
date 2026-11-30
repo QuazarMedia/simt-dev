@@ -152,6 +152,9 @@ ${CLI} plan labels             which header each tracker column matched, and
 ${CLI} plan list [--all|--archived]
                            list available plans, research and reviews; archives
                            are counted by default, named with --all or --archived
+${CLI} plan new "<title>"      scaffold a new numbered plan or review document from the template
+${CLI} plan add <doc> <id> "<title>"
+                           append a validated slice row and section to a tracked document
 ${CLI} plan done <id> [<sha>]  mark one row; dry-run unless --yes
 ${CLI} plan archive <id>       close a finished plan or review and move it to its
                            archive/ directory (dry-run unless --yes; refuses an
@@ -495,6 +498,10 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --capacity <n>          plan batch: maximum number of conflict-free slices to select (default: 4)
 --allow-busy-lane       plan batch: allow selecting slices in lanes with an active slice or worktree
 --format <kind>         plan graph: output format (text, mermaid, json)
+--template <name>       plan new: built-in preset name or repo-relative template JSON path
+--lanes <a,b>           plan new: comma-separated initial lane names
+--depends <ids>         plan add: dependency slice IDs for the new row
+--reviewer <name>       plan add: reviewer name or profile for the new row
 --type <name>           slice finish: the Conventional Commits type (default: feat)
 --id <name>             slice start: the slice id when -- starts one from a prompt
                         (default: a slug of the prompt text)

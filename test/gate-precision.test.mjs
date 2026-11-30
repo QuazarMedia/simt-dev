@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { ensureGit, git, simt, tempDir } from './fixture.mjs';
+import { executeFocused } from '../src/testing/focused-run.mjs';
 
 test('precise gates retain direct tests, report hub omissions and fall back through star exports', async () => {
   const root = await tempDir('gate-precision-');
@@ -92,4 +93,92 @@ test('tests co-change ranks decayed confidence without requiring a prebuilt inde
   assert.deepEqual(tests, [newer, older]);
   assert.deepEqual(cochange.map(({ dst, support }) => [dst, support]), [[newer, 2], [older, 2]]);
   assert.ok(cochange[0].confidence > cochange[1].confidence);
+});
+
+test('executeFocused runs independent package groups concurrently and uses structured report file proof', async () => {
+  const root = await tempDir('gate-exec-parallel-');
+  for (const pkg of ['packages/a', 'packages/b', 'packages/c']) {
+    await mkdir(join(root, pkg, 'test'), { recursive: true });
+    await writeFile(join(root, pkg, 'package.json'), JSON.stringify({ name: pkg, scripts: { test: 'node --test' } }));
+    await writeFile(
+      join(root, pkg, 'test', 'slow.test.mjs'),
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "import { test } from 'node:test';",
+        "test('sleeps', async () => {",
+        "  const start = Date.now();",
+        "  await new Promise((r) => setTimeout(r, 250));",
+        "  const end = Date.now();",
+        "  writeFileSync('timing.json', JSON.stringify({ start, end }));",
+        '});',
+        '',
+      ].join('\n'),
+    );
+  }
+  const selected = [
+    'packages/a/test/slow.test.mjs',
+    'packages/b/test/slow.test.mjs',
+    'packages/c/test/slow.test.mjs',
+  ];
+  const par = await executeFocused(root, { selected, concurrency: 3 });
+  assert.equal(par.code, 0);
+  assert.deepEqual(par.runs.map((r) => r.package), ['packages/a', 'packages/b', 'packages/c']);
+  const { readFileSync } = await import('node:fs');
+  const timings = ['packages/a', 'packages/b', 'packages/c'].map((pkg) =>
+    JSON.parse(readFileSync(join(root, pkg, 'timing.json'), 'utf8')),
+  );
+  const overlaps =
+    Math.max(timings[0].start, timings[1].start) < Math.min(timings[0].end, timings[1].end) ||
+    Math.max(timings[1].start, timings[2].start) < Math.min(timings[1].end, timings[2].end);
+  assert.equal(overlaps, true, `expected concurrent group overlap, got ${JSON.stringify(timings)}`);
+
+  // Vitest JSON report proves test/a.test.mjs and marks test/b.test.mjs unproven even if stdout mentions b.test.mjs.
+  const vitestRoot = await tempDir('gate-proof-vitest-');
+  await mkdir(join(vitestRoot, 'test'), { recursive: true });
+  await writeFile(join(vitestRoot, 'test', 'a.test.mjs'), '// a\n');
+  await writeFile(join(vitestRoot, 'test', 'b.test.mjs'), '// b\n');
+  const jsonPayload = JSON.stringify({
+    testResults: [
+      {
+        name: join(vitestRoot, 'test', 'a.test.mjs'),
+        assertionResults: [{ title: 'passes a', status: 'passed' }],
+      },
+    ],
+  });
+  const vitestSpec = {
+    command: [
+      process.execPath,
+      '-e',
+      `console.error("note: test/b.test.mjs was skipped"); console.log(${JSON.stringify(jsonPayload)});`,
+      '{files}',
+    ],
+    report: 'json',
+  };
+  const vRes = await executeFocused(vitestRoot, {
+    selected: ['test/a.test.mjs', 'test/b.test.mjs'],
+    spec: vitestSpec,
+  });
+  assert.deepEqual(vRes.unproven, ['test/b.test.mjs']);
+
+  // JUnit XML classname proves tests/test_math.py while marking tests/test_other.py unproven.
+  const junitRoot = await tempDir('gate-proof-junit-');
+  await mkdir(join(junitRoot, 'tests'), { recursive: true });
+  await writeFile(join(junitRoot, 'tests', 'test_math.py'), 'def test_ok(): pass\n');
+  await writeFile(join(junitRoot, 'tests', 'test_other.py'), 'def test_other(): pass\n');
+  const junitXml = '<testsuite><testcase classname="tests.test_math" name="test_ok" time="0.01"/></testsuite>';
+  const junitSpec = {
+    command: [
+      process.execPath,
+      '-e',
+      `require("fs").writeFileSync("{report}", ${JSON.stringify(junitXml)});`,
+      '{files}',
+    ],
+    report: 'junit',
+    reportPath: '.tmp-junit.xml',
+  };
+  const jRes = await executeFocused(junitRoot, {
+    selected: ['tests/test_math.py', 'tests/test_other.py'],
+    spec: junitSpec,
+  });
+  assert.deepEqual(jRes.unproven, ['tests/test_other.py']);
 });

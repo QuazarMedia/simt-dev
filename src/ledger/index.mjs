@@ -491,6 +491,29 @@ export function hasTestEvidence(entries, tree, { basis = 'subject' } = {}) {
   return false;
 }
 
+/**
+ * Whether `entries` carry a qualifying passing focused-test run for the exact `tree`
+ * and `gateConfigDigest` (without relaxing `hasTestEvidence` for full-suite evidence).
+ */
+export function hasFocusedTestEvidence(entries, tree, { basis = 'subject', gateConfigDigest: digest = null } = {}) {
+  const subjectOf = (entry) => (typeof entry?.subjectTree === 'string' ? entry.subjectTree : entry?.tree);
+  const indexOf = (entry) => (typeof entry?.indexTree === 'string' ? entry.indexTree : subjectOf(entry));
+  const basisOf = basis === 'index' ? indexOf : subjectOf;
+  const scoped = entries.filter((e) => basisOf(e) === tree);
+  const identityOf = (entry) => (typeof entry?.gate === 'string' ? `gate:${entry.gate}` : `cmd:${entry?.cmd}`);
+  const latest = new Map();
+  for (const entry of scoped) latest.set(identityOf(entry), entry);
+  for (const entry of latest.values()) {
+    if (entry.exit !== 0) continue;
+    if (entry.outcome === 'timeout' || entry.outcome === 'cancelled') continue;
+    if (entry.kind === 'test') return true;
+    if (entry.kind !== 'test-focused') continue;
+    if (typeof digest === 'string' && entry.gateConfigDigest !== digest) continue;
+    return true;
+  }
+  return false;
+}
+
 export function claimsVerification(message) {
   const lines = String(message).split('\n').filter((line) => !TRAILER.test(line.trim()));
   const text = lines

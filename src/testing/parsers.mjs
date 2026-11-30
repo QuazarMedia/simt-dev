@@ -70,6 +70,7 @@ function parseTapReport(text) {
   const passed = [];
   const failed = [];
   const failures = [];
+  const files = [];
   let skipped = 0;
   let saw = false;
   const lines = String(text ?? '').split('\n');
@@ -83,6 +84,8 @@ function parseTapReport(text) {
         skipped += 1;
       } else {
         const id = [...pending.ancestors, pending.name].join(' > ');
+        const lead = pending.ancestors[0] ?? pending.name;
+        if (/\.(?:m?js|cjs|ts|tsx|py|go|rs)$/i.test(lead)) files.push(lead.replaceAll('\\', '/'));
         if (pending.ok) {
           passed.push(id);
         } else {
@@ -146,7 +149,7 @@ function parseTapReport(text) {
   flush(lines.length);
 
   if (!saw) return null;
-  return { passed: dedupeSorted(passed), failed: dedupeSorted(failed), skipped, failures };
+  return { passed: dedupeSorted(passed), failed: dedupeSorted(failed), skipped, failures, files: dedupeSorted(files) };
 }
 
 /**
@@ -176,11 +179,14 @@ function parseVitestReport(text) {
   const passed = [];
   const failed = [];
   const failures = [];
+  const files = [];
   let skipped = 0;
   let saw = false;
   for (const suite of doc.testResults) {
-    const file = typeof suite?.name === 'string' ? suite.name : '';
-    for (const assertion of suite?.assertionResults ?? []) {
+    const file = typeof suite?.name === 'string' ? suite.name.replaceAll('\\', '/') : '';
+    const assertions = suite?.assertionResults ?? [];
+    if (file && (assertions.length > 0 || typeof suite?.status === 'string')) files.push(file);
+    for (const assertion of assertions) {
       const id = assertionName(assertion);
       if (!id) continue;
       saw = true;
@@ -202,7 +208,7 @@ function parseVitestReport(text) {
     }
   }
   if (!saw) return null;
-  return { passed: dedupeSorted(passed), failed: dedupeSorted(failed), skipped, failures };
+  return { passed: dedupeSorted(passed), failed: dedupeSorted(failed), skipped, failures, files: dedupeSorted(files) };
 }
 
 /**
@@ -221,6 +227,8 @@ function parseJunitReport(xml) {
   const passed = [];
   const failed = [];
   const failures = [];
+  const files = [];
+  const classnames = [];
   let skipped = 0;
   let saw = false;
   const source = String(xml ?? '');
@@ -233,6 +241,9 @@ function parseJunitReport(xml) {
     if (!name) continue;
     saw = true;
     const classname = xmlAttr(attrs, 'classname');
+    const fileAttr = xmlAttr(attrs, 'file');
+    if (fileAttr) files.push(fileAttr.replaceAll('\\', '/'));
+    if (classname) classnames.push(classname);
     const id = classname ? `${classname} > ${name}` : name;
     if (/<skipped\b/i.test(inner)) {
       skipped += 1;
@@ -242,9 +253,8 @@ function parseJunitReport(xml) {
       passed.push(id);
       continue;
     }
-    const file = xmlAttr(attrs, 'file');
     const line = xmlAttr(attrs, 'line');
-    const fromAttrs = file ? `${file}${line ? `:${line}` : ''}` : '';
+    const fromAttrs = fileAttr ? `${fileAttr}${line ? `:${line}` : ''}` : '';
     const body = failureBody(inner);
     const location = fromAttrs || locationIn(body);
     const detail = [`not ok  ${id}`, ...(location ? [`  location: ${location}`] : []), ...(body ? [body] : [])].join('\n');
@@ -253,7 +263,14 @@ function parseJunitReport(xml) {
   }
 
   if (!saw) return null;
-  return { passed: dedupeSorted(passed), failed: dedupeSorted(failed), skipped, failures };
+  return {
+    passed: dedupeSorted(passed),
+    failed: dedupeSorted(failed),
+    skipped,
+    failures,
+    files: dedupeSorted(files),
+    classnames: dedupeSorted(classnames),
+  };
 }
 
 /**
@@ -285,6 +302,7 @@ function parseGoReport(text) {
   const passed = [];
   const failed = [];
   const failures = [];
+  const packages = [];
   let skipped = 0;
   let saw = false;
   for (const line of String(text ?? '').split('\n')) {
@@ -299,6 +317,7 @@ function parseGoReport(text) {
     if (typeof event.Action !== 'string') continue;
     if (typeof event.Test !== 'string' || event.Test.length === 0) continue;
     saw = true;
+    if (typeof event.Package === 'string' && event.Package.length > 0) packages.push(event.Package);
     const id = event.Package ? `${event.Package} > ${event.Test}` : event.Test;
     if (event.Action === 'output' && typeof event.Output === 'string') {
       output.set(id, `${output.get(id) ?? ''}${event.Output}`);
@@ -314,7 +333,13 @@ function parseGoReport(text) {
     }
   }
   if (!saw) return null;
-  return { passed: dedupeSorted(passed), failed: dedupeSorted(failed), skipped, failures };
+  return {
+    passed: dedupeSorted(passed),
+    failed: dedupeSorted(failed),
+    skipped,
+    failures,
+    packages: dedupeSorted(packages),
+  };
 }
 
 /**
@@ -380,6 +405,35 @@ export function parseCargoTestOutput(text) {
  *   failures: {id: string, detail: string, location: string}[]}|null}
  */
 export function parseTestReport(text) {
+  const report = parseReportInternal(text);
+  if (!report) return null;
+  return {
+    format: report.format,
+    passed: report.passed,
+    failed: report.failed,
+    skipped: report.skipped,
+    failures: report.failures,
+  };
+}
+
+/**
+ * Parse structured test report evidence including executed file/classname/package
+ * provenance when the format provides it.
+ */
+export function parseReportEvidence(text) {
+  const report = parseReportInternal(text);
+  if (!report) return null;
+  return {
+    format: report.format,
+    passed: report.passed,
+    failed: report.failed,
+    files: report.files ?? [],
+    classnames: report.classnames ?? [],
+    packages: report.packages ?? [],
+  };
+}
+
+function parseReportInternal(text) {
   const raw = String(text ?? '');
   if (!raw.trim()) return null;
 

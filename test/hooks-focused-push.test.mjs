@@ -120,3 +120,33 @@ test('a manual run counts the branch against its upstream', async () => {
   assert.equal(result.commits, 1);
   assert.deepEqual(result.files, ['b.js']);
 });
+
+test('a new-branch push resolves merge-base via explicit baseBranch or origin/HEAD', async () => {
+  const root = await makeRepo('simt-focused-push-base-');
+  await commit(root, 'base.js', 'base');
+  const branch = (await gitText(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+  const remoteRoot = await tempDir('simt-focused-push-base-remote-');
+  keepTemp(remoteRoot);
+  await git(['init', '-q', '--bare', '.'], { cwd: remoteRoot });
+  await git(['remote', 'add', 'origin', remoteRoot], { cwd: root });
+  await git(['push', '-qu', 'origin', branch], { cwd: root });
+  await git(['remote', 'set-head', 'origin', branch], { cwd: root });
+
+  await git(['checkout', '-qb', 'feat'], { cwd: root });
+  await commit(root, 'feat.js', 'feature work');
+  const featSha = await head(root);
+
+  const viaExplicit = await focusedPush(root, line('feat', featSha, ZERO_SHA), { baseBranch: `origin/${branch}` });
+  assert.equal(viaExplicit.fullSuite, null);
+  assert.equal(viaExplicit.commits, 1);
+  assert.deepEqual(viaExplicit.files, ['feat.js']);
+
+  const viaAuto = await focusedPush(root, line('feat', featSha, ZERO_SHA));
+  assert.equal(viaAuto.fullSuite, null);
+  assert.equal(viaAuto.commits, 1);
+  assert.deepEqual(viaAuto.files, ['feat.js']);
+
+  const missingBase = await focusedPush(root, line('feat', featSha, ZERO_SHA), { baseBranch: 'origin/does-not-exist' });
+  assert.equal(missingBase.commits, 0);
+  assert.match(missingBase.fullSuite, /new branch/);
+});

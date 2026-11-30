@@ -155,3 +155,52 @@ test('a crash failure with no recorded ids falls through to the full suite', asy
   assert.doesNotMatch(String(testGate.detail), /re-run/);
   assert.equal(fullRan, true, 'the two-commit push kept the full suite');
 });
+
+test('source edit with still-failing prior test fails fast before running other impacted tests', async () => {
+  const { root } = await repo();
+  await writeFile(
+    join(root, 'test', 'other.test.mjs'),
+    [
+      "import { appendFileSync } from 'node:fs';",
+      "import { add } from '../src/lib.js';",
+      "if (process.env.OTHER_RAN) appendFileSync(process.env.OTHER_RAN, 'ran\\n');",
+      'add(1, 2);',
+      '',
+    ].join('\n'),
+  );
+  await writeFile(
+    join(root, 'test', 'lib.test.mjs'),
+    [
+      "import assert from 'node:assert/strict';",
+      "import { test } from 'node:test';",
+      "import { add } from '../src/lib.js';",
+      "test('add works', () => { assert.equal(add(1, 2), 3); });",
+      '',
+    ].join('\n'),
+  );
+  await git(['add', '-A'], { cwd: root });
+  await git(['commit', '-qm', 'with failing and other tests'], { cwd: root });
+  const c1 = await commit(root, { 'src/lib.js': LIB_BROKEN }, 'break lib');
+  await recordRun(root, {
+    cmd: 'npm test',
+    exit: 1,
+    ms: 100,
+    output: 'TAP version 13\nnot ok 1 - test/lib.test.mjs > add works\n',
+    gate: 'test',
+    kind: 'test',
+    revision: c1,
+    failedTests: ['test/lib.test.mjs > add works'],
+  });
+  const c2 = await commit(root, { 'src/lib.js': 'export const add = (a, b) => a + b + 2;\n' }, 'still broken');
+  const otherMarker = join(root, 'other-ran.txt');
+  process.env.OTHER_RAN = otherMarker;
+  try {
+    const { testGate, fullRan } = await runPrePush(root, pushed(c2, c1));
+    assert.equal(testGate.status, 'failed');
+    assert.match(String(testGate.detail), /re-run of 1 failing test/);
+    assert.equal(existsSync(otherMarker), false, 'other impacted tests must not run when prior failure still fails');
+    assert.equal(fullRan, false);
+  } finally {
+    delete process.env.OTHER_RAN;
+  }
+});

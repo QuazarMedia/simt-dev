@@ -28,13 +28,15 @@ export async function readChanges(root, { staged = false } = {}) {
 }
 
 /** Read names and patch ranges from one diff so a rename or edit cannot split their basis. */
-export async function readChangeHunks(root, { staged = false } = {}) {
+export async function readChangeHunks(root, { staged = false, from = null, to = null } = {}) {
   const diff = ['diff', '--raw', '-z', '--patch', '--no-renames', '--unified=0',
     '--no-ext-diff', '--no-textconv', '--no-color', '--submodule=short'];
-  if (staged) diff.push('--cached');
+  if (staged && !from) diff.push('--cached');
+  const revArgs = from ? (to ? [from, to] : [from]) : ['HEAD'];
+  const includeUntracked = !staged && !from;
   const [raw, additions] = await Promise.all([
-    git(root, [...diff, 'HEAD', '--', ':(exclude,glob)**/.env', ':(exclude,glob)**/.env.*']),
-    staged ? [] : gitPaths(root, ['ls-files', '--others', '--exclude-standard']),
+    git(root, [...diff, ...revArgs, '--', ':(exclude,glob)**/.env', ':(exclude,glob)**/.env.*']),
+    includeUntracked ? gitPaths(root, ['ls-files', '--others', '--exclude-standard']) : [],
   ]);
   const boundary = raw.indexOf('\0\0');
   const rows = new Map();

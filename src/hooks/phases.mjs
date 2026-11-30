@@ -59,6 +59,8 @@ export async function runGatesAt(
     key,
     skipTest = null,
     focusTest = null,
+    pushRanges = null,
+    focusedMode = 'file',
     rerun = null,
     subjectRevision = null,
     files = null,
@@ -182,6 +184,8 @@ export async function runGatesAt(
     timeouts,
     subjectRevision,
     focusTest,
+    pushRanges,
+    focusedMode,
     rerun,
     manifest,
     files,
@@ -189,6 +193,7 @@ export async function runGatesAt(
     treeSnapshotter,
     canUsePreCommitCache,
     getPreCommitEntries,
+    concurrency,
     failedGate: () => firstFailed,
   };
 

@@ -1,6 +1,17 @@
 import { relative } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
-import { formatCounts, planBatch, planDone, planLabels, planNext, planStatus } from '../plan/index.mjs';
+import {
+  formatCounts,
+  planBatch,
+  planDone,
+  planGraph,
+  planLabels,
+  planLint,
+  planNext,
+  planShow,
+  planStatus,
+  renderMermaidGraph,
+} from '../plan/index.mjs';
 import { planList } from '../plan/list.mjs';
 import { planArchive } from '../plan/archive.mjs';
 import { diffField, emitDiffs } from '../diff.mjs';
@@ -18,6 +29,12 @@ export async function planCommand(sub, args, flags) {
   if (sub === 'list') return runList(root, flags);
   if (sub === 'next') return runNext(root, args[0] ?? null, flags);
   if (sub === 'batch') return runBatch(root, flags);
+  if (sub === 'graph') return runGraph(root, flags);
+  if (sub === 'lint') return runLint(root, flags);
+  if (sub === 'show') {
+    if (!args[0]) return fail('plan show needs a slice id', EXIT.USAGE, `run: ${CLI} plan status`);
+    return runShow(root, args[0], flags);
+  }
   if (sub === 'archive') {
     if (!args[0]) return fail('plan archive needs a slice id or a document name', EXIT.USAGE, `run: ${CLI} plan status`);
     return runArchive(root, args[0], flags);
@@ -351,5 +368,115 @@ async function runDone(root, id, sha, flags) {
   emit(lines.join('\n'));
   // After the report: the report says what, the diff shows it .
   emitDiffs(diffs, flags);
+  return EXIT.OK;
+}
+
+async function runGraph(root, flags) {
+  const format = flags.format ?? (isJson(flags) ? 'json' : 'text');
+  if (!['text', 'mermaid', 'json'].includes(format)) {
+    return fail(`--format takes text, mermaid, json; received ${format}`, EXIT.USAGE, `run: ${CLI} plan graph --format text`);
+  }
+  const result = await planGraph(root, {
+    doc: flags.doc ?? null,
+    includeArchived: flags.includeArchived === true,
+  });
+  if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
+  if (format === 'json' || isJson(flags)) {
+    emitJson({ ok: true, command: 'plan graph', ...result });
+    return EXIT.OK;
+  }
+  if (format === 'mermaid') {
+    emit(renderMermaidGraph(result));
+    return EXIT.OK;
+  }
+  const lines = [
+    `repo     ${root}`,
+    `nodes    ${result.nodes.length}  edges=${result.edges.length}  cycles=${result.cycles.length}`,
+  ];
+  if (result.criticalPath.length > 0) {
+    lines.push(`critical ${result.criticalPath.join(' -> ')}`);
+  }
+  if (result.waves.length > 0) {
+    lines.push('', 'waves:');
+    for (const w of result.waves) lines.push(`  ${w.wave}: ${w.slices.join(', ')}`);
+  }
+  if (result.nodes.length > 0) {
+    lines.push('', 'nodes:');
+    for (const n of result.nodes) {
+      const meta = [n.state, n.tier ? `tier=${n.tier}` : null, n.lane ? `lane=${n.lane}` : null, `layer=${n.layer}`, `depth=${n.criticalDepth}`, `unblocks=${n.transitiveUnblocks}`]
+        .filter(Boolean)
+        .join('  ');
+      lines.push(`  ${n.key}  ${meta}`);
+    }
+  }
+  if (result.edges.length > 0) {
+    lines.push('', 'edges:');
+    for (const e of result.edges) lines.push(`  ${e.from} -> ${e.to}`);
+  }
+  lines.push(...cycleLines(result));
+  emit(lines.join('\n'));
+  return EXIT.OK;
+}
+
+async function runLint(root, flags) {
+  const result = await planLint(root, {
+    doc: flags.doc ?? null,
+    includeArchived: flags.includeArchived === true,
+    strict: flags.strict === true,
+  });
+  if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
+  if (isJson(flags)) {
+    emitJson({ ok: result.ok, command: 'plan lint', ...result });
+    return result.ok ? EXIT.OK : EXIT.FAIL;
+  }
+  const lines = [
+    `repo     ${root}`,
+    `status   ${result.ok ? 'pass' : 'fail'}  errors=${result.summary.errors}  warnings=${result.summary.warnings}`,
+  ];
+  if (result.findings.length > 0) {
+    lines.push('');
+    for (const f of result.findings) {
+      const loc = f.path ? `${f.path}${f.line ? `:${f.line}` : ''}` : (f.doc ?? '');
+      lines.push(`${f.severity.toUpperCase()}  ${f.code}${loc ? `  ${loc}` : ''}  ${f.message}`);
+      if (f.remedy) lines.push(`  remedy: ${f.remedy}`);
+    }
+  }
+  emit(lines.join('\n'));
+  return result.ok ? EXIT.OK : EXIT.FAIL;
+}
+
+async function runShow(root, id, flags) {
+  const result = await planShow(root, id, {
+    doc: flags.doc ?? null,
+    includeArchived: flags.includeArchived === true ? true : null,
+  });
+  if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
+  if (isJson(flags)) {
+    emitJson({ ok: true, command: 'plan show', ...result });
+    return EXIT.OK;
+  }
+  const s = result.slice;
+  const lines = [
+    `repo     ${root}`,
+    `slice    ${s.key}  (line ${s.line}${s.archived ? ', archived' : ''})`,
+    `title    ${s.title || '(none)'}`,
+    `state    ${s.state}  ready=${s.ready ? 'yes' : 'no'}${s.inCycle ? '  [CYCLE]' : ''}`,
+    ...(s.tier ? [`tier     ${s.tier}`] : []),
+    ...(s.lane ? [`lane     ${s.lane}`] : []),
+    ...(s.reviewer ? [`reviewer ${s.reviewer}`] : []),
+    ...(s.waves?.length ? [`wave     ${s.waves.join(', ')}`] : []),
+    ...(s.evidence ? [`evidence ${s.evidence}`] : []),
+    `depends  ${s.dependsOn || '(none)'}`,
+    ...(s.upstream.length ? [`upstream ${s.upstream.map((u) => `${u.key}(${u.state})`).join(', ')}`] : []),
+    ...(s.downstream.length ? [`unblocks ${s.downstream.map((d) => `${d.key}(${d.state})`).join(', ')}`] : []),
+    ...(s.metrics ? [`metrics  layer=${s.metrics.layer}  depth=${s.metrics.criticalDepth}  direct=${s.metrics.directUnblocks}  transitive=${s.metrics.transitiveUnblocks}`] : []),
+    ...(s.filesList?.length ? [`files    ${s.filesList.join(', ')}`] : []),
+    `worktree ${s.worktree.active ? s.worktree.path : '(none)'}`,
+    ...(s.leases.length ? [`leases   ${s.leases.map((l) => `${l.kind}:${l.path} (${l.session})`).join(', ')}`] : []),
+    `bytes    ${s.sectionBytes}`,
+    '',
+    s.section || '(no section for this id)',
+  ];
+  emit(lines.join('\n'));
   return EXIT.OK;
 }

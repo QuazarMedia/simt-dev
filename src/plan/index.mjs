@@ -1,14 +1,24 @@
 // Plan and tracker index: thin public facade over parser, documents, and writer.
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { activeLeases, leaseCovers, readLeases } from '../lease.mjs';
 import { CLI } from '../name.mjs';
+import { LOCAL_DIR } from '../state.mjs';
 import { PLAN_SELECTION_STRATEGIES } from './config.mjs';
 import {
   buildPlanGraph,
   compareByStrategy,
+  extractSliceFiles,
+  pathsOverlap,
   planBatch,
+  planGraph,
+  renderMermaidGraph,
   selectionInfo,
   validateSelectionStrategy,
 } from './graph.mjs';
+import { planLint } from './lint.mjs';
 import {
   compareSlice,
   findColumn,
@@ -33,7 +43,7 @@ function rankCounts(counts, order) {
   });
 }
 
-export { loadPlanState, planBatch };
+export { loadPlanState, planBatch, planGraph, planLint, renderMermaidGraph };
 
 const trimmed = (v) => (v == null ? '' : String(v).trim());
 
@@ -416,6 +426,88 @@ export async function planNext(
       blockers: graph.metricFor(s)?.blockers ?? [],
     })),
     cycles,
+    diagnostics,
+  };
+}
+
+export async function planShow(root, id, { doc = null, includeArchived = null } = {}) {
+  const loaded = await loadPlanState(root);
+  if (loaded.error) return loaded;
+  const { slices, diagnostics, format, config } = loaded;
+  const ref = parseSliceRef(id, doc);
+  let hits = hitsFor(slices, id, doc, { includeArchived: Boolean(includeArchived) });
+  if (hits.length === 0 && includeArchived === null) {
+    hits = hitsFor(slices, id, doc, { includeArchived: true });
+  }
+  if (hits.length === 0) return { root, ...missing(ref.id, ref.doc) };
+  if (hits.length > 1) return { root, ...ambiguous(ref.id, hits) };
+
+  const slice = hits[0];
+  const graph = buildPlanGraph(slices, format);
+  const metrics = graph.metricFor(slice);
+  const files = extractSliceFiles(slice);
+  const uid = sliceKey(slice.docPath, slice.id);
+  const upstream = (slice.resolvedDeps ?? []).map((dep) => {
+    const target = graph.byUid.get(sliceKey(dep.path, dep.id));
+    return {
+      key: dep.key,
+      id: dep.id,
+      doc: dep.doc,
+      state: target?.state ?? null,
+      satisfied: Boolean(target && format.satisfies.has(target.state)),
+    };
+  });
+  const downstream = (graph.dependentsOf.get(uid) ?? [])
+    .map((depUid) => graph.byUid.get(depUid))
+    .filter(Boolean)
+    .map((target) => ({
+      key: target.key,
+      id: target.id,
+      doc: target.docName,
+      state: target.state,
+    }))
+    .sort((a, b) => a.key.localeCompare(b.key));
+
+  const worktreeDir = config?.slice?.worktreeDir ?? `${LOCAL_DIR}/worktrees`;
+  const worktreeRel = `${worktreeDir}/${slice.id.toLowerCase()}`;
+  const worktreeActive = existsSync(join(root, worktreeRel));
+
+  const leaseRead = await readLeases(root);
+  const allLeases = leaseRead.error === null ? activeLeases(leaseRead) : [];
+  const matchingLeases = allLeases
+    .filter((l) => (l.kind === 'slice' && (l.key === slice.key || String(l.slice ?? '').toLowerCase() === slice.id.toLowerCase()))
+      || (l.kind !== 'slice' && files.some((f) => leaseCovers(l, f) || pathsOverlap(l.path, f))))
+    .map((l) => ({
+      kind: l.kind ?? l.resource?.kind ?? 'path',
+      path: l.path,
+      session: l.session,
+      expiresAt: l.expiresAt,
+    }));
+
+  return {
+    root,
+    slice: {
+      ...publicSlice(slice),
+      evidence: slice.evidence === '' ? null : slice.evidence,
+      line: slice.line,
+      filesList: files,
+      ready: Boolean(metrics?.ready),
+      inCycle: Boolean(metrics?.inCycle),
+      metrics: metrics
+        ? {
+            directUnblocks: metrics.directUnblocks,
+            transitiveUnblocks: metrics.transitiveUnblocks,
+            criticalDepth: metrics.criticalDepth,
+            layer: metrics.layer,
+            blockers: metrics.blockers,
+          }
+        : null,
+      upstream,
+      downstream,
+      worktree: { path: worktreeRel, active: worktreeActive },
+      leases: matchingLeases,
+      leasesError: leaseRead.error,
+    },
     diagnostics,
   };
 }

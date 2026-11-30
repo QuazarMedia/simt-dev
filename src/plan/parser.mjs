@@ -223,8 +223,32 @@ function trackerRows(fmt, table, tableIndex) {
   const filesIdx = findColumn(columns, fmt.filesHeaders ?? []);
   const priorityIdx = findColumn(columns, fmt.priorityHeaders ?? []);
   const rows = [];
+  const malformed = [];
   for (const row of table.rows) {
     const id = cleanToken(row.cells[idIdx] ?? '');
+    const state = fmt.readState(row.cells[stateIdx] ?? '');
+    if (row.cells.length !== columns.length) {
+      malformed.push({
+        line: row.line,
+        id: fmt.idRe.test(id) ? id : null,
+        tableIndex,
+        reason: `expected ${columns.length} column(s), found ${row.cells.length}`,
+      });
+    } else if (!fmt.idRe.test(id)) {
+      malformed.push({
+        line: row.line,
+        id: null,
+        tableIndex,
+        reason: `invalid slice id "${clean(row.cells[idIdx] ?? '')}"`,
+      });
+    } else if (!fmt.known.has(state)) {
+      malformed.push({
+        line: row.line,
+        id,
+        tableIndex,
+        reason: `unknown state "${clean(row.cells[stateIdx] ?? '')}"`,
+      });
+    }
     if (!fmt.idRe.test(id)) continue;
     rows.push({
       id,
@@ -244,7 +268,7 @@ function trackerRows(fmt, table, tableIndex) {
       cells: row.cells,
     });
   }
-  return rows;
+  return { rows, malformed };
 }
 
 function waveRows(fmt, table) {
@@ -314,18 +338,21 @@ export function parseDocument(fmt, text) {
   }
   flush();
   const rows = [];
+  const malformedRows = [];
   const waves = [];
   const trackers = [];
   for (const table of tables) {
     if (isTracker(fmt, table)) {
       const tableIndex = trackers.length;
-      rows.push(...trackerRows(fmt, table, tableIndex));
+      const parsedTable = trackerRows(fmt, table, tableIndex);
+      rows.push(...parsedTable.rows);
+      malformedRows.push(...parsedTable.malformed);
       trackers.push(table.columns);
     } else {
       waves.push(...waveRows(fmt, table));
     }
   }
-  return { headings, allHeadings, rows, waves, trackers };
+  return { headings, allHeadings, rows, malformedRows, waves, trackers };
 }
 
 function bestHeading(headings, id) {
@@ -518,6 +545,7 @@ export function linkSlices(docs, fmt) {
         reviewer: row.reviewerIdx >= 0 ? optionalOf(row.cells[row.reviewerIdx] ?? '', fmt.empty) : '',
         files: row.filesIdx >= 0 ? optionalOf(row.cells[row.filesIdx] ?? '', fmt.empty) : '',
         priority: row.priorityIdx >= 0 ? optionalOf(row.cells[row.priorityIdx] ?? '', fmt.empty) : '',
+        evidence: row.evidenceIdx >= 0 ? optionalOf(row.cells[row.evidenceIdx] ?? '', fmt.empty) : '',
         waves: wavesOf(doc, row.id),
         idIdx: row.idIdx,
         stateIdx: row.stateIdx,

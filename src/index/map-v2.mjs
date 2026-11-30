@@ -750,7 +750,7 @@ export async function rankMapV2(root, graph, task, {
     leverOn('calibrated-fusion')
       ? (calibration !== undefined ? Promise.resolve(calibration) : readCalibrationState(root))
       : Promise.resolve(null),
-    leverOn('gam-ranker')
+    leverOn('gam-ranker') || leverOn('res-lambda-gam')
       ? (ranker !== undefined ? Promise.resolve(ranker) : readRankerState(root))
       : Promise.resolve(null),
   ]);
@@ -870,7 +870,8 @@ export async function rankMapV2(root, graph, task, {
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
   let docTokensByPath = null;
   let qTerms = null;
-  if (leverOn('gam-ranker') || leverOn('diversify')) {
+  const useGam = leverOn('gam-ranker') || leverOn('res-lambda-gam');
+  if (useGam || leverOn('diversify')) {
     qTerms = new Set(fieldQueryTerms(task));
     docTokensByPath = new Map();
     for (const r of entityRows ?? overlayRows ?? []) {
@@ -887,10 +888,7 @@ export async function rankMapV2(root, graph, task, {
       }
     }
   }
-  if (leverOn('gam-ranker') && loadedRanker?.adopted && loadedRanker?.model) {
-    const filesByPath = cleanCsr
-      ? { get: (p) => cleanCsr.fileInfo(p) }
-      : new Map((graph.files ?? []).map((f) => [f.path, f]));
+  if (useGam && loadedRanker?.adopted && loadedRanker?.model) {
     const preCompletions = loadedGrammar.length > 0
       ? completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3 })
       : [];
@@ -899,10 +897,10 @@ export async function rankMapV2(root, graph, task, {
       : null;
     sorted = applyGamRanker(sorted, {
       rankerModel: loadedRanker.model,
-      calibratedContribs: calibrated?.contributions ?? null,
+      eta: loadedRanker.adoption?.eta ?? 1,
+      lists,
+      phaseContribs: fusion.phaseContribs ?? null,
       entities,
-      filesByPath,
-      hitsMap,
       grammarConfMap,
       qTermsCount: qTerms.size,
       docTokensByPath,
@@ -960,6 +958,9 @@ export async function rankMapV2(root, graph, task, {
     for (const entry of evidence) {
       const row = byPath.get(entry.path);
       if (!row || !row.gamContribs) continue;
+      entry.baseScore = row.baseScore;
+      entry.residualDelta = row.residualDelta;
+      entry.eta = row.eta;
       entry.gamScore = row.gamScore;
       entry.gamContribs = row.gamContribs;
     }

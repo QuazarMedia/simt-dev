@@ -4,7 +4,7 @@ import { cmp } from '../util/sort.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS } from './bm25f.mjs';
 import {
   CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY, fitChannelCalibration,
-  fuseCalibratedChannels, logit, qppBucketFor, rankToBin, sigmoid,
+  fuseCalibratedChannels, sigmoid,
 } from './calibrate.mjs';
 import { readSqliteRows } from './persist.mjs';
 import {
@@ -12,41 +12,52 @@ import {
 } from './training.mjs';
 
 export const RANKER_STATE_KEY = 'ranker_v4';
+export const DEFAULT_RESIDUAL_ROUNDS = 120;
+export const DEFAULT_RESIDUAL_LR = 0.06;
+export const DEFAULT_RESIDUAL_L2 = 1.5;
 
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
 const clamp = (lo, hi, v) => Math.min(hi, Math.max(lo, v));
 
 /**
- * Fixed-order integer-binned feature definitions (<= 16 bins each) for the
- * glass-box monotone GAM ranker.
+ * Fixed-order scale-invariant residual feature definitions (<= 8 bins each)
+ * for `ResLambdaGAM` (Plan 0008 X08). Tables are zero-initialized so round 0 / eta = 0
+ * preserves `S_base` identically.
  */
 export const GAM_FEATURES = Object.freeze([
-  { name: 'calibratedLogOdds', bins: 16, monotone: 1 },
-  { name: 'tier1Anchor', bins: 2, monotone: 1 },
-  { name: 'tier2Anchor', bins: 2, monotone: 1 },
-  { name: 'kindPrior', bins: 6, monotone: 1 },
-  { name: 'pathDepth', bins: 8, monotone: 0 },
-  { name: 'fileLength', bins: 8, monotone: 0 },
-  { name: 'hitsAuthority', bins: 8, monotone: 0 },
+  { name: 'baseMarginToTop1', bins: 8, monotone: 1 },
+  { name: 'familyConsensus', bins: 5, monotone: 1 },
+  { name: 'bm25fVsHistBalance', bins: 8, monotone: 0 },
+  { name: 'codeLsaScore', bins: 8, monotone: 1 },
+  { name: 'hyperWalk2Hop', bins: 8, monotone: 1 },
   { name: 'grammarConf', bins: 8, monotone: 1 },
-  { name: 'recency', bins: 8, monotone: 1 },
   { name: 'keyConceptCoverage', bins: 8, monotone: 1 },
+  { name: 'kindPrior', bins: 6, monotone: 1 },
+  { name: 'churnNormalizedRecency', bins: 8, monotone: 1 },
   { name: 'historicalPrecisionPrior', bins: 8, monotone: 1 },
+  { name: 'tier1Anchor', bins: 2, monotone: 1 },
+  { name: 'symbolDirectHit', bins: 2, monotone: 1 },
 ]);
 
-export const SHIPPED_GAM_PRIOR = Object.freeze({
-  calibratedLogOdds: [-4.2, -3.5, -2.8, -2.1, -1.4, -0.7, -0.2, 0.2, 0.7, 1.4, 2.1, 2.8, 3.5, 4.2, 4.9, 5.6],
-  tier1Anchor: [0, 1.8],
-  tier2Anchor: [0, 0.35],
-  kindPrior: [-0.8, -0.35, 0, 0.1, 0.25, 0.4],
-  pathDepth: [0, 0, 0, 0, -0.05, -0.05, -0.1, -0.15],
-  fileLength: [0, 0, 0, 0, 0, 0, -0.05, -0.1],
-  hitsAuthority: [0, 0, 0, 0.05, 0.05, 0.05, 0, 0],
-  grammarConf: [0, 0.05, 0.1, 0.18, 0.25, 0.35, 0.45, 0.55],
-  recency: [0, 0.05, 0.1, 0.15, 0.2, 0.28, 0.35, 0.45],
-  keyConceptCoverage: [-0.2, -0.05, 0.05, 0.15, 0.28, 0.42, 0.58, 0.75],
-  historicalPrecisionPrior: [-0.35, -0.18, -0.05, 0, 0.08, 0.18, 0.28, 0.38],
+export const SHIPPED_GAM_PRIOR = Object.freeze(
+  Object.fromEntries(GAM_FEATURES.map((f) => [f.name, Object.freeze(new Array(f.bins).fill(0))])),
+);
+
+const CHANNEL_FAMILIES = Object.freeze({
+  entity: 'lex',
+  bm25f: 'lex',
+  stem: 'lex',
+  ccae: 'lex',
+  commit_ir: 'hist',
+  commit_walk: 'hist',
+  coupling: 'hist',
+  translation: 'sem',
+  code_lsa: 'sem',
+  embedding: 'sem',
+  resolver: 'graph',
+  pagerank: 'graph',
+  directional: 'graph',
 });
 
 function binLinear(value, minVal, maxVal, numBins) {
@@ -56,26 +67,41 @@ function binLinear(value, minVal, maxVal, numBins) {
 }
 
 export function featurizeBins(features) {
-  const bytes = Math.max(1, Number(features.bytes ?? 256));
-  const lengthRaw = Math.floor(Math.log2(Math.max(1, bytes / 64)));
   return [
-    binLinear(features.calibratedLogOdds ?? 0, -6, 6, 16),
-    features.tier1Anchor ? 1 : 0,
-    features.tier2Anchor ? 1 : 0,
-    binLinear(features.kindPrior ?? 1, 0, 1.5, 6),
-    clamp(0, 7, Math.max(0, Number(features.depth ?? 2) - 1)),
-    clamp(0, 7, lengthRaw),
-    binLinear(features.authority ?? 0, 0, 1, 8),
+    binLinear(features.baseMarginToTop1 ?? 0, -4, 0, 8),
+    clamp(0, 4, Math.round(features.familyConsensus ?? 0)),
+    binLinear(features.bm25fVsHistBalance ?? 0, -1, 1, 8),
+    binLinear(features.codeLsaScore ?? 0, 0, 1, 8),
+    binLinear(features.hyperWalk2Hop ?? 0, 0, 1, 8),
     binLinear(features.grammarConf ?? 0, 0, 1, 8),
-    binLinear(features.recency ?? 0, 0, 1, 8),
     binLinear(features.keyConceptCoverage ?? 0, 0, 1, 8),
+    binLinear(features.kindPrior ?? 1, 0, 1.5, 6),
+    binLinear(features.churnNormalizedRecency ?? 0, 0, 1, 8),
     binLinear(features.historicalPrecisionPrior ?? 0.5, 0, 1, 8),
+    features.tier1Anchor ? 1 : 0,
+    features.symbolDirectHit ? 1 : 0,
   ];
+}
+
+function stdTop10(scores) {
+  if (!scores.length) return 0;
+  const top = [...scores].sort((a, b) => b - a).slice(0, 10);
+  if (top.length < 2) return 0;
+  let sum = 0;
+  for (const s of top) sum += s;
+  const mean = sum / top.length;
+  let sq = 0;
+  for (const s of top) sq += (s - mean) ** 2;
+  return Math.sqrt(sq / top.length);
+}
+
+export function computeDeltaMax(baseScores) {
+  return round6(0.65 * Math.max(0.25, stdTop10(baseScores)));
 }
 
 /** Monotone PAV projection of a 1D lookup table (`dir = 1` non-decreasing, `dir = -1` non-increasing). */
 function projectMonotone(values, weights, dir) {
-  if (dir === 0) return values.map((v) => round4(clamp(-8, 8, v)));
+  if (dir === 0) return values.map((v) => round4(clamp(-4, 4, v)));
   const sign = dir < 0 ? -1 : 1;
   const blocks = [];
   for (let i = 0; i < values.length; i += 1) {
@@ -94,21 +120,22 @@ function projectMonotone(values, weights, dir) {
   }
   const out = new Array(values.length);
   for (const blk of blocks) {
-    const v = round4(clamp(-8, 8, sign * blk.val));
+    const v = round4(clamp(-4, 4, sign * blk.val));
     for (const i of blk.idx) out[i] = v;
   }
   return out;
 }
 
 /**
- * Beta(1, 1)-smoothed per-file historical precision prior over training folds:
+ * Beta(2, 2)-smoothed per-file historical precision prior over training folds:
  * how often a file that hit rank 1 was actually gold.
  */
-export function computeHistoricalPrecisionPriors(trainExamples) {
+export function computeHistoricalPrecisionPriors(trainExamples, { excludeOofFold = null } = {}) {
   const rank1Total = new Map();
   const rank1Gold = new Map();
   for (const ex of trainExamples ?? []) {
-    const topPath = ex.v3Order?.[0];
+    if (excludeOofFold !== null && ex.oofFold === excludeOofFold) continue;
+    const topPath = ex.stage1Order?.[0] ?? ex.v3Order?.[0];
     if (!topPath) continue;
     rank1Total.set(topPath, (rank1Total.get(topPath) ?? 0) + 1);
     if (ex.positives?.includes(topPath)) {
@@ -119,60 +146,92 @@ export function computeHistoricalPrecisionPriors(trainExamples) {
   for (const path of [...rank1Total.keys()].sort(cmp)) {
     const tot = rank1Total.get(path);
     const gold = rank1Gold.get(path) ?? 0;
-    priors[path] = round4((gold + 1) / (tot + 2));
+    priors[path] = round4((gold + 2) / (tot + 4));
   }
   return priors;
 }
 
-function calibratedLogOddsForCandidate(cand, ex, calibration) {
-  if (!calibration?.curves || !calibration.channels?.length) return 0;
-  const baseLogit = logit(calibration.baseRate ?? 0.05);
-  let total = baseLogit;
-  for (const id of calibration.channels) {
-    const curveSet = calibration.curves[id];
-    if (!curveSet) continue;
-    const phi = ex.channelQpp?.[id]?.phi ?? 0;
-    const b = qppBucketFor(phi, calibration.thresholds?.[id]);
-    const bin = rankToBin(cand.channels?.[id]?.rank ?? null);
-    const p = (curveSet[b] ?? curveSet[1])[bin] ?? calibration.baseRate ?? 0.05;
-    total += (calibration.shrinkage?.[id] ?? 0.5) * (logit(p) - baseLogit);
+function inferFamilyCount(channels) {
+  if (!channels) return 0;
+  const fams = new Set();
+  for (const [id, hit] of Object.entries(channels)) {
+    if (!hit || !(hit.rank <= 25)) continue;
+    const fam = CHANNEL_FAMILIES[id];
+    if (fam) fams.add(fam);
   }
-  return round6(total);
+  return fams.size;
 }
 
-function buildFeatureVector(cand, ex, calibration, precisionPriors, recencyMap = null) {
+function poolStatsForCandidates(cands) {
+  const baseScores = cands.map((c) => Number(c.baseScore ?? c.v3Score ?? 0));
+  const top1Base = baseScores.length ? Math.max(...baseScores) : 0;
+  const s10 = stdTop10(baseScores);
+  const denomStd = Math.max(1e-3, s10);
+  const deltaMax = round6(0.65 * Math.max(0.25, s10));
+  let maxBm25f = 1e-9;
+  let maxCommitIr = 1e-9;
+  let maxHyperWalk = 0.25;
+  for (const c of cands) {
+    const b = c.channels?.bm25f?.score ?? 0;
+    const ci = c.channels?.commit_ir?.score ?? 0;
+    const hw = c.channels?.commit_walk?.score ?? 0;
+    if (b > maxBm25f) maxBm25f = b;
+    if (ci > maxCommitIr) maxCommitIr = ci;
+    if (hw > maxHyperWalk) maxHyperWalk = hw;
+  }
+  return { top1Base, denomStd, deltaMax, maxBm25f, maxCommitIr, maxHyperWalk };
+}
+
+function buildFeatureVector(cand, poolStats, precisionPriors, recencyMap = null) {
   const f = cand.features ?? {};
-  const tier1 = cand.channels?.entity?.rank === 1 && (cand.channels?.entity?.score ?? 0) >= 1 ? 1 : 0;
-  const tier2 = !tier1 && cand.channels?.entity ? 1 : 0;
-  const calLogOdds = cand.calibratedLogOdds !== undefined
-    ? cand.calibratedLogOdds
-    : calibratedLogOddsForCandidate(cand, ex, calibration);
-  const recency = f.recency !== undefined ? f.recency : (recencyMap?.get(cand.path) ?? 0);
-  const prior = precisionPriors?.[cand.path] ?? 0.5;
+  const baseScore = Number(cand.baseScore ?? cand.v3Score ?? 0);
+  const bm25fNorm = (cand.channels?.bm25f?.score ?? 0) / poolStats.maxBm25f;
+  const ciScore = cand.channels?.commit_ir?.score ?? 0;
+  const hwScore = cand.channels?.commit_walk?.score ?? 0;
+  const histNorm = ciScore > 0 && hwScore > 0
+    ? Math.min(1, 0.5 * (ciScore / poolStats.maxCommitIr + hwScore / poolStats.maxHyperWalk))
+    : Math.min(1, Math.max(ciScore / poolStats.maxCommitIr, hwScore / poolStats.maxHyperWalk));
+  const recency = clamp(0, 1, f.recency !== undefined ? f.recency : (recencyMap?.get(cand.path) ?? 0));
+  const commitCount = Math.max(0, Number(f.commitCount ?? 0));
+  const tier1 = f.tier1Anchor !== undefined
+    ? (f.tier1Anchor ? 1 : 0)
+    : ((cand.channels?.entity?.rank === 1 && (cand.channels?.entity?.score ?? 0) >= 1) ? 1 : 0);
+  const symHit = f.symbolDirectHit !== undefined
+    ? (f.symbolDirectHit ? 1 : 0)
+    : (cand.channels?.entity ? 1 : 0);
   return {
-    calibratedLogOdds: calLogOdds,
+    baseMarginToTop1: clamp(-4, 0, (baseScore - poolStats.top1Base) / poolStats.denomStd),
+    familyConsensus: cand.familyConsensusCount ?? inferFamilyCount(cand.channels),
+    bm25fVsHistBalance: clamp(-1, 1, bm25fNorm - histNorm),
+    codeLsaScore: clamp(0, 1, cand.channels?.code_lsa?.score ?? 0),
+    hyperWalk2Hop: clamp(0, 1, hwScore / poolStats.maxHyperWalk),
+    grammarConf: clamp(0, 1, f.grammarConf ?? 0),
+    keyConceptCoverage: clamp(0, 1, f.keyConceptCoverage ?? 0),
+    kindPrior: clamp(0, 1.5, f.kindPrior ?? 1),
+    churnNormalizedRecency: clamp(0, 1, recency / Math.sqrt(1 + commitCount / 10)),
+    historicalPrecisionPrior: precisionPriors?.[cand.path] ?? 0.5,
     tier1Anchor: tier1,
-    tier2Anchor: tier2,
-    kindPrior: f.kindPrior ?? 1,
-    depth: f.depth ?? cand.path.split('/').length,
-    bytes: f.bytes ?? 256,
-    authority: f.authority ?? 0,
-    grammarConf: f.grammarConf ?? 0,
-    recency,
-    keyConceptCoverage: f.keyConceptCoverage ?? 0,
-    historicalPrecisionPrior: prior,
+    symbolDirectHit: symHit,
   };
 }
 
+function reciprocalRank(order, positives) {
+  const posSet = new Set(positives ?? []);
+  for (let i = 0; i < order.length; i += 1) {
+    if (posSet.has(order[i])) return 1 / (i + 1);
+  }
+  return 0;
+}
+
 /**
- * Fit the glass-box monotone GAM by cyclic coordinate boosting on pairwise
- * logistic loss over (positive, negative) pairs from rolling-origin training folds.
- * 200 rounds, learning rate 0.05, L2 0.1, fixed feature order, 1e-4 quantised.
+ * Fit `ResLambdaGAM` by cyclic coordinate boosting under top-heavy MRR `LambdaLoss`
+ * weighted by asymmetric 3x downside `RiskLoss` over rolling-origin training folds.
+ * Zero-initialized tables (`f_j === 0`), 120 rounds, lr = 0.06, L2 = 1.5 -> 0, 1e-4 quantized.
  */
-export function fitMonotoneGam(examples, calibration = null, {
-  rounds = 200,
-  learningRate = 0.05,
-  l2 = 0.1,
+export function fitMonotoneGam(examples, _calibration = null, {
+  rounds = DEFAULT_RESIDUAL_ROUNDS,
+  learningRate = DEFAULT_RESIDUAL_LR,
+  l2 = DEFAULT_RESIDUAL_L2,
   priorTables = SHIPPED_GAM_PRIOR,
   recencyMap = null,
 } = {}) {
@@ -180,98 +239,181 @@ export function fitMonotoneGam(examples, calibration = null, {
   const fitExamples = trainExamples.length ? trainExamples : examples;
   const precisionPriors = computeHistoricalPrecisionPriors(fitExamples);
 
+  // Use strictly out-of-fold precision priors per training block when oofFold labels are present
+  const hasOof = fitExamples.some((ex) => ex.oofFold !== null && ex.oofFold !== undefined);
+  const foldPriors = new Map();
+  if (hasOof) {
+    for (const ex of fitExamples) {
+      if (ex.oofFold != null && !foldPriors.has(ex.oofFold)) {
+        foldPriors.set(ex.oofFold, computeHistoricalPrecisionPriors(fitExamples, { excludeOofFold: ex.oofFold }));
+      }
+    }
+  }
+
   const tables = GAM_FEATURES.map((def) => {
     const src = priorTables?.[def.name];
     return Array.from({ length: def.bins }, (_, i) => round4(src?.[i] ?? 0));
   });
 
-  // Pre-bin all training candidates and collect (pos, neg) pairs into typed arrays
+  if (rounds <= 0) {
+    const emptyTables = Object.fromEntries(GAM_FEATURES.map((def, j) => [def.name, tables[j]]));
+    return {
+      version: 2,
+      rounds,
+      learningRate,
+      l2,
+      tables: emptyTables,
+      precisionPriors,
+    };
+  }
+
   const candBins = [];
-  const pairPos = [];
-  const pairNeg = [];
+  const candBase = [];
+  const candIsPos = [];
+  const candQuery = [];
+  const queries = [];
 
   for (const ex of fitExamples) {
     const cands = ex.candidates ?? [];
-    const posIndices = [];
-    const negIndices = [];
+    if (!cands.length) continue;
+    let hasPos = false;
+    let hasNeg = false;
     for (const c of cands) {
-      const fv = buildFeatureVector(c, ex, calibration, precisionPriors, recencyMap);
+      if (c.label) hasPos = true;
+      else hasNeg = true;
+    }
+    if (!hasPos || !hasNeg) continue;
+    const pStats = poolStatsForCandidates(cands);
+    const priors = ex.oofFold != null ? (foldPriors.get(ex.oofFold) ?? precisionPriors) : precisionPriors;
+    const qId = queries.length;
+    const cIds = [];
+    const posCids = [];
+    const negCids = [];
+    for (const c of cands) {
+      const fv = buildFeatureVector(c, pStats, priors, recencyMap);
       const bins = featurizeBins(fv);
       const cid = candBins.length;
       candBins.push(bins);
-      if (c.label) posIndices.push(cid);
-      else negIndices.push(cid);
+      candBase.push(Number(c.baseScore ?? c.v3Score ?? 0));
+      candIsPos.push(c.label ? 1 : 0);
+      candQuery.push(qId);
+      cIds.push(cid);
+      if (c.label) posCids.push(cid);
+      else negCids.push(cid);
     }
-    for (const pIdx of posIndices) {
-      for (const nIdx of negIndices) {
-        pairPos.push(pIdx);
-        pairNeg.push(nIdx);
-      }
+
+    // Baseline reciprocal rank on S_base (fallback to v3Order if all baseScores equal)
+    const baseSorted = [...cIds].sort((a, b) => candBase[b] - candBase[a] || a - b);
+    let rrBase = 0;
+    for (let r = 0; r < baseSorted.length; r += 1) {
+      if (candIsPos[baseSorted[r]]) { rrBase = 1 / (r + 1); break; }
     }
+    const pairs = [];
+    for (const p of posCids) {
+      for (const n of negCids) pairs.push([p, n]);
+    }
+    queries.push({ cIds, posCids, rrBase, deltaMax: pStats.deltaMax, pairs });
   }
 
   const numCands = candBins.length;
-  const numPairs = pairPos.length;
-  const flatBins = new Int32Array(numCands * GAM_FEATURES.length);
-  for (let i = 0; i < numCands; i += 1) {
-    const b = candBins[i];
-    for (let j = 0; j < GAM_FEATURES.length; j += 1) {
-      flatBins[i * GAM_FEATURES.length + j] = b[j];
-    }
-  }
+  const F = GAM_FEATURES.length;
+  const flatBins = new Int32Array(numCands * F);
+  const rawRes = new Float64Array(numCands);
+  const curScores = new Float64Array(numCands);
 
-  const scores = new Float64Array(numCands);
   for (let i = 0; i < numCands; i += 1) {
     let s = 0;
-    const base = i * GAM_FEATURES.length;
-    for (let j = 0; j < GAM_FEATURES.length; j += 1) {
-      s += tables[j][flatBins[base + j]];
+    const b = candBins[i];
+    for (let j = 0; j < F; j += 1) {
+      flatBins[i * F + j] = b[j];
+      s += tables[j][b[j]];
     }
-    scores[i] = s;
+    rawRes[i] = s;
+  }
+  for (const q of queries) {
+    for (const cid of q.cIds) {
+      curScores[cid] = candBase[cid] + clamp(-q.deltaMax, q.deltaMax, rawRes[cid]);
+    }
   }
 
-  if (numPairs > 0) {
-    const effL2 = l2 * Math.max(1, numPairs / 10);
+  const ranks = new Int32Array(numCands);
+  const queryPairWeights = queries.map((q) => new Float64Array(q.pairs.length));
+
+  const recomputeLambdaWeights = () => {
+    for (let qi = 0; qi < queries.length; qi += 1) {
+      const q = queries[qi];
+      const order = [...q.cIds].sort((a, b) => curScores[b] - curScores[a] || a - b);
+      let rrCur = 0;
+      for (let r = 0; r < order.length; r += 1) {
+        const cid = order[r];
+        ranks[cid] = r + 1;
+        if (rrCur === 0 && candIsPos[cid]) rrCur = 1 / (r + 1);
+      }
+      const rhoRisk = 1 + 3.0 * Math.max(0, q.rrBase - rrCur);
+      const normP = rhoRisk / Math.max(1, q.posCids.length);
+      const pw = queryPairWeights[qi];
+      for (let k = 0; k < q.pairs.length; k += 1) {
+        const [p, n] = q.pairs[k];
+        const rp = ranks[p];
+        const rn = ranks[n];
+        const dMrr = Math.abs(1 / rp - 1 / rn);
+        const dDcg = Math.abs(1 / Math.log2(1 + rp) - 1 / Math.log2(1 + rn));
+        pw[k] = (dMrr + 0.15 * dDcg) * normP;
+      }
+    }
+  };
+
+  if (queries.length > 0) {
+    const effL2 = l2 * Math.max(1, queries.length / 20);
     for (let round = 0; round < rounds; round += 1) {
-      for (let j = 0; j < GAM_FEATURES.length; j += 1) {
+      if (round % 5 === 0) recomputeLambdaWeights();
+      for (let j = 0; j < F; j += 1) {
         const def = GAM_FEATURES[j];
         const tbl = tables[j];
-        const prior = priorTables?.[def.name] ?? [];
         const grad = new Float64Array(def.bins);
         const hess = new Float64Array(def.bins);
         const counts = new Float64Array(def.bins);
 
-        for (let k = 0; k < numPairs; k += 1) {
-          const p = pairPos[k];
-          const n = pairNeg[k];
-          const bp = flatBins[p * GAM_FEATURES.length + j];
-          const bn = flatBins[n * GAM_FEATURES.length + j];
-          if (bp === bn) continue;
-          const diff = clamp(-20, 20, scores[p] - scores[n]);
-          const g = 1 / (1 + Math.exp(diff));
-          const h = g * (1 - g);
-          grad[bp] -= g;
-          grad[bn] += g;
-          hess[bp] += h;
-          hess[bn] += h;
-          counts[bp] += 1;
-          counts[bn] += 1;
+        for (let qi = 0; qi < queries.length; qi += 1) {
+          const pairs = queries[qi].pairs;
+          const pw = queryPairWeights[qi];
+          for (let k = 0; k < pairs.length; k += 1) {
+            const p = pairs[k][0];
+            const n = pairs[k][1];
+            const bp = flatBins[p * F + j];
+            const bn = flatBins[n * F + j];
+            if (bp === bn) continue;
+            const w = pw[k];
+            const diff = clamp(-20, 20, curScores[p] - curScores[n]);
+            const sigNeg = 1 / (1 + Math.exp(diff));
+            const g = w * sigNeg;
+            const h = g * (1 - sigNeg);
+            grad[bp] -= g;
+            grad[bn] += g;
+            hess[bp] += h;
+            hess[bn] += h;
+            counts[bp] += w;
+            counts[bn] += w;
+          }
         }
 
         const nextTbl = new Array(def.bins);
         const weights = new Array(def.bins);
         for (let b = 0; b < def.bins; b += 1) {
-          const p0 = prior[b] ?? 0;
-          const reg = effL2 * (tbl[b] - p0);
+          const reg = effL2 * tbl[b]; // L2 pulls toward 0.0
           const step = -learningRate * (grad[b] + reg) / (hess[b] + effL2 + 1e-6);
           nextTbl[b] = tbl[b] + step;
           weights[b] = counts[b] + effL2;
         }
         const projected = projectMonotone(nextTbl, weights, def.monotone);
-        // Update cached scores in-place for exact cyclic Gauss-Seidel boosting
         for (let i = 0; i < numCands; i += 1) {
-          const b = flatBins[i * GAM_FEATURES.length + j];
-          scores[i] += projected[b] - tbl[b];
+          const b = flatBins[i * F + j];
+          const delta = projected[b] - tbl[b];
+          if (delta !== 0) {
+            rawRes[i] += delta;
+            const dm = queries[candQuery[i]].deltaMax;
+            curScores[i] = candBase[i] + clamp(-dm, dm, rawRes[i]);
+          }
         }
         tables[j] = projected;
       }
@@ -279,12 +421,10 @@ export function fitMonotoneGam(examples, calibration = null, {
   }
 
   const featureTables = {};
-  for (let j = 0; j < GAM_FEATURES.length; j += 1) {
-    featureTables[GAM_FEATURES[j].name] = tables[j];
-  }
+  for (let j = 0; j < F; j += 1) featureTables[GAM_FEATURES[j].name] = tables[j];
 
   return {
-    version: 1,
+    version: 2,
     rounds,
     learningRate,
     l2,
@@ -307,12 +447,11 @@ export function scoreGamCandidate(features, model) {
   return { score: round6(score), contributions };
 }
 
-function reciprocalRank(order, positives) {
-  const posSet = new Set(positives ?? []);
-  for (let i = 0; i < order.length; i += 1) {
-    if (posSet.has(order[i])) return 1 / (i + 1);
-  }
-  return 0;
+export function scoreResLambdaCandidate(baseScore, features, model, { deltaMax = 0.25, eta = 1 } = {}) {
+  const { score: rawResidual, contributions } = scoreGamCandidate(features, model);
+  const residualDelta = round6(clamp(-deltaMax, deltaMax, rawResidual));
+  const finalScore = round6(baseScore + eta * residualDelta);
+  return { score: finalScore, baseScore: round6(baseScore), residualDelta, eta, contributions };
 }
 
 /** Paired bootstrap lower bound (95% CI, B=500) over per-task RR deltas. */
@@ -340,11 +479,12 @@ function pairedBootstrapLower95(deltas, iterations = 500) {
  * Guarded adoption check on held-out fold:
  * adopt only if paired bootstrap lower bound of delta MRR > 0 AND <= 2% of tasks lose >= 0.25 RR.
  */
-export function evaluateGamAdoption(examples, model, calibration = null, { recencyMap = null } = {}) {
+export function evaluateGamAdoption(examples, model, _calibration = null, { recencyMap = null, eta = 1 } = {}) {
   const holdout = examples.filter((ex) => ex.fold === 'holdout');
   if (holdout.length < 5) {
     return {
       adopted: 0,
+      eta: 0,
       holdoutCount: holdout.length,
       meanV3Mrr: 0,
       meanGamMrr: 0,
@@ -356,38 +496,43 @@ export function evaluateGamAdoption(examples, model, calibration = null, { recen
   }
 
   const deltas = [];
-  let sumV3 = 0;
+  let sumBase = 0;
   let sumGam = 0;
   let regressions = 0;
 
   for (const ex of holdout) {
-    const v3Order = ex.v3Order ?? [];
-    // Score only candidates that were in v3 top-50 (or all candidates in pool) — preserve pool parity
-    const pool = (ex.candidates ?? []).filter((c) => c.inV3Pool !== false);
+    const baseOrder = ex.stage1Order ?? ex.v3Order ?? [];
+    const pool = (ex.candidates ?? []).filter((c) => c.inStage1 !== false && c.inV3Pool !== false);
+    const pStats = poolStatsForCandidates(pool);
     const scored = pool.map((c) => {
-      const fv = buildFeatureVector(c, ex, calibration, model.precisionPriors, recencyMap);
-      return { path: c.path, score: scoreGamCandidate(fv, model).score };
+      const fv = buildFeatureVector(c, pStats, model.precisionPriors, recencyMap);
+      const baseScore = Number(c.baseScore ?? c.v3Score ?? 0);
+      return {
+        path: c.path,
+        score: scoreResLambdaCandidate(baseScore, fv, model, { deltaMax: pStats.deltaMax, eta }).score,
+      };
     }).sort((a, b) => b.score - a.score || cmp(a.path, b.path));
 
-    const v3RR = reciprocalRank(v3Order, ex.positives);
+    const baseRR = reciprocalRank(baseOrder, ex.positives);
     const gamRR = reciprocalRank(scored.map((r) => r.path), ex.positives);
-    const d = gamRR - v3RR;
+    const d = gamRR - baseRR;
     deltas.push(d);
-    sumV3 += v3RR;
+    sumBase += baseRR;
     sumGam += gamRR;
     if (d <= -0.25) regressions += 1;
   }
 
   const n = holdout.length;
-  const deltaMrrMean = round6((sumGam - sumV3) / n);
+  const deltaMrrMean = round6((sumGam - sumBase) / n);
   const deltaMrrLower95 = pairedBootstrapLower95(deltas);
   const regressionRate = round6(regressions / n);
   const adopted = deltaMrrLower95 > 0 && regressionRate <= 0.02 ? 1 : 0;
 
   return {
     adopted,
+    eta: adopted ? eta : 0,
     holdoutCount: n,
-    meanV3Mrr: round6(sumV3 / n),
+    meanV3Mrr: round6(sumBase / n),
     meanGamMrr: round6(sumGam / n),
     deltaMrrMean,
     deltaMrrLower95,
@@ -424,7 +569,8 @@ export async function readRankerState(root) {
 }
 
 /**
- * Orchestrate training-set construction, calibrated fusion, and guarded GAM fitting inside `reindex()` under the 25-commit refit gate (ADR-275).
+ * Orchestrate training-set construction, calibrated fusion, and guarded ResLambdaGAM fitting
+ * inside `reindex()` under the 25-commit refit gate (ADR-275).
  */
 export function fitAndPersistLearning(db, {
   root = null,
@@ -433,6 +579,7 @@ export function fitAndPersistLearning(db, {
   files = [],
   symbols = [],
   edges = [],
+  symbolEdges = null,
   hitsMap = null,
   minNewCommits = REFIT_MIN_COMMITS,
   force = false,
@@ -445,6 +592,7 @@ export function fitAndPersistLearning(db, {
       reused: true,
       reason: gate.reason,
       adopted: prevAdopt?.adopted ?? 0,
+      eta: prevAdopt?.eta ?? 0,
       holdoutEce: prevAdopt?.holdoutEce ?? null,
       deltaMrrLower95: prevAdopt?.deltaMrrLower95 ?? null,
       regressionRate: prevAdopt?.regressionRate ?? null,
@@ -458,6 +606,7 @@ export function fitAndPersistLearning(db, {
     files,
     symbols,
     edges,
+    symbolEdges,
     hitsMap,
     lastState: lastMeta,
     minNewCommits,
@@ -469,16 +618,7 @@ export function fitAndPersistLearning(db, {
   const adoption = evaluateGamAdoption(built.examples, ranker, calibration);
   const holdoutEx = built.examples.filter((ex) => ex.fold === 'holdout');
   const conformal = fitConformalThreshold(holdoutEx.length ? holdoutEx : built.examples, {
-    getCandidateProb: (cand, ex) => {
-      const z = calibratedLogOddsForCandidate(cand, ex, calibration);
-      if (Array.isArray(calibration.candidateCalib) && calibration.candidateCalib.length) {
-        for (const bin of calibration.candidateCalib) {
-          if (z <= bin.maxScore) return bin.p;
-        }
-        return calibration.candidateCalib[calibration.candidateCalib.length - 1].p;
-      }
-      return sigmoid(z);
-    },
+    getCandidateProb: (cand) => sigmoid(Number(cand.baseScore ?? cand.v3Score ?? 0) - 1),
   });
   const summary = {
     ...adoption,
@@ -500,13 +640,13 @@ export function fitAndPersistLearning(db, {
   };
 }
 
-/** Apply adopted GAM ranker over stage-1 fused candidates in `rankMapV2`. */
+/** Apply adopted `ResLambdaGAM` bounded residual over stage-1 fused candidates in `rankMapV2`. */
 export function applyGamRanker(candidates, {
   rankerModel,
-  calibratedContribs = null,
+  eta = 1,
+  lists = [],
+  phaseContribs = null,
   entities = null,
-  filesByPath = null,
-  hitsMap = null,
   grammarConfMap = null,
   recencyMap = null,
   qTermsCount = 0,
@@ -516,34 +656,72 @@ export function applyGamRanker(candidates, {
   root = null,
   kindPriorFn = null,
 } = {}) {
+  if (!candidates.length) return [];
   const entityMap = new Map((entities?.candidates ?? []).map((c) => [c.path, c]));
+  const anchorSet = new Set();
+  for (const [path, hits] of entities?.anchors ?? []) {
+    if (hits?.some((h) => h.kind === 'symbol' || h.kind === 'qualified-symbol')) anchorSet.add(path);
+  }
+
+  const chMap = new Map();
+  for (const { id, items = [] } of lists ?? []) {
+    if (!id) continue;
+    for (let i = 0; i < items.length; i += 1) {
+      const p = items[i]?.path;
+      if (!p) continue;
+      let rec = chMap.get(p);
+      if (!rec) { rec = {}; chMap.set(p, rec); }
+      if (!rec[id]) rec[id] = { rank: i + 1, score: Number(items[i]?.score ?? 0) };
+    }
+  }
+
+  const baseScores = candidates.map((row) => Number(row.rank ?? 0));
+  const top1Base = Math.max(...baseScores);
+  const s10 = stdTop10(baseScores);
+  const denomStd = Math.max(1e-3, s10);
+  const deltaMax = round6(0.65 * Math.max(0.25, s10));
+  let maxBm25f = 1e-9;
+  let maxCommitIr = 1e-9;
+  let maxHyperWalk = 0.25;
+  for (const row of candidates) {
+    const ch = chMap.get(row.path);
+    if ((ch?.bm25f?.score ?? 0) > maxBm25f) maxBm25f = ch.bm25f.score;
+    if ((ch?.commit_ir?.score ?? 0) > maxCommitIr) maxCommitIr = ch.commit_ir.score;
+    if ((ch?.commit_walk?.score ?? 0) > maxHyperWalk) maxHyperWalk = ch.commit_walk.score;
+  }
+  const pStats = { top1Base, denomStd, deltaMax, maxBm25f, maxCommitIr, maxHyperWalk };
+
   return candidates.map((row) => {
+    const ch = chMap.get(row.path) ?? {};
     const ent = entityMap.get(row.path);
-    const tier1Anchor = ent?.tier === 1 ? 1 : 0;
-    const tier2Anchor = ent?.tier === 2 ? 1 : 0;
-    const fileInfo = filesByPath?.get(row.path);
-    const cal = calibratedContribs?.get(row.path);
-    const fv = {
-      calibratedLogOdds: cal?.rank ?? row.rank ?? 0,
-      tier1Anchor,
-      tier2Anchor,
-      kindPrior: kindPriorFn ? kindPriorFn(row.path, intent, isTestPath(row.path, root)) : 1,
-      depth: row.path.split('/').length,
-      bytes: fileInfo?.bytes ?? 256,
-      authority: hitsMap?.get(row.path)?.authority ?? 0,
-      grammarConf: grammarConfMap?.get(row.path) ?? 0,
-      recency: recencyMap?.get(row.path) ?? 0,
-      keyConceptCoverage: qTermsCount > 0 && docTokensByPath?.get(row.path)
-        ? [...queryTerms].filter((t) => docTokensByPath.get(row.path).has(t)).length / qTermsCount
-        : 0,
-      historicalPrecisionPrior: rankerModel?.precisionPriors?.[row.path] ?? 0.5,
+    const pInfo = phaseContribs?.get(row.path);
+    const cov = qTermsCount > 0 && docTokensByPath?.get(row.path)
+      ? [...queryTerms].filter((t) => docTokensByPath.get(row.path).has(t)).length / qTermsCount
+      : 0;
+    const cand = {
+      path: row.path,
+      baseScore: row.rank ?? 0,
+      familyConsensusCount: pInfo?.familyConsensusCount ?? inferFamilyCount(ch),
+      channels: ch,
+      features: {
+        tier1Anchor: ent?.tier === 1 ? 1 : 0,
+        symbolDirectHit: anchorSet.has(row.path) ? 1 : 0,
+        kindPrior: kindPriorFn ? kindPriorFn(row.path, intent, isTestPath(row.path, root)) : 1,
+        grammarConf: grammarConfMap?.get(row.path) ?? 0,
+        recency: recencyMap?.get(row.path) ?? 0,
+        keyConceptCoverage: cov,
+      },
     };
-    const { score, contributions } = scoreGamCandidate(fv, rankerModel);
+    const fv = buildFeatureVector(cand, pStats, rankerModel?.precisionPriors, recencyMap);
+    const res = scoreResLambdaCandidate(Number(row.rank ?? 0), fv, rankerModel, { deltaMax, eta });
     return {
       ...row,
-      rank: score,
-      gamScore: score,
-      gamContribs: contributions,
+      rank: res.score,
+      baseScore: res.baseScore,
+      residualDelta: res.residualDelta,
+      eta: res.eta,
+      gamScore: res.score,
+      gamContribs: res.contributions,
     };
   }).sort((a, b) => b.rank - a.rank || cmp(a.path, b.path));
 }

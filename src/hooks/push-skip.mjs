@@ -9,7 +9,7 @@
 import { extname, matchesGlob } from 'node:path';
 
 import { git, gitPaths, gitText } from '../sys/git.mjs';
-import { hasTestEvidence, isGitOid, isZeroOid, readLedgerTail } from '../ledger/index.mjs';
+import { hasFocusedTestEvidence, hasTestEvidence, isGitOid, isZeroOid, readLedgerTail } from '../ledger/index.mjs';
 
 /**
  * The extension set a push may carry and still skip the `test` gate when the manifest
@@ -245,7 +245,11 @@ export async function resolveNonCodeSkip(root, manifest, pushed, { targetRefs = 
  * @param {string} [revision] the revision being pushed; HEAD for a manual run
  * @returns {Promise<{reason: string} | null>} null runs the suite; a reason skips the `test` gate
  */
-export async function inspectAlreadyPassedSkip(root, revision = 'HEAD', { tailEntries = 500, tailBytes = 512 * 1024 } = {}) {
+export async function inspectAlreadyPassedSkip(
+  root,
+  revision = 'HEAD',
+  { tailEntries = 500, tailBytes = 512 * 1024, focusedConfigDigest = null } = {},
+) {
   let headTree;
   try {
     headTree = await gitText(root, ['rev-parse', `${revision}^{tree}`]);
@@ -262,7 +266,11 @@ export async function inspectAlreadyPassedSkip(root, revision = 'HEAD', { tailEn
     return { skip: null, warnings: [], diagnostic: `could not read ledger tail: ${error.message}` };
   }
   const { entries, diagnostics = [], entryLineIndices = [] } = tail;
-  if (!hasTestEvidence(entries, headTree)) {
+  const focusedMode = typeof focusedConfigDigest === 'string';
+  const evidenced = focusedMode
+    ? hasFocusedTestEvidence(entries, headTree, { gateConfigDigest: focusedConfigDigest })
+    : hasTestEvidence(entries, headTree);
+  if (!evidenced) {
     const diagnostic = diagnostics.length > 0
       ? `no test evidence for ${headTree.slice(0, 12)} (${diagnostics.length} corrupt ledger line(s))`
       : null;
@@ -287,10 +295,12 @@ export async function inspectAlreadyPassedSkip(root, revision = 'HEAD', { tailEn
   const warnings = diagnostics.length > 0
     ? [`ignored ${diagnostics.length} isolated corrupt older ledger line(s) before passing run`]
     : [];
+  const label = revision === 'HEAD' ? 'HEAD' : revision.slice(0, 12);
   return {
     skip: {
-      reason:
-        `already passing on current state: the test gate ran green on the tree of ${revision === 'HEAD' ? 'HEAD' : revision.slice(0, 12)} and nothing has changed since`,
+      reason: focusedMode
+        ? `already passing on current state: the focused test gate ran green on the tree of ${label} and nothing has changed since`
+        : `already passing on current state: the test gate ran green on the tree of ${label} and nothing has changed since`,
       adr: 'ADR-120',
       ...(warnings.length > 0 ? { warnings } : {}),
     },
@@ -301,5 +311,11 @@ export async function inspectAlreadyPassedSkip(root, revision = 'HEAD', { tailEn
 
 export async function resolveAlreadyPassedSkip(root, revision = 'HEAD') {
   const result = await inspectAlreadyPassedSkip(root, revision);
+  return result.skip;
+}
+
+export async function resolveFocusedPassedSkip(root, revision = 'HEAD', { gateConfigDigest } = {}) {
+  if (typeof gateConfigDigest !== 'string' || gateConfigDigest.length === 0) return null;
+  const result = await inspectAlreadyPassedSkip(root, revision, { focusedConfigDigest: gateConfigDigest });
   return result.skip;
 }

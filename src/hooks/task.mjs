@@ -171,12 +171,19 @@ export async function executeProcessTask(task, ctx, { signal = null } = {}) {
       toolchain: toolchainIdentity(runner),
       phase: event,
       treeSnapshot: await treeSnapshotter.get(),
+      focusedMode: ctx.focusedMode ?? 'file',
+      pushRanges: ctx.pushRanges ?? null,
+      concurrency: ctx.concurrency ?? null,
     };
     const ms = gateTimeoutMs(timeouts, name);
     const timeoutMs = ms === 0 ? focusedRunTimeoutMs() : ms;
     if (focusedKind === 'rerun' && rerun !== null) {
       const row = await rerunGate({ ...focusedCtx, timeoutMs, rerun });
-      if (row !== null) return { row, extra: null, failed: row.status === 'failed' };
+      if (row !== null) {
+        if (row.status === 'failed' || !rerun.sourceChanged) {
+          return { row, extra: null, failed: row.status === 'failed' };
+        }
+      }
     }
     if ((focusedKind === 'rerun' || focusedKind === 'focus') && focusTest !== null) {
       const row = await focusedGate({ ...focusedCtx, files: focusTest, timeoutMs });

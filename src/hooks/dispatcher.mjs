@@ -8,10 +8,17 @@
 import { MANIFEST_FILE } from '../name.mjs';
 import { gitPaths, gitText } from '../sys/git.mjs';
 import { preparePushTree, readManifestAtRevision } from './head-worktree.mjs';
-import { ZERO_SHA, parsePushedRefs, resolveAlreadyPassedSkip, resolveNonCodeSkip } from './push-skip.mjs';
-import { focusedThreshold, rerunFailures } from './focused-push.mjs';
+import {
+  ZERO_SHA,
+  parsePushedRefs,
+  resolveAlreadyPassedSkip,
+  resolveFocusedPassedSkip,
+  resolveNonCodeSkip,
+} from './push-skip.mjs';
+import { focusedThreshold, rerunFailures, resolveBaseBranch } from './focused-push.mjs';
 import { EVENT_KEYS, prepareDeclaration } from './profiles.mjs';
 import { runGatesAt } from './phases.mjs';
+import { gateConfigDigest } from '../ledger/index.mjs';
 
 export { DEFAULT_SKIP_EXTENSIONS, classifyPush, parsePushedRefs } from './push-skip.mjs';
 export { stagedFiles } from './restage.mjs';
@@ -213,7 +220,7 @@ async function runPushTarget(root, callerManifest, target, pushed, notes, opts =
     };
   }
 
-  const skipTest =
+  let skipTest =
     (await resolveNonCodeSkip(root, basisManifest, pushed, { targetRefs: target.refs })) ??
     (await resolveAlreadyPassedSkip(root, revision));
   if (skipTest !== null && declaration.declared.every((name) => name === 'test')) {
@@ -234,16 +241,60 @@ async function runPushTarget(root, callerManifest, target, pushed, notes, opts =
   }
 
   let focusTest = null;
+  let pushRanges = null;
   let rerun = null;
+  const declaredCfg = basisManifest?.gates;
+  const focusedMode = declaredCfg?.focusedMode === 'precise' ? 'precise' : 'file';
+  const baseBranch = declaredCfg?.prePushBaseBranch ?? null;
   if (skipTest === null && declaration.declared.includes('test')) {
-    const declaredCfg = basisManifest?.gates;
     const thresholdValue = declaredCfg?.prePushFocusedCommits;
-    focusTest = await focusedThreshold(root, pushed, {
+    const rawTestCmd =
+      typeof declaredCfg?.commands?.test === 'string'
+        ? declaredCfg.commands.test
+        : typeof declaredCfg?.commands?.test?.cmd === 'string'
+          ? declaredCfg.commands.test.cmd
+          : null;
+    const focusDetails = await focusedThreshold(root, pushed, {
       threshold: Number.isInteger(thresholdValue) && thresholdValue > 0 ? thresholdValue : 1,
-      commandTest: typeof declaredCfg?.commands?.test === 'string',
+      testCommand: rawTestCmd,
+      spec: basisManifest?.test?.runner ?? null,
       targetRefs: target.refs,
+      baseBranch,
+      returnDetails: true,
     });
+    if (focusDetails !== null) {
+      focusTest = focusDetails.files;
+      pushRanges = focusDetails.ranges;
+    }
     rerun = await rerunFailures(root, revision);
+    if (focusTest !== null && rerun === null) {
+      const focusedDigest = gateConfigDigest({
+        gate: 'test',
+        spec: basisManifest?.test?.runner ?? null,
+        files: focusTest,
+        ...(focusedMode === 'precise' ? { focusedMode } : {}),
+      });
+      const focusedSkip = await resolveFocusedPassedSkip(root, revision, { gateConfigDigest: focusedDigest });
+      if (focusedSkip !== null) {
+        skipTest = focusedSkip;
+        if (declaration.declared.every((name) => name === 'test')) {
+          return {
+            ref: label,
+            revision,
+            basis,
+            declared: declaration.declared,
+            gates: declaration.declared.map((name) => ({
+              name,
+              status: 'skipped',
+              detail: skipTest.reason,
+              adr: skipTest.adr,
+              exitCode: null,
+            })),
+            failed: false,
+          };
+        }
+      }
+    }
   }
 
   const symlinks = Array.isArray(basisManifest?.gates?.worktreeSymlinks) ? basisManifest.gates.worktreeSymlinks : [];
@@ -253,12 +304,24 @@ async function runPushTarget(root, callerManifest, target, pushed, notes, opts =
     if (parsed.error === null && parsed.refs.length > 0) {
       const targetRefs = new Set(target.refs);
       const matching = parsed.refs.filter((r) => targetRefs.has(r.ref) && r.localSha !== ZERO_SHA);
-      if (matching.length > 0 && matching.every((r) => r.remoteSha !== ZERO_SHA)) {
+      if (matching.length > 0) {
         const union = new Set();
         let ok = true;
         for (const ref of matching) {
+          let fromSha = ref.remoteSha;
+          if (fromSha === ZERO_SHA) {
+            const candidate = await resolveBaseBranch(root, baseBranch);
+            const mergeBase = candidate
+              ? await gitText(root, ['merge-base', candidate, ref.localSha], { allowFailure: true })
+              : null;
+            if (!mergeBase) {
+              ok = false;
+              break;
+            }
+            fromSha = mergeBase;
+          }
           try {
-            for (const f of await gitPaths(root, ['diff', '--name-only', `${ref.remoteSha}..${revision}`])) {
+            for (const f of await gitPaths(root, ['diff', '--name-only', `${fromSha}..${revision}`])) {
               union.add(f);
             }
           } catch {
@@ -281,6 +344,8 @@ async function runPushTarget(root, callerManifest, target, pushed, notes, opts =
       key: 'prePush',
       skipTest,
       focusTest,
+      pushRanges,
+      focusedMode,
       rerun,
       subjectRevision: revision,
       touchedFiles,

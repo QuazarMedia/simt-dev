@@ -138,3 +138,95 @@ test('an already-passing tree skips the test gate before the threshold (ADR-120)
   assert.equal(testGate.status, 'skipped');
   assert.match(testGate.detail, /already passing/);
 });
+
+test('commands.test with a known runner or test.runner focuses cleanly', async () => {
+  const gatesKnown = { prePush: ['test'], commands: { test: 'node --test' } };
+  const r1 = await repo({ gates: gatesKnown });
+  const h1 = await commit(r1.root, { 'src/lib.js': LIB_CHANGED }, 'change lib');
+  const out1 = await runPrePush(r1.root, gatesKnown, pushed(h1, r1.baseSha));
+  assert.equal(out1.testGate.status, 'passed');
+  assert.match(String(out1.testGate.detail), /focused:/);
+  assert.equal(out1.fullRan, false);
+
+  const gatesSpec = { prePush: ['test'], commands: { test: 'node probe.mjs' } };
+  const r2 = await repo({ gates: gatesSpec });
+  const manifestSpec = {
+    id: 'r',
+    stack: [],
+    gates: gatesSpec,
+    test: { runner: { command: [process.execPath, '--test', '{files}'], report: 'none' } },
+  };
+  await writeFile(join(r2.root, MANIFEST_FILE), JSON.stringify(manifestSpec, null, 2));
+  const h2 = await commit(r2.root, { 'src/lib.js': LIB_CHANGED }, 'with runner spec');
+  const marker = join(r2.root, 'full-ran.txt');
+  process.env.FULL_RAN = marker;
+  try {
+    const res = await runGates('pre-push', { root: r2.root, manifest: manifestSpec, pushed: pushed(h2, r2.baseSha) });
+    const testGate = res.gates.find((g) => g.name === 'test');
+    assert.equal(testGate.status, 'passed');
+    assert.match(String(testGate.detail), /focused:/);
+    assert.equal(existsSync(marker), false);
+  } finally {
+    delete process.env.FULL_RAN;
+  }
+});
+
+test('identical-tree re-push skips via focused evidence without relaxing full-suite evidence', async () => {
+  const gates = { prePush: ['test'] };
+  const { root, baseSha } = await repo({ gates });
+  const head = await commit(root, { 'src/lib.js': LIB_CHANGED }, 'change lib');
+
+  const first = await runPrePush(root, gates, pushed(head, baseSha));
+  assert.equal(first.testGate.status, 'passed');
+  assert.match(first.testGate.detail, /focused:/);
+
+  // Re-pushing the exact same single-commit tree skips via ADR-120 focused evidence.
+  const second = await runPrePush(root, gates, pushed(head, baseSha));
+  assert.equal(second.testGate.status, 'skipped');
+  assert.match(second.testGate.detail, /focused test gate ran green/);
+
+  // A multi-commit push on the same tree still requires full-suite evidence (not relaxed).
+  const head2 = await commit(root, { 'test/lib.test.mjs': `${TEST_JS}// two\n` }, 'second');
+  await recordRun(root, { cmd: 'node --test test/lib.test.mjs', exit: 0, ms: 50, output: '1 pass', gate: 'test', kind: 'test-focused' });
+  const multi = await runPrePush(root, gates, pushed(head2, baseSha));
+  assert.equal(multi.testGate.status, 'passed');
+  assert.equal(multi.fullRan, true, 'test-focused evidence never skips a full-suite push');
+});
+
+test('gates.focusedMode "precise" omits unrelated hub-mediated tests on focused push', async () => {
+  const gates = { prePush: ['test'], focusedMode: 'precise' };
+  const root = await mkdtemp(join(tmpdir(), 'simt-focused-precise-'));
+  keepTemp(root);
+  await git(['init', '-q', '.'], { cwd: root });
+  await writeFile(join(root, '.gitignore'), '.simt/\n');
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'fx', scripts: { test: 'node probe.mjs' } }, null, 2));
+  await writeFile(join(root, 'probe.mjs'), PROBE);
+  await writeFile(join(root, MANIFEST_FILE), JSON.stringify({ id: 'r', stack: [], gates }, null, 2));
+  const libraryBase =
+    'export function scoreOrders() {\n  return 1;\n}\nexport function formatOrders() {\n  return "ok";\n}\n';
+  await mkdir(join(root, 'src'));
+  await writeFile(join(root, 'src', 'library.mjs'), libraryBase);
+  await writeFile(
+    join(root, 'src', 'hub.mjs'),
+    "import { scoreOrders, formatOrders } from './library.mjs';\nexport function dispatchScore() { return scoreOrders(); }\nexport function dispatchFormat() { return formatOrders(); }\n",
+  );
+  await mkdir(join(root, 'test'));
+  await writeFile(join(root, 'test', 'score.test.mjs'), "import { dispatchScore } from '../src/hub.mjs';\ndispatchScore();\n");
+  await writeFile(join(root, 'test', 'format.test.mjs'), "import { dispatchFormat } from '../src/hub.mjs';\ndispatchFormat();\n");
+  for (let i = 0; i < 33; i += 1) {
+    await writeFile(
+      join(root, 'src', `spoke-${i}.mjs`),
+      "import { dispatchScore } from './hub.mjs';\nexport function spoke() { return dispatchScore(); }\n",
+    );
+  }
+  await git(['add', '-A'], { cwd: root });
+  await git(['commit', '-qm', 'base'], { cwd: root });
+  const { stdout: baseOut } = await git(['rev-parse', 'HEAD'], { cwd: root });
+  const baseSha = baseOut.trim();
+
+  const head = await commit(root, { 'src/library.mjs': libraryBase.replace('return 1;', 'return 2;') }, 'edit score only');
+  const { testGate, fullRan } = await runPrePush(root, gates, pushed(head, baseSha));
+  assert.equal(testGate.status, 'passed');
+  assert.equal(fullRan, false);
+  assert.match(testGate.detail, /focused: 1 test file\(s\).*\(precise\)/);
+});

@@ -148,7 +148,16 @@ export async function gateCommand(args, flags) {
     emit(lines.join('\n'));
     return payload.code === 0 ? EXIT.OK : EXIT.FAIL;
   }
-  return runSelected(root, flags, selected, { unmatched, graph, spec, renames, deleted, changed, selection });
+  return runSelected(root, flags, selected, {
+    unmatched,
+    graph,
+    spec,
+    renames,
+    deleted,
+    changed,
+    selection,
+    concurrency: loaded.manifest?.gates?.concurrency ?? null,
+  });
 }
 
 function selectionText(selection) {
@@ -192,13 +201,18 @@ function graphState(edges, files, root = null) {
   return 'resolved';
 }
 
-async function runSelected(root, flags, selected, { unmatched = [], graph = 'resolved', spec = null, renames = [], deleted = [], changed = [], selection = null } = {}) {
+async function runSelected(
+  root,
+  flags,
+  selected,
+  { unmatched = [], graph = 'resolved', spec = null, renames = [], deleted = [], changed = [], selection = null, concurrency = null } = {},
+) {
   // The execution half lives in the shared focused-run core: the pre-push focused
   // threshold runs the same loop over its own selection (ADR-002), so neither
   // caller re-implements runner detection, the bounded spawn, or report handling.
   let result;
   try {
-    result = await executeFocused(root, { selected, spec, timeoutMs: focusedRunTimeoutMs() });
+    result = await executeFocused(root, { selected, spec, timeoutMs: focusedRunTimeoutMs(), concurrency });
   } catch (error) {
     if (error instanceof FocusedRunError) {
       return fail(error.message, EXIT.UNSUPPORTED, error.remedy);

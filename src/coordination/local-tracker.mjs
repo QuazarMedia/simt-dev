@@ -58,9 +58,20 @@ async function readRows(root, tracker, tracked, problems) {
     return loaded.slices.filter((slice) => relative(root, slice.docPath) === tracker.path).map((slice) => {
       const cells = slice.doc.rows.find((row) => row.line === slice.line)?.cells ?? [];
       const state = loaded.format.satisfies.has(slice.state) ? 'complete' : loaded.format.ready === slice.state ? 'queued' : slice.state;
-      return { id: slice.id, state, dependsOn: [...slice.resolvedDeps.map(({ id }) => id), ...slice.unknownDeps],
-        writes: slice.laneKey === '' ? [] : [slice.laneKey], commit: /\b[0-9a-f]{40,64}\b/.exec(cells[slice.evidenceIdx] ?? '')?.[0] ?? null,
-        source: tracker.path };
+      const dependsOn = [
+        ...slice.resolvedDeps.map((dep) => (dep.path === slice.docPath ? dep.id : dep.key)),
+        ...slice.unknownDeps,
+      ];
+      const commitCandidates = [...String(cells[slice.evidenceIdx] ?? '').matchAll(/\b[0-9a-f]{7,64}\b/g)].map((m) => m[0]);
+      return {
+        id: slice.id,
+        state,
+        dependsOn,
+        writes: slice.laneKey === '' ? [] : [slice.laneKey],
+        commit: commitCandidates[0] ?? null,
+        commitCandidates,
+        source: tracker.path,
+      };
     });
   }
   if (tracker.kind === 'markdown-items') {

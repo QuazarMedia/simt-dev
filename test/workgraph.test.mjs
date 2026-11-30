@@ -205,3 +205,51 @@ test('configured trackers preserve authoritative state, receipt prerequisites, p
   assert.ok(stale.waiting.some(({ id, missing }) => id === 'PRIVATE-2' && missing[0].includes('evidence not current')));
   assert.equal(await readFile(join(root, 'local-only/workboard.md'), 'utf8'), table);
 });
+
+test('PS15: localTracker verifies 7-char short SHAs via merge-base and preserves cross-doc dep keys', async () => {
+  const root = await tempDir('simt-local-short-sha-');
+  await git(['init', '-q'], { cwd: root });
+  const put = async (path, text) => {
+    const target = join(root, path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, text);
+  };
+  await put('simt.json', JSON.stringify({
+    work: {
+      version: 3,
+      scopes: [
+        { id: 'shared', paths: ['docs'], kind: 'document', tracker: { kind: 'plan', path: 'docs/plans/0001-a.md', visibility: 'shared' } },
+      ],
+    },
+  }));
+  await git(['add', '.'], { cwd: root });
+  await git(['commit', '-qm', 'base commit'], { cwd: root });
+  const { stdout: fullSha } = await git(['rev-parse', 'HEAD'], { cwd: root });
+  const shortSha = fullSha.trim().slice(0, 8);
+
+  await put('docs/plans/0002-b.md', [
+    '# Plan B', '',
+    '| ID | Slice | Lane | Depends on | State | SHA / evidence |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| B1 | Upstream | docs | — | Complete | ' + shortSha + ' |',
+  ].join('\n') + '\n');
+  await put('docs/plans/0001-a.md', [
+    '# Plan A', '',
+    '| ID | Slice | Lane | Depends on | State | SHA / evidence |',
+    '| --- | --- | --- | --- | --- | --- |',
+    `| A1 | Short SHA done | docs | — | Complete | ${shortSha} · test: ok |`,
+    '| A2 | Cross-doc dep | docs | 0002-b.md:B1, A1 | Queued | — |',
+    '| A3 | Bad SHA done | docs | — | Complete | deadbeef1234 |',
+  ].join('\n') + '\n');
+  await git(['add', 'docs'], { cwd: root });
+  await git(['commit', '-qm', 'add plans'], { cwd: root });
+
+  const res = await simt(['work', 'schedule', '--scope', 'shared', '--json'], { cwd: root });
+  assert.equal(res.code, 0, res.stdout + res.stderr);
+  const parsed = JSON.parse(res.stdout);
+  assert.equal(parsed.evidence.A1.current, true);
+  assert.equal(parsed.evidence.A3.current, false);
+  const a2 = parsed.tasks.find((t) => t.id === 'A2');
+  assert.ok(a2.dependsOn.includes('0002-b.md:B1'), `expected canonical cross-doc dep, got ${JSON.stringify(a2.dependsOn)}`);
+  assert.ok(a2.dependsOn.includes('A1'));
+});

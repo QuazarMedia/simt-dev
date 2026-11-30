@@ -107,3 +107,67 @@ test('the board payload carries the plan status document and its readers', async
   assert.ok(payload.slices.some((slice) => slice.id === 'A1' && dependenciesOf(slice).length === 0));
   assert.ok(payload.worktrees.some((worktree) => worktree.id === 'b1'));
 });
+
+test('PS15: canonical doc:id keys, numeric sort, cycles, multi-separator edges, and prompt slices', async () => {
+  const root = await fixtureRepo({
+    'docs/plans/0001-alpha.md': `# Alpha
+
+Status: **queued** · 2026-11-29
+
+## Waves
+
+| Wave | Slices |
+| --- | --- |
+| W1 | S1, S2 |
+
+## Tracker
+
+| ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| S10 | Tenth slice | api | S | S2; 0002-beta.md:S1 | Queued | — |
+| S2 | Second slice | api | S | W1 | Queued | — |
+| S1 | First slice | api | S | — | Complete | abcdef1 |
+| C1 | Cycle one | ops | S | C2 | Queued | — |
+| C2 | Cycle two | ops | S | C1 | Queued | — |
+`,
+    'docs/plans/0002-beta.md': `# Beta
+
+Status: **queued** · 2026-11-29
+
+## Tracker
+
+| ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1 | Beta first | views | M | — | Queued | — |
+`,
+  });
+  await mkdir(join(root, LOCAL_DIR, 'slices'), { recursive: true });
+  await writeFile(join(root, LOCAL_DIR, 'slices', 'quick-fix.json'), JSON.stringify({
+    id: 'quick-fix',
+    kind: 'prompt',
+    title: 'Quick fix prompt slice',
+    branch: 'slice/quick-fix',
+    worktree: '.simt/local/worktrees/quick-fix',
+    createdAt: '2026-11-29T00:00:00Z',
+  }));
+  await mkdir(join(root, LOCAL_DIR, 'briefs'), { recursive: true });
+  await writeFile(join(root, LOCAL_DIR, 'briefs', 's1.md'), '# Shared S1 brief\n');
+
+  const payload = await boardPayload(root);
+  assert.equal(payload.ok, true);
+  assert.ok(payload.cycles.length >= 1);
+  assert.equal(payload.promptSlices.length, 1);
+  assert.equal(payload.promptSlices[0].id, 'quick-fix');
+  assert.ok(payload.briefs['0001-alpha.md:S1']);
+  assert.ok(payload.briefs['0002-beta.md:S1']);
+
+  const html = board(payload);
+  assert.match(html, /data-slice-key="0001-alpha\.md:S10"/);
+  assert.match(html, /data-slice-key="0002-beta\.md:S1"/);
+  assert.match(html, /data-from-key="0001-alpha\.md:S10" data-to-key="0002-beta\.md:S1"/);
+  assert.match(html, /Dependency cycles/);
+  assert.match(html, /board-cycle/);
+  assert.match(html, /Quick fix prompt slice/);
+  // Numeric sorting: S2 precedes S10 inside lane api.
+  assert.ok(html.indexOf('data-slice-key="0001-alpha.md:S2"') < html.indexOf('data-slice-key="0001-alpha.md:S10"'));
+});

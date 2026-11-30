@@ -10,5 +10,6 @@ Rendered from the command spec by `simt docs commands --yes`; do not edit by han
 | `simt plan next [<id>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>] [--strategy <name>]` | `--diff`, `--state`, `--test`, `--tier`, `--wave`, `--lane`, `--doc`, `--strategy`, `--include-archived` | one ready slice's section, or the one named, inside a tier, a wave or a lane |
 | `simt plan status` | `--diff`, `--state`, `--test`, `--active`, `--archived`, `--doc` | count the tracker rows, the share of the plan done, and its tiers, waves and lanes |
 | `simt plan archive <id>` | `--force`, `--doc`, `--yes` | close a finished plan or review and move it to its archive/ directory |
+| `simt plan batch [--capacity <n>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>] [--strategy <name>] [--allow-busy-lane]` | `--capacity`, `--tier`, `--wave`, `--lane`, `--doc`, `--strategy`, `--allow-busy-lane` | select up to N conflict-free ready slices for parallel work |
 
 Writes to the repository: `simt plan done`, `simt plan archive`. Each prints its plan and writes nothing without `--yes`.

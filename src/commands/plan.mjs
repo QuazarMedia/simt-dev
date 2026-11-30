@@ -1,6 +1,6 @@
 import { relative } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
-import { formatCounts, planDone, planLabels, planNext, planStatus } from '../plan/index.mjs';
+import { formatCounts, planBatch, planDone, planLabels, planNext, planStatus } from '../plan/index.mjs';
 import { planList } from '../plan/list.mjs';
 import { planArchive } from '../plan/archive.mjs';
 import { diffField, emitDiffs } from '../diff.mjs';
@@ -17,6 +17,7 @@ export async function planCommand(sub, args, flags) {
   if (sub === 'labels') return runLabels(root, flags);
   if (sub === 'list') return runList(root, flags);
   if (sub === 'next') return runNext(root, args[0] ?? null, flags);
+  if (sub === 'batch') return runBatch(root, flags);
   if (sub === 'archive') {
     if (!args[0]) return fail('plan archive needs a slice id or a document name', EXIT.USAGE, `run: ${CLI} plan status`);
     return runArchive(root, args[0], flags);
@@ -231,6 +232,56 @@ async function runNext(root, id, flags) {
     ...awaitingLines(result),
   ];
   emit(head.join('\n'));
+  return EXIT.OK;
+}
+
+async function runBatch(root, flags) {
+  const result = await planBatch(root, {
+    capacity: flags.capacity ?? 4,
+    tier: flags.tier ?? null,
+    wave: flags.wave ?? null,
+    lane: flags.lane ?? null,
+    doc: flags.doc ?? null,
+    strategy: flags.strategy ?? null,
+    allowBusyLane: flags.allowBusyLane === true,
+  });
+  if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
+  if (isJson(flags)) {
+    emitJson({ ok: true, command: 'plan batch', ...result });
+    return EXIT.OK;
+  }
+  const lines = [
+    `repo     ${root}`,
+    `strategy ${result.strategy}  capacity=${result.capacity}  selected=${result.batch.length}`,
+  ];
+  if (result.batch.length === 0) {
+    lines.push('', '(no conflict-free ready slices)');
+  } else {
+    lines.push('', 'batch:');
+    for (const item of result.batch) {
+      const meta = [item.lane ? `lane=${item.lane}` : null, item.tier ? `tier=${item.tier}` : null, `unblocks=${item.unblocks}`]
+        .filter(Boolean)
+        .join('  ');
+      lines.push(`  ${item.id}  ${item.doc}  ${meta}`);
+      lines.push(`    ${item.startCommand}`);
+    }
+  }
+  if (result.deferred.length > 0) {
+    lines.push('', 'deferred:');
+    for (const item of result.deferred) {
+      const against = item.conflictsWith ? ` (${item.conflictsWith})` : '';
+      lines.push(`  ${item.id}  ${item.doc}  ${item.reason}${against}`);
+    }
+  }
+  if (result.active.length > 0) {
+    lines.push('', 'active:');
+    for (const item of result.active) {
+      const place = item.worktree ?? item.state;
+      lines.push(`  ${item.id}${item.doc ? `  ${item.doc}` : ''}${item.lane ? `  lane=${item.lane}` : ''}  ${place}`);
+    }
+  }
+  lines.push(...cycleLines(result));
+  emit(lines.join('\n'));
   return EXIT.OK;
 }
 

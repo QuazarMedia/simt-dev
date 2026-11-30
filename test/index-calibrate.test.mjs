@@ -8,6 +8,7 @@ import {
   ABSENT_RANK_BIN,
   CALIBRATION_STATE_KEY,
   RANKER_ADOPTION_KEY,
+  cordScaleProbabilities,
   expectedCalibrationError,
   fitChannelCalibration,
   fitMonotoneNonIncreasingPav,
@@ -82,11 +83,13 @@ function makeSyntheticExamples(count, seed = 17) {
   return examples;
 }
 
-test('fitChannelCalibration achieves held-out ECE <= 0.05 and non-inferior MRR vs QPP fusion', () => {
-  const examples = makeSyntheticExamples(160);
+test('fitChannelCalibration achieves held-out ECE <= 0.030, top1Ece <= 0.040, and CORD preserves exact ranking order (TPCR === 0)', () => {
+  const examples = makeSyntheticExamples(200);
   const model = fitChannelCalibration(examples, { channels: ['bm25f', 'commit_ir', 'stem'] });
-  assert.ok(model.metrics.holdoutEce <= 0.05, `expected holdoutEce <= 0.05, got ${model.metrics.holdoutEce}`);
-  assert.ok(model.metrics.holdoutTop1Ece <= 0.05, `expected top1Ece <= 0.05, got ${model.metrics.holdoutTop1Ece}`);
+  assert.equal(model.version, 2);
+  assert.ok(model.metrics.holdoutEce <= 0.030, `expected holdoutEce <= 0.030, got ${model.metrics.holdoutEce}`);
+  assert.ok(model.metrics.holdoutTop1Ece <= 0.040, `expected top1Ece <= 0.040, got ${model.metrics.holdoutTop1Ece}`);
+  assert.equal(model.metrics.tpcr, 0);
   for (const ch of model.channels) {
     assert.ok([0.25, 0.5, 0.75, 1].includes(model.shrinkage[ch]));
   }
@@ -94,6 +97,7 @@ test('fitChannelCalibration achieves held-out ECE <= 0.05 and non-inferior MRR v
   const holdout = examples.filter((e) => e.fold === 'holdout');
   let qppMrr = 0;
   let calMrr = 0;
+  let tpcrViolations = 0;
   for (const ex of holdout) {
     const lists = ['bm25f', 'commit_ir', 'stem'].map((id) => ({
       id,
@@ -110,13 +114,23 @@ test('fitChannelCalibration achieves held-out ECE <= 0.05 and non-inferior MRR v
     qppMrr += qppPos >= 0 ? 1 / (qppPos + 1) : 0;
     calMrr += calPos >= 0 ? 1 / (calPos + 1) : 0;
 
-    // Absent channel ('stem' for src/f-0.mjs) still records calibrated absent nats
+    // CORD invariant: probabilities must be non-increasing along the logit ranking order (0 reversals)
+    for (let i = 1; i < cal.ranked.length; i += 1) {
+      if (cal.ranked[i].prob > cal.ranked[i - 1].prob) tpcrViolations += 1;
+    }
+    assert.equal(cal.ranked[0].prob, cal.top1Probability);
+
     const contrib = cal.contributions.get('src/f-0.mjs');
     assert.equal(contrib.channels.stem.absent, true);
     assert.ok(formatChannelNatsExplain(contrib).includes('nats'));
   }
+  assert.equal(tpcrViolations, 0);
   assert.ok(calMrr / holdout.length >= qppMrr / holdout.length - 0.01);
   assert.equal(expectedCalibrationError([0.9, 0.1], [1, 0], 10), 0.1);
+
+  const scaled = cordScaleProbabilities([10, 8, 5, 1], 0.85, 1.0);
+  assert.equal(scaled[0], 0.85);
+  assert.ok(scaled[0] >= scaled[1] && scaled[1] >= scaled[2] && scaled[2] >= scaled[3]);
 });
 
 test('unadopted calibration falls back identically to QPP fusion and SQLite state loads cleanly', async () => {

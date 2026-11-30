@@ -9,7 +9,7 @@ export const ABSENT_RANK_BIN = RANK_BIN_EDGES.length;
 export const SHRINKAGE_GRID = Object.freeze([0.25, 0.5, 0.75, 1]);
 export const CALIBRATED_CHANNELS = Object.freeze([
   'entity', 'bm25f', 'stem', 'resolver', 'pagerank',
-  'directional', 'commit_ir', 'commit_walk', 'translation', 'coupling', 'embedding',
+  'directional', 'commit_ir', 'commit_walk', 'translation', 'code_lsa', 'coupling', 'embedding',
 ]);
 
 const PROB_MIN = 1e-4;

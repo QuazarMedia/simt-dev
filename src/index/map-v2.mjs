@@ -15,6 +15,7 @@ import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
 import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-read.mjs';
 import { searchCommitWalk } from './commit-walk.mjs';
 import { searchHyperWalk } from './hyper-walk.mjs';
+import { searchCodeLsa } from './code-lsa.mjs';
 import { computeHitsScores } from './hits.mjs';
 import { conceptualPartners } from './lexical.mjs';
 import { rankByFileGraph } from './map.mjs';
@@ -718,23 +719,33 @@ export async function rankMapV2(root, graph, task, {
       ...(graph.nativeLexical ? {} : { rows: entityRows ?? overlayRows }),
     })
     : null;
+  const codeLsaPromise = leverOn('code-lsa')
+    ? searchCodeLsa(root, task, {
+      expectedBuild: graph.csrView?.meta?.build ?? null,
+      queryWeights: termWeights,
+      allowPath,
+      limit: stage1Limit('code_lsa'),
+    })
+    : null;
   const useHyperWalk = leverOn('hyper-walk');
   const commitWalkPromise = useHyperWalk
     ? Promise.all([
       commitIrPromise ?? Promise.resolve({ seeds: [] }),
       translationPromise ?? Promise.resolve([]),
-    ]).then(([{ seeds = [] }, transHits]) => (
-      seeds.length || lexical.length || transHits.length
+      codeLsaPromise ?? Promise.resolve([]),
+    ]).then(([{ seeds = [] }, transHits, lsaHits]) => {
+      const semanticSeeds = [...transHits, ...lsaHits];
+      return seeds.length || lexical.length || semanticSeeds.length
         ? searchHyperWalk(root, task, {
           seeds,
           lexicalSeeds: lexical,
-          semanticSeeds: transHits,
+          semanticSeeds,
           expectedBuild: graph.csrView?.meta?.build ?? null,
           allowPath,
           limit: stage1Limit('commit_walk'),
         })
-        : []
-    ))
+        : [];
+    })
     : (leverOn('commit-walk') && commitIr
       ? commitIrPromise.then(({ seeds }) => (seeds.length
         ? searchCommitWalk(root, task, {
@@ -758,11 +769,12 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitIrResult, commitWalkHits, translationHits, loadedGrammar, rawHits, loadedCalibration, loadedRanker] = await Promise.all([
+  const [nativePartners, commitIrResult, commitWalkHits, translationHits, codeLsaHits, loadedGrammar, rawHits, loadedCalibration, loadedRanker] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
     commitIrPromise ?? Promise.resolve(useCommitSeeds ? { hits: [], seeds: [] } : []),
     commitWalkPromise ?? Promise.resolve([]),
     translationPromise ?? Promise.resolve([]),
+    codeLsaPromise ?? Promise.resolve([]),
     grammarPromise ?? Promise.resolve([]),
     hitsPromise ?? Promise.resolve(null),
     leverOn('calibrated-fusion')
@@ -804,7 +816,7 @@ export async function rankMapV2(root, graph, task, {
   const stemWeight = hasScope ? 1.6 : 0.70;
   let lists;
   let stage1Count = null;
-  if (leverOn('two-stage') || leverOn('translation') || leverOn('commit-walk') || leverOn('hyper-walk')) {
+  if (leverOn('two-stage') || leverOn('translation') || leverOn('commit-walk') || leverOn('hyper-walk') || leverOn('code-lsa')) {
     const registry = Array.isArray(channels) ? buildV4ChannelRegistry(channels) : (channels ?? buildV4ChannelRegistry());
     const evaluated = await registry.evaluate({
       root,
@@ -823,6 +835,7 @@ export async function rankMapV2(root, graph, task, {
       commitHits,
       commitWalkHits,
       translationHits,
+      codeLsaHits,
       couplingHits: couplingList,
       embeddingHits,
       paths,

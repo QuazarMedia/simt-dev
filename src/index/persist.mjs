@@ -20,6 +20,9 @@ import {
 import {
   buildHyperGraphFromDb, encodeHyperCsrBuffer, writeHyperCsr,
 } from './hyper-walk.mjs';
+import {
+  buildCodeLsaFromDb, encodeCodeLsaBuffer, writeCodeLsa,
+} from './code-lsa.mjs';
 import { DOC_EXPANSION_STATE_DDL, syncDocExpansionInDb } from './doc-expansion.mjs';
 import { syncLearningFromDb } from './ranker.mjs';
 import { TRANSLATION_MODEL_DDL } from './translation.mjs';
@@ -709,6 +712,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   let csrBuffer = null;
   let commitCsrBuffer = null;
   let hyperCsrBuffer = null;
+  let codeLsaBuffer = null;
   try {
     if (meta.fielded && meta.trainLearning !== false) {
       learning = syncLearningFromDb(db, {
@@ -727,6 +731,13 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       root,
       build: meta.build ?? '',
     }));
+    if (meta.fielded) {
+      codeLsaBuffer = encodeCodeLsaBuffer(buildCodeLsaFromDb(db, {
+        commitRecords: meta.cochange?.commitRecords ?? null,
+        root,
+        build: meta.build ?? '',
+      }));
+    }
   } finally {
     db.close();
   }
@@ -734,6 +745,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   if (csrBuffer) await writeCsrBuffer(root, csrBuffer);
   if (commitCsrBuffer) await writeCommitCsr(root, commitCsrBuffer);
   if (hyperCsrBuffer) await writeHyperCsr(root, hyperCsrBuffer);
+  if (codeLsaBuffer) await writeCodeLsa(root, codeLsaBuffer);
   return { learning };
 }
 

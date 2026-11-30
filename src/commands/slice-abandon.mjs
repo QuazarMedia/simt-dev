@@ -5,43 +5,55 @@
 import { unlink } from 'node:fs/promises';
 import { relative } from 'node:path';
 
+import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
 import { planDone } from '../plan/index.mjs';
 import { loadFormat } from '../plan/template.mjs';
-import { CLI } from '../name.mjs';
 import { git, gitText } from '../sys/git.mjs';
-import { mainCheckout, places, readSliceRecord, recordPath, releaseSlice, resolveSlice, sliceSession } from './slice.mjs';
+import {
+  emitSliceTransition,
+  loadSliceConfig,
+  mainCheckout,
+  places,
+  readSliceRecord,
+  recordPath,
+  releaseSlice,
+  resolveSlice,
+  sliceSession,
+  validateContainment,
+  validateSliceId,
+} from './slice-shared.mjs';
 
-/**
- * `simt slice abandon <id>`: take the slice back down. The worktree is
- * removed, the branch deleted, and the tracker row returns to the ready
- * state — abandonment is a state the tracker can see, not a worktree that
- * silently rots. Preview names everything that would be destroyed; `--yes`
- * is the consent to destroy it.
- */
 async function abandonSlice(root, id, flags) {
   const mode = writeMode(flags);
+  const slugCheck = validateSliceId(id);
+  if (slugCheck.error) return fail(slugCheck.error, EXIT.USAGE, slugCheck.remedy);
+
   const main = await mainCheckout(root);
-  const resolved = await resolveSlice(main, id);
-  // A prompt slice has no tracker row: the record file stands in for it, and the
-  // abandon removes the record file where a tracked abandon would reset the row.
+  const sliceConfig = await loadSliceConfig(main);
+  const contained = validateContainment(main, id, sliceConfig);
+  if (contained.error) return fail(contained.error, EXIT.USAGE, contained.remedy);
+
+  const docFilter = flags.doc ?? null;
+  const resolved = await resolveSlice(main, id, docFilter);
   const record = resolved.error ? await readSliceRecord(main, id) : null;
-  if (resolved.error && record === null) {
+  const promptMode = record !== null && record.kind !== 'tracked';
+  if (resolved.error && !promptMode) {
     return fail(resolved.error, EXIT.USAGE, resolved.remedy);
   }
-  const promptMode = record !== null;
   const doc = promptMode ? record.title : resolved.slice.doc;
   const recRel = relative(main, recordPath(main, id));
-  const { branch, worktree } = places(main, id);
+  const { branch, worktree } = places(main, id, sliceConfig);
   const session = sliceSession(flags);
-  const apply = `run: ${CLI} slice abandon ${id} --yes`;
+  const docOpt = docFilter ? ` --doc ${JSON.stringify(docFilter)}` : '';
+  const apply = `run: ${CLI} slice abandon ${id}${docOpt} --yes`;
 
   let preview = null;
   if (!promptMode) {
     const loaded = await loadFormat(main);
     if (loaded.error) return fail(loaded.error, EXIT.USAGE, loaded.remedy);
     const readyDisplay = loaded.format.canonical(loaded.format.ready) ?? 'Queued';
-    preview = await planDone(main, id, { state: readyDisplay, dryRun: true });
+    preview = await planDone(main, id, { doc: resolved.slice.doc, state: readyDisplay, dryRun: true });
     if (preview.error) return fail(preview.error, EXIT.USAGE, preview.remedy ?? `run: ${CLI} plan status`);
   }
   const stateLine = promptMode ? `state    (no tracker row; removing ${recRel})` : `state    ${preview.from} -> ${preview.to}`;
@@ -73,9 +85,6 @@ async function abandonSlice(root, id, flags) {
     return EXIT.OK;
   }
 
-  // Abandoning from inside the worktree would pull the floor out: the shell's
-  // own directory is the thing being removed. Compared through git, not through
-  // strings, because the caller's spelling of the path may differ in symlinks.
   const top = await gitText(root, ['rev-parse', '--show-toplevel']).catch(() => null);
   if (top !== null && (top === worktree || top.startsWith(`${worktree}/`))) {
     return fail(
@@ -103,18 +112,16 @@ async function abandonSlice(root, id, flags) {
 
   let row = null;
   if (promptMode) {
-    // No row to reset; the record file is the only mark of the slice, and it goes.
     try {
       await unlink(recordPath(main, id));
     } catch {
-      // A record that is already gone is not a second failure: the worktree and
-      // branch are what abandonment exists to take down.
+      // Missing record is non-fatal when taking down the worktree/branch.
     }
   } else {
     const loaded = await loadFormat(main);
     if (loaded.error) return fail(loaded.error, EXIT.USAGE, loaded.remedy);
     const readyDisplay = loaded.format.canonical(loaded.format.ready) ?? 'Queued';
-    row = await planDone(main, id, { state: readyDisplay, dryRun: false });
+    row = await planDone(main, id, { doc: resolved.slice.doc, state: readyDisplay, dryRun: false });
     if (row.error) {
       return fail(
         `the worktree is down, but the tracker row was not updated: ${row.error}`,
@@ -122,6 +129,7 @@ async function abandonSlice(root, id, flags) {
         row.remedy ?? `run: ${CLI} plan status`,
       );
     }
+    await unlink(recordPath(main, id)).catch(() => {});
   }
 
   const released = await releaseSlice(main, id, session);
@@ -131,6 +139,18 @@ async function abandonSlice(root, id, flags) {
       : released.error
         ? `the slice lease could not be released (${released.error}); the TTL reaps it`
         : 'no slice lease was held';
+  await emitSliceTransition(main, {
+    subject: promptMode ? id : resolved.slice.key,
+    session,
+    data: {
+      action: 'slice.abandon',
+      id,
+      doc: promptMode ? null : resolved.slice.doc,
+      from: promptMode ? 'started' : row.from,
+      to: promptMode ? 'abandoned' : row.to,
+    },
+  });
+
   const abandonStateJson = promptMode ? { row: false, record: recRel, removed: true } : { from: row.from, to: row.to, changed: row.changed };
   if (isJson(flags)) {
     emitJson({

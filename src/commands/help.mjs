@@ -367,7 +367,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --with-knowledge       impact: report declared knowledge dependencies of the target paths
                         to run (the default answer stays compatible)
 --root <path>           repository root (default: cwd)
---base <ref>           pr-body: the ref the body diffs against
+--base <ref>           pr-body / slice start: the ref to diff against or branch the slice worktree from
                         (default: origin/main, then main; falls back to the
                         worktree diff against HEAD when neither exists)
 --out <path>            plugin: where the generated package lands (required)
@@ -491,7 +491,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         column (the first word). A lane is a subsystem whose files no
                         other lane owns, so two agents can take two lanes at once and
                         not edit the same file
---doc <name>            plan next|done: disambiguate a slice id shared across two
+--doc <name>            plan next|done / slice start|finish|abandon: disambiguate a slice id shared across two
                         tracked documents by naming the one you mean
 --strategy <name>       plan next|batch: deterministic ranking strategy among ready slices
                         (order, critical-path, unblock, tier-first)
@@ -505,7 +505,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --type <name>           slice finish: the Conventional Commits type (default: feat)
 --id <name>             slice start: the slice id when -- starts one from a prompt
                         (default: a slug of the prompt text)
---ttl <seconds>         lease: how long a claim lasts (default: 3600)
+--reopen                slice start: allow restarting a Complete, Accepted, To review or Blocked slice
+--ttl <seconds>         lease / slice start: how long a claim lasts (default: 3600)
 --level <name>          map: detail level (outline, names, signatures)
 --supersedes <spec>     decide: superseded ADR or ruling (ADR-NNN or ADR-NNN:<ruling>[:<kind>]; repeatable)
 --source <spec>         pack new: where the pack's bytes come from

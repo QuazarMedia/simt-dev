@@ -14,7 +14,8 @@ import { constants } from 'node:fs';
 import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { decide, overrides } from '../src/agenthooks/decide.mjs';
+import { decide, factsFor, overrides } from '../src/agenthooks/decide.mjs';
+import { writeLeases } from '../src/lease.mjs';
 import { adapter, adapters, hookCommand, hookPath, hookRows } from '../src/agenthooks/render.mjs';
 import { AGENT_HOOK_SHIM } from '../src/agenthooks/shim.mjs';
 import { EVENTS, POLICY_IDS } from '../src/agenthooks/policy.mjs';
@@ -706,4 +707,29 @@ test('an inline override covers only the invocation that carries it (PR38)', asy
   // Two different values have no single scope: nothing is lifted.
   const differing = run('SIMT_ALLOW=push git push && SIMT_ALLOW=rm git push');
   assert.deepEqual(differing.blocked, ['push']);
+});
+
+test('PS08: a dir lease covers files under the leased directory and ignores siblings', async () => {
+  const dir = await repo();
+  await writeLeases(dir, [
+    {
+      resource: { kind: 'dir', id: '.simt/local/worktrees/a26' },
+      holder: { session: 'owner-session', harness: null },
+      fence: 1,
+      acquiredAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    },
+  ]);
+
+  const inside = await factsFor(dir, { writes: [{ path: '.simt/local/worktrees/a26/src/app.mjs' }] });
+  const denied = decide({ event: 'pre-tool-use', facts: inside, env: { SIMT_SESSION: 'other-session' } });
+  assert.equal(denied.decision, 'deny');
+  assert.deepEqual(denied.blocked, ['lease']);
+
+  const allowedOwner = decide({ event: 'pre-tool-use', facts: inside, env: { SIMT_SESSION: 'owner-session' } });
+  assert.equal(allowedOwner.decision, 'allow');
+
+  const sibling = await factsFor(dir, { writes: [{ path: '.simt/local/worktrees/a26-other/src/app.mjs' }] });
+  const allowedSibling = decide({ event: 'pre-tool-use', facts: sibling, env: { SIMT_SESSION: 'other-session' } });
+  assert.equal(allowedSibling.decision, 'allow');
 });

@@ -116,6 +116,8 @@ export const BOOL_FLAGS = new Set([
   'with-knowledge',
   'staged',
   'public',
+  // slice start: allow re-opening an already complete, review or blocked slice row.
+  'reopen',
   // gate: treat an unproven selection as a failure. Off by default because the answer
   // `nothing-selected` with exit 0 predates the flag and every existing consumer reads
   // it; a repository that wants the stricter verdict opts in (ADR-198).

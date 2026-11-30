@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 import { CLI } from '../name.mjs';
 import { commitJournal, journaledWriteFile } from '../journal.mjs';
+import { noteEvent } from '../state/events.mjs';
 import { git } from '../sys/git.mjs';
 import { withWriteLock } from '../write/lock.mjs';
 import { invalidatePlanCache } from './cache.mjs';
@@ -255,6 +256,19 @@ export async function planDone(
       return null;
     });
     if (failure) return { root, id: slice.id, ...failure };
+    await noteEvent(root, {
+      kind: 'slice.transitioned',
+      subject: slice.key,
+      data: {
+        action: 'plan.done',
+        id: slice.id,
+        doc: slice.docName,
+        from,
+        to: cells[slice.stateIdx],
+        sha: sha || null,
+        test: test || null,
+      },
+    });
   }
 
   const docOpt = doc ? ` --doc ${JSON.stringify(doc)}` : ref.hasColon ? ` --doc ${JSON.stringify(slice.docName)}` : '';

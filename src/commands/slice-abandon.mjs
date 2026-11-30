@@ -1,8 +1,7 @@
 // `simt slice abandon <id>`: take the slice back down. The worktree is removed, the
-// branch deleted, and the tracker row returns to the ready state. Extracted from the
-// command so the three slice states do not share one file.
+// branch deleted, the brief cleaned up, and the tracker row returns to the ready state.
 
-import { unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { relative } from 'node:path';
 
 import { CLI } from '../name.mjs';
@@ -11,20 +10,50 @@ import { planDone } from '../plan/index.mjs';
 import { loadFormat } from '../plan/template.mjs';
 import { git, gitText } from '../sys/git.mjs';
 import {
+  branchExists,
+  briefPlace,
+  canonicalPath,
   emitSliceTransition,
+  gitDetail,
+  gitStatusZ,
+  isWithin,
   loadSliceConfig,
   mainCheckout,
   places,
   readSliceRecord,
   recordPath,
   releaseSlice,
+  removeIfPresent,
   resolveSlice,
   sliceSession,
   validateContainment,
   validateSliceId,
 } from './slice-shared.mjs';
 
-async function abandonSlice(root, id, flags) {
+async function inspectWorktreeState(main, worktree, branch) {
+  const mainHead = await gitText(main, ['rev-parse', 'HEAD']).catch(() => null);
+  const wtExists = existsSync(worktree);
+  let dirtyCount = 0;
+  let untrackedCount = 0;
+  if (wtExists) {
+    const entries = await gitStatusZ(worktree);
+    for (const e of entries) {
+      if (e.x === '?' && e.y === '?') untrackedCount += 1;
+      else dirtyCount += 1;
+    }
+  }
+  let unmergedCount = 0;
+  if (mainHead !== null) {
+    if (wtExists) {
+      unmergedCount = Number(await gitText(worktree, ['rev-list', '--count', `${mainHead}..HEAD`]).catch(() => '0'));
+    } else if (await branchExists(main, branch)) {
+      unmergedCount = Number(await gitText(main, ['rev-list', '--count', `${mainHead}..${branch}`]).catch(() => '0'));
+    }
+  }
+  return { wtExists, dirtyCount, untrackedCount, unmergedCount };
+}
+
+export async function abandonSlice(root, id, flags) {
   const mode = writeMode(flags);
   const slugCheck = validateSliceId(id);
   if (slugCheck.error) return fail(slugCheck.error, EXIT.USAGE, slugCheck.remedy);
@@ -43,19 +72,33 @@ async function abandonSlice(root, id, flags) {
   }
   const doc = promptMode ? record.title : resolved.slice.doc;
   const recRel = relative(main, recordPath(main, id));
+  const { briefPath } = briefPlace(main, id);
   const { branch, worktree } = places(main, id, sliceConfig);
   const session = sliceSession(flags);
+  const force = flags.force === true;
   const docOpt = docFilter ? ` --doc ${JSON.stringify(docFilter)}` : '';
-  const apply = `run: ${CLI} slice abandon ${id}${docOpt} --yes`;
+  const forceOpt = force ? ' --force' : '';
+  const apply = `run: ${CLI} slice abandon ${id}${docOpt}${forceOpt} --yes`;
 
+  let readyDisplay = 'Queued';
   let preview = null;
   if (!promptMode) {
     const loaded = await loadFormat(main);
     if (loaded.error) return fail(loaded.error, EXIT.USAGE, loaded.remedy);
-    const readyDisplay = loaded.format.canonical(loaded.format.ready) ?? 'Queued';
+    if (loaded.format.satisfies.has(resolved.slice.state) && !force) {
+      return fail(
+        `${id} is already ${resolved.slice.state}; pass --force to abandon a completed slice`,
+        EXIT.USAGE,
+        `run: ${CLI} slice abandon ${id}${docOpt} --force --yes`,
+      );
+    }
+    readyDisplay = loaded.format.canonical(loaded.format.ready) ?? 'Queued';
     preview = await planDone(main, id, { doc: resolved.slice.doc, state: readyDisplay, dryRun: true });
     if (preview.error) return fail(preview.error, EXIT.USAGE, preview.remedy ?? `run: ${CLI} plan status`);
   }
+
+  const inspection = await inspectWorktreeState(main, worktree, branch);
+  const hasUnmergedWork = inspection.unmergedCount > 0 || inspection.dirtyCount > 0;
   const stateLine = promptMode ? `state    (no tracker row; removing ${recRel})` : `state    ${preview.from} -> ${preview.to}`;
   const stateJson = promptMode ? { row: false, record: recRel } : { from: preview.from, to: preview.to, changed: preview.wouldChange };
 
@@ -69,8 +112,13 @@ async function abandonSlice(root, id, flags) {
         dryRun: true,
         branch,
         worktree: relative(main, worktree),
+        unmergedCommits: inspection.unmergedCount,
+        dirtyFiles: inspection.dirtyCount,
+        untrackedFiles: inspection.untrackedCount,
+        requiresForce: hasUnmergedWork && !force,
+        brief: existsSync(briefPath) ? relative(main, briefPath) : null,
         state: stateJson,
-        remedy: apply,
+        remedy: hasUnmergedWork && !force ? `run: ${CLI} slice abandon ${id}${docOpt} --force --yes` : apply,
       });
       return EXIT.OK;
     }
@@ -78,15 +126,17 @@ async function abandonSlice(root, id, flags) {
       `repo     ${root}`,
       `slice    ${id}  ${doc}`,
       `remove   ${relative(main, worktree)} and branch ${branch} (on apply)`,
+      `work     ${inspection.unmergedCount} unmerged commit(s), ${inspection.dirtyCount} dirty file(s), ${inspection.untrackedCount} untracked file(s)`,
       stateLine,
-      `apply    ${apply}`,
+      ...(hasUnmergedWork && !force ? [`refusal  unmerged or dirty work present; pass --force to discard`] : []),
+      `apply    ${hasUnmergedWork && !force ? `run: ${CLI} slice abandon ${id}${docOpt} --force --yes` : apply}`,
     ];
     emit(lines.join('\n'));
     return EXIT.OK;
   }
 
   const top = await gitText(root, ['rev-parse', '--show-toplevel']).catch(() => null);
-  if (top !== null && (top === worktree || top.startsWith(`${worktree}/`))) {
+  if (top !== null && (canonicalPath(top) === canonicalPath(worktree) || isWithin(worktree, top))) {
     return fail(
       `cannot abandon ${id} from inside its worktree`,
       EXIT.USAGE,
@@ -94,33 +144,42 @@ async function abandonSlice(root, id, flags) {
     );
   }
 
+  if (hasUnmergedWork && !force) {
+    return fail(
+      `${id} has ${inspection.unmergedCount} unmerged commit(s) and ${inspection.dirtyCount} dirty file(s); pass --force to discard them`,
+      EXIT.USAGE,
+      `run: ${CLI} slice abandon ${id}${docOpt} --force --yes`,
+    );
+  }
+
   const removed = [];
-  try {
-    await git(main, ['worktree', 'remove', '--force', worktree]);
-    removed.push(`removed  ${relative(main, worktree)}`);
-  } catch (error) {
-    const detail = String(error.stderr ?? error.message ?? error).trim().split('\n')[0];
-    removed.push(`kept     ${relative(main, worktree)} (${detail})`);
+  if (inspection.wtExists) {
+    try {
+      await git(main, ['worktree', 'remove', '--force', worktree]);
+      removed.push(`removed  ${relative(main, worktree)}`);
+    } catch (error) {
+      const detail = gitDetail(error);
+      if (existsSync(worktree)) {
+        return fail(
+          `could not remove worktree ${relative(main, worktree)}: ${detail}; tracker row left untouched`,
+          EXIT.FAIL,
+          `inspect open handles or permissions in ${relative(main, worktree)}, then rerun: ${apply}`,
+        );
+      }
+      removed.push(`kept     ${relative(main, worktree)} (${detail})`);
+    }
   }
   try {
     await git(main, ['branch', '-D', branch]);
     removed.push(`deleted  ${branch}`);
   } catch (error) {
-    const detail = String(error.stderr ?? error.message ?? error).trim().split('\n')[0];
-    removed.push(`kept     ${branch} (${detail})`);
+    removed.push(`kept     ${branch} (${gitDetail(error)})`);
   }
 
   let row = null;
   if (promptMode) {
-    try {
-      await unlink(recordPath(main, id));
-    } catch {
-      // Missing record is non-fatal when taking down the worktree/branch.
-    }
+    await removeIfPresent(recordPath(main, id));
   } else {
-    const loaded = await loadFormat(main);
-    if (loaded.error) return fail(loaded.error, EXIT.USAGE, loaded.remedy);
-    const readyDisplay = loaded.format.canonical(loaded.format.ready) ?? 'Queued';
     row = await planDone(main, id, { doc: resolved.slice.doc, state: readyDisplay, dryRun: false });
     if (row.error) {
       return fail(
@@ -129,16 +188,18 @@ async function abandonSlice(root, id, flags) {
         row.remedy ?? `run: ${CLI} plan status`,
       );
     }
-    await unlink(recordPath(main, id)).catch(() => {});
+    await removeIfPresent(recordPath(main, id));
   }
+  await removeIfPresent(briefPath);
 
-  const released = await releaseSlice(main, id, session);
+  const released = await releaseSlice(main, id, session, { force: force || session === null });
   const leaseLine =
     released.released === true
-      ? `released the slice lease`
+      ? 'released the slice lease'
       : released.error
         ? `the slice lease could not be released (${released.error}); the TTL reaps it`
         : 'no slice lease was held';
+
   await emitSliceTransition(main, {
     subject: promptMode ? id : resolved.slice.key,
     session,
@@ -148,6 +209,7 @@ async function abandonSlice(root, id, flags) {
       doc: promptMode ? null : resolved.slice.doc,
       from: promptMode ? 'started' : row.from,
       to: promptMode ? 'abandoned' : row.to,
+      force,
     },
   });
 
@@ -160,7 +222,7 @@ async function abandonSlice(root, id, flags) {
       id,
       branch,
       worktree: relative(main, worktree),
-      lease: released.released === true ? { slice: id, session } : null,
+      lease: released.released === true ? { slice: id, session, forced: force || session === null } : null,
       state: abandonStateJson,
     });
     return EXIT.OK;
@@ -175,5 +237,3 @@ async function abandonSlice(root, id, flags) {
   emit(lines.join('\n'));
   return EXIT.OK;
 }
-
-export { abandonSlice };

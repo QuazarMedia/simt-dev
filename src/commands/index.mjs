@@ -261,6 +261,18 @@ export const IMPLEMENTED = {
     const { sliceCommand } = await import('./slice.mjs');
     return (args, flags) => sliceCommand('abandon', args, flags);
   },
+  'slice status': async () => {
+    const { sliceCommand } = await import('./slice.mjs');
+    return (args, flags) => sliceCommand('status', args, flags);
+  },
+  'slice block': async () => {
+    const { sliceCommand } = await import('./slice.mjs');
+    return (args, flags) => sliceCommand('block', args, flags);
+  },
+  'slice gc': async () => {
+    const { sliceCommand } = await import('./slice.mjs');
+    return (args, flags) => sliceCommand('gc', args, flags);
+  },
   // Two paths, not one: the preview that writes nothing exits 0, and the command that
   // would act answers non-zero until it is allowed to. Folding them together lost that
   // distinction, which is the one thing a caller scripting a rehearsal depends on.

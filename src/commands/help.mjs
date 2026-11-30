@@ -172,7 +172,12 @@ ${CLI} slice finish <id>    run the pre-commit gates, commit what is staged with
                            ledger already proves for this tree are not re-run)
 ${CLI} slice abandon <id>   remove the worktree, delete the branch, and return
                            the row to ready (dry-run unless --yes; refuses from
-                           inside the worktree)
+                           inside the worktree or when unmerged work exists without --force)
+${CLI} slice status [<id>]  inspect active slices, worktrees, leases, briefs, and anomalies
+${CLI} slice block <id> --reason "<text>"
+                           transition a slice to Blocked with a reason (dry-run unless --yes)
+${CLI} slice gc            preview and prune orphaned clean worktrees, stale admin entries,
+                           completed prompt records, dangling briefs, and expired leases
 ${CLI} lease [<paths>...]    claim files for one session and a TTL, or list the
                            claims (dry-run unless --yes; the session is --session
                            <id> or ${SESSION_ENV}; a pre-edit hook refuses an edit
@@ -497,6 +502,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         slice finish: landing strategy (merge, squash, ff-only, branch)
 --review                slice finish: transition into the review state and emit a review summary
 --message <text>        slice finish: override the generated ADR-230 commit message
+--reason <text>         slice block: explanation recorded on the blocked slice row
 --capacity <n>          plan batch: maximum number of conflict-free slices to select (default: 4)
 --allow-busy-lane       plan batch: allow selecting slices in lanes with an active slice or worktree
 --format <kind>         plan graph: output format (text, mermaid, json)

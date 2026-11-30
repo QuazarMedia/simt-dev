@@ -45,7 +45,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [review](review.md) | 1 |
 | [rules](rules.md) | 4 |
 | [skills](skills.md) | 8 |
-| [slice](slice.md) | 3 |
+| [slice](slice.md) | 6 |
 | [status](status.md) | 1 |
 | [studio](studio.md) | 1 |
 | [sync](sync.md) | 1 |
@@ -259,9 +259,12 @@ simt skills show <name>                                                         
 simt skills why <name>                                                                                                                       # which skill covers a task
 
 # slice
-simt slice abandon <id> [--doc <name>] --yes                                                                                                 # remove a slice worktree, delete its branch, and return the row
+simt slice abandon <id> [--doc <name>] [--force] --yes                                                                                       # remove a slice worktree, delete its branch, and return the row
+simt slice block <id> --reason "<text>" [--doc <name>] [--force] --yes                                                                       # mark a slice blocked with a reason and optionally release its lease
 simt slice finish <id> [--doc <name>] [--strategy merge|squash|ff-only|branch] [--review] [--state <name>] [--message <text>] --yes          # run the gates, commit or land the slice, record it, merge it and remove its worktree
+simt slice gc [--dry-run] --yes                                                                                                              # preview and prune orphaned worktrees, stale admin entries, dangling briefs, and expired leases
 simt slice start <id> [--doc <name>] [--base <ref>] [--ttl <seconds>] [--reopen] [--force] --yes  |  -- "<text>"                             # give a slice its worktree, branch and brief; -- starts one from a prompt, no row
+simt slice status [<id>] [--doc <name>]                                                                                                      # inspect active slices, worktrees, leases, briefs, and lifecycle anomalies
 
 # status
 simt status [--line]                                                                                                                         # the repository snapshot, or one line of the last check

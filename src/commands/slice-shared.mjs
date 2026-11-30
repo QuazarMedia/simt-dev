@@ -320,8 +320,8 @@ export async function claimSlice(main, id, leaseRel, session, ttlSeconds = DEFAU
   }
 }
 
-export async function releaseSlice(main, id, session) {
-  if (session === null) return { released: false };
+export async function releaseSlice(main, id, session, { force = false } = {}) {
+  if (session === null && !force) return { released: false };
   try {
     return await withLeaseLock(main, async () => {
       const read = await readLeases(main);
@@ -329,14 +329,18 @@ export async function releaseSlice(main, id, session) {
       const held = activeLeases(read);
       const idLower = id.toLowerCase();
       const mine = held.filter(
-        (l) => l.kind === 'slice' && typeof l.slice === 'string' && l.slice.toLowerCase() === idLower && l.session === session,
+        (l) =>
+          l.kind === 'slice' &&
+          typeof l.slice === 'string' &&
+          l.slice.toLowerCase() === idLower &&
+          (force || l.session === session),
       );
       if (mine.length === 0) return { released: false };
       await writeLeases(
         main,
         held.filter((l) => !mine.includes(l)),
       );
-      return { released: true };
+      return { released: true, count: mine.length };
     });
   } catch (error) {
     return { error: error.message };

@@ -171,12 +171,15 @@ export const SPEC = [
   { path: 'skills install', usage: '<name> --yes', summary: 'install skills into the workspace', writes: 'repo', flags: ["yes","diff","from","variant","dry-run"], },
   { path: 'skills show', usage: '<name>', mcp: { name: 'skills_show', flags: [] }, summary: 'one skill packet', flags: ["all"], },
   { path: 'skills why', usage: '<name>', mcp: { name: 'skills_why', flags: [] }, summary: 'which skill covers a task', flags: ["all","task"], },
-  { path: 'slice abandon', usage: '<id> [--doc <name>] --yes', summary: 'remove a slice worktree, delete its branch, and return the row', writes: 'repo', aliases: ['plan abandon'], flags: ["yes","doc","session","test","type"], },
+  { path: 'slice abandon', usage: '<id> [--doc <name>] [--force] --yes', summary: 'remove a slice worktree, delete its branch, and return the row', writes: 'repo', aliases: ['plan abandon'], flags: ["yes","doc","force","session","test","type"], },
+  { path: 'slice block', usage: '<id> --reason "<text>" [--doc <name>] [--force] --yes', summary: 'mark a slice blocked with a reason and optionally release its lease', writes: 'repo', flags: ["yes","dry-run","reason","doc","force","session"], },
   { path: 'slice finish', usage: '<id> [--doc <name>] [--strategy merge|squash|ff-only|branch] [--review] [--state <name>] [--message <text>] --yes', summary: 'run the gates, commit or land the slice, record it, merge it and remove its worktree', writes: 'repo', aliases: ['plan finish'], flags: ["yes","dry-run","doc","strategy","review","state","message","session","test","type"], values: { strategy: ['merge', 'squash', 'ff-only', 'branch'] }, },
+  { path: 'slice gc', usage: '[--dry-run] --yes', summary: 'preview and prune orphaned worktrees, stale admin entries, dangling briefs, and expired leases', writes: 'repo', flags: ["yes","dry-run"], },
   // Both halves write, so a bare `slice` has no read to default to.
   // `start` is the default because with the id it is missing it fails with a usage error
   // before anything is created - the one default here that cannot mutate.
   { path: 'slice start', usage: '<id> [--doc <name>] [--base <ref>] [--ttl <seconds>] [--reopen] [--force] --yes  |  -- "<text>"', summary: 'give a slice its worktree, branch and brief; -- starts one from a prompt, no row', writes: 'repo', defaultFor: 'slice', aliases: ['plan start'], flags: ["yes","dry-run","id","doc","base","ttl","reopen","force","session","test","type"], },
+  { path: 'slice status', usage: '[<id>] [--doc <name>]', summary: 'inspect active slices, worktrees, leases, briefs, and lifecycle anomalies', flags: ["doc"], },
   { path: 'status', usage: '[--line]', summary: 'the repository snapshot, or one line of the last check', flags: ["line"], },
   { path: 'studio', usage: '[--port <n>] [--no-open]', summary: 'serve the local dashboard over a loopback socket, guarded by a one-time token', flags: ["port","open"], },
   // `--check` is the spelling bare `sync` replaced: the command already reports before it

@@ -1,10 +1,11 @@
-// `simt slice`: dispatch `start`, `finish`, and `abandon` for one tracker row or prompt slice.
+// `simt slice`: dispatch `start`, `finish`, `abandon`, `status`, `block`, and `gc`.
 
 import { CLI } from '../name.mjs';
 import { EXIT, fail } from '../output/index.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { abandonSlice } from './slice-abandon.mjs';
 import { finishSlice } from './slice-finish.mjs';
+import { blockSlice, gcSlices, statusSlices } from './slice-ops.mjs';
 import {
   mainCheckout,
   places,
@@ -52,9 +53,20 @@ export async function sliceCommand(sub, args, flags) {
     if (!id) return fail(`${CLI} slice abandon needs a slice id`, EXIT.USAGE, `run: ${CLI} plan next`);
     return abandonSlice(root, id, flags);
   }
+  if (sub === 'status') {
+    return statusSlices(root, args[0] ?? null, flags);
+  }
+  if (sub === 'block') {
+    const id = args[0];
+    if (!id) return fail(`${CLI} slice block needs a slice id`, EXIT.USAGE, `run: ${CLI} plan next`);
+    return blockSlice(root, id, flags);
+  }
+  if (sub === 'gc') {
+    return gcSlices(root, flags);
+  }
   return fail(
     `unknown slice subcommand ${sub}`,
     EXIT.USAGE,
-    `run: ${CLI} slice start <id>  |  ${CLI} slice finish <id>  |  ${CLI} slice abandon <id>`,
+    `run: ${CLI} slice start <id>  |  ${CLI} slice finish <id>  |  ${CLI} slice abandon <id>  |  ${CLI} slice status  |  ${CLI} slice block <id>  |  ${CLI} slice gc`,
   );
 }

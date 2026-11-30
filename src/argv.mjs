@@ -323,6 +323,8 @@ export const VALUE_FLAGS = new Set([
   'id',
   // slice finish: override the generated ADR-230 commit message.
   'message',
+  // slice block: reason why the slice is blocked.
+  'reason',
 ]);
 
 /**

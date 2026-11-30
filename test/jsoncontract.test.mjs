@@ -108,6 +108,9 @@ const JSON_COMMANDS = {
   // document before any worktree or commit is touched (R53).
   'slice start': ['no-such-slice'],
   'slice finish': ['no-such-slice'],
+  'slice block': ['no-such-slice', '--reason', 'blocked'],
+  'slice status': [],
+  'slice gc': [],
   // No claim file on a fresh fixture: the list is an empty one, exit 0 (R54).
   lease: { root: 'r' },
   // Reads the directory that holds the repositories rather than one of them, so it is

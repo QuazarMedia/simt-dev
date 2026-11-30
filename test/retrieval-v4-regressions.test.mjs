@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
+import { assembleBrief } from '../src/brief/assemble.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS, scoreFtsBm25F } from '../src/index/bm25f.mjs';
 import { RANKER_ADOPTION_KEY } from '../src/index/calibrate.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
@@ -214,4 +215,59 @@ test('X04(c): 30-commit churn hub with incidental commit words never hijacks dir
     });
     assert.equal(res.ranked[0].path, 'src/billing.mjs', `expected src/billing.mjs #1 under ${opts.retrieval}, got ${res.ranked[0]?.path}`);
   }
+});
+
+test('X13(e): real-composite mixed code+tests subtask protects rank-1 code file and places test partner second', async () => {
+  const root = await stagePlan0008RegressionFixture('x13-mixed-role-');
+  const task = [
+    '- fix(parser): tokenizeEdgeCase delimiter edge case with tests.',
+    '- fix(scheduler): scheduleBatch bounded slice.',
+  ].join('\n');
+  const res = await assembleBrief({ root, task, retrieval: 'v5', budget: 2048 });
+  assert.equal(res.composite.subtasks.length, 2);
+  const t1Paths = res.composite.subtasks[0].files.map((f) => f.path);
+  assert.equal(t1Paths[0], 'src/parser.mjs', `expected src/parser.mjs at slot 1, got ${JSON.stringify(t1Paths)}`);
+  assert.equal(t1Paths[1], 'test/parser.test.mjs', `expected test/parser.test.mjs at slot 2, got ${JSON.stringify(t1Paths)}`);
+});
+
+test('X13(f): inter-subtask hub deduplication preserves disjoint gold anchors across 3 concatenated subtasks', async () => {
+  const root = await tempDir('x13-hub-dedup-');
+  const files = {
+    'package.json': JSON.stringify({ name: 'x13-hub-dedup', type: 'module', scripts: { test: 'node --test' } }, null, 2) + '\n',
+    '.gitignore': '.simt/\n',
+    'src/parser.mjs': 'export function parseStreamTokens(text) { return String(text).split(" "); }\n',
+    'src/scheduler.mjs': 'export function scheduleQueueBatch(jobs) { return jobs.slice(0, 4); }\n',
+    'src/billing.mjs': 'export function settleInvoiceLedger(rows) { return rows.length; }\n',
+    'src/hub.mjs': 'export function sharedRegistryDispatch(x) { return x; }\n',
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    const abs = join(root, rel);
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, body);
+  }
+  await ensureGit(root);
+  for (let i = 0; i < 6; i += 1) {
+    await writeFile(
+      join(root, 'src/hub.mjs'),
+      `// hub touches parseStreamTokens scheduleQueueBatch settleInvoiceLedger rev ${i}\nexport function sharedRegistryDispatch(x) { return x; }\n`,
+    );
+    await git(['add', '--', 'src/hub.mjs'], { cwd: root });
+    await git(['commit', '-qm', `chore(hub): shared dispatch for parseStreamTokens scheduleQueueBatch settleInvoiceLedger ${i}`], { cwd: root });
+  }
+  await reindex(root, { fielded: true });
+
+  const task = [
+    '- fix(parser): parseStreamTokens handling.',
+    '- fix(scheduler): scheduleQueueBatch limit.',
+    '- fix(billing): settleInvoiceLedger count.',
+  ].join('\n');
+  const res = await assembleBrief({ root, task, retrieval: 'v5', budget: 2048 });
+  assert.equal(res.composite.subtasks.length, 3);
+  assert.equal(res.composite.subtasks[0].files[0].path, 'src/parser.mjs');
+  assert.equal(res.composite.subtasks[1].files[0].path, 'src/scheduler.mjs');
+  assert.equal(res.composite.subtasks[2].files[0].path, 'src/billing.mjs');
+  const filesText = (res.sections.FILES ?? []).join('\n');
+  assert.ok(filesText.includes('src/parser.mjs'), filesText);
+  assert.ok(filesText.includes('src/scheduler.mjs'), filesText);
+  assert.ok(filesText.includes('src/billing.mjs'), filesText);
 });

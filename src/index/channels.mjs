@@ -6,6 +6,7 @@
 
 export const STAGE1_CAPS = Object.freeze({
   bm25f: 200,
+  ccae: 80,
   commit_ir: 80,
   commit_walk: 80,
   translation: 80,
@@ -76,6 +77,12 @@ export const CORE_V4_CHANNELS = Object.freeze([
     id: 'bm25f',
     weight: 2.35,
     produce: (ctx) => ctx.effectiveLexical,
+  },
+  {
+    id: 'ccae',
+    weight: 0.70,
+    maxPhi: 1.0,
+    produce: (ctx) => ctx.ccaeHits ?? [],
   },
   {
     id: 'stem',

@@ -102,13 +102,13 @@ export async function runAgentHook(args, flags = {}) {
   }
 
   if (event === 'post-tool-use') {
-    const { deliverLessonRecall } = await import('../memory/lessons.mjs');
-    const recalled = await deliverLessonRecall(row, payload, { root: flags.root });
-    if (recalled.skipped) {
-      note(`note     ${id}: no lesson recalled (${recalled.skipped})`);
+    const { deliverPostToolUse } = await import('./post.mjs');
+    const delivered = await deliverPostToolUse(row, payload, { root: flags.root });
+    if (delivered.skipped) {
+      note(`note     ${id}: no post-tool context delivered (${delivered.skipped})`);
       return EXIT.OK;
     }
-    emit(JSON.stringify(recalled.json));
+    emit(JSON.stringify(delivered.json));
     return EXIT.OK;
   }
 

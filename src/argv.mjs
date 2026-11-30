@@ -175,6 +175,8 @@ export const BOOL_FLAGS = new Set([
   'index',
   // hooks run: stop remaining phases/gates on first failure (--no-fail-fast overrides).
   'fail-fast',
+  // watch start: run the background pre-warming watcher as a detached daemon.
+  'daemon',
 ]);
 
 export const VALUE_FLAGS = new Set([

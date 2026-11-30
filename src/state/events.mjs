@@ -41,6 +41,10 @@ export const EVENT_KINDS = Object.freeze([
   'write.undone',
   'write.undo-refused',
   'lesson.captured',
+  'watch.started',
+  'watch.tick',
+  'diagnostic.updated',
+  'watch.stopped',
 ]);
 
 /** Crockford base32, the alphabet ULID uses: no I, L, O or U, so a hand-copied id is unambiguous. */

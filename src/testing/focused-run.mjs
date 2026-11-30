@@ -93,7 +93,7 @@ function unprovenFiles({ files, relative, body, parsed, evidence }) {
   return files.filter((file, i) => !body.includes(file) && !body.includes(relative[i]) && !body.includes(basename(file)));
 }
 
-async function runPackageGroup(root, pkg, files, { spec, timeoutMs }) {
+async function runPackageGroup(root, pkg, files, { spec, timeoutMs, signal = null }) {
   const relative = files.map((file) => (pkg && file.startsWith(`${pkg}/`) ? file.slice(pkg.length + 1) : file));
   const cwd = join(root, pkg);
   const runner = await detectTestRunner(cwd, relative, { spec, pkg });
@@ -124,6 +124,7 @@ async function runPackageGroup(root, pkg, files, { spec, timeoutMs }) {
     env,
     timeoutMs,
     maxOutputBytes: 32 << 20,
+    signal,
   });
   const stdout = result.stdout.toString('utf8');
   const stderr = result.stderr.toString('utf8');
@@ -153,6 +154,7 @@ async function runPackageGroup(root, pkg, files, { spec, timeoutMs }) {
       stderr,
       unproven,
       timedOut: result.timedOut,
+      cancelled: Boolean(result.cancelled),
       truncated: result.truncated,
       compact: compaction.status,
       ...(compaction.format ? { reportFormat: compaction.format } : {}),
@@ -169,7 +171,7 @@ async function runPackageGroup(root, pkg, files, { spec, timeoutMs }) {
  * @param {{spec?: object|null, timeoutMs?: number, concurrency?: number|null}} [options]
  * @returns {Promise<{code: number, runs: object[], output: string, text: string[], unproven: string[]}>}
  */
-export async function executeFocused(root, { selected, spec = null, timeoutMs = focusedRunTimeoutMs(), concurrency = null }) {
+export async function executeFocused(root, { selected, spec = null, timeoutMs = focusedRunTimeoutMs(), concurrency = null, signal = null }) {
   const cache = new Map();
   const groups = new Map();
   for (const file of selected) {
@@ -183,21 +185,23 @@ export async function executeFocused(root, { selected, spec = null, timeoutMs = 
   const outcomes = await runPool(
     sortedGroups,
     limit,
-    ([pkg, files]) => runPackageGroup(root, pkg, files, { spec, timeoutMs }),
+    ([pkg, files]) => runPackageGroup(root, pkg, files, { spec, timeoutMs, signal }),
     { failFast: false },
   );
   const runs = [];
   let code = 0;
+  let cancelled = false;
   const text = [];
   const rawParts = [];
   for (const outcome of outcomes) {
     if (outcome.code !== 0) code = outcome.code;
+    if (outcome.run?.cancelled) cancelled = true;
     runs.push(outcome.run);
     rawParts.push(outcome.body);
     text.push(...outcome.textLines);
   }
   const unprovenAll = runs.flatMap((run) => run.unproven ?? []);
-  return { code, runs, output: rawParts.join('\n'), text, unproven: unprovenAll };
+  return { code, cancelled, runs, output: rawParts.join('\n'), text, unproven: unprovenAll };
 }
 
 /**
@@ -205,12 +209,12 @@ export async function executeFocused(root, { selected, spec = null, timeoutMs = 
  * them. An empty selection is returned as-is, not an error.
  *
  * @param {string} root the repository
- * @param {{files: Iterable<string>, spec?: object|null, timeoutMs?: number, gone?: Set<string>, hunks?: object[]|null, precise?: boolean, concurrency?: number|null}} options
- * @returns {Promise<{selected: string[], edges: object[], selection: object|null, code: number, runs: object[], output: string, text: string[], unproven: string[]}>}
+ * @param {{files: Iterable<string>, spec?: object|null, timeoutMs?: number, gone?: Set<string>, hunks?: object[]|null, precise?: boolean, concurrency?: number|null, signal?: AbortSignal|null}} options
+ * @returns {Promise<{selected: string[], edges: object[], selection: object|null, code: number, cancelled?: boolean, runs: object[], output: string, text: string[], unproven: string[]}>}
  */
 export async function runFocused(
   root,
-  { files, spec = null, timeoutMs = focusedRunTimeoutMs(), gone = new Set(), hunks = null, precise = false, concurrency = null } = {},
+  { files, spec = null, timeoutMs = focusedRunTimeoutMs(), gone = new Set(), hunks = null, precise = false, concurrency = null, signal = null } = {},
 ) {
   const fileList = [...new Set([...files].filter(Boolean))];
   const live = await readGateGraph(root, { gone, hunks });
@@ -219,9 +223,9 @@ export async function runFocused(
     ? preciseCoverage(live, fileList, hunks, { root })
     : { selected: coverage({ imports: edges }, fileList, { root }), selection: null };
   if (selected.length === 0) {
-    return { selected, edges, selection, code: 0, runs: [], output: '', text: [], unproven: [] };
+    return { selected, edges, selection, code: 0, cancelled: false, runs: [], output: '', text: [], unproven: [] };
   }
-  const result = await executeFocused(root, { selected, spec, timeoutMs, concurrency });
+  const result = await executeFocused(root, { selected, spec, timeoutMs, concurrency, signal });
   return { selected, edges, selection, ...result };
 }
 

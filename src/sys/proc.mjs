@@ -48,8 +48,20 @@ function boundedPush(chunks, state, chunk) {
 export function spawnBounded(
   cmd,
   args,
-  { cwd, env, input = null, timeoutMs = 0, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES } = {},
+  { cwd, env, input = null, timeoutMs = 0, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES, signal = null } = {},
 ) {
+  if (signal?.aborted) {
+    return Promise.resolve({
+      code: 1,
+      timedOut: false,
+      cancelled: true,
+      wallMs: 0,
+      stdout: Buffer.alloc(0),
+      stderr: Buffer.alloc(0),
+      truncated: false,
+      spawnError: null,
+    });
+  }
   return new Promise((settle) => {
     const startedAt = Date.now();
     let child;
@@ -64,6 +76,7 @@ export function spawnBounded(
       settle({
         code: 1,
         timedOut: false,
+        cancelled: false,
         wallMs: 0,
         stdout: Buffer.alloc(0),
         stderr: Buffer.from(String(error?.message ?? error)),
@@ -80,18 +93,30 @@ export function spawnBounded(
     let timer = null;
     let hardStop = null;
     let timedOut = false;
+    let cancelled = false;
     let done = false;
 
-    const killGroup = () => {
+    const killGroup = (sig = 'SIGKILL') => {
       try {
-        process.kill(-child.pid, 'SIGKILL');
+        process.kill(-child.pid, sig);
       } catch {
         try {
-          child.kill('SIGKILL');
+          child.kill(sig);
         } catch {
           // Already gone; the close handler settles the promise.
         }
       }
+    };
+
+    const onAbort = () => {
+      if (done || cancelled) return;
+      cancelled = true;
+      killGroup('SIGTERM');
+      hardStop = setTimeout(() => {
+        killGroup('SIGKILL');
+        finish(1);
+      }, HARD_STOP_GRACE_MS);
+      hardStop.unref?.();
     };
 
     const finish = (code, spawnError = null) => {
@@ -99,11 +124,13 @@ export function spawnBounded(
       done = true;
       if (timer) clearTimeout(timer);
       if (hardStop) clearTimeout(hardStop);
+      signal?.removeEventListener?.('abort', onAbort);
       child.stdout?.destroy();
       child.stderr?.destroy();
       settle({
         code,
         timedOut,
+        cancelled,
         wallMs: Date.now() - startedAt,
         stdout: Buffer.concat(out),
         stderr: Buffer.concat(err),
@@ -111,6 +138,10 @@ export function spawnBounded(
         spawnError,
       });
     };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
 
     if (timeoutMs > 0) {
       timer = setTimeout(() => {

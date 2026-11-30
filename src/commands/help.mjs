@@ -259,6 +259,11 @@ ${CLI} studio                  the local dashboard: one loopback socket serving 
                            ephemeral one; --no-open prints the one-time URL without
                            launching a browser; reads only, nothing is written;
                            Ctrl-C closes the socket)
+${CLI} watch start [--daemon]  watch repository edits and pre-warm the live index,
+                           check cache, diagnostics, and focused gate ledger
+                           (--daemon runs detached in the background)
+${CLI} watch status            report background watcher PID and cached diagnostics
+${CLI} watch stop              stop a running background watcher daemon
 ${CLI} distill <skill|doc>     a budgeted proposal summary of a skill body or doc,
                            every claim citing the source line range it rests on
                            (writes .simt/local/distilled/<digest>.md; a proposal a

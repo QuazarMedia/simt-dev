@@ -443,7 +443,9 @@ function sameToolchain(recorded, current) {
  * record and never match: a pass on an unknown tree is not evidence for this one.
  */
 export function passEntryForGate(entries, gate, tree, { toolchain = null, gateConfigDigest: digest = null } = {}) {
-  const scoped = (entries ?? []).filter((e) => e?.gate === gate && e?.indexTree === tree);
+  const scoped = (entries ?? []).filter(
+    (e) => e?.gate === gate && (e?.indexTree === tree || (e?.phase === 'watch' && e?.tree === tree)),
+  );
   for (let i = scoped.length - 1; i >= 0; i -= 1) {
     const candidate = scoped[i];
     if (candidate.exit !== 0 || candidate.outcome === 'timeout' || candidate.outcome === 'cancelled') {

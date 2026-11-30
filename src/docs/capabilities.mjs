@@ -58,8 +58,8 @@ export const CAPABILITY_DOMAINS = [
     id: 'gates',
     name: 'Dual Gates & Evidence',
     paths: ['evidence', 'evidence check', 'evidence validate', 'agent-hook'],
-    groups: ['hooks', 'agent-hooks'],
-    when: 'Installing Git and per-harness agent hooks (`hooks`, `agent-hooks`), explaining hook policy decisions (`agent-hooks explain`), running gates manually, or validating tree-bound test receipts and commit claims (`evidence`)',
+    groups: ['hooks', 'agent-hooks', 'watch'],
+    when: 'Installing Git and per-harness agent hooks (`hooks`, `agent-hooks`), explaining hook policy decisions (`agent-hooks explain`), running a background pre-warming watcher (`watch`), running gates manually, or validating tree-bound test receipts and commit claims (`evidence`)',
   },
   {
     id: 'adoption',

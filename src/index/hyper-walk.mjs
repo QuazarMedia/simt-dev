@@ -22,7 +22,7 @@ const SEM_SEED_CAP = 5;
 
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
 
-function normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx) {
+function normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx, minCommitIdx) {
   const isObj = seedsInput && !Array.isArray(seedsInput);
   const rawCommit = (isObj ? (seedsInput.commitSeeds ?? seedsInput.seeds) : seedsInput) ?? [];
   const rawLex = (isObj ? seedsInput.lexicalSeeds : []) ?? [];
@@ -37,6 +37,7 @@ function normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx) {
     const cid = hcg.shaToCommit.get(s.sha);
     if (cid !== undefined) {
       if (maxCommitIdx !== null && hcg.cHistoryIdxs[cid] > maxCommitIdx) continue;
+      if (minCommitIdx !== null && hcg.cHistoryIdxs[cid] < minCommitIdx) continue;
       commitMass.push([cid, score]);
       commitSum += score;
     } else if (Array.isArray(s.files) && s.files.length > 0) {
@@ -111,18 +112,19 @@ export function runHyperCodeWalk(hcg, seedsInput, {
   allowPath = null,
   limit = 80,
   maxCommitIdx = null,
+  minCommitIdx = null,
 } = {}) {
   const F = hcg?.fileCount ?? 0;
   const C = hcg?.commitCount ?? 0;
   const S = hcg?.symbolCount ?? 0;
   if (F === 0) return [];
 
-  const normSeeds = normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx);
+  const normSeeds = normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx, minCommitIdx);
   if (!normSeeds) return [];
 
   const {
     fDegPowAlpha, fDegPowOut,
-    cOffsets, cTargets, cNormDenom, cHistoryIdxs,
+    cOffsets, cTargets, cWeights, cNormDenom, cHistoryIdxs,
     fCommitOffsets, fCommitTargets, fCommitWeights,
     cSymOffsets, cSymTargets,
     fSymOffsets, fSymTargets,
@@ -131,6 +133,80 @@ export function runHyperCodeWalk(hcg, seedsInput, {
     gramOffsets, gramTargets, gramWeights,
     filePaths, commitShas, symNames,
   } = hcg;
+
+  const isCausal = minCommitIdx !== null;
+  const commitBlocked = (cid) => (
+    (maxCommitIdx !== null && cHistoryIdxs[cid] > maxCommitIdx)
+    || (minCommitIdx !== null && cHistoryIdxs[cid] < minCommitIdx)
+  );
+  let causalDegPowAlpha = fDegPowAlpha;
+  let causalDegPowOut = fDegPowOut;
+  let causalCommitWeightSum = null;
+  let causalSymActive = null;
+  let causalFSymCount = null;
+  const causalCNormDenom = isCausal ? new Float64Array(C).fill(-1) : null;
+  if (isCausal) {
+    causalSymActive = new Uint8Array(S);
+    for (let s = 0; s < S; s += 1) {
+      for (let e = symCommitOffsets[s]; e < symCommitOffsets[s + 1]; e += 1) {
+        if (!commitBlocked(symCommitTargets[e])) {
+          causalSymActive[s] = 1;
+          break;
+        }
+      }
+    }
+    const rawDeg = new Float64Array(F);
+    const posDeg = [];
+    causalCommitWeightSum = new Float64Array(F);
+    causalFSymCount = new Uint32Array(F);
+    const ageShift = minCommitIdx > 0 ? (2 ** (minCommitIdx / 150)) : 1;
+    for (let f = 0; f < F; f += 1) {
+      let cDeg = 0;
+      let wSum = 0;
+      for (let e = fCommitOffsets[f]; e < fCommitOffsets[f + 1]; e += 1) {
+        const cid = fCommitTargets[e];
+        if (commitBlocked(cid)) continue;
+        cDeg += (cWeights ? cWeights[cid] * ageShift : fCommitWeights[e]);
+        wSum += fCommitWeights[e];
+      }
+      causalCommitWeightSum[f] = wSum;
+      let activeS = 0;
+      for (let e = fSymOffsets[f]; e < fSymOffsets[f + 1]; e += 1) {
+        if (causalSymActive[fSymTargets[e]]) activeS += 1;
+      }
+      causalFSymCount[f] = activeS;
+      let dDeg = (docOffsets[f + 1] - docOffsets[f]) * 0.55;
+      let gDeg = 0;
+      for (let e = gramOffsets[f]; e < gramOffsets[f + 1]; e += 1) gDeg += gramWeights[e];
+      const rd = cDeg + dDeg + gDeg + activeS * 0.60;
+      rawDeg[f] = rd;
+      if (rd > 0) posDeg.push(rd);
+    }
+    let med = 0;
+    if (posDeg.length) {
+      posDeg.sort((a, b) => a - b);
+      const mid = posDeg.length >>> 1;
+      med = posDeg.length % 2 === 1 ? posDeg[mid] : (posDeg[mid - 1] + posDeg[mid]) * 0.5;
+    }
+    const dMin = med > 0 ? med * 0.25 : 1.0;
+    causalDegPowAlpha = new Float64Array(F);
+    causalDegPowOut = new Float64Array(F);
+    for (let f = 0; f < F; f += 1) {
+      const df = Math.max(dMin, rawDeg[f]);
+      causalDegPowAlpha[f] = df ** -0.65;
+      causalDegPowOut[f] = df ** -0.35;
+    }
+  }
+  const commitDenom = (cid) => {
+    if (!isCausal) return cNormDenom[cid];
+    if (causalCNormDenom[cid] >= 0) return causalCNormDenom[cid];
+    let sum = 0;
+    for (let e = cOffsets[cid]; e < cOffsets[cid + 1]; e += 1) {
+      sum += causalDegPowAlpha[cTargets[e]];
+    }
+    causalCNormDenom[cid] = sum;
+    return sum;
+  };
 
   const p1 = new Float64Array(F);
   const v0 = new Float64Array(F);
@@ -183,11 +259,11 @@ export function runHyperCodeWalk(hcg, seedsInput, {
 
   let activeFiles = [];
   for (const [cid, mass] of normSeeds.commits) {
-    const denom = cNormDenom[cid];
+    const denom = commitDenom(cid);
     if (!(denom > 0)) continue;
     for (let e = cOffsets[cid]; e < cOffsets[cid + 1]; e += 1) {
       const f = cTargets[e];
-      const delta = mass * fDegPowAlpha[f] / denom;
+      const delta = mass * causalDegPowAlpha[f] / denom;
       p1[f] += delta;
       v0[f] += delta;
       fProb[f] += delta;
@@ -202,10 +278,10 @@ export function runHyperCodeWalk(hcg, seedsInput, {
   }
   for (const sc of normSeeds.singletonCommits) {
     let denom = 0;
-    for (const fid of sc.fids) denom += fDegPowAlpha[fid];
+    for (const fid of sc.fids) denom += causalDegPowAlpha[fid];
     if (!(denom > 0)) continue;
     for (const f of sc.fids) {
-      const delta = sc.mass * fDegPowAlpha[f] / denom;
+      const delta = sc.mass * causalDegPowAlpha[f] / denom;
       p1[f] += delta;
       v0[f] += delta;
       fProb[f] += delta;
@@ -251,8 +327,9 @@ export function runHyperCodeWalk(hcg, seedsInput, {
       const gStart = gramOffsets[f];
       const gEnd = gramOffsets[f + 1];
 
-      const hasC = fcEnd > fcStart;
-      const hasS = fsEnd > fsStart;
+      const fsCount = isCausal ? causalFSymCount[f] : (fsEnd - fsStart);
+      const hasC = isCausal ? causalCommitWeightSum[f] > 0 : fcEnd > fcStart;
+      const hasS = fsCount > 0;
       const hasD = dEnd > dStart;
       const hasG = gEnd > gStart;
       const relSum = (hasC ? 0.55 : 0) + (hasS ? 0.20 : 0) + (hasD ? 0.15 : 0) + (hasG ? 0.10 : 0);
@@ -262,10 +339,10 @@ export function runHyperCodeWalk(hcg, seedsInput, {
       const originFile = witnessSeedFile[f] >= 0 ? witnessSeedFile[f] : f;
 
       if (hasC) {
-        const wRel = keep * p * (0.55 / relSum);
+        const wRel = keep * p * (0.55 / relSum) * (isCausal ? (1 / causalCommitWeightSum[f]) : 1);
         for (let e = fcStart; e < fcEnd; e += 1) {
           const cid = fCommitTargets[e];
-          if (maxCommitIdx !== null && cHistoryIdxs[cid] > maxCommitIdx) continue;
+          if (commitBlocked(cid)) continue;
           const step = wRel * fCommitWeights[e];
           cAccum[cid] += step;
           markCommit(cid);
@@ -276,9 +353,10 @@ export function runHyperCodeWalk(hcg, seedsInput, {
         }
       }
       if (hasS) {
-        const symShare = (keep * p * (0.20 / relSum)) / (fsEnd - fsStart);
+        const symShare = (keep * p * (0.20 / relSum)) / fsCount;
         for (let e = fsStart; e < fsEnd; e += 1) {
           const sid = fSymTargets[e];
+          if (isCausal && !causalSymActive[sid]) continue;
           sAccum[sid] += symShare;
           markSym(sid);
           if (symShare > sBestMass[sid]) {
@@ -335,16 +413,23 @@ export function runHyperCodeWalk(hcg, seedsInput, {
       const scEnd = symCommitOffsets[sid + 1];
       const snStart = symNbrOffsets[sid];
       const snEnd = symNbrOffsets[sid + 1];
-      const hasSc = scEnd > scStart;
+      let activeSc = scEnd - scStart;
+      if (isCausal && activeSc > 0) {
+        activeSc = 0;
+        for (let e = scStart; e < scEnd; e += 1) {
+          if (!commitBlocked(symCommitTargets[e])) activeSc += 1;
+        }
+      }
+      const hasSc = activeSc > 0;
       const hasSn = snEnd > snStart;
       const cMass = hasSc ? (hasSn ? 0.5 * sp : sp) : 0;
       const nMass = hasSn ? (hasSc ? 0.5 * sp : sp) : 0;
 
       if (cMass > 0) {
-        const perC = cMass / (scEnd - scStart);
+        const perC = cMass / activeSc;
         for (let e = scStart; e < scEnd; e += 1) {
           const cid = symCommitTargets[e];
-          if (maxCommitIdx !== null && cHistoryIdxs[cid] > maxCommitIdx) continue;
+          if (commitBlocked(cid)) continue;
           cAccum[cid] += perC;
           markCommit(cid);
           if (perC > cBestMass[cid]) {
@@ -381,7 +466,7 @@ export function runHyperCodeWalk(hcg, seedsInput, {
       cBestSeedSha[cid] = '';
       cSeen[cid] = 0;
       if (!(cp > 1e-12)) continue;
-      const denom = cNormDenom[cid];
+      const denom = commitDenom(cid);
       if (!(denom > 0)) continue;
       const csStart = cSymOffsets[cid];
       const csEnd = cSymOffsets[cid + 1];
@@ -390,7 +475,7 @@ export function runHyperCodeWalk(hcg, seedsInput, {
 
       for (let e = cOffsets[cid]; e < cOffsets[cid + 1]; e += 1) {
         const dst = cTargets[e];
-        const step = fileShare * fDegPowAlpha[dst] / denom;
+        const step = fileShare * causalDegPowAlpha[dst] / denom;
         fNext[dst] += step;
         markFile(dst, nextActive);
         if (step > witnessBestMass[dst]) {
@@ -441,7 +526,7 @@ export function runHyperCodeWalk(hcg, seedsInput, {
     const p3 = fProb[f];
     const p1f = p1[f];
     const residual = Math.max(0, p3 - 0.55 * p1f) + 0.25 * p1f;
-    const score = round6(residual * fDegPowOut[f]);
+    const score = round6(residual * causalDegPowOut[f]);
     if (!(score > 0)) continue;
 
     const kindCode = witnessKind[f];
@@ -476,6 +561,17 @@ export function runHyperCodeWalk(hcg, seedsInput, {
   }
 
   return hits.sort((a, b) => b.score - a.score || cmp(a.path, b.path)).slice(0, limit);
+}
+
+export function applyHyperMultiFileDamp(hits, multiFileCommits) {
+  if (!(multiFileCommits < 15) || !hits.length) return hits;
+  const damp = Math.max(0, multiFileCommits / 15);
+  return hits
+    .map((h) => (h.witness?.steps?.[0]?.kind === 'commit'
+      ? { ...h, score: round6(h.score * damp) }
+      : h))
+    .filter((h) => h.score > 0)
+    .sort((a, b) => b.score - a.score || cmp(a.path, b.path));
 }
 
 export async function searchHyperWalk(root, task, {
@@ -521,14 +617,5 @@ export async function searchHyperWalk(root, task, {
     lexicalSeeds: lexicalSeeds ?? [],
     semanticSeeds: semanticSeeds ?? [],
   }, { allowPath, limit });
-  if (loaded.multiFileCommits < 15 && hits.length) {
-    const damp = Math.max(0, loaded.multiFileCommits / 15);
-    return hits
-      .map((h) => (h.witness?.steps?.[0]?.kind === 'commit'
-        ? { ...h, score: round6(h.score * damp) }
-        : h))
-      .filter((h) => h.score > 0)
-      .sort((a, b) => b.score - a.score || cmp(a.path, b.path));
-  }
-  return hits;
+  return applyHyperMultiFileDamp(hits, loaded.multiFileCommits);
 }

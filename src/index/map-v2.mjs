@@ -87,7 +87,7 @@ export function prepareMapStructure(graph) {
   return { nodes, byName, links: directionalGraph([...edges, ...cochange]) };
 }
 
-function prepareSeededStructure(graph, seedPaths) {
+export function prepareSeededStructure(graph, seedPaths) {
   if (graph.csrView && !graph._dirtyBinding) {
     return graph.csrView.seededSymbolStructure(seedPaths);
   }
@@ -236,7 +236,7 @@ function fastPathTokens(segment) {
   return tokens;
 }
 
-function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false, isMetaDoc = isMetaDocPath, limit = LIMIT } = {}) {
+export function stemBoosts(task, paths, allowPath = null, { excludeMetaDocs = false, isMetaDoc = isMetaDocPath, limit = LIMIT } = {}) {
   const raw = String(task ?? '');
   const scopeMatch = raw.trim().match(/^[a-z]+\(([^)]+)\):/i);
   const scopeTokens = scopeMatch
@@ -416,7 +416,7 @@ function dirOfPath(path) {
   return slash > 0 ? path.slice(0, slash) : '';
 }
 
-function subsystemCohesionDirs(files, seeds) {
+export function subsystemCohesionDirs(files, seeds) {
   const dirSizes = new Map();
   for (const entry of files) {
     const path = typeof entry === 'string' ? entry : entry.path;

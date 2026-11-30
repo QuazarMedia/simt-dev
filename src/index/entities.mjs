@@ -11,7 +11,7 @@ import { readGraph, searchFtsBm25F } from './store.mjs';
 
 const TERM = /\x60([^\x60\r\n]+)\x60|"([^"\r\n]+)"|(?:\.\/|\.{2}\/|\/)?[\p{L}\p{N}_$-]+(?:(?:[./]|::)[\p{L}\p{N}_$-]+)*/gu;
 const V3_METADATA = V3_BM25F_FIELDS.filter((name) => name !== 'body' && name !== 'invocations' && name !== 'string_literals');
-const V4_METADATA = BM25F_FIELDS.filter((name) => name !== 'body' && name !== 'invocations' && name !== 'string_literals');
+export const V4_METADATA = BM25F_FIELDS.filter((name) => name !== 'body' && name !== 'invocations' && name !== 'string_literals');
 const BODY = ['body'];
 
 const COMMON_SYMBOL_WORDS = new Set([
@@ -19,7 +19,7 @@ const COMMON_SYMBOL_WORDS = new Set([
   'read', 'write', 'format', 'parse', 'score', 'rank', 'limit', 'index',
 ]);
 
-function queryEntities(task) {
+export function queryEntities(task) {
   const seen = new Map();
   for (const [match, code, quoted] of String(task ?? '').normalize('NFKC').matchAll(TERM)) {
     const raw = (code ?? quoted ?? match).trim().replace(/^\.\//, '');
@@ -141,7 +141,7 @@ export function resolveEntityAnchors(task, { files = [], symbols = [], csrView =
   return resolveAnchors(task, filteredDirectory(files, symbols, terms, csrView), '', terms);
 }
 
-function resolveAnchors(task, { paths, names }, shared, precomputedTerms = null) {
+export function resolveAnchors(task, { paths, names }, shared, precomputedTerms = null) {
   const terms = precomputedTerms ?? queryEntities(task);
   const contexts = terms.map(({ raw }) => new Set(fieldQueryTerms(raw)));
   const context = new Map(fieldQueryTerms(shared).map((word) => [word, 1]));
@@ -194,7 +194,7 @@ function normalizeHits(rows) {
   return new Map(rows.map(({ path, score }) => [path, highest > 0 ? score / highest : 0]));
 }
 
-function fuseEntitySignals(anchors, metadata, body, proximity, pairs) {
+export function fuseEntitySignals(anchors, metadata, body, proximity, pairs) {
   const fieldsByPath = normalizeHits(metadata);
   const bodyByPath = normalizeHits(body);
   const paths = new Set([...anchors.keys(), ...fieldsByPath.keys(), ...bodyByPath.keys(), ...proximity.keys()]);

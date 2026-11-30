@@ -129,12 +129,7 @@ function extractCandidateTermsFromRows(anchorRows, querySet, { termDf = null, N 
   return support;
 }
 
-/**
- * Cross-Channel Consensus-Anchored Expansion (CCAE):
- * extracts terms from consensus/non-lexical anchors and emits a gated residual
- * channel that repairs vocabulary gaps without drifting confident rank-1 hits.
- */
-export async function runCcaeExpansion(root, task, {
+function prepareCcaeQuery(task, {
   bm25fHits = [],
   entityHits = [],
   commitIrHits = [],
@@ -142,14 +137,12 @@ export async function runCcaeExpansion(root, task, {
   translationHits = [],
   codeLsaHits = [],
   allFtsRows = null,
-  stats = null,
-  allowPath = null,
-  native = true,
-  translationRows = null,
 } = {}) {
   const queryTerms = fieldQueryTerms(task);
   const querySet = new Set(queryTerms);
-  if (!queryTerms.length) return { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0 };
+  if (!queryTerms.length) {
+    return { empty: true, result: { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0 } };
+  }
 
   const top1Margin = computeTop1Margin(bm25fHits);
   const cLex = Math.min(1, Math.max(0, top1Margin * 2.0));
@@ -177,8 +170,159 @@ export async function runCcaeExpansion(root, task, {
     matchedQueryTermCount,
   });
   if (!anchors.length || wCcae <= 0.06) {
+    return {
+      empty: true,
+      result: { hits: [], ccaeAnchors: anchors, ccaeTerms: [], cLex: round6(cLex), weight: wCcae, mode },
+    };
+  }
+  return { empty: false, queryTerms, querySet, anchors, mode, cLex, wCcae };
+}
+
+function finalizeCcaeExpansion({
+  querySet, anchors, mode, cLex, wCcae, anchorRows, termDf, N, ibmRows,
+  candidateRows, stats, allowPath,
+}) {
+  const supportMap = extractCandidateTermsFromRows(anchorRows, querySet, { termDf, N });
+  if (!supportMap.size) {
     return { hits: [], ccaeAnchors: anchors, ccaeTerms: [], cLex: round6(cLex), weight: wCcae, mode };
   }
+
+  const maxIbmByCode = new Map();
+  for (const row of ibmRows ?? []) {
+    if (!row?.codeTerm || !(row.p > 0)) continue;
+    const prev = maxIbmByCode.get(row.codeTerm) ?? 0;
+    if (row.p > prev) maxIbmByCode.set(row.codeTerm, row.p);
+  }
+
+  const docN = Math.max(N, 2);
+  const scoredTerms = [];
+  for (const [term, sup] of supportMap) {
+    const df = termDf?.get(term) ?? 1;
+    if (N >= 16 && df > Math.floor(0.15 * N)) continue;
+    const idf = Math.log(1 + (docN - df + 0.5) / (df + 0.5));
+    const ibmBoost = 1 + (maxIbmByCode.get(term) ?? 0);
+    scoredTerms.push({ term, score: round6(sup * idf * ibmBoost), support: sup });
+  }
+  scoredTerms.sort((a, b) => b.score - a.score || cmp(a.term, b.term));
+  const topTerms = scoredTerms.slice(0, MAX_CCAE_TERMS);
+  if (!topTerms.length) {
+    return { hits: [], ccaeAnchors: anchors, ccaeTerms: [], cLex: round6(cLex), weight: wCcae, mode };
+  }
+
+  const expandedQuery = topTerms.map((t) => t.term).join(' ');
+  const termWeightMap = new Map(topTerms.map((t) => [t.term, Math.min(1, t.score / (topTerms[0].score + 1e-9))]));
+  const expandedStats = stats ? { N: stats.N, avgdl: stats.avgdl } : null;
+  const scoredHits = scoreFtsBm25F(candidateRows ?? [], expandedQuery, {
+    fields: V3_BM25F_FIELDS,
+    stats: expandedStats,
+    termWeights: termWeightMap,
+  });
+
+  const hits = [];
+  for (const h of scoredHits) {
+    if (allowPath && !allowPath(h.path)) continue;
+    const scaled = round6(h.score * wCcae);
+    if (scaled > 0) hits.push({ path: h.path, score: scaled });
+    if (hits.length >= MAX_CCAE_HITS) break;
+  }
+
+  return {
+    hits,
+    ccaeAnchors: anchors,
+    ccaeTerms: topTerms.map((t) => t.term),
+    cLex: round6(cLex),
+    weight: wCcae,
+    mode,
+  };
+}
+
+/** Synchronous pure CCAE expansion over preloaded/in-memory FTS rows. */
+export function runCcaeExpansionSync(task, {
+  bm25fHits = [],
+  entityHits = [],
+  commitIrHits = [],
+  commitWalkHits = [],
+  translationHits = [],
+  codeLsaHits = [],
+  allFtsRows = [],
+  rowsByPath = null,
+  precomputedTermDf = null,
+  stats = null,
+  allowPath = null,
+  translationRows = null,
+} = {}) {
+  const prep = prepareCcaeQuery(task, {
+    bm25fHits, entityHits, commitIrHits, commitWalkHits, translationHits, codeLsaHits, allFtsRows,
+  });
+  if (prep.empty) return prep.result;
+  const { querySet, anchors, mode, cLex, wCcae } = prep;
+  const anchorRows = [];
+  if (rowsByPath) {
+    for (const a of anchors) {
+      const r = rowsByPath.get(a);
+      if (r) anchorRows.push(r);
+    }
+  } else {
+    const anchorSet = new Set(anchors);
+    const seen = new Set();
+    for (const r of allFtsRows ?? []) {
+      const p = r.ref ?? r.path;
+      if (anchorSet.has(p) && !seen.has(p)) {
+        seen.add(p);
+        anchorRows.push(r);
+      }
+    }
+  }
+  let termDf = precomputedTermDf;
+  let N = Math.max(stats?.N ?? 0, allFtsRows?.length ?? 0);
+  if (!termDf) {
+    termDf = new Map();
+    for (const r of allFtsRows ?? []) {
+      const seen = new Set(String(`${r.path_tokens ?? ''} ${r.symbol_names ?? ''} ${r.headings ?? ''}`).split(/\s+/));
+      for (const tok of seen) {
+        if (tok) termDf.set(tok, (termDf.get(tok) ?? 0) + 1);
+      }
+    }
+  }
+  return finalizeCcaeExpansion({
+    querySet,
+    anchors,
+    mode,
+    cLex,
+    wCcae,
+    anchorRows,
+    termDf,
+    N,
+    ibmRows: translationRows ?? [],
+    candidateRows: allFtsRows,
+    stats,
+    allowPath,
+  });
+}
+
+/**
+ * Cross-Channel Consensus-Anchored Expansion (CCAE):
+ * extracts terms from consensus/non-lexical anchors and emits a gated residual
+ * channel that repairs vocabulary gaps without drifting confident rank-1 hits.
+ */
+export async function runCcaeExpansion(root, task, {
+  bm25fHits = [],
+  entityHits = [],
+  commitIrHits = [],
+  commitWalkHits = [],
+  translationHits = [],
+  codeLsaHits = [],
+  allFtsRows = null,
+  stats = null,
+  allowPath = null,
+  native = true,
+  translationRows = null,
+} = {}) {
+  const prep = prepareCcaeQuery(task, {
+    bm25fHits, entityHits, commitIrHits, commitWalkHits, translationHits, codeLsaHits, allFtsRows,
+  });
+  if (prep.empty) return prep.result;
+  const { queryTerms, querySet, anchors, mode, cLex, wCcae } = prep;
 
   let anchorRows = [];
   let termDf = null;
@@ -239,33 +383,31 @@ export async function runCcaeExpansion(root, task, {
     }
   }
 
-  const maxIbmByCode = new Map();
-  for (const row of ibmRows ?? []) {
-    if (!row?.codeTerm || !(row.p > 0)) continue;
-    const prev = maxIbmByCode.get(row.codeTerm) ?? 0;
-    if (row.p > prev) maxIbmByCode.set(row.codeTerm, row.p);
-  }
-
-  const docN = Math.max(N, 2);
-  const scoredTerms = [];
-  for (const [term, sup] of supportMap) {
-    const df = termDf?.get(term) ?? 1;
-    if (N >= 16 && df > Math.floor(0.15 * N)) continue;
-    const idf = Math.log(1 + (docN - df + 0.5) / (df + 0.5));
-    const ibmBoost = 1 + (maxIbmByCode.get(term) ?? 0);
-    scoredTerms.push({ term, score: round6(sup * idf * ibmBoost), support: sup });
-  }
-  scoredTerms.sort((a, b) => b.score - a.score || cmp(a.term, b.term));
-  const topTerms = scoredTerms.slice(0, MAX_CCAE_TERMS);
-  if (!topTerms.length) {
-    return { hits: [], ccaeAnchors: anchors, ccaeTerms: [], cLex: round6(cLex), weight: wCcae, mode };
-  }
-
-  const expandedQuery = topTerms.map((t) => t.term).join(' ');
-  const termWeightMap = new Map(topTerms.map((t) => [t.term, Math.min(1, t.score / (topTerms[0].score + 1e-9))]));
-
   let candidateRows = allFtsRows;
   if (!Array.isArray(candidateRows) && native && root) {
+    const prePrep = extractCandidateTermsFromRows(anchorRows, querySet, { termDf, N });
+    if (!prePrep.size) {
+      return { hits: [], ccaeAnchors: anchors, ccaeTerms: [], cLex: round6(cLex), weight: wCcae, mode };
+    }
+    const maxIbmByCode = new Map();
+    for (const row of ibmRows ?? []) {
+      if (row?.codeTerm && row.p > 0 && row.p > (maxIbmByCode.get(row.codeTerm) ?? 0)) {
+        maxIbmByCode.set(row.codeTerm, row.p);
+      }
+    }
+    const docN = Math.max(N, 2);
+    const topTerms = [...prePrep.entries()]
+      .filter(([term]) => !(N >= 16 && (termDf?.get(term) ?? 1) > Math.floor(0.15 * N)))
+      .map(([term, sup]) => {
+        const df = termDf?.get(term) ?? 1;
+        const idf = Math.log(1 + (docN - df + 0.5) / (df + 0.5));
+        return { term, score: round6(sup * idf * (1 + (maxIbmByCode.get(term) ?? 0))) };
+      })
+      .sort((a, b) => b.score - a.score || cmp(a.term, b.term))
+      .slice(0, MAX_CCAE_TERMS);
+    if (!topTerms.length) {
+      return { hits: [], ccaeAnchors: anchors, ccaeTerms: [], cLex: round6(cLex), weight: wCcae, mode };
+    }
     const ftsMatch = topTerms.map((t) => `"${t.term.replaceAll('"', '""')}"`).join(' OR ');
     const { results, error } = await readSqliteBatch(root, [[
       `select s.path as ref, f.path_tokens, f.symbol_names, f.qual_names, f.signatures, f.headings, f.body, f.invocations, f.string_literals
@@ -276,26 +418,18 @@ export async function runCcaeExpansion(root, task, {
     candidateRows = (!error && Array.isArray(results?.[0])) ? results[0] : [];
   }
 
-  const scoredHits = scoreFtsBm25F(candidateRows ?? [], expandedQuery, {
-    fields: V3_BM25F_FIELDS,
-    stats,
-    termWeights: termWeightMap,
-  });
-
-  const hits = [];
-  for (const h of scoredHits) {
-    if (allowPath && !allowPath(h.path)) continue;
-    const scaled = round6(h.score * wCcae);
-    if (scaled > 0) hits.push({ path: h.path, score: scaled });
-    if (hits.length >= MAX_CCAE_HITS) break;
-  }
-
-  return {
-    hits,
-    ccaeAnchors: anchors,
-    ccaeTerms: topTerms.map((t) => t.term),
-    cLex: round6(cLex),
-    weight: wCcae,
+  return finalizeCcaeExpansion({
+    querySet,
+    anchors,
     mode,
-  };
+    cLex,
+    wCcae,
+    anchorRows,
+    termDf,
+    N,
+    ibmRows,
+    candidateRows: candidateRows ?? [],
+    stats,
+    allowPath,
+  });
 }

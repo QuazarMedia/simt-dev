@@ -1,0 +1,255 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-block-start: calc(var(--header-height) + var(--space-4));
+  background: var(--background);
+
+  .motion({ scroll-behavior: smooth; });
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  overflow-x: clip;
+  color: var(--text);
+  background: var(--background);
+  font-family: var(--font-body);
+  font-size: 1.0625rem;
+  line-height: var(--leading-normal);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color var(--medium) var(--ease-standard), color var(--medium) var(--ease-standard);
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 650;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+
+  &:lang(ar) {
+    letter-spacing: 0;
+    line-height: var(--leading-snug);
+  }
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+a {
+  color: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
+code {
+  font-size: 0.9em;
+}
+
+pre {
+  margin: 0;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+.prism__art,
+.gates__art,
+.brief-graph,
+.loop-torus,
+.step-art {
+  direction: ltr;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+ul[role="list"],
+ol[role="list"] {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+main:focus {
+  outline: none;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--violet) 35%, transparent);
+  color: var(--text);
+}
+
+.visually-hidden {
+  .visually-hidden();
+}
+
+.skip-link {
+  position: fixed;
+  inset-block-start: var(--space-3);
+  inset-inline-start: var(--space-3);
+  z-index: 1000;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-pill);
+  background: var(--gold);
+  color: oklch(19% 0.035 280deg);
+  font-weight: 700;
+  text-decoration: none;
+  transform: translateY(-200%);
+
+  &:focus-visible {
+    transform: none;
+  }
+}
+
+.container {
+  width: ~"min(100% - 2 * var(--gutter), var(--container))";
+  margin-inline: auto;
+}
+
+.section {
+  position: relative;
+  padding-block: var(--space-section);
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-end: var(--space-4);
+  color: var(--accent-text);
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+
+  &:lang(ar) {
+    letter-spacing: 0;
+    font-size: 0.95rem;
+  }
+}
+
+.section-head {
+  max-width: 46rem;
+  margin-block-end: clamp(40px, 6vw, 72px);
+}
+
+.section-title {
+  font-size: clamp(2rem, 1.3rem + 2.6vw, 3.4rem);
+}
+
+.section-lede {
+  margin-block-start: var(--space-5);
+  color: var(--text-muted);
+  font-size: 1.15rem;
+  max-width: 60ch;
+}
+
+.icon {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+}
+
+.icon--flip {
+  transform: scaleX(var(--flip));
+}
+
+// Copy buttons stay hidden without JS so no-JS visitors never see a dead control.
+:root:not(.js) .copy-btn {
+  display: none;
+}
+
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  flex: none;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    color var(--fast) var(--ease-standard),
+    background-color var(--fast) var(--ease-standard),
+    border-color var(--fast) var(--ease-standard),
+    transform var(--fast) var(--ease-standard);
+
+  &:hover {
+    color: var(--text);
+    background: var(--state-hover);
+    border-color: var(--outline-strong);
+  }
+
+  &:active {
+    transform: scale(0.95);
+  }
+
+  .copy-btn__check {
+    display: none;
+  }
+
+  &.is-copied {
+    color: var(--mint);
+    border-color: color-mix(in oklab, var(--mint) 48%, transparent);
+    background: color-mix(in oklab, var(--mint) 12%, transparent);
+
+    .copy-btn__copy {
+      display: none;
+    }
+
+    .copy-btn__check {
+      display: inline-flex;
+    }
+  }
+
+  @media (forced-colors: active) {
+    border-color: ButtonText;
+    color: ButtonText;
+
+    &.is-copied {
+      border-color: Highlight;
+      color: Highlight;
+    }
+  }
+}

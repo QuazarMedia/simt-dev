@@ -1,0 +1,17 @@
+<section class="finale" aria-labelledby="finale-title" data-ambient>
+  <div class="finale__corona" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+  <div class="container finale__inner" data-reveal>
+    {{> mark class="finale__mark"}}
+    <h2 class="finale__title" id="finale-title">{{t "finale.title"}}</h2>
+    <p class="finale__body">{{t "finale.body"}}</p>
+    <div class="finale__actions">
+      <a class="button button--primary button--xl button--halo" href="#install">
+        <span>{{t "finale.cta"}}</span>{{icon "arrow-right" class="icon--flip"}}
+      </a>
+      <a class="button button--outline button--xl" href="{{links.github}}" target="_blank" rel="noopener noreferrer">
+        {{icon "code-2"}}<span>{{t "finale.secondary"}}</span>
+      </a>
+    </div>
+    <p class="finale__fine">{{t "finale.fine"}}</p>
+  </div>
+</section>

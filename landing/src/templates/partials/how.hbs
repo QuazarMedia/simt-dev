@@ -1,0 +1,21 @@
+<section class="section how" id="how" aria-labelledby="how-title" data-ambient>
+  <div class="container">
+    {{> section-head key="how" id="how" lede=true}}
+    <ol class="how__steps stagger" role="list">
+      {{#each content.steps}}
+        <li class="how-step how-step--{{id}} card card--rim" data-reveal>
+          <div class="how-step__visual" aria-hidden="true">
+            {{> (concat "step-" id)}}
+          </div>
+          <div class="how-step__copy">
+            <span class="how-step__index" aria-hidden="true">{{step @index}}</span>
+            <h3 class="how-step__title">{{icon this.icon class="how-step__icon"}}{{t "how.steps" id "title"}}</h3>
+            <p>{{t "how.steps" id "body"}}</p>
+            <code class="how-step__cmd" dir="ltr">{{command}}</code>
+            <p class="how-step__detail">{{t "how.steps" id "detail"}}</p>
+          </div>
+        </li>
+      {{/each}}
+    </ol>
+  </div>
+</section>

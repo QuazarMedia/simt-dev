@@ -1,0 +1,280 @@
+.install__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(24px, 4vw, 48px);
+
+  @media (width < 920px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.install__channels {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.install__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.install-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    color var(--fast) var(--ease-standard),
+    background-color var(--fast) var(--ease-standard),
+    border-color var(--fast) var(--ease-standard);
+
+  input[type="radio"] {
+    .visually-hidden();
+  }
+
+  &:hover {
+    color: var(--text);
+    border-color: var(--outline-strong);
+  }
+
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  &:has(input:checked) {
+    border-color: color-mix(in oklab, var(--ember) 60%, transparent);
+    background: color-mix(in oklab, var(--ember) 12%, var(--surface));
+    color: var(--text);
+
+    .install-tab__icon,
+    .icon {
+      color: var(--ember);
+    }
+  }
+
+  &__icon {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  @media (forced-colors: active) {
+    border-color: ButtonText;
+
+    &:has(input:checked) {
+      border-color: Highlight;
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
+}
+
+.install-panel {
+  .glass();
+
+  display: none;
+  gap: var(--space-4);
+  padding: clamp(20px, 3vw, 28px);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--elevation-2);
+
+  @media (forced-colors: active) {
+    background: Canvas;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+}
+
+.install:has(input[name="install-channel"][value="npm"]:checked) .install-panel[data-channel="npm"],
+.install:has(input[name="install-channel"][value="brew"]:checked) .install-panel[data-channel="brew"],
+.install:has(input[name="install-channel"][value="pypi"]:checked) .install-panel[data-channel="pypi"],
+.install:has(input[name="install-channel"][value="binary"]:checked) .install-panel[data-channel="binary"] {
+  display: grid;
+}
+
+.install-panel__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.install-panel__label {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.install-panel__needs {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.install-panel__cmd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface-terminal);
+
+  [dir="rtl"] & {
+    padding: 10px 16px 10px 12px;
+  }
+
+  code {
+    overflow-x: auto;
+    color: var(--text);
+    font-size: 0.88rem;
+    white-space: nowrap;
+    direction: ltr;
+    unicode-bidi: isolate;
+
+    &::before {
+      content: "$ ";
+      color: var(--ember);
+      user-select: none;
+    }
+  }
+
+  &--alt {
+    border-style: dashed;
+    background: var(--surface-subtle);
+
+    code::before {
+      color: var(--text-faint);
+    }
+  }
+}
+
+.install-panel__alt {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.install-panel__alt-label {
+  color: var(--text-faint);
+  font-size: 0.86rem;
+}
+
+.install-panel__note {
+  color: var(--text-muted);
+  font-size: 0.96rem;
+}
+
+.quickstart {
+  --card-radius: var(--radius-xl);
+  --card-surface: var(--surface);
+  --card-border: var(--outline);
+  --card-shadow: var(--elevation-4);
+  --card-accent: var(--violet);
+  --card-glow: color-mix(in oklab, var(--violet) 16%, transparent);
+
+  overflow: hidden;
+  padding: clamp(20px, 3vw, 28px);
+
+  .lite({ --card-shadow: var(--elevation-2); });
+
+  &__title {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-block-end: var(--space-5);
+    font-size: 1.15rem;
+
+    .icon {
+      color: var(--violet);
+    }
+  }
+
+  &__steps {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    gap: var(--space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__step {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  &__meta {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  &__num {
+    color: var(--violet);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+
+  &__comment {
+    color: var(--text-muted);
+    font-size: 0.9rem;
+  }
+
+  &__cmd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 8px 10px 8px 14px;
+    border: 1px solid var(--outline);
+    border-radius: var(--radius-md);
+    background: var(--surface-terminal);
+
+    [dir="rtl"] & {
+      padding: 8px 14px 8px 10px;
+    }
+
+    code {
+      overflow-x: auto;
+      color: var(--text);
+      font-size: 0.84rem;
+      white-space: nowrap;
+      direction: ltr;
+      unicode-bidi: isolate;
+
+      &::before {
+        content: "$ ";
+        color: var(--violet);
+        user-select: none;
+      }
+    }
+  }
+
+  @media (forced-colors: active) {
+    background: Canvas;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+}

@@ -1,0 +1,37 @@
+<section class="hero" aria-labelledby="hero-title" data-ambient>
+  <div class="hero__sky" aria-hidden="true"></div>
+  <div class="container hero__grid">
+    <div class="hero__copy stagger">
+      <p class="eyebrow" data-reveal><span class="eyebrow__pulse" aria-hidden="true"></span>{{t "hero.eyebrow"}}</p>
+      <h1 class="hero__title" id="hero-title" data-reveal>
+        <span class="hero__title-display">{{t "hero.titleLead"}} <span class="hero__title-accent">{{t "hero.titleAccent"}}</span></span>
+        <span class="hero__title-tail">{{t "hero.titleTail"}}</span>
+      </h1>
+      <p class="hero__lede" data-reveal>{{t "hero.lede"}}</p>
+      <div class="hero__actions" data-reveal>
+        <a class="button button--primary button--large" href="#install">
+          <span>{{t "hero.cta"}}</span>{{icon "arrow-right" class="icon--flip"}}
+        </a>
+        <a class="button button--ghost button--large" href="#brief">{{t "hero.secondary"}}</a>
+      </div>
+      <div class="hero__cmd" data-reveal>
+        <code dir="ltr">npm i -g simt-dev</code>
+        <button
+          type="button"
+          class="copy-btn"
+          data-copy="npm i -g simt-dev"
+          aria-label="{{text "a11y.copyCommand"}}"
+        >
+          {{icon "copy" class="copy-btn__copy"}}{{icon "check" class="copy-btn__check"}}
+        </button>
+        <span class="visually-hidden" data-copy-status aria-live="polite"></span>
+      </div>
+      <ul class="hero__facts" role="list" data-reveal>
+        {{#each (list "hero.facts")}}
+          <li><span class="hero__fact-dot" aria-hidden="true"></span>{{fmt this}}</li>
+        {{/each}}
+      </ul>
+    </div>
+    {{> prism}}
+  </div>
+</section>

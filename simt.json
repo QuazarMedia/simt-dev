@@ -13,7 +13,8 @@
       "excludeTextFiles": true,
       "exclude": [
         "graph/skills.graph.json",
-        "package-lock.json"
+        "package-lock.json",
+        "landing/package-lock.json"
       ]
     }
   },

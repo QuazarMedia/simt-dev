@@ -1,0 +1,292 @@
+.hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  min-height: 100svh;
+  padding-block: calc(var(--header-height) + 40px) 56px;
+  overflow: clip;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    background:
+      radial-gradient(52% 48% at 76% 40%, var(--nebula-b), transparent 70%),
+      radial-gradient(46% 44% at 14% 20%, var(--nebula-a), transparent 70%),
+      radial-gradient(44% 38% at 56% 92%, var(--nebula-c), transparent 72%);
+  }
+
+  @media (forced-colors: active) {
+    &::before {
+      display: none;
+    }
+  }
+}
+
+// Architectural grid and star dust confined to the outer rim, drifting only in full motion.
+.hero__sky {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse at 52% 46%, transparent 46%, #000 86%);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -260px 0 0;
+    background-image:
+      linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px),
+      radial-gradient(1.3px 1.3px at 28px 42px, var(--star), transparent),
+      radial-gradient(1.1px 1.1px at 140px 96px, var(--star), transparent),
+      radial-gradient(1.5px 1.5px at 214px 172px, color-mix(in oklab, var(--mint) 65%, transparent), transparent),
+      radial-gradient(1.3px 1.3px at 84px 216px, color-mix(in oklab, var(--violet) 72%, transparent), transparent),
+      radial-gradient(1.2px 1.2px at 196px 26px, color-mix(in oklab, var(--ember) 65%, transparent), transparent);
+    background-size: 65px 65px, 65px 65px, 260px 260px, 260px 260px, 260px 260px, 260px 260px, 260px 260px;
+
+    .motion({ animation: hero-sky-drift 140s linear infinite; });
+    .lite({ animation: none; });
+  }
+
+  @media (forced-colors: active) {
+    display: none;
+  }
+}
+
+@keyframes hero-sky-drift {
+  to {
+    transform: translate3d(0, 260px, 0);
+  }
+}
+
+.hero__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(32px, 5vw, 72px);
+
+  @media (width < 960px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.eyebrow__pulse {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mint);
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    border: 2px solid var(--mint);
+    opacity: 0;
+
+    .motion({ animation: hero-pulse 2.4s var(--ease-entrance) infinite; });
+    .lite({ animation: none; });
+  }
+}
+
+@keyframes hero-pulse {
+  from {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(3);
+  }
+}
+
+.hero__title {
+  font-weight: 650;
+}
+
+.hero__title-display {
+  display: block;
+  font-size: clamp(2.9rem, 1.45rem + 5.8vw, 6.2rem);
+  line-height: 0.96;
+  letter-spacing: -0.045em;
+
+  &:lang(ar) {
+    font-size: clamp(2.6rem, 1.4rem + 5vw, 5.4rem);
+    line-height: 1.25;
+    letter-spacing: 0;
+  }
+}
+
+.hero__title-accent {
+  position: relative;
+  display: inline-block;
+  padding-block-end: 0.08em;
+  background: linear-gradient(105deg, var(--ember), var(--violet) 48%, var(--mint));
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+
+  .motion({ animation: hero-accent-flow 10s ease-in-out infinite alternate; });
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0.03em;
+    inset-block-end: -0.02em;
+    height: 0.07em;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(90deg, var(--ember), var(--violet), var(--mint));
+    transform-origin: var(--origin, left) center;
+    opacity: 0.85;
+
+    .motion({ animation: hero-underline-in 1.3s 0.4s var(--ease-emphasis) both; });
+  }
+
+  [dir="rtl"] &::after {
+    --origin: right;
+  }
+
+  @media (forced-colors: active) {
+    background: none;
+    color: CanvasText;
+
+    &::after {
+      background: Highlight;
+    }
+  }
+}
+
+@keyframes hero-accent-flow {
+  to {
+    background-position: 100% 0;
+  }
+}
+
+@keyframes hero-underline-in {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.hero__title-tail {
+  display: block;
+  max-width: 26ch;
+  margin-block-start: var(--space-6);
+  font-size: clamp(1.25rem, 1rem + 0.95vw, 1.75rem);
+  font-weight: 500;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+
+  &:lang(ar) {
+    letter-spacing: 0;
+    line-height: 1.5;
+  }
+}
+
+.hero__lede {
+  max-width: 54ch;
+  margin-block-start: var(--space-5);
+  color: var(--text-muted);
+  font-size: 1.15rem;
+}
+
+.hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block-start: var(--space-8);
+}
+
+.hero__cmd {
+  .glass();
+
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: 100%;
+  min-height: var(--target-min);
+  margin-block-start: var(--space-5);
+  padding: 6px 8px 6px 18px;
+  border-radius: var(--radius-pill);
+  box-shadow: var(--elevation-2);
+
+  [dir="rtl"] & {
+    padding: 6px 18px 6px 8px;
+  }
+
+  code {
+    overflow-x: auto;
+    color: var(--text);
+    font-size: 0.92rem;
+    white-space: nowrap;
+    direction: ltr;
+    unicode-bidi: isolate;
+
+    &::before {
+      content: "$ ";
+      color: var(--mint);
+      user-select: none;
+    }
+  }
+
+  .lite({ box-shadow: none; });
+
+  @media (forced-colors: active) {
+    background: Canvas;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+}
+
+.hero__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin-block-start: var(--space-6);
+  padding: 0;
+  list-style: none;
+  color: var(--text-faint);
+  font-size: 0.92rem;
+
+  li {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  li:nth-child(1) {
+    --hue: var(--ember);
+  }
+
+  li:nth-child(2) {
+    --hue: var(--violet);
+  }
+
+  li:nth-child(3) {
+    --hue: var(--mint);
+  }
+}
+
+.hero__fact-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hue, var(--mint));
+  box-shadow: 0 0 10px var(--hue, var(--mint));
+
+  .lite({ box-shadow: none; });
+
+  @media (forced-colors: active) {
+    background: CanvasText;
+    box-shadow: none;
+  }
+}

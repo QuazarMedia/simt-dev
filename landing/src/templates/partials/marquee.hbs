@@ -1,0 +1,17 @@
+<section class="marquee" aria-labelledby="marquee-title" data-ambient>
+  <h2 class="marquee__title" id="marquee-title">{{t "marquee.label"}}</h2>
+  <div class="marquee__viewport">
+    <div class="marquee__rail">
+      <ul class="marquee__track" role="list">
+        {{#each (list "marquee.items")}}
+          <li class="marquee__item">{{fmt this}}</li>
+        {{/each}}
+      </ul>
+      <ul class="marquee__track marquee__track--clone" role="list" aria-hidden="true">
+        {{#each (list "marquee.items")}}
+          <li class="marquee__item">{{fmt this}}</li>
+        {{/each}}
+      </ul>
+    </div>
+  </div>
+</section>

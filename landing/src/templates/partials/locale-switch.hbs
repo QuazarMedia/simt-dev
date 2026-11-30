@@ -1,0 +1,15 @@
+<nav class="locale-switch" aria-label="{{text "a11y.language"}}">
+  <label class="visually-hidden" for="locale-switch-select">{{text "a11y.language"}}</label>
+  <select class="locale-switch__select" data-locale-select id="locale-switch-select">
+    {{#each alternates}}
+      <option value="{{path}}" hreflang="{{hreflang}}" lang="{{hreflang}}" {{#if current}}selected{{/if}}>{{name}}</option>
+    {{/each}}
+  </select>
+  <noscript>
+    <div class="locale-switch__links">
+      {{#each alternates}}
+        <a href="{{path}}" lang="{{hreflang}}" hreflang="{{hreflang}}"{{#if current}} aria-current="page"{{/if}}>{{name}}</a>
+      {{/each}}
+    </div>
+  </noscript>
+</nav>

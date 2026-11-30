@@ -1,0 +1,68 @@
+<section class="section surfaces" id="surfaces" aria-labelledby="surfaces-title">
+  <div class="container">
+    {{> section-head key="surfaces" id="surfaces" lede=true}}
+
+    <div class="surfaces__switcher" data-reveal>
+      <fieldset class="surfaces__tabs">
+        <legend class="visually-hidden">{{t "surfaces.title"}}</legend>
+        {{#each content.surfaceTabs}}
+          <label class="surface-tab">
+            <input
+              type="radio"
+              name="surface-tab"
+              value="{{id}}"
+              aria-labelledby="surface-{{id}}-label"
+              {{#if (eq @index 0)}}checked{{/if}}
+            />
+            <span class="surface-tab__icon" aria-hidden="true">{{icon this.icon}}</span>
+            <span class="surface-tab__label" id="surface-{{id}}-label">{{t "surfaces.tabs" id "label"}}</span>
+          </label>
+        {{/each}}
+      </fieldset>
+
+      <div class="surfaces__panels">
+        {{#each content.surfaceTabs}}
+          <article class="surface-panel card card--rim" data-surface="{{id}}">
+            <div class="surface-panel__copy">
+              <div class="surface-panel__head">
+                <span class="surface-panel__icon" aria-hidden="true">{{icon this.icon}}</span>
+                <h3>{{t "surfaces.tabs" id "title"}}</h3>
+              </div>
+              <p>{{t "surfaces.tabs" id "body"}}</p>
+              <div class="surface-panel__cmd">
+                <code dir="ltr">{{command}}</code>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy="{{command}}"
+                  aria-label="{{text "a11y.copyCommand"}}"
+                >
+                  {{icon "copy" class="copy-btn__copy"}}{{icon "check" class="copy-btn__check"}}
+                </button>
+                <span class="visually-hidden" data-copy-status aria-live="polite"></span>
+              </div>
+            </div>
+            <pre class="surface-panel__term" dir="ltr"><code>{{#each lines}}{{this}}{{#unless @last}}&#10;{{/unless}}{{/each}}</code></pre>
+          </article>
+        {{/each}}
+      </div>
+    </div>
+
+    <div class="ecosystems card card--outline" data-reveal>
+      <div class="ecosystems__head">
+        <div>
+          <h3 class="ecosystems__title">{{t "surfaces.ecosystems.title"}}</h3>
+          <p class="ecosystems__sub">{{t "surfaces.ecosystems.subtitle"}}</p>
+        </div>
+        <a class="button button--ghost button--small ecosystems__link" href="{{links.ecosystems}}" target="_blank" rel="noopener noreferrer">
+          <span>{{t "surfaces.ecosystems.more"}}</span>{{icon "arrow-right" class="icon--flip"}}
+        </a>
+      </div>
+      <div class="ecosystems__grid">
+        {{#each content.ecosystems}}
+          <span class="eco-pill eco-pill--{{group}}" dir="ltr">{{label}}</span>
+        {{/each}}
+      </div>
+    </div>
+  </div>
+</section>

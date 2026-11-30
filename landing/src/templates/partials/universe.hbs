@@ -1,0 +1,28 @@
+<section class="section universe" id="simt" aria-labelledby="universe-title" data-ambient>
+  <div class="container">
+    <div class="universe__card card card--rim" data-reveal>
+      <div class="universe__visual" aria-hidden="true">
+        <span class="universe__halo"></span>
+        <span class="universe__dial"></span>
+        {{> mark class="universe__mark"}}
+      </div>
+      <div class="universe__copy">
+        <p class="eyebrow">{{t "universe.eyebrow"}}</p>
+        <h2 class="section-title" id="universe-title">{{t "universe.title"}}</h2>
+        <p>{{t "universe.body"}}</p>
+        <div class="universe__actions">
+          <a class="button button--outline" href="{{links.github}}" target="_blank" rel="noopener noreferrer">
+            {{icon "code-2"}}<span>{{t "universe.github"}}</span>
+          </a>
+          <a class="button button--ghost" href="{{links.simt}}" target="_blank" rel="noopener noreferrer">
+            <span>{{t "universe.site"}}</span>{{icon "arrow-right" class="icon--flip"}}
+          </a>
+          <a class="button button--ghost" href="{{links.social}}" target="_blank" rel="noopener noreferrer">
+            <span>{{t "universe.social"}}</span>{{icon "arrow-right" class="icon--flip"}}
+          </a>
+        </div>
+        <p class="universe__note">{{t "universe.note"}}</p>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,377 @@
+{
+  "meta": {
+    "title": "{brand} — Intelligence amplifier for AI coding agents",
+    "description": "Deterministic, local-first CLI and read-only MCP server that projects repository rules, builds a local SQLite FTS5 code graph, delivers token-budgeted task briefs, and enforces verifiable Git and agent checkpoints.",
+    "ogImageAlt": "{brand}: rules, skills, decisions, and a local code graph flowing into a deterministic core exposed via CLI, MCP, and hooks",
+    "languageName": "English"
+  },
+  "a11y": {
+    "skip": "Skip to main content",
+    "primaryNav": "Primary navigation",
+    "footerNav": "Footer navigation",
+    "language": "Language",
+    "home": "{brand} home",
+    "themeToLight": "Switch to light theme",
+    "themeToDark": "Switch to dark theme",
+    "motionPause": "Pause animations",
+    "motionPlay": "Play animations",
+    "scrollToTop": "Back to top",
+    "copyCommand": "Copy command",
+    "copied": "Copied"
+  },
+  "nav": {
+    "how": "How it works",
+    "brief": "Task briefs",
+    "gates": "Checkpoints",
+    "surfaces": "Surfaces",
+    "faq": "FAQ",
+    "cta": "Install"
+  },
+  "hero": {
+    "eyebrow": "Open-source · Apache-2.0 · Local-first",
+    "titleLead": "Give coding agents",
+    "titleAccent": "a codebase",
+    "titleTail": "they can act on",
+    "lede": "{brand} reads your repository's build files, projects native rules for every agent harness, builds a local SQLite FTS5 code graph, and enforces verifiable checkpoints before and after edits—with zero runtime dependencies.",
+    "cta": "Install {cli}",
+    "secondary": "How it works",
+    "facts": [
+      "Zero runtime dependencies",
+      "30+ detected ecosystems",
+      "Deterministic CLI & read-only MCP"
+    ],
+    "prismLabel": "Architecture diagram: rules, skills, decisions, and local code graph enter one deterministic core exposed through CLI, MCP, and hooks.",
+    "prism": {
+      "inputs": {
+        "rules": "Rules",
+        "skills": "Skills",
+        "decisions": "Decisions",
+        "graph": "Code graph"
+      },
+      "core": "Deterministic core",
+      "portals": {
+        "cli": "CLI",
+        "mcp": "MCP",
+        "hooks": "Hooks"
+      },
+      "cards": {
+        "brief": {
+          "tag": "Orient",
+          "title": "Bounded task briefs",
+          "meta": "Files, tests & ADRs within a token budget"
+        },
+        "gate": {
+          "tag": "Verify",
+          "title": "Dual checkpoints",
+          "meta": "Agent-tool remedies & Git evidence ledger"
+        },
+        "surfaces": {
+          "tag": "Adopt",
+          "title": "One core, many doors",
+          "meta": "CLI, MCP stdio, hooks, worktrees & Studio"
+        }
+      }
+    }
+  },
+  "marquee": {
+    "label": "Supported agent harnesses and detected ecosystems",
+    "items": [
+      "Claude Code",
+      "Cursor",
+      "Codex",
+      "Gemini CLI",
+      "GitHub Copilot",
+      "OpenCode",
+      "TypeScript",
+      "Python & uv",
+      "Rust",
+      "Go",
+      "Kotlin & Gradle",
+      "Swift",
+      "Flutter",
+      "Cloudflare Workers",
+      "Terraform",
+      "Docker"
+    ]
+  },
+  "how": {
+    "eyebrow": "Workflow",
+    "title": "Four commands from raw repo to governed agent loop",
+    "lede": "Every writer previews by default until you pass --yes, and every write is reversible with {cli} undo.",
+    "steps": {
+      "init": {
+        "title": "Detect & project rules",
+        "body": "Reads manifests and lockfiles across 30+ ecosystems to write native rules into AGENTS.md, CLAUDE.md, .cursor/rules/, .gemini/, Copilot, and OpenCode.",
+        "detail": "Pre-checks runnable tools before seeding gates"
+      },
+      "index": {
+        "title": "Build the local code graph",
+        "body": "Indexes git blobs, AST symbols, import/test edges, and governing ADRs into a local SQLite FTS5 store on disk.",
+        "detail": "Offline, deterministic, zero external services"
+      },
+      "brief": {
+        "title": "Orient before exploring",
+        "body": "Assembles ranked source files, covering tests, active ADRs, and exact runner commands inside a bounded token budget.",
+        "detail": "Replaces blind directory walks with directed context"
+      },
+      "gate": {
+        "title": "Run mapped checks & record evidence",
+        "body": "Executes declared lint, format, and import-closure tests for the changed files and stamps the passing tree SHA.",
+        "detail": "Pre-push skips redundant re-runs on verified trees"
+      }
+    }
+  },
+  "brief": {
+    "eyebrow": "Context with direction",
+    "title": "One bounded brief instead of a blind search",
+    "lede": "Inspect how {cli} ranks files, covering tests, governing decisions, and runner commands from your repository graph before an agent reads a single line.",
+    "legend": "Select a scenario to trace its graph route",
+    "graphLabel": "Interactive repository code graph showing active files, tests, and decision records for the selected scenario",
+    "packetLabels": {
+      "files": "Files",
+      "tests": "Tests",
+      "decisions": "Decisions",
+      "commands": "Commands"
+    },
+    "scenarios": {
+      "bugfix": {
+        "label": "Bugfix brief",
+        "summary": "Ranks the failing handler, session store, covering tests, and atomic token rotation ADR inside a tight token budget.",
+        "tag": "Token-budgeted packet"
+      },
+      "feature": {
+        "label": "Feature brief",
+        "summary": "Surfaces the webhook router, constant-time HMAC helper, verification tests, and edge security ADR before scaffolding begins.",
+        "tag": "Guided implementation"
+      },
+      "impact": {
+        "label": "Symbol impact",
+        "summary": "Traces direct dependents, middleware callers, route handlers, and closure tests reachable from a modified auth module.",
+        "tag": "Blast-radius trace"
+      }
+    }
+  },
+  "gates": {
+    "eyebrow": "Checkpoints that act",
+    "title": "Catch drift at the tool call, prove checks at Git time",
+    "lede": "Rules written in markdown are suggestions until a checkpoint runs. {brand} places deterministic gates before supported agent edits and at commit or push time.",
+    "diagramLabel": "Dual-checkpoint flow: an action passes before-tool agent hooks with actionable remedies and Git-time hooks backed by an evidence ledger.",
+    "diagram": {
+      "action": "Proposed edit or commit",
+      "beforeTools": "Before tool calls",
+      "blocked": "Blocked with remedy",
+      "remedy": "Exact command & file fix",
+      "atGit": "At Git commit & push",
+      "verified": "Tree SHA stamped in ledger"
+    },
+    "cards": {
+      "agent": {
+        "title": "Agent-tool checkpoints",
+        "body": "Intercepts supported tool calls before unsafe writes or forbidden runners run, returning an actionable remedy the agent can follow immediately."
+      },
+      "git": {
+        "title": "Git-time gates",
+        "body": "Installs POSIX hooks that run only the format, lint, and import-closure tests your repository declares and can actually execute."
+      },
+      "evidence": {
+        "title": "Tree-SHA evidence ledger",
+        "body": "Records which checks passed against which Git tree SHA so pre-push can skip redundant full-suite re-runs when the tree is unchanged."
+      }
+    }
+  },
+  "loop": {
+    "eyebrow": "Close the feedback loop",
+    "title": "Turn every resolved failure into sharper future briefs",
+    "lede": "Capture failure-to-fix lesson candidates from real runs, keep humans in charge of promotion, and benchmark context strategies against your own Git history.",
+    "diagramLabel": "Feedback loop: mapped test runs feed the evidence ledger, which surfaces lesson candidates for human review before entering future task briefs.",
+    "reviewBadge": "Human review required before promotion",
+    "caption": "Optional local models are off by default and only propose candidates—deterministic rules and human review decide what ships.",
+    "note": "Use {cli} bench to replay historical commits and measure context choices on your own codebase—no generic benchmark claims.",
+    "stations": {
+      "test": {
+        "title": "Run & observe",
+        "body": "Execute focused tests and gates on the working tree and capture structured failure and recovery signals."
+      },
+      "record": {
+        "title": "Log evidence",
+        "body": "Store test outcomes, tree SHAs, and failure-to-fix pairs locally with {cli} evidence and {cli} lessons."
+      },
+      "learn": {
+        "title": "Review & promote",
+        "body": "Inspect candidate lessons as a team and promote verified takeaways without automatic rule drift."
+      },
+      "brief": {
+        "title": "Enrich next brief",
+        "body": "Promoted lessons surface automatically inside future {cli} brief packets for matching paths and tasks."
+      }
+    }
+  },
+  "surfaces": {
+    "eyebrow": "One core, many doors",
+    "title": "Every surface calls the exact same logic",
+    "lede": "Whether an engineer drives {cli} in a terminal, an IDE connects over read-only MCP stdio, or parallel agents work in isolated worktrees, the answers never diverge.",
+    "legend": "Switch surface to inspect its workflow",
+    "tabs": {
+      "cli": {
+        "label": "CLI & Studio",
+        "title": "Deterministic commands and a local dashboard",
+        "body": "Run {cli} brief, {cli} why, {cli} impact, and {cli} gate directly in your shell, or launch {cli} studio to inspect the graph, lessons, and evidence locally."
+      },
+      "mcp": {
+        "label": "Read-only MCP",
+        "title": "Zero-network JSON-RPC over stdio",
+        "body": "Expose brief, why, impact, status, rules_why, and evidence to Cursor, Claude Code, Codex, and other MCP clients without mutating the workspace."
+      },
+      "worktrees": {
+        "label": "Worktrees & slices",
+        "title": "Isolated Git worktrees per task slice",
+        "body": "Use {cli} slice start and {cli} slice finish to assign disjoint lanes across worktrees, run gates before merging, and clean up automatically."
+      }
+    },
+    "ecosystems": {
+      "title": "30+ ecosystems via data-driven records",
+      "subtitle": "New languages and frameworks arrive as declarative probes and rule profiles—never product-specific branches in engine code.",
+      "more": "Plus Maven, Ruby, Elixir, PHP, C/C++, Erlang, OpenTofu, Dev Containers, and any AGENTS.md reader."
+    }
+  },
+  "principles": {
+    "eyebrow": "Engineering guarantees",
+    "title": "Built to stay boring, inspectable, and fast",
+    "lede": "Every design choice trades magic for reproducibility so teams can audit what their agents see and why a gate passed.",
+    "items": {
+      "deterministic": {
+        "title": "Deterministic ranking",
+        "body": "Context scores come from path proximity, symbols, keywords, test edges, and ADR links—reproducible across runs with no model calls."
+      },
+      "zeroDeps": {
+        "title": "Zero runtime dependencies",
+        "body": "Ships with an empty production dependency tree on Node >= 24.0.0 using built-in SQLite FTS5, keeping installs lean and auditable."
+      },
+      "preview": {
+        "title": "Preview before write",
+        "body": "Repository writers show their plan first and apply only with --yes, while {cli} undo cleanly reverses generated changes."
+      },
+      "multiHarness": {
+        "title": "Harness-neutral projection",
+        "body": "Write repository truth once and project into AGENTS.md, CLAUDE.md, .cursor/rules/, .gemini/, Copilot, and OpenCode without drift."
+      },
+      "localFirst": {
+        "title": "Local-first by default",
+        "body": "Code graphs, evidence ledgers, and Studio run entirely on your machine on macOS and Linux (WSL2 on Windows) with no telemetry."
+      },
+      "honestGates": {
+        "title": "Honest, runnable gates",
+        "body": "Never seeds a check your machine cannot execute. Every gate maps to an installed runner and real manifest script."
+      }
+    }
+  },
+  "install": {
+    "eyebrow": "Get started",
+    "title": "Install once, adopt any repository in four commands",
+    "lede": "Pick the distribution channel that fits your machine—every channel delivers the same {cli} binary and deterministic core.",
+    "legend": "Four official channels · macOS & Linux (WSL2 on Windows)",
+    "altLabel": "Or locally per repo:",
+    "quickstartTitle": "First-run quickstart",
+    "note": "Pin your adopted version in CI or package.json so rule projections stay consistent across your team.",
+    "channels": {
+      "npm": {
+        "label": "npm",
+        "needs": "Node >= 24.0.0",
+        "note": "Install globally or as a project devDependency in Node repositories."
+      },
+      "brew": {
+        "label": "Homebrew",
+        "needs": "macOS or Linuxbrew · self-contained",
+        "note": "Formula fetches the signed release binary with its bundled Node runtime."
+      },
+      "pypi": {
+        "label": "PyPI",
+        "needs": "Python >= 3.9 & Node >= 24.0.0 (or [node] extra)",
+        "note": "Zero-dependency launcher ideal for Python and uv-managed workspaces."
+      },
+      "binary": {
+        "label": "Release binary",
+        "needs": "macOS arm64/x64 or Linux x64 · no runtime needed",
+        "note": "Single executable with bundled Node 24 runtime and SHA-256 verification."
+      }
+    },
+    "quickstart": {
+      "preview": "Preview detected stacks, rule targets, and runnable gates",
+      "apply": "Write projected rule files and gate manifest",
+      "index": "Build the local SQLite FTS5 code and ADR graph",
+      "brief": "Generate a bounded brief for a real task"
+    }
+  },
+  "universe": {
+    "eyebrow": "Ecosystem",
+    "title": "Part of the {simt} workbench",
+    "body": "{brand} is open-source Apache-2.0 software created by Said Elimam and published by {publisher} under the {simt} ecosystem—built for engineers who want verifiable agent workflows without vendor lock-in.",
+    "note": "Explore the source code, read the architecture decision records, or discover companion {simt} tools.",
+    "github": "View on GitHub",
+    "site": "Visit {simt}",
+    "social": "Follow updates"
+  },
+  "faq": {
+    "eyebrow": "FAQ",
+    "title": "Straight answers before you adopt",
+    "items": [
+      {
+        "q": "Does {brand} require an API key, LLM, or cloud account?",
+        "a": "No. The default path is 100% deterministic, offline, and free of network calls. Indexing, task briefs, impact tracing, MCP serving, and gates run locally with zero external services. Optional local model adapters exist but are off by default."
+      },
+      {
+        "q": "Which AI coding agents work with {brand}?",
+        "a": "Any agent that reads AGENTS.md, CLAUDE.md, .cursor/rules/, .gemini/, GitHub Copilot instructions, or OpenCode configuration, plus any client supporting read-only MCP over stdio (Cursor, Claude Code, Codex, Gemini CLI, and more)."
+      },
+      {
+        "q": "Will {cli} init overwrite my hand-written project rules?",
+        "a": "No. {cli} init previews its plan without touching files until you pass --yes, writes projected rules inside explicit generated-region markers, and leaves your repository-owned instructions intact. You can revert anytime with {cli} undo."
+      },
+      {
+        "q": "Why does npm or PyPI require Node >= 24.0.0?",
+        "a": "{brand} uses Node's built-in node:sqlite module with FTS5 for its local code graph so it needs zero native compilation or runtime npm dependencies. If your machine lacks Node 24, install via Homebrew, the release binary, or pip install simt-dev[node]."
+      },
+      {
+        "q": "Is Windows supported?",
+        "a": "macOS and Linux are supported natively. On Windows, run {brand} inside WSL2 using npm, PyPI, or the Linux x64 release binary."
+      },
+      {
+        "q": "How is the MCP server secured?",
+        "a": "{cli} mcp runs locally over stdio as a strictly read-only JSON-RPC server. It executes the same deterministic functions as the CLI with zero network access and zero implicit filesystem writes."
+      },
+      {
+        "q": "How does the evidence ledger avoid redundant test runs?",
+        "a": "When {cli} gate runs, it records the exact commands that passed alongside the current Git tree SHA. On push, the pre-push hook checks the ledger and skips re-running the suite if the tree has not changed since the last verified pass."
+      },
+      {
+        "q": "What does {cli} bench measure?",
+        "a": "{cli} bench replays real tasks from your repository's own Git history so your team can compare context configurations and token budgets empirically on your own codebase, instead of relying on synthetic marketing benchmarks."
+      }
+    ]
+  },
+  "finale": {
+    "title": "Give your agent the map before it writes the code",
+    "body": "Preview what {brand} sees in your repository in under a minute—zero dependencies, zero lock-in, Apache-2.0.",
+    "cta": "Install {brand}",
+    "secondary": "Read the docs",
+    "fine": "Open-source Apache-2.0 · Node >= 24.0.0 or standalone binary · macOS & Linux (WSL2)"
+  },
+  "footer": {
+    "tagline": "Deterministic, local-first intelligence amplifier for AI coding agents.",
+    "product": "Product",
+    "resources": "Resources",
+    "universe": "{simt} ecosystem",
+    "install": "Install",
+    "github": "GitHub",
+    "architecture": "Architecture",
+    "commands": "Command reference",
+    "ecosystems": "Ecosystem matrix",
+    "simt": "{simt} App",
+    "social": "{simt} Social",
+    "design": "{simt} Design",
+    "rights": "© {year} {publisher}",
+    "credit": "Created by",
+    "author": "Said Elimam",
+    "privacyNote": "Zero cookies, zero analytics, self-hosted fonts."
+  }
+}

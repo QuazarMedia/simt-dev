@@ -1,0 +1,51 @@
+// Decorative and ambient motion only runs in the full tier. The head script resolves
+// `data-motion` from the saved choice or `prefers-reduced-motion`; without JS nothing animates.
+.motion(@rules) {
+  :root[data-motion="full"] & {
+    @rules();
+  }
+}
+
+// Low-end devices drop expensive paint effects (blur, heavy shadows, ambient halos).
+.lite(@rules) {
+  :root[data-perf="lite"] & {
+    @rules();
+  }
+}
+
+.visually-hidden() {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.glass() {
+  background: var(--surface-glass);
+  border: 1px solid var(--outline);
+  backdrop-filter: blur(var(--blur-glass)) saturate(140%);
+
+  .lite({
+    backdrop-filter: none;
+    background: var(--surface);
+  });
+
+  @media (prefers-reduced-transparency: reduce) {
+    backdrop-filter: none;
+    background: var(--surface);
+  }
+}
+
+// Stagger children: `--i` drives transition/animation delays without inline styles (CSP).
+.stagger-indexes(@count, @i: 1) when (@i =< @count) {
+  @index: (@i - 1);
+  > :nth-child(@{i}) {
+    --i: @{index};
+  }
+  .stagger-indexes(@count, @i + 1);
+}

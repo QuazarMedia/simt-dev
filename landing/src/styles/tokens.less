@@ -1,0 +1,166 @@
+// SIMT Cosmos tokens fused with simt-dev's optical-prism palette.
+// Dark is the base; light applies from OS preference unless the visitor chose a theme.
+
+.theme-dark() {
+  color-scheme: dark;
+  --void: oklch(15.2% 0.024 278deg);
+  --void-edge: oklch(19% 0.034 278deg);
+  --hull: oklch(19.6% 0.028 278deg);
+  --hull-raised: oklch(23.8% 0.038 280deg);
+  --hull-highest: oklch(28.2% 0.048 282deg);
+
+  --ink: oklch(97.8% 0.01 80deg);
+  --muted: oklch(77.5% 0.022 278deg);
+  --faint: oklch(65.8% 0.026 278deg);
+
+  --violet: oklch(76.5% 0.155 292deg);
+  --mint: oklch(86% 0.14 166deg);
+  --moss: var(--mint);
+  --ember: oklch(75.5% 0.165 44deg);
+  --ember-soft: oklch(82.5% 0.12 48deg);
+  --gold: oklch(86% 0.13 84deg);
+  --cyan: oklch(84% 0.14 212deg);
+  --rose: oklch(74% 0.155 16deg);
+
+  --accent-text: var(--ember);
+  --surface-glass: oklch(19.6% 0.028 278deg / 74%);
+  --surface-subtle: rgb(255 255 255 / 4%);
+  --surface-terminal: oklch(12.6% 0.022 278deg);
+  --outline: rgb(242 238 255 / 12%);
+  --outline-strong: oklch(76.5% 0.155 292deg / 30%);
+  --text-on-primary: oklch(18% 0.04 280deg);
+  --action-primary-from: oklch(77% 0.16 44deg);
+  --action-primary-to: oklch(72% 0.16 18deg);
+  --state-hover: rgb(255 255 255 / 6%);
+  --grid-line: rgb(235 232 255 / 5.5%);
+
+  --glow-strength: 42%;
+  --elevation-2: 0 8px 24px rgb(4 5 14 / 34%);
+  --elevation-4: 0 24px 56px rgb(3 4 12 / 48%);
+  --elevation-primary: 0 10px 30px oklch(75.5% 0.165 44deg / 28%);
+  --nebula-a: oklch(75.5% 0.165 44deg / 12%);
+  --nebula-b: oklch(76.5% 0.155 292deg / 14%);
+  --nebula-c: oklch(86% 0.14 166deg / 8%);
+  --star: rgb(248 246 255 / 68%);
+}
+
+.theme-light() {
+  color-scheme: light;
+  --void: oklch(99% 0.006 85deg);
+  --void-edge: oklch(97.2% 0.009 85deg);
+  --hull: oklch(100% 0 0deg);
+  --hull-raised: oklch(97.2% 0.01 85deg);
+  --hull-highest: oklch(94% 0.016 85deg);
+
+  --ink: oklch(19% 0.035 280deg);
+  --muted: oklch(42% 0.03 280deg);
+  --faint: oklch(52% 0.028 280deg);
+
+  // Darkened WCAG AA+ accessible accents on ivory/white surfaces.
+  --mint: oklch(46% 0.13 166deg);
+  --moss: var(--mint);
+  --violet: oklch(48% 0.17 292deg);
+  --ember: oklch(52% 0.18 44deg);
+  --ember-soft: oklch(64% 0.15 48deg);
+  --gold: oklch(52% 0.14 84deg);
+  --cyan: oklch(47% 0.15 212deg);
+  --rose: oklch(50% 0.17 16deg);
+
+  --accent-text: oklch(46% 0.165 44deg);
+  --surface-glass: oklch(100% 0 0deg / 82%);
+  --surface-subtle: rgb(24 22 44 / 3.5%);
+  --surface-terminal: oklch(96.4% 0.012 85deg);
+  --outline: rgb(24 22 44 / 13%);
+  --outline-strong: oklch(48% 0.17 292deg / 30%);
+  --text-on-primary: oklch(99% 0.006 85deg);
+  --action-primary-from: oklch(54% 0.17 44deg);
+  --action-primary-to: oklch(48% 0.18 18deg);
+  --state-hover: rgb(24 22 44 / 5%);
+  --grid-line: rgb(88 70 190 / 7%);
+
+  --glow-strength: 24%;
+  --elevation-2: 0 8px 24px rgb(24 22 44 / 8%);
+  --elevation-4: 0 24px 56px rgb(24 22 44 / 12%);
+  --elevation-primary: 0 10px 30px oklch(52% 0.18 44deg / 22%);
+  --nebula-a: oklch(64% 0.15 48deg / 9%);
+  --nebula-b: oklch(48% 0.17 292deg / 8%);
+  --nebula-c: oklch(46% 0.13 166deg / 6%);
+  --star: oklch(48% 0.17 292deg / 32%);
+}
+
+:root {
+  .theme-dark();
+
+  --background: var(--void);
+  --surface: var(--hull);
+  --surface-raised: var(--hull-raised);
+  --text: var(--ink);
+  --text-muted: var(--muted);
+  --text-faint: var(--faint);
+  --focus: var(--gold);
+
+  --font-display: "Space Grotesk Variable", system-ui, sans-serif;
+  --font-body: "Source Sans 3 Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-arabic: "El Messiri", "Space Grotesk Variable", system-ui, sans-serif;
+  // The wordmark only. SIMT is Latin text set in El Messiri, unlike the rest of the display face.
+  --font-brand: "El Messiri", "Space Grotesk Variable", system-ui, sans-serif;
+
+  --leading-tight: 1.08;
+  --leading-snug: 1.3;
+  --leading-normal: 1.6;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-section: clamp(56px, 7vw, 104px);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  --container: 1200px;
+  --gutter: clamp(20px, 5vw, 48px);
+  --header-height: 68px;
+  --target-min: 44px;
+  --blur-glass: 14px;
+
+  --flip: 1;
+  --rim-angle: 135deg;
+
+  --fast: 150ms;
+  --medium: 300ms;
+  --slow: 600ms;
+  --ease-entrance: cubic-bezier(0.16, 0.84, 0.44, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0.2, 1);
+  --ease-emphasis: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    .theme-light();
+  }
+}
+
+:root[data-theme="light"] {
+  .theme-light();
+}
+
+[dir="rtl"] {
+  --flip: -1;
+  --rim-angle: 225deg;
+}
+
+:lang(ar) {
+  --font-display: var(--font-arabic);
+  --font-body: var(--font-arabic);
+}

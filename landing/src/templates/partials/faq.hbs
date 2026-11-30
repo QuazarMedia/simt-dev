@@ -1,0 +1,16 @@
+<section class="section faq" id="faq" aria-labelledby="faq-title">
+  <div class="container faq__grid">
+    {{> section-head key="faq" id="faq" lede=false className="faq__heading"}}
+    <div class="faq__list stagger">
+      {{#each (list "faq.items")}}
+        <details class="faq-item" data-reveal>
+          <summary>
+            <span class="faq-item__q">{{fmt q}}</span>
+            <span class="faq-item__icon" aria-hidden="true">{{icon "plus"}}</span>
+          </summary>
+          <div class="faq-item__a"><p>{{fmt a}}</p></div>
+        </details>
+      {{/each}}
+    </div>
+  </div>
+</section>

@@ -20,8 +20,9 @@
 // that blocks real work is uninstalled the same afternoon.
 
 import { spawnSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
 import { lineRangeOf, parse, regionSpans } from '../projection/markers.mjs';
 import { activeLeases, canonicalLeasePath, leaseCovers, readLeases, toV2 } from '../lease.mjs';
@@ -370,6 +371,21 @@ function splitWrite(entry) {
   return null;
 }
 
+function worktreeMainRoot(root) {
+  try {
+    const dotGit = join(root, '.git');
+    if (!statSync(dotGit).isFile()) return null;
+    const text = readFileSync(dotGit, 'utf8');
+    const match = /^gitdir:\s*(.+)$/m.exec(text);
+    if (!match) return null;
+    const gitdir = resolve(root, match[1].trim());
+    if (!gitdir.includes('/worktrees/') && !gitdir.includes('\\worktrees\\')) return null;
+    return dirname(dirname(dirname(gitdir)));
+  } catch {
+    return null;
+  }
+}
+
 /** Turn a renderer's extraction into the facts the table asks about. */
 export async function factsFor(root, { command = null, writes = [] } = {}) {
   const resolved = await Promise.all(
@@ -391,24 +407,39 @@ export async function factsFor(root, { command = null, writes = [] } = {}) {
   if (resolved.length === 0) return { command, writes: resolved, leaseError: null, shell };
   const read = await readLeases(root);
   if (read.error !== null) return { command, writes: resolved, leaseError: read.error, shell };
+  const mainRoot = worktreeMainRoot(root);
+  const mainRead = mainRoot !== null && mainRoot !== root ? await readLeases(mainRoot) : null;
+  if (mainRead && mainRead.error !== null) return { command, writes: resolved, leaseError: mainRead.error, shell };
+
   // Both sides of the comparison in the one spelling a claim and an edit can
   // both reach: symlinks resolved, case folded when the repository's git
   // compares case-insensitively. A claim made for `src/keep.mjs` must meet an
   // edit that spells the same file `src/Keep.mjs` on a volume where those are
   // one file, and an edit that reaches it through a symlinked directory.
   const ignoreCase = coreIgnoreCase(root);
-  const canonicalLeases = activeLeases(read).map((l) => {
-    const v2 = toV2(l);
-    const canonicalId = canonicalLeasePath(root, l.path, { ignoreCase }) ?? l.path;
-    return {
-      ...l,
-      path: canonicalId,
-      resource: { ...v2.resource, id: canonicalId },
-    };
-  });
+  const canonicalize = (baseRoot, leases) =>
+    activeLeases(leases).map((l) => {
+      const v2 = toV2(l);
+      const canonicalId = canonicalLeasePath(baseRoot, l.path, { ignoreCase }) ?? l.path;
+      return {
+        ...l,
+        path: canonicalId,
+        resource: { ...v2.resource, id: canonicalId },
+      };
+    });
+  const localLeases = canonicalize(root, read);
+  const parentLeases = mainRead ? canonicalize(mainRoot, mainRead) : [];
+
   for (const w of resolved) {
     const rel = canonicalLeasePath(root, w.path, { ignoreCase });
-    w.leases = rel === null ? [] : canonicalLeases.filter((l) => leaseCovers(l, rel));
+    const matches = rel === null ? [] : localLeases.filter((l) => leaseCovers(l, rel));
+    if (parentLeases.length > 0) {
+      const parentRel = canonicalLeasePath(mainRoot, resolve(root, w.path), { ignoreCase });
+      if (parentRel !== null) {
+        matches.push(...parentLeases.filter((l) => leaseCovers(l, parentRel)));
+      }
+    }
+    w.leases = matches;
     w.lease = w.leases[0] ?? null;
   }
   return { command, writes: resolved, leaseError: null, shell };

@@ -418,3 +418,28 @@ test('pi extension and vibe TOML hooks install, round-trip, and preserve non-own
   const vibeAgain = cli(['agent-hooks', 'install', '--root', root, '--harness', 'vibe', '--yes']);
   assert.match(vibeAgain.text, /UNCHANGED\s+vibe/);
 });
+
+test('GH02: deliverLessonRecall prioritizes options.root over payload cwd and resolves repoRoot', async () => {
+  const { createHash } = await import('node:crypto');
+  const { mkdir } = await import('node:fs/promises');
+  const { deliverLessonRecall } = await import('../src/memory/lessons.mjs');
+  const root = await served();
+  const sub = join(root, 'src');
+  await mkdir(sub, { recursive: true });
+  await mkdir(join(root, 'docs', 'lessons'), { recursive: true });
+  const errLine = 'Error: missing foo token';
+  const sig = `sha256-${createHash('sha256').update(errLine, 'utf8').digest('hex')}`;
+  await writeFile(
+    join(root, 'docs', 'lessons', '0002-path-recall.md'),
+    `---\nid: 0002-path-recall\ntitle: Check foo token\nsignature: ${sig}\n---\nSet FOO_TOKEN before running.\n`,
+  );
+  const wrongCwd = await repo();
+  const claude = (await import('../src/agenthooks/render.mjs')).adapter('claude');
+  const res = await deliverLessonRecall(
+    claude,
+    { cwd: wrongCwd, tool_response: { is_error: true, stderr: errLine } },
+    { root: sub },
+  );
+  assert.ok(res.json, `expected lesson recall, got skipped: ${res.skipped}`);
+  assert.match(res.paragraph, /0002-path-recall/);
+});

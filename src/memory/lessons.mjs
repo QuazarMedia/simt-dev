@@ -25,6 +25,7 @@ import { localRel, readStateFile } from '../state.mjs';
 import { parseFrontmatter } from '../text/frontmatter.mjs';
 import { LEDGER_FILE_LEGACY, LEDGER_FILE_REL } from '../name.mjs';
 import { git } from '../sys/git.mjs';
+import { repoRoot } from '../repo-root.mjs';
 import { errorSignature, extractFailureSignals, firstErrorLine, formatLessonParagraph, matchLessonByOutput, normaliseErrorLine } from './lesson-recall.mjs';
 export { errorSignature, firstErrorLine, formatLessonParagraph, matchLessonByOutput, normaliseErrorLine };
 
@@ -712,7 +713,8 @@ export async function promoteLesson(root, options = {}) {
  * @returns {Promise<{json?: object, root?: string, lesson?: object, paragraph?: string, signature?: string, skipped?: string}>}
  */
 export async function deliverLessonRecall(row, payload, options = {}) {
-  const root = row?.root?.(payload) ?? payload?.root ?? options.root ?? process.cwd();
+  const rawRoot = options.root ?? row?.root?.(payload) ?? payload?.root ?? process.cwd();
+  const root = repoRoot(rawRoot);
   const signals = extractFailureSignals(payload);
   if (!signals.failed) {
     return { skipped: signals.reason ?? 'no failing tool output' };

@@ -16,7 +16,7 @@ import { test } from 'node:test';
 
 import { GATE_KINDS, GATES } from '../src/hooks/gates.mjs';
 import { runGates } from '../src/hooks/dispatcher.mjs';
-import { ENTROPY_MIN_BITS, entropy, renderFindings, scanStaged, scanText } from '../src/secrets.mjs';
+import { ENTROPY_MIN_BITS, entropy, renderFindings, scanContent, scanStaged, scanText } from '../src/secrets.mjs';
 import { git, keepTemp } from './fixture.mjs';
 
 /**
@@ -241,14 +241,16 @@ test('repository diff configuration cannot route the scan around', async () => {
   assert.equal(findings[0].kind, 'aws-access-key-id');
 });
 
-test('a lockfile is skipped by default: a dependency bump carries its own high-entropy bytes', async () => {
+test('a lockfile is skipped at git diff level: a dependency bump is never diffed into memory', async () => {
   const root = await repo();
+  await mkdir(join(root, 'packages', 'app'), { recursive: true });
   await writeFile(join(root, 'package-lock.json'), `"integrity": "sha512-${'aB3dE6gH9jK2mN5pQ8rS1tU4vW7yZ0bC4dE5fG6hI8j'}";\n`);
-  await git(['-C', root, 'add', 'package-lock.json']);
+  await writeFile(join(root, 'packages', 'app', 'yarn.lock'), `token = "${AWS_SENTINEL}"\n`);
+  await git(['-C', root, 'add', 'package-lock.json', 'packages/app/yarn.lock']);
 
   const { findings, lines, error } = await scanStaged(root);
   assert.equal(error, null);
-  assert.ok(lines > 0, 'the lockfile line was staged');
+  assert.equal(lines, 0, 'lockfiles must be excluded at git diff pathspec level');
   assert.deepEqual(findings, [], JSON.stringify(findings));
 });
 
@@ -356,4 +358,36 @@ test('gates.secretScan.ignore reaches the built-in through the dispatcher', asyn
   const result = await runGates('pre-commit', { root, manifest });
   assert.equal(result.failed, false, JSON.stringify(result));
   assert.match(result.gates[0].detail, /no secret found/);
+});
+
+test('GH07: binary assets are excluded and oversized single-line bundles stay bounded', async () => {
+  const root = await repo();
+  await writeFile(join(root, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+  await writeFile(join(root, 'font.woff2'), `fake-font-${AWS_SENTINEL}\n`);
+  // 1MB minified single-line bundle with a sentinel near the start and benign filler after.
+  const bundle = `const k="${AWS_SENTINEL}";${'a=1;'.repeat(260_000)}\n`;
+  await writeFile(join(root, 'bundle.min.js'), bundle);
+  await git(['-C', root, 'add', 'logo.png', 'font.woff2', 'bundle.min.js']);
+
+  const started = Date.now();
+  const { findings, error } = await scanStaged(root, { maxLineChars: 4096 });
+  const elapsed = Date.now() - started;
+  assert.equal(error, null);
+  assert.ok(elapsed < 2000, `expected bounded scan time, took ${elapsed}ms`);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].file, 'bundle.min.js');
+  assert.equal(findings[0].kind, 'aws-access-key-id');
+});
+
+test('GH07: scanContent matches scanStaged findings in-process', async () => {
+  const sample = `const a = 1;\n${'AKIA'}\n${'SIMTSENTINEL0123'}\nconst ok = 2;\n`;
+  const root = await repo({ 'app.js': sample });
+  const staged = await scanStaged(root);
+  const direct = scanContent('app.js', sample);
+  assert.deepEqual(direct.findings, staged.findings);
+  assert.equal(direct.skipped, false);
+
+  assert.equal(scanContent('package-lock.json', `k="${AWS_SENTINEL}"`).skipped, true);
+  assert.equal(scanContent('img/pic.png', `k="${AWS_SENTINEL}"`).skipped, true);
+  assert.equal(scanContent('vendor/x.js', `k="${AWS_SENTINEL}"`, { ignore: ['vendor/**'] }).skipped, true);
 });

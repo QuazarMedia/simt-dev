@@ -1,4 +1,4 @@
-// A zero-dependency scan of the staged diff for secrets.
+// A zero-dependency scan of the staged diff and in-memory edits for secrets.
 //
 // Two finding sources, deliberately both. A pattern library catches the shapes
 // vendors publish — an AWS key id, a private key header, a token prefix — and
@@ -23,11 +23,17 @@
 //     is documentation, and a gate that blocks it teaches the exact `--no-verify`
 //     habit the dispatcher's fail-closed rule exists to prevent.
 
-import { git } from './sys/git.mjs';
+import { spawn } from 'node:child_process';
+import { extname } from 'node:path';
 
 /** The length at which a token is worth measuring, and the entropy it must reach. */
 const ENTROPY_MIN_LENGTH = 32;
 export const ENTROPY_MIN_BITS = 4.5;
+
+/** Default per-line scan cap (chars) so minified single-line bundles stay bounded. */
+export const DEFAULT_MAX_LINE_CHARS = 16 * 1024;
+const SCAN_CHUNK_CHARS = 4096;
+const SCAN_CHUNK_OVERLAP = 128;
 
 /**
  * A value is a placeholder when the WHOLE value is placeholder-shaped, not when
@@ -37,32 +43,17 @@ export const ENTROPY_MIN_BITS = 4.5;
 const PLACEHOLDER_WORD = /^(?:example|sample|placeholder|changeme|change[-_]?me|dummy|fake|redacted|notasecret|undefined|null|none|true|false|x+)$/i;
 const PLACEHOLDER_SLOT = /^(?:<[^<>]*>|\{\{?[a-z0-9_.-]+\}\}?|your[-_][a-z0-9_-]*|my[-_][a-z0-9_-]*)$/i;
 
-/**
- * @param {string} value the candidate secret
- * @returns {boolean} true when the whole value is documentation, not a leak
- */
 function isPlaceholder(value) {
   const v = String(value).trim();
   if (v === '') return true;
   if (PLACEHOLDER_SLOT.test(v)) return true;
   const words = v.split(/[^a-zA-Z]+/).filter(Boolean);
-  if (words.length === 0) return true; // punctuation only: `…`, `-`
+  if (words.length === 0) return true;
   return words.every((w) => PLACEHOLDER_WORD.test(w));
 }
 
-/**
- * The pattern library. Each row names itself so the finding tells the reader
- * WHICH shape matched — "a secret was found" sends them hunting for it;
- * "aws-access-key-id on line 12" says what to revoke.
- *
- * `groups`, when set, lists the captures that may hold the VALUE — what the
- * placeholder check and the redaction run on; the first defined capture wins.
- * Without it the whole match is the value.
- */
 const PATTERNS = [
   { id: 'aws-access-key-id', re: /\b(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g },
-  // The type word is not the discriminator, "PRIVATE KEY" is: RSA, EC, DSA,
-  // OPENSSH, PGP and ENCRYPTED all carry the same header shape.
   { id: 'private-key-block', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g },
   { id: 'github-token', re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b/g },
   { id: 'gitlab-token', re: /\bglpat-[A-Za-z0-9_-]{20,}\b/g },
@@ -72,14 +63,11 @@ const PATTERNS = [
   { id: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { id: 'openai-style-key', re: /\bsk-[A-Za-z0-9_-]{20,}\b/g },
   { id: 'jwt', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
-  // The key name is prefix-aware — DB_PASSWORD, aws_secret_access_key — and the
-  // value may be quoted or bare, because.env and YAML do not quote.
   {
     id: 'assigned-secret',
     re: /\b[A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\b\s*[:=]\s*(?:"([^"]{8,})"|'([^']{8,})'|([A-Za-z0-9+/=_-]{8,}))/gi,
     groups: [1, 2, 3],
   },
-  // The password half of https://user:pw@host: the only place a URL carries one.
   {
     id: 'url-userinfo',
     re: /\b[a-z][a-z0-9+.-]*:\/\/[^:/\s@]+:([A-Za-z0-9._~+-]{8,})@/g,
@@ -87,25 +75,9 @@ const PATTERNS = [
   },
 ];
 
-/** Longest base64ish run worth measuring for entropy. */
 const ENTROPY_CANDIDATE = /[A-Za-z0-9+/=_-]{32,}/g;
-
-/**
- * Subresource-integrity hashes: `sha256-<base64>` and kin. A deterministic
- * digest of file content, present in every lockfile and build manifest —
- * high-entropy bytes that are never a secret.
- */
 const SRI_HASH = /^sha(1|256|384|512)-[A-Za-z0-9+/]+={0,2}$/;
 
-/**
- * Shannon entropy of a string, in bits per character.
- *
- * The detector's whole discriminator in one function: a uniformly random token
- * approaches log2(alphabet size) — near 6 bits for base64 — while English,
- * hex digests and repeated identifiers fall below 4.5. A sha256 hex digest tops
- * out at 4.0 over sixteen symbols, which is exactly why the threshold sits above
- * it: a commit hash is not a secret, and a gate that calls it one gets disabled.
- */
 export function entropy(text) {
   const freq = new Map();
   for (const ch of text) freq.set(ch, (freq.get(ch) ?? 0) + 1);
@@ -117,20 +89,10 @@ export function entropy(text) {
   return bits;
 }
 
-/** The four characters a finding may show: the prefix a vendor publishes as a type. */
 function redact(value) {
   return `${value.slice(0, 4)}…`;
 }
 
-/**
- * Every secret span in the text: pattern matches in library order, then entropy
- * over whatever no pattern claimed. One function because the gate report and
- * the redactor must agree on what a secret is: two matchers drift, and the
- * drift is a token one of them stores.
- *
- * @param {string} text
- * @returns {{start: number, end: number, kind: string, preview: string, entropy?: number}[]}
- */
 function findSpans(text) {
   const found = [];
   const claimed = [];
@@ -149,8 +111,6 @@ function findSpans(text) {
       if (value === null) continue;
       if (isPlaceholder(value)) continue;
       const at = match.index + match[0].indexOf(value);
-      // Overlap, not equality: a token a pattern named is one finding, and the
-      // entropy reading of the same bytes would double the count a gate reports.
       if (claimed.some(([a, b]) => at < b && a < at + value.length)) continue;
       claimed.push([at, at + value.length]);
       found.push({ start: at, end: at + value.length, kind: pattern.id, preview: redact(value) });
@@ -178,29 +138,12 @@ function findSpans(text) {
   return found;
 }
 
-/**
- * Scan one line's worth of added text.
- *
- * @param {string} text the added line, without the leading `+`
- * @returns {{kind: string, preview: string, entropy?: number}[]} findings in
- *   pattern order, then entropy over whatever no pattern claimed
- */
 export function scanText(text) {
   return findSpans(text).map(({ kind, preview, entropy }) =>
     entropy === undefined ? { kind, preview } : { kind, preview, entropy },
   );
 }
 
-/**
- * Replace every secret span with `[redacted:<kind>]`, leaving the rest of the
- * text byte-identical. Lesson candidates store the commands that failed, and a
- * command can carry a token (`curl -H "Authorization: Bearer …"`); storing it
- * verbatim writes the secret into a JSONL file that is then read, rendered and
- * injected into prompts.
- *
- * @param {string} text
- * @returns {string} the text with secret values replaced
- */
 export function redactText(text) {
   const spans = findSpans(String(text ?? '')).sort((a, b) => b.start - a.start);
   let out = String(text ?? '');
@@ -210,13 +153,7 @@ export function redactText(text) {
   return out;
 }
 
-/**
- * Lockfiles are skipped by default: their high-entropy bytes
- * are integrity hashes and version pins, and a dependency bump is a commit the
- * gate must not block. The SRI allow-list above covers the same shapes wherever
- * they appear outside a lockfile.
- */
-const LOCKFILES = new Set([
+export const LOCKFILES = new Set([
   'package-lock.json',
   'npm-shrinkwrap.json',
   'yarn.lock',
@@ -233,14 +170,17 @@ const LOCKFILES = new Set([
   'mix.lock',
 ]);
 
-/** A line carrying this marker is the author's explicit exemption for that line. */
+/** Known binary asset extensions excluded before diffing and content scanning. */
+export const BINARY_EXTENSIONS = new Set([
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'bmp', 'tif', 'tiff', 'heic', 'heif',
+  'woff', 'woff2', 'ttf', 'otf', 'eot',
+  'zip', 'tar', 'gz', 'bz2', 'xz', '7z', 'rar', 'jar', 'war',
+  'pdf', 'mp3', 'mp4', 'mov', 'avi', 'mkv', 'webm', 'wasm',
+  'so', 'dylib', 'dll', 'exe', 'bin', 'pyc', 'class',
+]);
+
 const PRAGMA = 'simt:allow-secret';
 
-/**
- * One glob to one anchored regex: `**` crosses separators, `*` and `?` do not.
- * The same small matcher the ignore lists render with, because a repository
- * that writes `vendor/**` in `.simtignore` expects the same reading here.
- */
 function globToRegExp(glob) {
   let re = '';
   for (let i = 0; i < glob.length; i += 1) {
@@ -261,54 +201,126 @@ function globToRegExp(glob) {
   return new RegExp(`^${re}$`);
 }
 
-/**
- * Scan the staged diff: the added lines of what the next commit would record.
- *
- * File attribution is a hunk state machine rather than a prefix test, because
- * the two are indistinguishable by prefix alone: an added line whose content
- * starts with `++ ` renders as `+++ something`, which looks exactly like a
- * `+++ b/…` file header. Headers appear only outside hunks and content only
- * inside them, so the `diff --git` boundary and the `@@` header decide which
- * one a line is.
- *
- * @param {string} root repository root
- * @param {{ignore?: string[]}} [options] `ignore` is the manifest's
- * `gates.secretScan.ignore`: globs of repository paths to skip
- * @returns {Promise<{findings: {file: string, line: number, kind: string,
- *   preview: string, entropy?: number}[], lines: number, error: string|null}>}
- *   `error` is set only when git itself could not answer; callers fail closed on
- *   it rather than reading silence as a clean diff.
- */
-export async function scanStaged(root, options = {}) {
-  const ignore = (Array.isArray(options.ignore) ? options.ignore : [])
+function isBinaryAssetPath(file) {
+  const ext = extname(file).replace(/^\./, '').toLowerCase();
+  return ext !== '' && BINARY_EXTENSIONS.has(ext);
+}
+
+function compileIgnores(ignoreList) {
+  return (Array.isArray(ignoreList) ? ignoreList : [])
     .filter((g) => typeof g === 'string' && g !== '')
     .map(globToRegExp);
+}
 
-  let stdout;
-  try {
-    // Every flag here defeats a way a repository can keep the scan from seeing its
-    // own staged bytes: `diff.external` routes the diff to a
-    // program that prints nothing, `-diff` in `.gitattributes` and genuinely binary
-    // files make git print no text at all, a textconv rewrites the bytes on the way
-    // out, `diff.mnemonicPrefix` renames the header prefixes the attribution below
-    // reads. The scan asks git for the staged bytes with its own flags and ignores
-    // what the repository asked for.
-    stdout = await git(root, [
-      'diff',
-      ...(typeof options.range === 'string' && options.range !== '' ? [options.range] : ['--cached']),
-      '--no-ext-diff',
-      '--no-textconv',
-      '--text',
-      '--unified=0',
-      '--no-color',
-      '--src-prefix=a/',
-      '--dst-prefix=b/',
-    ]);
-  } catch (error) {
-    const stderr = String(error.stderr ?? '').trim();
-    const reason = (stderr || String(error.message ?? error)).split('\n')[0];
-    return { findings: [], lines: 0, error: reason };
+function shouldSkipPath(file, ignoreRegexes) {
+  if (!file) return false;
+  const normalized = file.replace(/\\/g, '/');
+  const name = normalized.slice(normalized.lastIndexOf('/') + 1);
+  if (LOCKFILES.has(name) || isBinaryAssetPath(normalized)) return true;
+  return ignoreRegexes.some((re) => re.test(normalized));
+}
+
+function scanBoundedLine(text, maxLineChars) {
+  if (text.includes('\0')) return [];
+  if (text.length <= maxLineChars) return scanText(text);
+  const capped = text.slice(0, maxLineChars);
+  if (capped.length <= SCAN_CHUNK_CHARS) return scanText(capped);
+  const seen = new Set();
+  const merged = [];
+  const step = Math.max(1, SCAN_CHUNK_CHARS - SCAN_CHUNK_OVERLAP);
+  for (let offset = 0; offset < capped.length; offset += step) {
+    const slice = capped.slice(offset, offset + SCAN_CHUNK_CHARS);
+    for (const hit of scanText(slice)) {
+      const key = `${hit.kind}:${hit.preview}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(hit);
+    }
+    if (offset + SCAN_CHUNK_CHARS >= capped.length) break;
   }
+  return merged;
+}
+
+function buildDiffPathspecs(ignoreList) {
+  const specs = ['.'];
+  for (const lf of LOCKFILES) specs.push(`:(exclude,glob)**/${lf}`);
+  for (const ext of BINARY_EXTENSIONS) specs.push(`:(exclude,glob)**/*.${ext}`);
+  for (const raw of Array.isArray(ignoreList) ? ignoreList : []) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (trimmed === '') continue;
+    specs.push(`:(exclude,glob)${trimmed}`);
+  }
+  return specs;
+}
+
+function maxLineCap(options) {
+  const raw = options?.maxLineChars;
+  return Number.isInteger(raw) && raw > 0 ? raw : DEFAULT_MAX_LINE_CHARS;
+}
+
+/**
+ * Scan in-memory file text using the exact same rules as `scanStaged()`.
+ * Designed for <2ms in-process checks from agent hooks.
+ *
+ * @param {string} filePath repository-relative or file path
+ * @param {string} text file content
+ * @param {{ignore?: string[], maxLineChars?: number}} [options]
+ * @returns {{findings: {file: string, line: number, kind: string, preview: string, entropy?: number}[], lines: number, skipped: boolean}}
+ */
+export function scanContent(filePath, text, options = {}) {
+  const ignore = compileIgnores(options.ignore);
+  const file = String(filePath ?? '').replace(/\\/g, '/');
+  if (shouldSkipPath(file, ignore)) {
+    return { findings: [], lines: 0, skipped: true };
+  }
+  const body = String(text ?? '');
+  if (body.includes('\0')) {
+    return { findings: [], lines: 0, skipped: true };
+  }
+  const cap = maxLineCap(options);
+  const findings = [];
+  let lines = 0;
+  let lineNo = 0;
+  let previousAdded = null;
+  for (const raw of body.split(/\r?\n/)) {
+    lineNo += 1;
+    lines += 1;
+    if (raw.includes(PRAGMA)) {
+      previousAdded = null;
+      continue;
+    }
+    const own = scanBoundedLine(raw, cap);
+    for (const hit of own) findings.push({ file, line: lineNo, ...hit });
+    if (previousAdded !== null && own.length === 0 && previousAdded.clean && raw.length <= cap && previousAdded.text.length <= cap) {
+      for (const hit of scanText(previousAdded.text + raw)) {
+        findings.push({ file, line: previousAdded.line, ...hit });
+      }
+    }
+    previousAdded = { text: raw, line: lineNo, clean: own.length === 0 };
+  }
+  return { findings, lines, skipped: false };
+}
+
+/**
+ * Stream the staged diff line by line with pathspec-level exclusions and bounded per-line scanning.
+ */
+export async function scanStaged(root, options = {}) {
+  const ignore = compileIgnores(options.ignore);
+  const cap = maxLineCap(options);
+  const args = [
+    'diff',
+    ...(typeof options.range === 'string' && options.range !== '' ? [options.range] : ['--cached']),
+    '--no-ext-diff',
+    '--no-textconv',
+    '--text',
+    '--unified=0',
+    '--no-color',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '--',
+    ...buildDiffPathspecs(options.ignore),
+  ];
 
   const findings = [];
   let lines = 0;
@@ -316,15 +328,13 @@ export async function scanStaged(root, options = {}) {
   let lineNo = 0;
   let inHunk = false;
   let fileSkipped = false;
-  // The previous added line in this hunk. A token split across two `+` lines has no whole
-  // shape on either one, so the pair is scanned as well as each line on its own (A25).
   let previousAdded = null;
 
-  for (const raw of stdout.split('\n')) {
+  const processLine = (raw) => {
     if (raw.startsWith('diff --git ')) {
       inHunk = false;
       previousAdded = null;
-      continue;
+      return;
     }
     if (raw.startsWith('@@ ')) {
       const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
@@ -333,38 +343,27 @@ export async function scanStaged(root, options = {}) {
         inHunk = true;
         previousAdded = null;
       }
-      continue;
+      return;
     }
     if (!inHunk) {
-      // Outside a hunk: headers only. `+++ /dev/null` is the removal side of a
-      // deletion; nothing is added under it.
       if (raw.startsWith('+++ ')) {
         const path = raw.slice(4).trim();
         file = path === '/dev/null' ? null : path.replace(/^b\//, '');
-        const name = file === null ? '' : file.slice(file.lastIndexOf('/') + 1);
-        fileSkipped = file !== null && (LOCKFILES.has(name) || ignore.some((re) => re.test(file)));
+        fileSkipped = file !== null && shouldSkipPath(file, ignore);
         previousAdded = null;
       }
-      continue;
+      return;
     }
     if (!raw.startsWith('+')) {
-      // -U0 has no context; a removed line still breaks the run of additions, and so does
-      // the `\ No newline…` marker.
       previousAdded = null;
-      continue;
+      return;
     }
     lines += 1;
     if (file !== null && !fileSkipped && !raw.includes(PRAGMA)) {
       const text = raw.slice(1);
-      const own = scanText(text);
-      for (const hit of own) {
-        findings.push({ file, line: lineNo, ...hit });
-      }
-      // Scan the pair only when neither line stands on its own. A token that is whole on
-      // one line is already reported by that line, and re-reading it in the pair would
-      // report the same bytes twice (and could see entropy across a boundary that is not
-      // a token at all).
-      if (previousAdded !== null && own.length === 0 && previousAdded.clean) {
+      const own = scanBoundedLine(text, cap);
+      for (const hit of own) findings.push({ file, line: lineNo, ...hit });
+      if (previousAdded !== null && own.length === 0 && previousAdded.clean && text.length <= cap && previousAdded.text.length <= cap) {
         for (const hit of scanText(previousAdded.text + text)) {
           findings.push({ file, line: previousAdded.line, ...hit });
         }
@@ -374,12 +373,72 @@ export async function scanStaged(root, options = {}) {
       previousAdded = null;
     }
     lineNo += 1;
-  }
+  };
 
-  return { findings, lines, error: null };
+  return new Promise((resolvePromise) => {
+    const child = spawn('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    const stderrChunks = [];
+    let stderrBytes = 0;
+    let carry = '';
+    let discardUntilNewline = false;
+    // Retain slightly more than `cap` before discarding the remainder of an oversized
+    // single line so a multi-megabyte minified bundle never accumulates in memory.
+    const retainCap = cap + 16;
+
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      let pos = 0;
+      while (pos < chunk.length) {
+        const nl = chunk.indexOf('\n', pos);
+        if (nl === -1) {
+          if (!discardUntilNewline) {
+            const take = Math.min(chunk.length - pos, retainCap - carry.length);
+            if (take > 0) carry += chunk.slice(pos, pos + take);
+            if (carry.length >= retainCap) discardUntilNewline = true;
+          }
+          break;
+        }
+        if (discardUntilNewline) {
+          processLine(carry);
+          carry = '';
+          discardUntilNewline = false;
+        } else {
+          const line = carry + chunk.slice(pos, nl);
+          carry = '';
+          processLine(line);
+        }
+        pos = nl + 1;
+      }
+    });
+
+    child.stderr.on('data', (chunk) => {
+      if (stderrBytes >= 8192) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      stderrChunks.push(buf);
+      stderrBytes += buf.length;
+    });
+
+    child.on('error', (error) => {
+      const reason = String(error?.message ?? error).split('\n')[0];
+      resolvePromise({ findings: [], lines: 0, error: reason });
+    });
+
+    child.on('close', (code) => {
+      if (carry !== '') {
+        processLine(carry);
+        carry = '';
+      }
+      if (code !== 0) {
+        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
+        const reason = (stderr || `git diff exited ${code}`).split('\n')[0];
+        resolvePromise({ findings: [], lines: 0, error: reason });
+        return;
+      }
+      resolvePromise({ findings, lines, error: null });
+    });
+  });
 }
 
-/** The report a failing gate prints: one finding per line, redacted. */
 export function renderFindings(findings) {
   return findings
     .map(

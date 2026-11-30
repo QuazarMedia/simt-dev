@@ -47,10 +47,11 @@ export function affectsTokens(text) {
 export function sourceRoots(files) {
   const roots = new Set();
   for (const file of files) {
-    if (!file.includes('src/')) continue;
-    const parts = file.split('/');
-    for (let i = 0; i < parts.length - 1; i += 1) {
-      if (parts[i] === 'src') roots.add(parts.slice(0, i + 1).join('/'));
+    if (file.startsWith('src/')) roots.add('src');
+    let idx = file.indexOf('/src/');
+    while (idx >= 0) {
+      roots.add(file.slice(0, idx + 4));
+      idx = file.indexOf('/src/', idx + 4);
     }
   }
   return [...roots].sort();
@@ -222,8 +223,18 @@ export function lessonPaths(text) {
   return paths;
 }
 
+const GLOB_CACHE = new Map();
+
 export function matchGlob(glob, file) {
-  return expandBraces(glob).some((one) => globRegExp(one).test(file));
+  let compiled = GLOB_CACHE.get(glob);
+  if (!compiled) {
+    compiled = expandBraces(glob).map(globRegExp);
+    if (GLOB_CACHE.size < 4096) GLOB_CACHE.set(glob, compiled);
+  }
+  for (let i = 0; i < compiled.length; i += 1) {
+    if (compiled[i].test(file)) return true;
+  }
+  return false;
 }
 
 function commandOf(token, commands) {

@@ -14,10 +14,9 @@ import {
   langOf, lsFiles, packageOf, readEmbeddings,
 } from './store.mjs';
 
-const ENV_NAME = /^\.env(?:\.|$)/u;
 const FAST_UNSAFE = /(?:^|\/)(?:\.|\.\.|\.env(?:\.[^/]*)?)(?:\/|$)/u;
 function safePath(path) {
-  return path.split('/').every((part) => part && part !== '..' && part !== '.' && !ENV_NAME.test(part));
+  return path.length > 0 && !path.startsWith('/') && !path.endsWith('/') && !path.includes('//') && !FAST_UNSAFE.test(path);
 }
 
 async function worktreeChanges(root) {

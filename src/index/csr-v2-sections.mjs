@@ -144,7 +144,7 @@ export function readHashTable(buf, offset, spec) {
   const keysBuf = buf.subarray(off, off + strBytes);
   off += align8(strBytes);
   return {
-    table: { K, cap, table, keyOffsets, postOffsets, postIds, keysBuf },
+    table: { K, cap, postCount, strBytes, table, keyOffsets, postOffsets, postIds, keysBuf },
     nextOffset: off,
   };
 }
@@ -183,29 +183,31 @@ function addPost(map, key, val) {
 }
 
 /** Build Section A hash directories from paths and symbols. */
-export function buildEntityHashTables(paths, symNames, symOffsets) {
+export function buildEntityHashTables(paths, symNames, symOffsets, { skipPathTables = false } = {}) {
   const N = paths.length;
   const symMap = new Map();
-  const stemMap = new Map();
-  const suffixMap = new Map();
+  const stemMap = skipPathTables ? null : new Map();
+  const suffixMap = skipPathTables ? null : new Map();
   const asciiOnly = /^[\x00-\x7f]+$/;
 
   for (let fid = 0; fid < N; fid += 1) {
-    const path = paths[fid];
-    const lower = path.toLowerCase();
-    const foldedPath = asciiOnly.test(path) ? lower : foldIdentifierText(path).toLowerCase();
-    const stem = stemOf(foldedPath);
-    if (stem.length >= 2) addPost(stemMap, stem, fid);
-    for (const seg of segments(foldedPath)) {
-      if (seg.length >= 2) addPost(stemMap, seg, fid);
-    }
-    for (const seg of foldedPath.split(/[^a-z0-9]+/)) {
-      if (seg.length >= 2) addPost(stemMap, seg, fid);
-    }
+    if (!skipPathTables) {
+      const path = paths[fid];
+      const lower = path.toLowerCase();
+      const foldedPath = asciiOnly.test(path) ? lower : foldIdentifierText(path).toLowerCase();
+      const stem = stemOf(foldedPath);
+      if (stem.length >= 2) addPost(stemMap, stem, fid);
+      for (const seg of segments(foldedPath)) {
+        if (seg.length >= 2) addPost(stemMap, seg, fid);
+      }
+      for (const seg of foldedPath.split(/[^a-z0-9]+/)) {
+        if (seg.length >= 2) addPost(stemMap, seg, fid);
+      }
 
-    const parts = foldedPath.split('/');
-    for (let i = 0; i < parts.length; i += 1) {
-      addPost(suffixMap, parts.slice(i).join('/'), fid);
+      const parts = foldedPath.split('/');
+      for (let i = 0; i < parts.length; i += 1) {
+        addPost(suffixMap, parts.slice(i).join('/'), fid);
+      }
     }
 
     const sStart = symOffsets[fid];
@@ -220,8 +222,8 @@ export function buildEntityHashTables(paths, symNames, symOffsets) {
 
   return {
     symNameHash: encodeHashTable(symMap),
-    stemHash: encodeHashTable(stemMap),
-    suffixHash: encodeHashTable(suffixMap),
+    stemHash: skipPathTables ? null : encodeHashTable(stemMap),
+    suffixHash: skipPathTables ? null : encodeHashTable(suffixMap),
   };
 }
 
@@ -277,6 +279,36 @@ export function buildReverseAndSymEdgeIndex(
  * Build Section C: precomputed top-16 sparse TF-IDF conceptual neighbors per file.
  * Matches `nativeConceptualPartners` cosine exactly over `SIGNATURE_TERMS = 24`.
  */
+function sortedSigNorm(sig) {
+  let sum = 0;
+  for (let i = 0; i < sig.length; i += 1) {
+    const w = sig[i].weight;
+    sum += w * w;
+  }
+  return Math.sqrt(sum);
+}
+
+function sortedSparseCosine(a, normA, b, normB) {
+  const denom = normA * normB;
+  if (!(denom > 0)) return 0;
+  let dot = 0;
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const c = cmp(a[i].term, b[j].term);
+    if (c === 0) {
+      dot += a[i].weight * b[j].weight;
+      i += 1;
+      j += 1;
+    } else if (c < 0) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+  return Math.min(1, dot / denom);
+}
+
 export function buildConceptNeighborsFromDb(db, N, pathToId, topK = N <= 512 ? 48 : 16) {
   const empty = {
     hasConceptualNeighbors: false,
@@ -312,6 +344,7 @@ export function buildConceptNeighborsFromDb(db, N, pathToId, topK = N <= 512 ? 4
 
   const maxRareDf = Math.max(64, Math.floor(documents * 0.15));
   const sigs = new Array(N);
+  const sigNorms = new Float64Array(N);
   const inverted = new Map();
 
   for (let fid = 0; fid < N; fid += 1) {
@@ -330,10 +363,13 @@ export function buildConceptNeighborsFromDb(db, N, pathToId, topK = N <= 512 ? 4
         post.push(fid);
       }
     }
+    list.sort((a, b) => cmp(a.term, b.term));
     sigs[fid] = list;
+    sigNorms[fid] = sortedSigNorm(list);
   }
 
   const seenStamp = new Uint32Array(N);
+  const overlapCount = new Uint16Array(N);
   let stamp = 0;
   const touched = [];
   const nbrIdsByFile = new Array(N);
@@ -355,9 +391,14 @@ export function buildConceptNeighborsFromDb(db, N, pathToId, topK = N <= 512 ? 4
       if (!post) continue;
       for (let j = 0; j < post.length; j += 1) {
         const other = post[j];
-        if (other === fid || seenStamp[other] === stamp) continue;
-        seenStamp[other] = stamp;
-        touched.push(other);
+        if (other === fid) continue;
+        if (seenStamp[other] !== stamp) {
+          seenStamp[other] = stamp;
+          overlapCount[other] = 1;
+          touched.push(other);
+        } else {
+          overlapCount[other] += 1;
+        }
       }
     }
     if (!touched.length) {
@@ -365,10 +406,17 @@ export function buildConceptNeighborsFromDb(db, N, pathToId, topK = N <= 512 ? 4
       nbrWeightsByFile[fid] = [];
       continue;
     }
+    // Mirror `nativeConceptualPartners` (`order by overlap desc, s.path asc limit 48`)
+    // so broad directory tokens cannot trigger O(N^2) cosine scans at 50k files.
+    if (touched.length > 48) {
+      touched.sort((a, b) => (overlapCount[b] - overlapCount[a]) || (a - b));
+      touched.length = 48;
+    }
     const cands = [];
+    const normA = sigNorms[fid];
     for (let i = 0; i < touched.length; i += 1) {
       const other = touched[i];
-      const score = sparseTfIdfCosine(sig, sigs[other]);
+      const score = sortedSparseCosine(sig, normA, sigs[other], sigNorms[other]);
       if (score > 0) cands.push({ fid: other, score });
     }
     cands.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.fid - b.fid));
@@ -399,6 +447,229 @@ export function buildConceptNeighborsFromDb(db, N, pathToId, topK = N <= 512 ? 4
     }
   }
   conceptNbrOffsets[N] = pos;
+
+  return {
+    hasConceptualNeighbors: true,
+    conceptNbrOffsets,
+    conceptNbrIds,
+    conceptNbrWeights,
+  };
+}
+
+/**
+ * Incrementally update Section C conceptual neighbors for `<= 64` changed/added
+ * files (and removed paths) without rescanning 50k `file_terms` rows.
+ * Returns `null` when candidate fan-out is large so caller falls back to full build.
+ */
+export function patchConceptNeighborsFromDb(db, N, pathToId, {
+  oldPaths = [],
+  oldOffsets = null,
+  oldIds = null,
+  oldWeights = null,
+  changedPaths = [],
+  removedPaths = [],
+  topK = N <= 512 ? 48 : 16,
+} = {}) {
+  if (!oldOffsets || !oldIds || !oldWeights || oldOffsets.length !== oldPaths.length + 1) return null;
+  let documents = 0;
+  try {
+    documents = Number(db.prepare('select count(*) as n from lexical_files').get()?.n ?? 0);
+  } catch {
+    return null;
+  }
+  if (!(documents > 0) || N === 0) {
+    return {
+      hasConceptualNeighbors: false,
+      conceptNbrOffsets: new Uint32Array(N + 1),
+      conceptNbrIds: new Uint32Array(0),
+      conceptNbrWeights: new Float64Array(0),
+    };
+  }
+
+  const maxRareDf = Math.max(64, Math.floor(documents * 0.15));
+  const changedArr = [...new Set(changedPaths)].filter((p) => pathToId.has(p));
+  const changedFidSet = new Set(changedArr.map((p) => pathToId.get(p)));
+
+  const oldPathToId = new Map(oldPaths.map((p, i) => [p, i]));
+  const oldIdOfNew = new Int32Array(N).fill(-1);
+  const newIdOfOld = new Int32Array(oldPaths.length).fill(-1);
+  for (const [p, fid] of pathToId) {
+    const oid = oldPathToId.get(p);
+    if (oid !== undefined) {
+      oldIdOfNew[fid] = oid;
+      newIdOfOld[oid] = fid;
+    }
+  }
+
+  const loadSigs = (paths) => {
+    const sigsByFid = new Map();
+    if (!paths.length) return sigsByFid;
+    const rows = db.prepare(
+      `select s.path as path, ft.term as term, ft.tf as tf, ts.df as df
+       from sources s
+       join file_terms ft on ft.source_id = s.id
+       join term_stats ts on ts.term = ft.term
+       where s.kind = 'blob' and s.path in (select value from json_each(?))`,
+    ).all(JSON.stringify(paths));
+    const perPath = new Map();
+    for (const r of rows) {
+      const w = Math.log1p(r.tf) * smoothedIdf(documents, r.df);
+      if (!(w > 0)) continue;
+      let list = perPath.get(r.path);
+      if (!list) {
+        list = [];
+        perPath.set(r.path, list);
+      }
+      list.push({ term: r.term, weight: w, df: r.df });
+    }
+    for (const [p, list] of perPath) {
+      const fid = pathToId.get(p);
+      if (fid === undefined) continue;
+      list.sort((a, b) => b.weight - a.weight || cmp(a.term, b.term));
+      if (list.length > SIGNATURE_TERMS) list.length = SIGNATURE_TERMS;
+      sigsByFid.set(fid, list);
+    }
+    return sigsByFid;
+  };
+
+  const changedSigs = loadSigs(changedArr);
+  const rareTerms = new Set();
+  for (const sig of changedSigs.values()) {
+    for (const entry of sig) {
+      if (entry.df <= maxRareDf) rareTerms.add(entry.term);
+    }
+  }
+
+  const candPaths = new Set();
+  for (const fid of changedFidSet) {
+    const oid = oldIdOfNew[fid];
+    if (oid < 0) continue;
+    for (let i = oldOffsets[oid]; i < oldOffsets[oid + 1]; i += 1) {
+      const mapped = newIdOfOld[oldIds[i]];
+      if (mapped >= 0 && !changedFidSet.has(mapped)) candPaths.add(oldPaths[oldIds[i]]);
+    }
+  }
+  if (rareTerms.size > 0) {
+    const candRows = db.prepare(
+      `select s.path as path
+       from file_terms ft indexed by idx_file_terms_term
+       join sources s on s.id = ft.source_id
+       where s.kind = 'blob' and ft.term in (select value from json_each(?))
+       group by ft.source_id
+       order by count(*) desc, s.path asc
+       limit 256`,
+    ).all(JSON.stringify([...rareTerms]));
+    for (const r of candRows) {
+      if (pathToId.has(r.path)) candPaths.add(r.path);
+    }
+  }
+  const candArr = [...candPaths].filter((p) => !changedFidSet.has(pathToId.get(p)));
+  const candSigs = loadSigs(candArr);
+
+  const overrides = new Map();
+  const allActiveSigs = new Map([...changedSigs, ...candSigs]);
+  for (const fid of changedFidSet) {
+    const sig = changedSigs.get(fid);
+    if (!sig?.length) {
+      overrides.set(fid, { ids: new Uint32Array(0), weights: new Float64Array(0) });
+      continue;
+    }
+    const cands = [];
+    for (const [otherFid, otherSig] of allActiveSigs) {
+      if (otherFid === fid) continue;
+      const score = sparseTfIdfCosine(sig, otherSig);
+      if (score > 0) cands.push({ fid: otherFid, score });
+    }
+    cands.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.fid - b.fid));
+    const take = Math.min(topK, cands.length);
+    const ids = new Uint32Array(take);
+    const weights = new Float64Array(take);
+    for (let i = 0; i < take; i += 1) {
+      ids[i] = cands[i].fid;
+      weights[i] = cands[i].score;
+    }
+    overrides.set(fid, { ids, weights });
+  }
+
+  for (const [otherFid, otherSig] of candSigs) {
+    const list = [];
+    const oldId = oldIdOfNew[otherFid];
+    if (oldId >= 0) {
+      for (let i = oldOffsets[oldId]; i < oldOffsets[oldId + 1]; i += 1) {
+        const mapped = newIdOfOld[oldIds[i]];
+        if (mapped < 0 || changedFidSet.has(mapped)) continue;
+        list.push({ fid: mapped, score: oldWeights[i] });
+      }
+    }
+    for (const [changedFid, changedSig] of changedSigs) {
+      const score = sparseTfIdfCosine(otherSig, changedSig);
+      if (score > 0) list.push({ fid: changedFid, score });
+    }
+    list.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.fid - b.fid));
+    const take = Math.min(topK, list.length);
+    const ids = new Uint32Array(take);
+    const weights = new Float64Array(take);
+    for (let i = 0; i < take; i += 1) {
+      ids[i] = list[i].fid;
+      weights[i] = list[i].score;
+    }
+    overrides.set(otherFid, { ids, weights });
+  }
+
+  const needsRemap = removedPaths.length > 0 || oldPaths.length !== N;
+  const conceptNbrOffsets = new Uint32Array(N + 1);
+  let total = 0;
+  for (let fid = 0; fid < N; fid += 1) {
+    conceptNbrOffsets[fid] = total;
+    const ov = overrides.get(fid);
+    if (ov) {
+      total += ov.ids.length;
+    } else {
+      const oid = oldIdOfNew[fid];
+      if (oid >= 0) {
+        if (!needsRemap) {
+          total += oldOffsets[oid + 1] - oldOffsets[oid];
+        } else {
+          for (let i = oldOffsets[oid]; i < oldOffsets[oid + 1]; i += 1) {
+            if (newIdOfOld[oldIds[i]] >= 0) total += 1;
+          }
+        }
+      }
+    }
+  }
+  conceptNbrOffsets[N] = total;
+
+  const conceptNbrIds = new Uint32Array(total);
+  const conceptNbrWeights = new Float64Array(total);
+  let pos = 0;
+  for (let fid = 0; fid < N; fid += 1) {
+    const ov = overrides.get(fid);
+    if (ov) {
+      conceptNbrIds.set(ov.ids, pos);
+      conceptNbrWeights.set(ov.weights, pos);
+      pos += ov.ids.length;
+    } else {
+      const oid = oldIdOfNew[fid];
+      if (oid >= 0) {
+        const s = oldOffsets[oid];
+        const e = oldOffsets[oid + 1];
+        if (!needsRemap) {
+          conceptNbrIds.set(oldIds.subarray(s, e), pos);
+          conceptNbrWeights.set(oldWeights.subarray(s, e), pos);
+          pos += e - s;
+        } else {
+          for (let i = s; i < e; i += 1) {
+            const mapped = newIdOfOld[oldIds[i]];
+            if (mapped >= 0) {
+              conceptNbrIds[pos] = mapped;
+              conceptNbrWeights[pos] = oldWeights[i];
+              pos += 1;
+            }
+          }
+        }
+      }
+    }
+  }
 
   return {
     hasConceptualNeighbors: true,

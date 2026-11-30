@@ -103,7 +103,7 @@ export async function governanceSnapshot(root, ctx, { targets = ctx.files, basis
     return key;
   }
   function edge(src, kind, dst) {
-    edges.set(JSON.stringify([src, kind, dst]), { src, kind, dst });
+    edges.set(`${src}\0${kind}\0${dst}`, { src, kind, dst });
   }
   for (const decision of view.records) {
     const src = node('decision', decision.key, decision.title, [...(replacements.get(decision.key) ?? [])].sort().join(' ') || null, {
@@ -151,7 +151,7 @@ export async function governanceSnapshot(root, ctx, { targets = ctx.files, basis
 export async function prepareGovernance(root, listed) {
   const files = new Set(candidatePaths(listed).map(({ path }) => path));
   const ctx = { files, commands: new Set(SPEC_PATHS), roots: sourceRoots(files) };
-  const inputState = await governanceInputState(root);
+  const inputState = await governanceInputState(root, { trackedPaths: listed.map(({ path }) => path) });
   const basis = await governanceBasis(root, ctx, inputState);
   const cached = await readSqliteRows(root, BASIS_SQL);
   if (!cached.error && cached.rows[0]?.value === basis.basis) return { snapshot: null, signals: basis.signals };

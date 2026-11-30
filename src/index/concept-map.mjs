@@ -104,12 +104,31 @@ export function buildConceptObservations({
   const codeByPath = new Map();
   const proseByPath = new Map();
 
+  const needLookup = (commitRecords?.length ?? 0) > 0 || (governancePairs?.length ?? 0) > 0;
+  let lookupPaths = null;
+  if (needLookup) {
+    lookupPaths = new Set();
+    for (const record of commitRecords ?? []) {
+      for (const p of record?.paths ?? []) lookupPaths.add(p);
+    }
+    for (const { docPath, targetPath } of governancePairs ?? []) {
+      if (docPath) lookupPaths.add(docPath);
+      if (targetPath) lookupPaths.add(targetPath);
+    }
+  }
+
   for (const { path, proseTerms, codeTerms } of fileEntries) {
-    const prose = Array.isArray(proseTerms) ? proseTerms : String(proseTerms ?? '').split(' ').filter(Boolean);
-    const code = Array.isArray(codeTerms) ? codeTerms : String(codeTerms ?? '').split(' ').filter(Boolean);
-    if (code.length) codeByPath.set(path, code);
-    if (prose.length) proseByPath.set(path, prose);
-    if (prose.length && code.length) observations.push({ proseTerms: prose, codeTerms: code });
+    const prose = Array.isArray(proseTerms)
+      ? proseTerms
+      : (proseTerms ? String(proseTerms).split(' ').filter(Boolean) : []);
+    const code = Array.isArray(codeTerms)
+      ? codeTerms
+      : (codeTerms ? String(codeTerms).split(' ').filter(Boolean) : []);
+    if (lookupPaths && lookupPaths.has(path)) {
+      if (code.length) codeByPath.set(path, code);
+      if (prose.length) proseByPath.set(path, prose);
+    }
+    if (prose.length && code.length) observations.push({ proseTerms: prose, codeTerms: code, deduped: !Array.isArray(proseTerms) && !Array.isArray(codeTerms) });
   }
 
   for (const record of commitRecords ?? []) {
@@ -140,32 +159,75 @@ export function buildConceptMap(observations) {
   if (n < 2) return [];
   const proseDf = new Map();
   const codeDf = new Map();
-  const pairCount = new Map();
+  const deduped = [];
 
   for (const obs of observations) {
-    const prose = [...new Set(obs.proseTerms ?? [])];
-    const code = [...new Set(obs.codeTerms ?? [])];
+    const prose = obs.deduped ? obs.proseTerms : [...new Set(obs.proseTerms ?? [])];
+    const code = obs.deduped ? obs.codeTerms : [...new Set(obs.codeTerms ?? [])];
     if (!prose.length || !code.length) continue;
     for (const w of prose) proseDf.set(w, (proseDf.get(w) ?? 0) + 1);
     for (const t of code) codeDf.set(t, (codeDf.get(t) ?? 0) + 1);
-    for (const w of prose) {
-      for (const t of code) {
-        if (w === t) continue;
-        const key = `${w}\0${t}`;
+    deduped.push([prose, code]);
+  }
+
+  const maxCodeRatio = n >= 20 ? 0.15 : 0.45;
+  const eligibleProse = new Map();
+  const proseList = [];
+  for (const [w, cw] of proseDf) {
+    if (cw >= MIN_SUPPORT) {
+      eligibleProse.set(w, proseList.length);
+      proseList.push(w);
+    }
+  }
+  const eligibleCode = new Map();
+  const codeList = [];
+  for (const [t, ct] of codeDf) {
+    if (ct >= MIN_SUPPORT && ct / n <= maxCodeRatio && !(n > 2 && ct >= n)) {
+      eligibleCode.set(t, codeList.length);
+      codeList.push(t);
+    }
+  }
+  if (!proseList.length || !codeList.length) return [];
+
+  const stride = codeList.length;
+  const pairCount = new Map();
+  for (let idx = 0; idx < deduped.length; idx += 1) {
+    const [prose, code] = deduped[idx];
+    const pIds = [];
+    for (let i = 0; i < prose.length; i += 1) {
+      const pid = eligibleProse.get(prose[i]);
+      if (pid !== undefined) pIds.push(pid);
+    }
+    if (!pIds.length) continue;
+    const cIds = [];
+    for (let j = 0; j < code.length; j += 1) {
+      const cid = eligibleCode.get(code[j]);
+      if (cid !== undefined) cIds.push(cid);
+    }
+    if (!cIds.length) continue;
+    for (let i = 0; i < pIds.length; i += 1) {
+      const pid = pIds[i];
+      const pTerm = proseList[pid];
+      const base = pid * stride;
+      for (let j = 0; j < cIds.length; j += 1) {
+        const cid = cIds[j];
+        if (pTerm === codeList[cid]) continue;
+        const key = base + cid;
         pairCount.set(key, (pairCount.get(key) ?? 0) + 1);
       }
     }
   }
 
-  const maxCodeRatio = n >= 20 ? 0.15 : 0.45;
   const byProse = new Map();
   for (const [key, support] of pairCount) {
     if (support < MIN_SUPPORT) continue;
-    const [proseTerm, codeTerm] = key.split('\0', 2);
+    const cid = key % stride;
+    const pid = (key - cid) / stride;
+    const proseTerm = proseList[pid];
+    const codeTerm = codeList[cid];
     const cw = proseDf.get(proseTerm) ?? 0;
     const ct = codeDf.get(codeTerm) ?? 0;
     if (!cw || !ct) continue;
-    if (ct / n > maxCodeRatio || (n > 2 && ct >= n)) continue;
     const ppmi = Math.log2(((support - SMOOTH_DELTA) * n) / (cw * ct));
     if (!(ppmi >= MIN_PPMI)) continue;
     const list = byProse.get(proseTerm) ?? [];
@@ -238,9 +300,6 @@ export function writeConceptSources(db, rows, ids) {
 export function rebuildConceptMapTable(db) {
   db.exec(CONCEPT_MAP_DDL);
   db.exec(CONCEPT_SOURCES_DDL);
-  const fileEntries = db.prepare(`select s.path, cs.prose_terms as proseTerms, cs.code_terms as codeTerms
-    from concept_sources cs join sources s on s.id = cs.source_id and s.kind = 'blob'
-    order by s.path`).all();
   let commitRecords = [];
   const rawRecords = db.prepare("select value from meta where key = 'commit_ir_records'").get()?.value;
   if (rawRecords) {
@@ -251,20 +310,46 @@ export function rebuildConceptMapTable(db) {
       commitRecords = [];
     }
   }
+  const extraPaths = new Set();
+  for (const rec of commitRecords) {
+    const paths = rec?.paths ?? [];
+    if (!isUntangledCommit(paths)) continue;
+    for (const p of paths) extraPaths.add(p);
+  }
   let governancePairs = [];
   const hasGov = db.prepare("select 1 from sqlite_master where type = 'table' and name = 'governance_edges'").get();
   if (hasGov) {
-    const filePaths = fileEntries.map(({ path }) => path);
     const edges = db.prepare(`select n.kind, n.id, n.detail, e.dst as targetPath
-      from governance_edges e join governance_nodes n on n.key = e.src
-      where e.kind = 'governs_path' and n.kind in ('decision', 'rule', 'lesson')`).all();
-    governancePairs = edges.map(({ kind, id, detail, targetPath }) => {
-      const docPath = kind === 'decision'
-        ? filePaths.find((path) => path.includes(`/${id}-`) || path.startsWith(`${id}-`))
-        : filePaths.find((path) => path.endsWith(`/${id}.md`) || path.endsWith(`/${id}.mdc`));
-      return { docPath, proseText: detail, targetPath };
-    });
+      from governance_nodes n cross join governance_edges e on e.src = n.key
+      where n.kind in ('decision', 'rule', 'lesson') and e.kind = 'governs_path'`).all();
+    if (edges.length > 0) {
+      const docCandidates = db.prepare(
+        "select path from sources where kind = 'blob' and (path like '%.md' or path like '%.mdc') order by path",
+      ).all().map((r) => r.path);
+      governancePairs = edges.map(({ kind, id, detail, targetPath }) => {
+        if (targetPath) extraPaths.add(targetPath);
+        const docPath = kind === 'decision'
+          ? docCandidates.find((path) => path.includes(`/${id}-`) || path.startsWith(`${id}-`))
+          : docCandidates.find((path) => path.endsWith(`/${id}.md`) || path.endsWith(`/${id}.mdc`));
+        if (docPath) extraPaths.add(docPath);
+        return { docPath, proseText: detail, targetPath };
+      });
+    }
   }
+  const byPath = new Map();
+  for (const row of db.prepare(`select s.path, cs.prose_terms as proseTerms, cs.code_terms as codeTerms
+    from concept_sources cs join sources s on s.id = cs.source_id and s.kind = 'blob'
+    where cs.prose_terms != ''`).all()) {
+    byPath.set(row.path, row);
+  }
+  if (extraPaths.size > 0) {
+    for (const row of db.prepare(`select s.path, cs.prose_terms as proseTerms, cs.code_terms as codeTerms
+      from concept_sources cs join sources s on s.id = cs.source_id and s.kind = 'blob'
+      where s.path in (select value from json_each(?))`).all(JSON.stringify([...extraPaths]))) {
+      byPath.set(row.path, row);
+    }
+  }
+  const fileEntries = [...byPath.values()];
   const observations = buildConceptObservations({ fileEntries, commitRecords, governancePairs });
   const rows = buildConceptMap(observations);
   db.exec('delete from concept_map');

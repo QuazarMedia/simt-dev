@@ -106,10 +106,15 @@ export function persistFileHits(db) {
     where e.kind in ('import', 'calls_symbol', 'imports_symbol')`).all();
 
   const scores = computeHitsScores(files, edges, { symbolCounts });
-  const update = db.prepare(`update nodes set props = json_object('authority', ?, 'hub', ?, 'barrel', ?)
-    where kind = 'file' and key = 'file:' || ?`);
+  const priorProps = new Map();
+  for (const row of db.prepare("select substr(key, 6) as path, props from nodes where kind = 'file' and props is not null").all()) {
+    priorProps.set(row.path, row.props);
+  }
+  const update = db.prepare(`update nodes set props = ? where kind = 'file' and key = 'file:' || ?`);
   for (const [path, { authority, hub, barrel }] of scores) {
-    update.run(authority, hub, barrel ? 1 : 0, path);
+    const nextProps = JSON.stringify({ authority, hub, barrel: barrel ? 1 : 0 });
+    if (priorProps.get(path) === nextProps) continue;
+    update.run(nextProps, path);
   }
   db.prepare('insert into meta(key, value) values (?, ?) on conflict(key) do update set value = excluded.value')
     .run('hits_scores', '1');

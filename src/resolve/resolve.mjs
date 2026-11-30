@@ -225,6 +225,16 @@ function stackReason(skill, repoSignals) {
  *  `graph lint` rather than select the wrong files (ADR-042, ruling 4). */
 export function matchesGlob(filePath, glob) {
   if (/[?{[\\]/.test(glob)) return false;
+  if (!glob.includes('*')) return filePath === glob;
+  if (glob.startsWith('**/') && !filePath.startsWith('.') && !filePath.includes('/.')) {
+    const rest = glob.slice(3);
+    if (!rest.includes('*') && !rest.includes('/')) {
+      return filePath === rest || filePath.endsWith(`/${rest}`);
+    }
+    if (rest.startsWith('*.') && !rest.slice(2).includes('*') && !rest.includes('/')) {
+      return filePath.endsWith(rest.slice(1));
+    }
+  }
   if (pathMatchesGlob(filePath, glob)) return true;
   if (glob.endsWith('/**')) return pathMatchesGlob(`${filePath}/x`, glob);
   return false;

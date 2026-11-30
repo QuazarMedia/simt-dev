@@ -363,14 +363,26 @@ export function buildBmwDeltaFromDb(db, {
     if (!touchedPaths.has(sec.ref)) prevSections.set(`${sec.ref}#${sec.rowid}`, sec);
   }
   const touchedArr = [...touchedPaths].sort(cmp);
-  const freshRows = touchedArr.length
-    ? db.prepare(
-      `select f.rowid as rowid, f.kind, substr(n.key, 6) as ref, ${BM25F_FIELDS.join(', ')}
-       from fts f join nodes n on n.id = f.node_id
-       where substr(n.key, 6) in (select value from json_each(?))
-       order by ref, f.rowid`,
-    ).all(JSON.stringify(touchedArr))
-    : [];
+  let freshRows = [];
+  if (touchedArr.length) {
+    const hasMap = db.prepare("select 1 as ok from sqlite_master where type = 'table' and name = 'fts_node_map'").get()?.ok === 1
+      && db.prepare('select 1 as ok from fts_node_map limit 1').get()?.ok === 1;
+    freshRows = hasMap
+      ? db.prepare(
+        `select f.rowid as rowid, f.kind, substr(n.key, 6) as ref, ${BM25F_FIELDS.join(', ')}
+         from nodes n
+         join fts_node_map m on m.node_id = n.id
+         join fts f on f.rowid = m.fts_rowid
+         where n.key in (select 'file:' || value from json_each(?))
+         order by ref, f.rowid`,
+      ).all(JSON.stringify(touchedArr))
+      : db.prepare(
+        `select f.rowid as rowid, f.kind, substr(n.key, 6) as ref, ${BM25F_FIELDS.join(', ')}
+         from fts f join nodes n on n.id = f.node_id
+         where substr(n.key, 6) in (select value from json_each(?))
+         order by ref, f.rowid`,
+      ).all(JSON.stringify(touchedArr));
+  }
 
   const deltaSections = [...prevSections.values(), ...freshRows];
   const termDf = {};

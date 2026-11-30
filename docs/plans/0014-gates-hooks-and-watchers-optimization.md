@@ -356,7 +356,7 @@ backward-compatible; structured gate objects, `filters`, `profiles`, `agentHooks
 | GH11 | Complete | Agent-hook hot-path acceleration: slim entrypoint, shim fast path, native OpenCode | agenthooks | L | S | GH03 | 1d608dbb · test: node --test --test-concurrency=4 test/agenthooks.test.mjs test/agenthooks-delivery.test.mjs |
 | GH12 | Complete | Configurable `agentHooks` policy engine: custom rules, protected paths, warn mode, shell-write guard | agenthooks | L | S | GH01, GH11 | 13b91b82 · test: node --test test/agenthooks-custom.test.mjs test/command-agenthooks-explain.test.mjs test/agenthooks.test.mjs |
 | GH13 | Complete | Smart `prompt-submit` dedup/skip/bg-refresh and bounded `post-tool-use` micro-diagnostics | agenthooks | L | S | GH02, GH12 | 4fd432df · test: node --test test/agenthooks-delivery.test.mjs test/work-agenthooks.test.mjs test/lessons.test.mjs test/agenthooks.test.mjs |
-| GH14 | Queued | Zero-dep POSIX `fs.watch` coalescing engine and Studio `events.mjs` watch upgrade | watcher | M | S | GH01 | — |
+| GH14 | Complete | Zero-dep POSIX `fs.watch` coalescing engine and Studio `events.mjs` watch upgrade | watcher | M | S | GH01 | 114333b6 · test: node --test test/watch-fs.test.mjs test/studio-events.test.mjs test/studio-evidence.test.mjs |
 | GH15 | Queued | `simt watch` background pre-warming: live index, check cache, cancellable focused gates, warm ledger | watcher | L | S | GH05, GH10, GH14 | — |
 | GH16 | Queued | Optional local Unix-domain socket daemon (`.simt/local/watch.sock`) for <5ms agent hooks | watcher | L | S | GH11, GH12, GH15 | — |
 | GH17 | Queued | Gate timing profiler (`hooks bench`), watch status, and read-only MCP/Studio surfaces | surfaces | M | S | GH04, GH15, GH16 | — |

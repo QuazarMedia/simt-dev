@@ -433,3 +433,53 @@ test('install (CLI): a broken config is refused, and no other harness is written
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('qoder, pi and vibe install MCP entries in their documented shapes and preserve sibling config', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mcpconfig-new-'));
+  try {
+    await repo(dir, {
+      '.qoder/settings.json': JSON.stringify({ hooks: { PreToolUse: [] } }, null, 2),
+      '.vibe/config.toml': 'active_model = "devstral-2"\n\n[[mcp_servers]]\nname = "user_srv"\ntransport = "stdio"\ncommand = "uvx"\nargs = ["my-mcp"]\n',
+    });
+    const reg = {
+      servers: [
+        { id: 'simt', description: 'simt', capabilities: [], transport: { type: 'stdio', command: 'simt', args: ['mcp'] } },
+        { id: 'remote', description: 'remote', capabilities: [], transport: { type: 'http', url: 'https://example.com/mcp' } },
+      ],
+    };
+    const { changes, problems } = await planMcpInstall(dir, { ids: ['qoder', 'pi', 'vibe'] }, reg);
+    assert.deepEqual(problems, []);
+
+    const qoderAfter = JSON.parse(changes.find((c) => c.path === '.qoder/settings.json').after);
+    assert.deepEqual(qoderAfter.hooks, { PreToolUse: [] }, 'qoder preserves hooks beside mcpServers');
+    assert.deepEqual(qoderAfter.mcpServers.simt, { command: 'simt', args: ['mcp'] });
+    assert.deepEqual(qoderAfter.mcpServers.remote, { type: 'http', url: 'https://example.com/mcp' });
+
+    const piAfter = JSON.parse(changes.find((c) => c.path === '.pi/mcp.json').after);
+    assert.deepEqual(piAfter.mcpServers.simt, { command: 'simt', args: ['mcp'] });
+    assert.deepEqual(piAfter.mcpServers.remote, { url: 'https://example.com/mcp' });
+
+    const vibeAfter = changes.find((c) => c.path === '.vibe/config.toml').after;
+    assert.match(vibeAfter, /active_model = "devstral-2"/);
+    assert.match(vibeAfter, /name = "user_srv"/);
+    assert.match(vibeAfter, /name = "simt"\ntransport = "stdio"\ncommand = "simt"\nargs = \["mcp"\]/);
+    assert.match(vibeAfter, /name = "remote"\ntransport = "streamable-http"\nurl = "https:\/\/example\.com\/mcp"/);
+
+    for (const c of changes) {
+      await mkdir(join(dir, c.path, '..'), { recursive: true });
+      await writeFile(join(dir, c.path), c.after);
+    }
+
+    const st = await mcpStatus(dir, { ids: ['qoder', 'pi', 'vibe'] }, reg);
+    assert.deepEqual(st.problems, []);
+    for (const row of st.rows.filter((r) => ['qoder', 'pi', 'vibe'].includes(r.id))) {
+      assert.equal(row.state, 'present', `${row.id} ${row.server} was ${row.state}: ${row.note}`);
+    }
+
+    // Re-running install over Vibe's TOML array tables is idempotent.
+    const again = await planMcpInstall(dir, { ids: ['vibe'] }, reg);
+    assert.equal(again.changes[0].after, vibeAfter);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

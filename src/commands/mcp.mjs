@@ -16,6 +16,7 @@ import { CLI } from '../name.mjs';
 import { packageVersion } from '../package-version.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { resolveHarnessScope } from '../agents/scope.mjs';
+import { dialects } from '../mcpconfig/dialects.mjs';
 import { loadMcpRegistry } from '../mcpconfig/registry.mjs';
 import { mcpStatus } from '../mcpconfig/status.mjs';
 import { planMcpInstall } from '../mcpconfig/install.mjs';
@@ -80,7 +81,7 @@ export async function mcpCommand(positional, flags) {
  */
 async function mcpStatusCommand(flags) {
   const root = commandRoot(flags);
-  const scope = await resolveHarnessScope(root, flags);
+  const scope = await resolveHarnessScope(root, flags, { known: Object.keys(dialects(root)) });
   if (scope.error) return fail(scope.error, EXIT.USAGE, scope.remedy);
   const loaded = await loadMcpRegistry(flags);
   if (!loaded.ok) return fail(loaded.errors.join('; '), EXIT.FAIL, 'fix the registry, or name one with --registry <path>');
@@ -122,7 +123,7 @@ async function mcpStatusCommand(flags) {
  */
 async function mcpInstallCommand(flags) {
   const root = commandRoot(flags);
-  const scope = await resolveHarnessScope(root, flags);
+  const scope = await resolveHarnessScope(root, flags, { known: Object.keys(dialects(root)) });
   if (scope.error) return fail(scope.error, EXIT.USAGE, scope.remedy);
   if (scope.ids.length === 0) {
     return fail('no harness is selected, so there is nothing to write', EXIT.USAGE, scope.remedy);

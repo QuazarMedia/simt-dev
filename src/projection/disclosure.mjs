@@ -15,7 +15,29 @@ import { readFrontmatter } from '../graph/spec.mjs';
  * and the directories the loader table records, which are the same four. A fifth would
  * be a place this tool can write a skill and then fail to tell the reader it is there.
  */
-const SKILL_DIRS = ['.agents/skills', '.cursor/skills', '.claude/skills', '.opencode/skills'];
+const SKILL_DIRS = [
+  '.agents/skills',
+  '.cursor/skills',
+  '.claude/skills',
+  '.opencode/skills',
+  '.qoder/skills',
+  '.pi/skills',
+  '.vibe/skills',
+];
+
+/**
+ * Where skills live in this repo. Respects an existing harness layout and defaults
+ * to the estate-standard `.agents/skills`.
+ */
+export function skillsDir(_root, entries) {
+  if (entries.includes('.agents')) return '.agents/skills';
+  if (entries.includes('.cursor')) return '.cursor/skills';
+  if (entries.includes('.claude')) return '.claude/skills';
+  if (entries.includes('.qoder')) return '.qoder/skills';
+  if (entries.includes('.pi')) return '.pi/skills';
+  if (entries.includes('.vibe')) return '.vibe/skills';
+  return '.agents/skills';
+}
 
 /**
  * The disclosure entry a skill's bytes describe: its name and the trigger that says

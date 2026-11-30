@@ -12,7 +12,7 @@ import { CLI } from '../name.mjs';
 import { tokens } from './context.mjs';
 
 const RULE_PATH_RE =
-  /(?:^|\/)(?:AGENTS(?:\.override)?\.md|CLAUDE(?:\.local)?\.md|GEMINI\.md|SKILL\.md|\.cursor\/rules\/|\.claude\/rules\/|\.agents\/rules\/|\.github\/(?:copilot-instructions\.md|instructions\/)|\.simt\/profiles\/)/;
+  /(?:^|\/)(?:AGENTS(?:\.override|\.local)?\.md|CLAUDE(?:\.local)?\.md|GEMINI\.md|SKILL\.md|\.cursor\/rules\/|\.claude\/rules\/|\.agents\/rules\/|\.qoder\/rules\/|\.pi\/(?:SYSTEM|APPEND_SYSTEM)\.md|\.github\/(?:copilot-instructions\.md|instructions\/)|\.simt\/profiles\/)/;
 
 const FILE_READ_TOOLS = new Set(['Read', 'read_file', 'NotebookRead', 'view_file', 'read']);
 

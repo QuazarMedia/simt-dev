@@ -130,7 +130,7 @@ ${CLI} agents install          write the Simt-Agent into the harnesses that read
                             unless --yes; markdown with a frontmatter the harness
                             documents, TOML for Codex)
 ${CLI} agents status           what each harness carries, and what is not installed yet
-${CLI} plugin <claude|gemini|cursor|opencode>  generate a harness package from the same tables
+${CLI} plugin <claude|gemini|cursor|opencode|qoder|pi|vibe>  generate a harness package from the same tables
                            (dry-run unless --yes; writes a self-contained runtime, the
                            hooks and MCP registration, and for cursor the kernel rules;
                            the skill registry is workspace data and is not shipped)
@@ -443,7 +443,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --session <path>        tokens: split a local Claude Code or Codex transcript
                         into rules, file reads and tool output
 --reader <id>           harness loaders: report one reader (opencode, claude, codex,
-                         cursor, antigravity, copilot, deepseek)
+                         cursor, antigravity, gemini, copilot, deepseek, qoder,
+                         pi, vibe)
 --table                 harness loaders: print order, caps, imports, skill dirs and
                          the hook and MCP config files, without measuring a repo
 --at <path>             harness loaders: measure as if the agent were working in
@@ -456,10 +457,11 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --harness <id>          bench run: adapter to invoke (claude, codex, gemini, opencode,
                          cursor, aider, gold, noop; default: gold);
                          agent-hook: which dialect to answer in (claude, cursor,
-                         codex, antigravity); agent-hooks / agents install: which
-                         reader to write (one, not all); init: narrows the agent
-                         files and the agent-hooks to one reader; mcp status /
-                         install: which harness's MCP config to read or write
+                         codex, antigravity, gemini, opencode, qoder, pi, vibe);
+                         agent-hooks / agents install: which reader to write
+                         (one, not all); init: narrows the agent files and the
+                         agent-hooks to one reader; mcp status / install: which
+                         harness's MCP config to read or write
 --model <id>            bench run: model identifier recorded and passed to the adapter
 --reps <n>              bench run: repetitions per task and arm (default: 3)
 --regrade <run>         bench run: re-grade a stored run from its archived agent patch

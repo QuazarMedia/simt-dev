@@ -1,0 +1,158 @@
+{
+  "id": "pi",
+  "loaderOrder": 10,
+  "loader": {
+    "id": "pi",
+    "label": "Pi",
+    "readers": "Pi coding agent",
+    "surface": null,
+    "start": [
+      {
+        "scope": "user",
+        "path": "~/.pi/agent/AGENTS.md",
+        "tree": "single",
+        "atStart": true,
+        "why": "Pi configuration docs: global context file at ~/.pi/agent/AGENTS.md loads at session start"
+      },
+      {
+        "scope": "project",
+        "path": "AGENTS.override.md",
+        "tree": "chain",
+        "atStart": true,
+        "why": "Pi configuration docs: walks upward from cwd checking AGENTS.override.md, AGENTS.md, then CLAUDE.md, taking the first match per directory"
+      },
+      {
+        "scope": "project",
+        "path": "AGENTS.md",
+        "tree": "chain",
+        "atStart": true,
+        "why": "Pi configuration docs: AGENTS.md loads when AGENTS.override.md is absent in that directory"
+      },
+      {
+        "scope": "project",
+        "path": "CLAUDE.md",
+        "tree": "chain",
+        "atStart": true,
+        "why": "Pi configuration docs: CLAUDE.md is the fallback per directory when neither AGENTS.override.md nor AGENTS.md exists"
+      },
+      {
+        "scope": "project",
+        "path": ".pi/skills/{name}/SKILL.md",
+        "tree": "nested",
+        "dir": ".pi/skills",
+        "suffix": "/SKILL.md",
+        "atStart": true,
+        "metadata": true,
+        "why": "Pi skills docs (docs.pi.dev/latest/skills): project skills under .pi/skills/ advertise name and description at session start"
+      },
+      {
+        "scope": "project",
+        "path": ".agents/skills/{name}/SKILL.md",
+        "tree": "nested",
+        "dir": ".agents/skills",
+        "suffix": "/SKILL.md",
+        "atStart": true,
+        "metadata": true,
+        "why": "Pi skills docs (docs.pi.dev/latest/skills): Pi also discovers Agent Skills standard directories at .agents/skills/"
+      }
+    ],
+    "alsoReads": [
+      {
+        "what": ".pi/SYSTEM.md and .pi/APPEND_SYSTEM.md",
+        "atStart": true,
+        "why": "Pi configuration docs: .pi/SYSTEM.md replaces and .pi/APPEND_SYSTEM.md appends to the system prompt"
+      }
+    ],
+    "order": "global ~/.pi/agent/AGENTS.md then ancestor directories down to cwd (one of AGENTS.override.md, AGENTS.md, CLAUDE.md per directory)",
+    "cap": null,
+    "capNote": "no byte or token cap is published in Pi's configuration documentation",
+    "imports": {
+      "syntax": null,
+      "depth": 0,
+      "why": "no @path import expansion documented for AGENTS.md in Pi"
+    },
+    "nested": "none — Pi walks upward from cwd at session start; subdirectory files outside the cwd ancestry are not auto-loaded",
+    "skills": [
+      ".pi/skills",
+      ".agents/skills"
+    ],
+    "hooks": {
+      "path": ".pi/extensions/simt-dev.js",
+      "verified": "Pi extensions docs (docs.pi.dev/latest/extensions, read 2026-11-30): project extensions load from .pi/extensions/*.js when trusted and subscribe to tool_call, before_agent_start, and tool_result"
+    },
+    "agents": null,
+    "agentsNote": "Pi documents no built-in subagent definition directory in core; subagents are optional user/package extensions",
+    "mcp": {
+      "path": ".pi/mcp.json",
+      "key": null,
+      "verified": "Pi MCP docs (docs.pi.dev/latest/mcp, read 2026-11-30): project MCP servers are configured under `mcpServers` in .pi/mcp.json"
+    },
+    "verified": "Pi documentation (docs.pi.dev/latest/configuration, extensions, skills, mcp, packages, read 2026-11-30) — AGENTS.override.md / AGENTS.md / CLAUDE.md chain, .pi/skills & .agents/skills, .pi/extensions/ JS module hooks, .pi/mcp.json, and npm-style pi-package layout",
+    "note": "Pi uses in-process JavaScript/TypeScript extension modules (export default function (pi) { ... }) rather than declarative hook JSON."
+  },
+  "hooks": {
+    "id": "pi",
+    "event": "tool_call",
+    "matcher": "bash|write|edit",
+    "file": true,
+    "moduleKind": "pi",
+    "denyExit": 2,
+    "verified": "docs.pi.dev/latest/extensions, read 2026-11-30",
+    "trust": "Pi only loads project extensions in .pi/extensions/ after you trust this project directory.",
+    "prompt": {
+      "event": "before_agent_start",
+      "verified": "docs.pi.dev/latest/extensions, read 2026-11-30",
+      "delivery": {
+        "message": {
+          "customType": "simt-dev",
+          "content": "__SIMT_TEXT__",
+          "display": false
+        }
+      }
+    },
+    "post": {
+      "event": "tool_result",
+      "matcher": "bash",
+      "verified": "docs.pi.dev/latest/extensions, read 2026-11-30",
+      "delivery": {
+        "content": [
+          {
+            "type": "text",
+            "text": "__SIMT_TEXT__"
+          }
+        ]
+      }
+    },
+    "deny": {
+      "block": true,
+      "reason": "__SIMT_TEXT__"
+    }
+  },
+  "payload": {
+    "toolKey": "toolName",
+    "inputKey": "input",
+    "shellTools": [
+      "bash"
+    ],
+    "commandKey": "command",
+    "writeTools": [
+      "write",
+      "edit"
+    ],
+    "pathKeys": [
+      "path"
+    ],
+    "rootKeys": [
+      [
+        "cwd"
+      ]
+    ]
+  },
+  "pluginOrder": 6,
+  "plugin": {
+    "rootVar": null,
+    "projectVar": null,
+    "hooksPath": "extensions/simt-dev.js",
+    "runtimeDir": "."
+  }
+}

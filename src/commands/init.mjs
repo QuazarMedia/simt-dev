@@ -47,6 +47,7 @@ import { plan, provenanceDigest, PRIMARY_TARGET } from '../projection/project.mj
 import { planAgents, writeAgentPlan } from '../agents/render.mjs';
 import { projectedSkill } from '../projection/disclosure.mjs';
 import { resolveHarnessScope } from '../agents/scope.mjs';
+import { loadHarnesses } from '../harness/records.mjs';
 import { applyAgentHooks, planAgentHooks } from './agenthook.mjs';
 import { computeLock } from '../projection/lock.mjs';
 import { reindex, SQLITE_FILE } from '../index/store.mjs';
@@ -112,7 +113,9 @@ export async function initCommand(positional, flags) {
   // reader's: the rules are projected to its surface and `surfaces` records the choice.
   // Without it no harness is selected, so the agent files and the agent-hooks are not
   // written at all - a fresh adoption used to install six readers nobody asked for.
-  const harnessScope = await resolveHarnessScope(root, flags);
+  const harnessScope = await resolveHarnessScope(root, flags, {
+    known: loadHarnesses(root).map((r) => r.id),
+  });
   if (harnessScope.error) return fail(harnessScope.error, EXIT.USAGE, harnessScope.remedy);
   // `facts` carries the ecosystem rows (has-cargo-toml, ...) — the same signal set that
   // selects this repo's profiles, so one marker file reaches both the region the reader

@@ -139,6 +139,24 @@ function rowFor(found, entry, channel) {
  * before reaching it. They are different failures with the same visible symptom, and the
  * one that costs a repository its deepest instructions is the second.
  */
+/**
+ * Whether a rule file with parsed `meta` frontmatter loads at session start for `id`.
+ * Shared by `loaderView` and `measure/context` so rule activation rules cannot drift.
+ */
+export function isStartRule(id, ruleEntry, meta) {
+  if (id === 'claude' && meta.paths) return false;
+  if (id === 'qoder') {
+    if (meta.paths) return false;
+    if (meta.trigger !== undefined) return meta.trigger === 'always_on';
+    if (meta.alwaysApply !== undefined) return meta.alwaysApply === 'true';
+    return true;
+  }
+  if (ruleEntry?.frontmatter) {
+    return Object.entries(ruleEntry.frontmatter).every(([k, v]) => meta[k] === v);
+  }
+  return true;
+}
+
 export async function viewOf(root, row, options = {}) {
   const cwd = options.cwd ? relative(root, options.cwd).split(sep).join('/') : '';
   const files = [];
@@ -191,9 +209,9 @@ export async function viewOf(root, row, options = {}) {
   for (const entry of row.start) {
     if (entry.tree === 'chain') continue;
     for (const found of await resolveEntry(root, entry)) {
-      // Claude Code treats `paths:` in `.claude/rules/*.md` frontmatter as path-scoped,
-      // not session-start.
-      if (row.id === 'claude' && entry.dir === '.claude/rules' && frontmatter(found.text).paths) continue;
+      if (entry.dir === '.claude/rules' || entry.dir === '.qoder/rules') {
+        if (!isStartRule(row.id, entry, frontmatter(found.text))) continue;
+      }
       files.push(
         rowFor(found, entry, entry.metadata ? 'skills' : entry.tree === 'single' ? 'documents' : 'rules'),
       );

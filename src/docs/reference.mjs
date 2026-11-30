@@ -105,7 +105,7 @@ const MODULES = [
   {
     name: 'Context & Harnesses',
     paths: ['tokens', 'harness detect', 'harness loaders', 'workspace install', 'workspace share'],
-    when: 'When auditing startup token cost across harnesses (`claude`, `codex`, `cursor`, `opencode`, `antigravity`, `copilot`, `deepseek`) or deduplicating workspace rules',
+    when: 'When auditing startup token cost across harnesses (`claude`, `codex`, `cursor`, `opencode`, `antigravity`, `copilot`, `deepseek`, `qoder`, `pi`, `vibe`) or deduplicating workspace rules',
   },
   {
     name: 'Workspace & Benchmarks',

@@ -53,7 +53,7 @@
 //      unverified assumption into every repo that adopted it, which is the exact
 //      failure this table exists to prevent.
 
-import { harnessPointers, harnessScopeKeys, harnessSurfaces } from '../harness/records.mjs';
+import { harnessPointers, harnessScopeKeys, harnessSurfaces, loadHarnesses } from '../harness/records.mjs';
 
 /**
  * Surfaces, in the order the writer emits them.
@@ -111,6 +111,11 @@ const RULE_FRONTMATTER = {
     `description: ${rule.description ?? `Canonical ${rule.id} rule managed by simt-dev`}`,
   ],
   copilot: (rule) => [`applyTo: ${rule.scope ? `"${rule.scope.join(',')}"` : '"**"'}`],
+  qoder: (rule) => [
+    `trigger: ${rule.scope ? 'glob' : rule.alwaysApply ? 'always_on' : 'model_decision'}`,
+    ...(rule.scope ? [`glob: [${rule.scope.map((g) => `"${g}"`).join(', ')}]`] : []),
+    `description: ${rule.description ?? `Canonical ${rule.id} rule managed by simt-dev`}`,
+  ],
 };
 
 // With a root, the table also sees the repository's `.simt/harnesses/` records: a
@@ -277,6 +282,20 @@ export const CANDIDATE_DIRS = [
     verified:
       'DeepSeek harness agent-instructions docs (read 2026-10-14): user data lives at $DSH_HOME or ~/.dsh, and the project chain is AGENTS.md',
   },
+  {
+    dir: '.pi',
+    harness: 'Pi',
+    readsAgentsMd: 'all',
+    verified:
+      'Pi configuration docs (docs.pi.dev/latest/configuration, read 2026-11-30): .pi/ holds project extensions, skills and mcp.json, and AGENTS.override.md / AGENTS.md / CLAUDE.md load at session start',
+  },
+  {
+    dir: '.vibe',
+    harness: 'Mistral Vibe',
+    readsAgentsMd: 'all',
+    verified:
+      'Mistral Vibe CLI docs (docs.mistral.ai/vibe/code/cli/agents, read 2026-11-30): .vibe/ holds project hooks.toml, config.toml, skills and agents, and AGENTS.md loads at session start in trusted folders',
+  },
 ];
 
 /**
@@ -373,14 +392,34 @@ export function resolveSurfaces(manifest, flags = {}, root = null) {
 
   const seen = new Set();
   const chosen = [];
+  const allHarnesses = loadHarnesses(root);
   for (const id of ids) {
-    if (!surface(id, root)) {
-      problems.push(`unknown surface "${id}"; known: ${surfaceIds(root).join(', ')}`);
+    if (seen.has(id)) continue;
+    const found = surface(id, root);
+    if (found) {
+      seen.add(id);
+      chosen.push(found);
       continue;
     }
-    if (seen.has(id)) continue;
-    seen.add(id);
-    chosen.push(surface(id, root));
+    const record = allHarnesses.find((h) => h.id === id);
+    if (record) {
+      seen.add(id);
+      const skills = record.loader?.skills ?? [];
+      chosen.push({
+        id: record.id,
+        label: record.loader?.label ?? record.id,
+        readers: record.loader?.readers ?? record.id,
+        primary: 'AGENTS.md',
+        kind: 'region',
+        rule: null,
+        foldRules: true,
+        readsPrimary: true,
+        readsAgentsMd: record.loader?.readsAgentsMd ?? 'all',
+        ...(skills.length > 0 ? { skills: skills[0], documentedSkillsPaths: skills } : {}),
+      });
+      continue;
+    }
+    problems.push(`unknown surface "${id}"; known: ${surfaceIds(root).join(', ')}`);
   }
   return { surfaces: chosen, ids: chosen.map((s) => s.id), source, problems };
 }

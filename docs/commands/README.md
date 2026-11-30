@@ -228,7 +228,7 @@ simt plan next [<id>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <na
 simt plan status                                                                                                                             # count the tracker rows, the share of the plan done, and its tiers, waves and lanes
 
 # plugin
-simt plugin <claude|gemini|cursor|opencode>                                                                                                  # generate a harness package from the same tables the hooks use
+simt plugin <claude|gemini|cursor|opencode|qoder|pi|vibe>                                                                                    # generate a harness package from the same tables the hooks use
 
 # pr-body
 simt pr-body [--base <ref>]                                                                                                                  # the pull request body: evidence, decisions, gate state and residual risk

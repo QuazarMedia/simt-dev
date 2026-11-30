@@ -34,6 +34,7 @@ export function dialects(root = null) {
       // or dedicated (copilot's editor-managed `servers`); the vendor constant is the
       // fallback for a dedicated file whose facet names none.
       container: mcp.key ?? DEDICATED_CONTAINER,
+      ...(mcp.arrayTable ? { arrayTable: true } : {}),
     };
   }
   return out;
@@ -41,21 +42,25 @@ export function dialects(root = null) {
 
 /**
  * The entry a server's transport renders to, in the shape the harness reads. Most
- * harnesses take `command` + `args` for stdio, `url` for http; two deviate. opencode V2
- * requires a `type` and a single `command` array, and ignores the pair - verified:
- * `opencode mcp list` reported no servers against the old shape. VS Code's editor-managed
- * .vscode/mcp.json requires a `type` on every entry - the same class of defect: a shape
- * the reader silently drops. Status and install render from this one call with the
- * dialect row's id, so they cannot disagree about what an entry means.
+ * harnesses take `command` + `args` for stdio, `url` for http; several deviate:
+ * opencode V2 uses `type: "local"` / `"remote"`, Copilot uses `type: "stdio"` /
+ * `"http"`, Qoder uses `type: "http"` for HTTP, and Mistral Vibe uses `[[mcp_servers]]`
+ * array tables keyed by `name` and `transport` (`"stdio"` / `"streamable-http"`).
+ * Status and install render from this one call with the dialect row's id, so they
+ * cannot disagree about what an entry means.
  */
 export function renderEntry(server, harness = null) {
   if (server.transport.type === 'stdio') {
     if (harness === 'opencode') return { type: 'local', command: [server.transport.command, ...(server.transport.args ?? [])] };
     if (harness === 'copilot') return { type: 'stdio', command: server.transport.command, args: server.transport.args ?? [] };
+    if (harness === 'vibe') {
+      return { name: server.id, transport: 'stdio', command: server.transport.command, args: server.transport.args ?? [] };
+    }
     return { command: server.transport.command, args: server.transport.args ?? [] };
   }
   if (harness === 'opencode') return { type: 'remote', url: server.transport.url };
-  if (harness === 'copilot') return { type: 'http', url: server.transport.url };
+  if (harness === 'copilot' || harness === 'qoder') return { type: 'http', url: server.transport.url };
+  if (harness === 'vibe') return { name: server.id, transport: 'streamable-http', url: server.transport.url };
   return { url: server.transport.url };
 }
 

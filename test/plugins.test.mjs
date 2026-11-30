@@ -182,7 +182,7 @@ test('a dry run writes nothing; --yes writes the generated files', async () => {
 test('an unknown kind is a usage failure that names the valid kinds', () => {
   const result = build('foo', join(tmpdir(), 'simt-pkgnever-'));
   assert.equal(result.status, 2);
-  for (const kind of ['claude', 'gemini', 'cursor', 'opencode']) {
+  for (const kind of ['claude', 'gemini', 'cursor', 'opencode', 'qoder', 'pi', 'vibe']) {
     assert.ok(result.stderr.includes(kind), `the remedy names \`${kind}\``);
   }
 });
@@ -204,4 +204,43 @@ test('the gemini hooks document carries a millisecond timeout, not the seconds e
   const doc = JSON.parse(await readFile(join(gemini, 'hooks', 'hooks.json'), 'utf8'));
   const entry = doc.hooks.BeforeTool[0].hooks[0];
   assert.equal(entry.timeout, 10000, 'gemini timeout is milliseconds');
+});
+
+test('qoder, pi and vibe packages build cleanly and answer hooks from their copied runtime', async () => {
+  const project = await temp('simt-pkgnewproj-');
+
+  const qoder = await temp('simt-pkgq-');
+  assert.equal(build('qoder', qoder).status, 0);
+  const qPlugin = JSON.parse(await readFile(join(qoder, '.qoder-plugin', 'plugin.json'), 'utf8'));
+  assert.equal(qPlugin.name, 'simt-dev');
+  const qMcp = JSON.parse(await readFile(join(qoder, '.mcp.json'), 'utf8'));
+  assert.deepEqual(qMcp.mcpServers['simt-dev'].args, ['${QODER_PLUGIN_ROOT}/bin/simt.mjs', 'mcp']);
+  const qRes = hook(qoder, 'qoder', JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push origin main' }, cwd: project }), project);
+  assert.equal(qRes.code, 2);
+  assert.equal(JSON.parse(qRes.stdout).hookSpecificOutput.permissionDecision, 'deny');
+
+  const pi = await temp('simt-pkgpi-');
+  assert.equal(build('pi', pi).status, 0);
+  const pPkg = JSON.parse(await readFile(join(pi, 'package.json'), 'utf8'));
+  assert.ok(pPkg.keywords.includes('pi-package'));
+  assert.deepEqual(pPkg.pi.extensions, ['./extensions/simt-dev.js']);
+  const extCheck = spawnSync(process.execPath, ['--check', join(pi, 'extensions', 'simt-dev.js')]);
+  assert.equal(extCheck.status, 0, extCheck.stderr);
+  const pRes = hook(pi, 'pi', JSON.stringify({ toolName: 'bash', input: { command: 'git push origin main' }, cwd: project }), project);
+  assert.equal(pRes.code, 2);
+  assert.equal(JSON.parse(pRes.stdout).block, true);
+
+  const vibe = await temp('simt-pkgv-');
+  assert.equal(build('vibe', vibe).status, 0);
+  const vPlugin = JSON.parse(await readFile(join(vibe, 'plugin.json'), 'utf8'));
+  assert.equal(vPlugin.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
+  assert.ok(vPlugin.extensions['ai.mistral.vibe']);
+  const vMcp = JSON.parse(await readFile(join(vibe, 'mcp.json'), 'utf8'));
+  assert.equal(vMcp.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
+  assert.equal(vMcp.mcpServers['simt-dev'].command, 'node');
+  const vHooks = await readFile(join(vibe, 'ai.mistral.vibe', 'hooks.toml'), 'utf8');
+  assert.match(vHooks, /trigger = "pre_tool"/);
+  const vRes = hook(vibe, 'vibe', JSON.stringify({ tool_name: 'file_system.bash', tool_input: { command: 'git push origin main' }, cwd: project }), project);
+  assert.equal(vRes.code, 0);
+  assert.equal(JSON.parse(vRes.stdout).decision, 'deny');
 });

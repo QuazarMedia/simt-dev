@@ -29,15 +29,17 @@ const patternsByRoot = new Map();
 function langTestPatterns(root) {
   const key = root ?? '';
   if (!patternsByRoot.has(key)) {
+    const sources = [...new Set(testConventions(root).flatMap((record) => record.base ?? []))];
     patternsByRoot.set(
       key,
-      [...new Set(testConventions(root).flatMap((record) => record.base ?? []))].map((src) => new RegExp(src)),
+      sources.length ? new RegExp(sources.map((src) => `(?:${src})`).join('|')) : null,
     );
   }
   return patternsByRoot.get(key);
 }
 
-const TEST_DIRECTORIES = ['test', 'tests', 'spec', '__tests__', 'src/test'];
+const TEST_DIR_SEGMENT = /(?:^|\/)(?:__tests__|test|tests|spec|src\/test)\//;
+const TEST_FILE_SUFFIX = /(?:\.|_)(?:test|spec)\.[A-Za-z0-9]+$/;
 
 /**
  * Classify whether a repository-relative path is a test file.
@@ -46,21 +48,18 @@ const TEST_DIRECTORIES = ['test', 'tests', 'spec', '__tests__', 'src/test'];
  * @returns {boolean}
  */
 export function isTestPath(relPath, root = null) {
-  const norm = String(relPath).replaceAll('\\', '/').replace(/^\.\//, '');
+  let norm = String(relPath);
+  if (norm.includes('\\')) norm = norm.replaceAll('\\', '/');
+  if (norm.startsWith('./')) norm = norm.slice(2);
   if (!norm) return false;
-  const segments = norm.split('/');
-  const base = segments[segments.length - 1];
 
-  if (
-    TEST_DIRECTORIES.some((dir) => norm.startsWith(`${dir}/`)) ||
-    segments.some((segment) => ['__tests__', 'test', 'tests', 'spec'].includes(segment))
-  ) {
-    return true;
-  }
+  if (TEST_DIR_SEGMENT.test(norm)) return true;
 
-  if (/\.(?:test|spec)\.[A-Za-z0-9]+$/.test(base)) return true;
-  if (/_(?:test|spec)\.[A-Za-z0-9]+$/.test(base)) return true;
-  if (langTestPatterns(root).some((re) => re.test(base))) return true;
+  const slash = norm.lastIndexOf('/');
+  const base = slash < 0 ? norm : norm.slice(slash + 1);
+  if (TEST_FILE_SUFFIX.test(base)) return true;
+  const langRe = langTestPatterns(root);
+  if (langRe && langRe.test(base)) return true;
 
   return false;
 }

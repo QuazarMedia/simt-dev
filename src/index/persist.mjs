@@ -5,12 +5,20 @@
 // and the format together crossed the review trigger.
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
-import { LOCAL_DIR } from '../state.mjs';
+import { parse as parseRegion } from '../projection/markers.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { cmp } from '../util/sort.mjs';
+import {
+  asIndexError, BUSY_TIMEOUT_MS, canonicalForWrite, countSqlite,
+  indexFileFor, readBuildMeta, readSchema, readSqliteBatch, readSqliteRows, SCHEMA_V,
+  SQLITE_FILE, SQLITE_FILE_LEGACY, storedVersion,
+} from './sqlite-read.mjs';
+
+export { countSqlite, indexFileFor, readBuildMeta, readSchema, readSqliteBatch, readSqliteRows, SCHEMA_V, SQLITE_FILE };
 import { writeCochange } from './cochange.mjs';
 import { CHANGE_GRAMMAR_DDL } from './change-grammar.mjs';
 import { COMMIT_FTS_DDL } from './commit-ir.mjs';
@@ -40,21 +48,6 @@ import { persistSymbolGraph } from './symbol-persist.mjs';
 import { buildCsrBufferFromDb, writeCsrBuffer } from './csr-snapshot.mjs';
 import { flushBmwSync, prepareBmwSyncFromDb } from './bmw-index.mjs';
 
-export const SQLITE_FILE = join(LOCAL_DIR, 'index.sqlite');
-const SQLITE_FILE_LEGACY = '.simt/index.sqlite';
-export const SCHEMA_V = '8';
-
-// The writer has waited 5 s for a busy database since ADR-115; a reader that
-// returned immediately turned a transient build into INDEX_BUSY for a caller that
-// cannot retry. The same bound here lets the read wait, then name the contention.
-const BUSY_TIMEOUT_MS = 5000;
-
-function openRead(DatabaseSync, file, busyTimeout = BUSY_TIMEOUT_MS) {
-  const db = new DatabaseSync(file);
-  db.exec(`pragma busy_timeout = ${busyTimeout}`);
-  return db;
-}
-
 const FTS_TOKENIZER = 'tokenize = "unicode61 remove_diacritics 2"';
 const FTS_V5_SCHEMA = `create virtual table if not exists fts using fts5(body, node_id UNINDEXED, kind UNINDEXED, ${FTS_TOKENIZER})`;
 // The v5 ranking used its JavaScript body scorer. Keep its input and section
@@ -70,27 +63,6 @@ export const FTS_TRI_SCHEMA = 'create virtual table if not exists fts_tri using 
 // v3 database emerges looking exactly like a genuine v4 one - the 4 -> 5 step
 // then copies its `ref` column, which the v5 shape no longer has.
 const FTS_V4_SCHEMA = 'create virtual table fts using fts5(kind UNINDEXED, ref UNINDEXED, body, tokenize = "unicode61 remove_diacritics 2")';
-
-// A database written by a *newer* simt is never opened for write, and never
-// read blind: the mismatched canonical file stays with its
-// owner, and this version reads and writes a sidecar named after itself, so
-// two pinned versions stop rewriting one file past each other (the ADR-059
-// flip-flop). An *older* database is read and written in place, and the
-// migration brings it current.
-export function indexFileFor(root, version) {
-  const base = SQLITE_FILE;
-  if (version === '' || version === SCHEMA_V) return join(root, base);
-  const dot = base.lastIndexOf('.');
-  return join(root, `${base.slice(0, dot)}.v${SCHEMA_V}${base.slice(dot)}`);
-}
-
-// The canonical file is opened for write when the stored version is this one
-// or older - the ordered migration upgrades the older one in place. A newer
-// version owns its file, and opening it here would demote the stamp.
-function canonicalForWrite(version) {
-  const at = Number(version);
-  return Number.isInteger(at) && at <= Number(SCHEMA_V);
-}
 
 // Ordered schema migrations: each step upgrades a database written at `from`
 // to `to`, applied in list order. A database at a version past the last step
@@ -571,6 +543,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
         hasLineFacts: row.hasLineFacts,
         lines: row.lines,
         generated: row.generated,
+        ...(row.hasGeneratedRegion ? { hasGeneratedRegion: true } : {}),
       }));
     }
     const deleteSource = db.prepare('delete from sources where id = ?');
@@ -704,6 +677,37 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     upsertMeta.run('inputs', meta.inputs ?? '');
     upsertMeta.run('resolution', meta.resolution ?? '');
     upsertMeta.run('build', meta.build ?? '');
+    // Maintain the sorted list of tracked files with a valid generated region so
+    // warm briefs avoid spawning `git grep` over 50k files.
+    const priorRegionsRow = cold ? null : db.prepare("select value from meta where key = 'generated_regions_json'").get();
+    let regionSet;
+    if (priorRegionsRow?.value) {
+      try {
+        regionSet = new Set(JSON.parse(priorRegionsRow.value));
+      } catch {
+        regionSet = null;
+      }
+    }
+    if (!regionSet) {
+      regionSet = new Set();
+      if (!cold) {
+        const candidates = db.prepare(
+          "select path from sources where kind = 'blob' and (json_extract(props, '$.hasGeneratedRegion') = 1 or json_extract(props, '$.generated') = 1)",
+        ).all();
+        for (const { path } of candidates) {
+          try {
+            const text = readFileSync(join(root, path), 'utf8');
+            if (parseRegion(text, 'html').status === 'ok') regionSet.add(path);
+          } catch { /* ignore unreadable candidate */ }
+        }
+      }
+    }
+    for (const path of removed) regionSet.delete(path);
+    for (const row of next) {
+      if (row.hasGeneratedRegion) regionSet.add(row.path);
+      else regionSet.delete(row.path);
+    }
+    upsertMeta.run('generated_regions_json', JSON.stringify([...regionSet].sort(cmp)));
     // The embedding exchange's basis, as JSON, or empty when this build did not embed.
     // Read back by `readBuildMeta`: the model, the endpoint and byte counts - never a
     // credential and never the content that was embedded (ADR-204).
@@ -767,189 +771,6 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   return { learning };
 }
 
-/**
- * The version a database declares: `PRAGMA user_version` when stamped, else the
- * meta `schema` row databases written before the stamp carried it in. Throws
- * when the file cannot be read as a database - the caller decides whether that
- * is a cold start or a corrupt one.
- */
-async function storedVersion(file, busyTimeout = BUSY_TIMEOUT_MS) {
-  const { DatabaseSync } = await import('node:sqlite');
-  const db = openRead(DatabaseSync, file, busyTimeout);
-  try {
-    const user = Number(db.prepare('pragma user_version').get()?.user_version ?? 0);
-    if (user > 0) return String(user);
-    return db.prepare("select value from meta where key = 'schema'").get()?.value ?? '';
-  } finally {
-    db.close();
-  }
-}
-
-/** A damaged index file is named, not silent. */
-function corruptIndexError(cause) {
-  const corrupt = new Error('the index file is corrupt; run the index build to replace it');
-  corrupt.code = 'INDEX_CORRUPT';
-  corrupt.cause = cause;
-  return corrupt;
-}
-
-/**
- * A contended index write is a retryable race, not a broken repository: name it
- * so the command maps its own remedy instead of blaming the git checkout .
- */
-function asIndexError(error) {
-  const code = error?.code ?? error?.errno;
-  if (code === 'SQLITE_BUSY' || code === 5 || /database is locked/i.test(error?.message ?? '')) {
-    const busy = new Error('another index run is writing; wait a moment and run again');
-    busy.code = 'INDEX_BUSY';
-    busy.cause = error;
-    return busy;
-  }
-  if (/file is not a database|database disk image|malformed|corrupt/i.test(error?.message ?? '')) {
-    return corruptIndexError(error);
-  }
-  return error;
-}
-
-/**
- * The sqlite file a read opens: the canonical file when it is this version's
- * or older, the sidecar when it belongs to a newer one,
- * null when no index for this version exists. Throws when a present file
- * cannot be read as a database - corrupt, not cold.
- */
-async function resolveSqliteFile(root, { busyTimeout = BUSY_TIMEOUT_MS } = {}) {
-  // The pre-move path is a fallback for one release.
-  let file = join(root, SQLITE_FILE);
-  try {
-    await stat(file);
-  } catch {
-    file = join(root, SQLITE_FILE_LEGACY);
-    try {
-      await stat(file);
-    } catch {
-      return null;
-    }
-  }
-  const version = await storedVersion(file, busyTimeout);
-  // An older database is readable in place: its tables carry the same columns,
-  // and the next write migrates it. Only a newer one is routed to a sidecar.
-  if (canonicalForWrite(version)) return file;
-  const sidecar = indexFileFor(root, version);
-  try {
-    await stat(sidecar);
-    return sidecar;
-  } catch {
-    return null; // this version has not built its sidecar yet: cold
-  }
-}
-
-/**
- * Read rows from the index. Returns `{ rows, error }`: a missing index is
- * `{ rows: [], error: null }` (cold), a present index that cannot be read is
- * an empty row set with a named error - "locked", "no such column" and
- * "corrupt" used to all look like "no results".
- *
- * The optional `busyTimeout` lets the timeout test reach the mapping without
- * holding the suite for the production bound; callers otherwise take the default.
- */
-export async function readSqliteRows(root, sql, params = [], { busyTimeout = BUSY_TIMEOUT_MS, legacySql } = {}) {
-  let DatabaseSync;
-  try {
-    ({ DatabaseSync } = await import('node:sqlite'));
-  } catch {
-    return { rows: [], error: null };
-  }
-  let file;
-  try {
-    file = await resolveSqliteFile(root, { busyTimeout });
-  } catch (error) {
-    return { rows: [], error: asIndexError(error) };
-  }
-  if (!file) return { rows: [], error: null };
-  const db = openRead(DatabaseSync, file, busyTimeout);
-  try {
-    if (legacySql !== undefined) {
-      // Read the stamp and the selected table in one snapshot so a concurrent
-      // migration cannot rename that table between the two statements.
-      db.exec('begin');
-      const schema = Number(db.prepare('pragma user_version').get().user_version);
-      if (schema < 6) {
-        if (legacySql === null) return { rows: [], error: null };
-        sql = legacySql;
-      }
-    }
-    return { rows: db.prepare(sql).all(...params), error: null };
-  } catch (error) {
-    return { rows: [], error: asIndexError(error) };
-  } finally {
-    db.close();
-  }
-}
-
-export async function readSchema(root) {
-  const { rows } = await readSqliteRows(root, "select value from meta where key = 'schema'");
-  return rows[0]?.value ?? '';
-}
-
-const BUILD_META_KEYS = [
-  'schema', 'tree', 'inputs', 'resolution', 'build', 'embed_basis',
-  'fts_fields', 'lexical_terms', 'commit_fts', 'commit_graph', 'change_grammar',
-  'translation_model', 'concept_map', 'fts_constructs', 'fts_expansion', 'hits_scores',
-];
-
-/**
- * The stamps a build leaves, with the read error attached.
- *
- * One open for all five: a reader that compared `tree` from one connection and
- * `inputs` from another could see two different builds as one.
- */
-export async function readBuildMeta(root) {
-  const placeholders = BUILD_META_KEYS.map(() => '?').join(', ');
-  const { rows, error } = await readSqliteRows(
-    root,
-    `select key, value from meta where key in (${placeholders})`,
-    BUILD_META_KEYS,
-  );
-  if (error) return { meta: {}, error };
-  return { meta: Object.fromEntries(rows.map((row) => [row.key, row.value])), error: null };
-}
-
-/**
- * Run several reads on one connection, inside one read transaction.
- *
- * The graph is files, symbols and edges; three separate opens could straddle a
- * concurrent build and answer with rows from two of them. WAL makes the
- * transaction's snapshot cheap, and a read is exactly where "which build is
- * this" has to have one answer.
- */
-export async function readSqliteBatch(root, queries = []) {
-  let DatabaseSync;
-  try {
-    ({ DatabaseSync } = await import('node:sqlite'));
-  } catch {
-    return { results: null, error: null };
-  }
-  let file;
-  try {
-    file = await resolveSqliteFile(root);
-  } catch (error) {
-    return { results: null, error: asIndexError(error) };
-  }
-  if (!file) return { results: null, error: null };
-  const db = openRead(DatabaseSync, file);
-  try {
-    db.exec('begin');
-    const results = queries.map(([sql, params = []]) => db.prepare(sql).all(...params));
-    db.exec('commit');
-    return { results, error: null };
-  } catch (error) {
-    try { db.exec('rollback'); } catch { /* a failed begin has nothing to undo */ }
-    return { results: null, error: asIndexError(error) };
-  } finally {
-    db.close();
-  }
-}
-
 /** One digest spelling for an index input: JSON of the canonical value. */
 export function digestOfParts(value) {
   return createHash('sha1').update(JSON.stringify(value), 'utf8').digest('hex');
@@ -958,24 +779,6 @@ export function digestOfParts(value) {
 /** A digest of text bytes, for an injected parser's identity. */
 export function digestOfText(text) {
   return createHash('sha1').update(String(text ?? ''), 'utf8').digest('hex');
-}
-
-export async function countSqlite(root) {
-  // One open, three counts: the v4 layout paid a full open/close per metric,
-  // and a read that only wants the counts was buying three connections .
-  const { rows } = await readSqliteRows(
-    root,
-    `select
-      (select count(*) from nodes where kind = 'symbol') as symbols,
-      (select count(*) from edges where coalesce(props, '') = '') as edges,
-      (select count(*) from vectors) as embeddings`,
-  );
-  const row = rows[0] ?? {};
-  return {
-    symbols: Number(row.symbols ?? 0),
-    edges: Number(row.edges ?? 0),
-    embeddings: Number(row.embeddings ?? 0),
-  };
 }
 
 function byPath(a, b) {

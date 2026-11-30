@@ -47,6 +47,7 @@ export function affectsTokens(text) {
 export function sourceRoots(files) {
   const roots = new Set();
   for (const file of files) {
+    if (!file.includes('src/')) continue;
     const parts = file.split('/');
     for (let i = 0; i < parts.length - 1; i += 1) {
       if (parts[i] === 'src') roots.add(parts.slice(0, i + 1).join('/'));

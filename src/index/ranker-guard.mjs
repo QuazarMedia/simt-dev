@@ -1,4 +1,5 @@
 import { cmp } from '../util/sort.mjs';
+import { openResolvedRead } from './sqlite-read.mjs';
 
 export const SHRINKAGE_ETA = Object.freeze([0.0, 0.25, 0.5, 0.75, 1.0]);
 export const SIMPLEX_ALPHA = Object.freeze([0, 0.25, 0.5]);
@@ -262,4 +263,69 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
       ? 'adopted'
       : ((ref?.severeDropRate ?? 0) > 0.015 ? 'regression-budget-exceeded' : 'no-significant-gain'),
   };
+}
+
+/**
+ * Coalesce `change_grammar`, `calibration_v4`, and `ranker_v4` reads into a single
+ * SQLite connection when not already preloaded by the caller.
+ */
+export async function readRankerSupportBatch(root, {
+  needGrammar = false,
+  needCalibration = false,
+  needRanker = false,
+} = {}) {
+  const empty = { grammar: [], calibration: null, ranker: null };
+  if (!root || (!needGrammar && !needCalibration && !needRanker)) return empty;
+  const { db, error } = await openResolvedRead(root);
+  if (error || !db) return empty;
+  try {
+    let grammar = [];
+    if (needGrammar) {
+      try {
+        grammar = db.prepare(
+          'select lhs, rhs, support, confidence, lift from change_grammar order by confidence desc, lift desc, support desc, lhs asc, rhs asc',
+        ).all();
+      } catch {
+        grammar = [];
+      }
+    }
+    let calibration = null;
+    let ranker = null;
+    if (needCalibration || needRanker) {
+      try {
+        const rows = db.prepare(
+          "select key, value from learning_state where key in ('calibration_v4', 'ranker_adoption_v4', 'ranker_v4')",
+        ).all();
+        const byKey = new Map(rows.map((r) => [r.key, r.value]));
+        const rawAdoption = byKey.get('ranker_adoption_v4');
+        const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
+        if (needCalibration) {
+          const rawCal = byKey.get('calibration_v4');
+          if (rawCal) {
+            const model = JSON.parse(rawCal);
+            const adopted = adoption ? adoption.adopted === 1 || adoption.adopted === true : Boolean(model.adopted);
+            calibration = { model, adopted };
+          }
+        }
+        if (needRanker) {
+          const rawModel = byKey.get('ranker_v4');
+          const model = rawModel ? JSON.parse(rawModel) : null;
+          if (adoption || model) {
+            ranker = {
+              adopted: adoption ? (adoption.adopted === 1 || adoption.adopted === true) : false,
+              adoption,
+              model,
+              familyWeights: adoption?.familyWeights ?? model?.familyWeights ?? null,
+            };
+          }
+        }
+      } catch {
+        calibration = null;
+        ranker = null;
+      }
+    }
+    return { grammar, calibration, ranker };
+  } finally {
+    db.close();
+  }
 }

@@ -196,7 +196,7 @@ export async function readLiveSnapshot(root, {
         ${chunks} ${FILE_SOURCE}`, fileParams],
       [SYMBOLS_SQL],
       [EDGES_SQL],
-      ["select key, value from meta where key in ('tree', 'build', 'fts_fields', 'git_index_stat')"],
+      ["select key, value from meta where key in ('tree', 'build', 'fts_fields', 'git_index_stat', 'generated_regions_json')"],
     ];
     if (text) q.push([legacyFtsSql('fts_legacy')]);
     if (fielded) q.push([`select f.kind, substr(n.key, 6) as ref, ${fieldCols.map((field) => `f.${field}`).join(', ')}

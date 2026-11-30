@@ -81,7 +81,7 @@ function splitNodeKey(key) {
 
 export function buildCsrBufferFromDb(db) {
   const metaRows = db.prepare(
-    "select key, value from meta where key in ('tree','build','fts_fields','git_index_stat','binding_version','binding_coverage','binding_unresolved','binding_star_exports')",
+    "select key, value from meta where key in ('tree','build','fts_fields','git_index_stat','binding_version','binding_coverage','binding_unresolved','binding_star_exports','generated_regions_json')",
   ).all();
   const metaMap = new Map(metaRows.map((r) => [r.key, r.value]));
 
@@ -294,6 +294,7 @@ export function buildCsrBufferFromDb(db) {
     bindingCoverage: metaMap.has('binding_coverage') ? JSON.parse(metaMap.get('binding_coverage')) : null,
     bindingUnresolved: metaMap.has('binding_unresolved') ? JSON.parse(metaMap.get('binding_unresolved')) : [],
     bindingStarExports: metaMap.has('binding_star_exports') ? JSON.parse(metaMap.get('binding_star_exports')) : [],
+    generatedRegions: metaMap.has('generated_regions_json') ? JSON.parse(metaMap.get('generated_regions_json')) : null,
     langs: langs.list,
     pkgs: pkgs.list,
     symKinds: symKinds.list,

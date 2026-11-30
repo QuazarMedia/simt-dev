@@ -547,6 +547,9 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --no-index              slice start / brief: assemble SLICE CONTRACT without building a cold index
 --learn                 compare: show the estate learning block even when no ledger
                         run, hook denial or no-value section would surface it
+--profile <name>        hooks run: select a named gate profile from gates.profiles
+--fail-fast             hooks run: stop remaining phases and cancel siblings on first
+                        failure (--no-fail-fast runs every declared gate)
 --local                 distill / review: propose the answer from the configured
                          local chat model (local.chat); off by default, which
                          uses the deterministic path instead

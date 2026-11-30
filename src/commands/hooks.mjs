@@ -86,7 +86,13 @@ async function runHook(args, flags) {
     return fail(`${root} has no ${MANIFEST_FILE}; the hook cannot know its gate list`, EXIT.CONFIG, `run: ${CLI} init --root ${root}`);
   }
 
-  const result = await runGates(event, { root, manifest, pushed });
+  const result = await runGates(event, {
+    root,
+    manifest,
+    pushed,
+    profile: typeof flags.profile === 'string' ? flags.profile : null,
+    failFast: typeof flags.failFast === 'boolean' ? flags.failFast : undefined,
+  });
   if (result.error) return fail(result.error, EXIT.USAGE);
 
   if (isJson(flags)) {

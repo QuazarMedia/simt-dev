@@ -14,18 +14,36 @@ export function matchedFields(rows, task, paths, fields = BM25F_FIELDS) {
   return result;
 }
 
-export function explainRanks(ranked, lists, fields, feedback = null, qpp = null, activeFields = BM25F_FIELDS) {
-  const evidence = new Map(ranked.map(({ path, rank }) => [path, { path, rank, channels: {} }]));
+export function explainRanks(
+  ranked, lists, fields, feedback = null, qpp = null, activeFields = BM25F_FIELDS, phaseContribs = null,
+) {
+  const evidence = new Map(ranked.map(({ path, rank }) => {
+    const phase = phaseContribs?.get(path);
+    return [path, {
+      path,
+      rank,
+      ...(phase ? { familyConsensusCount: phase.familyConsensusCount } : {}),
+      channels: {},
+    }];
+  }));
   for (const { id, qppId, weight, items } of lists) {
     const qppMeta = qpp ? (qpp[qppId ?? id] ?? qpp[id] ?? null) : null;
     for (const [index, { path, ...row }] of items.entries()) {
       const entry = evidence.get(path);
       if (!entry) continue;
+      const phaseChannel = phaseContribs?.get(path)?.channels?.[id] ?? null;
       entry.channels[id] = {
         rank: index + 1,
         weight: qppMeta ? qppMeta.effectiveWeight : weight,
         ...row,
         ...(qppMeta ? { qpp: qppMeta } : {}),
+        ...(phaseChannel ? {
+          normScore: phaseChannel.normScore,
+          rankKernel: phaseChannel.rankKernel,
+          phi: phaseChannel.phi,
+          family: phaseChannel.family,
+          contrib: phaseChannel.contrib,
+        } : {}),
         ...(id === 'bm25f' ? {
           matchedFields: activeFields.filter((field) => fields.get(path)?.has(field)),
           ...(feedback?.conceptExpansions?.length ? { conceptExpansions: feedback.conceptExpansions } : {}),

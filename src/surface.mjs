@@ -106,6 +106,7 @@ export const DISPOSITIONS = [
     consumer: 'a developer or agent pre-warming index, checks, and focused gates on edit',
     note: 'opt-in background file watcher and local state pre-warmer (ADR-283)',
     groups: ['watch'],
+    tools: ['gate_diagnostics'],
   },
   {
     id: 'local-models',

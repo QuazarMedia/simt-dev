@@ -2,22 +2,37 @@
 // between the two. Extracted from the command so the installer and the report do not
 // share a file they do not share a question with.
 
+import { readAgentHooksConfig, summarizeAgentHooksConfig } from '../agenthooks/custom.mjs';
 import { repoContext } from '../context.mjs';
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { HOOKS_DIR } from '../hooks/shim.mjs';
 import { readHooksState, wantsShim } from '../compare/hooksstate.mjs';
 import { gateNames, getGate } from '../hooks/gates.mjs';
+import { readLedgerTail } from '../ledger/index.mjs';
 import { CLI } from '../name.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
+import { watchStatusFacts } from '../watch/status.mjs';
 
 async function hooksStatus(root, flags, ctx = repoContext(root)) {
   const { manifest, exists, error } = await ctx.manifest();
   if (error) return fail(`${MANIFEST_FILE}: ${error}`, EXIT.CONFIG);
 
-  const state = await readHooksState(root, { declaresGate: (e) => wantsShim(manifest, exists, e) });
+  const [state, watch, ledger] = await Promise.all([
+    readHooksState(root, { declaresGate: (e) => wantsShim(manifest, exists, e) }),
+    watchStatusFacts(root),
+    readLedgerTail(root, { entries: 200, bytes: 64 * 1024 }).catch(() => ({ entries: [] })),
+  ]);
   const current = state.current;
   const installed = state.installed;
   const commands = exists ? (manifest?.gates?.commands ?? {}) : {};
+  const agentHooksSummary = summarizeAgentHooksConfig(readAgentHooksConfig(root));
+  const recentEntries = ledger.entries ?? [];
+  const watchPrewarms = recentEntries.filter((e) => e?.phase === 'watch').length;
+  const cacheSummary = {
+    preCommitCache: manifest?.gates?.preCommitCache !== false,
+    recentEntries: recentEntries.length,
+    watchPrewarms,
+  };
 
   // Collected before the JSON branch so both surfaces answer the same question.
   // This used to be computed only for the text report, and the JSON branch wrote
@@ -49,6 +64,15 @@ async function hooksStatus(root, flags, ctx = repoContext(root)) {
             commands,
           }
         : null,
+      watch: {
+        running: watch.running,
+        pid: watch.pid,
+        socket: watch.socket,
+        failingGates: watch.failingGates,
+        diagnosticFiles: watch.diagnosticFiles,
+      },
+      agentHooks: agentHooksSummary,
+      cache: cacheSummary,
       problems,
     });
     return code;
@@ -58,6 +82,9 @@ async function hooksStatus(root, flags, ctx = repoContext(root)) {
     `repo     ${root}`,
     `hooks    ${current ?? '(unset)'}  ${current === HOOKS_DIR ? '(simt-dev)' : current === null ? `(git default: ${state.liveDir})` : '(another routing)'}`,
     `manifest ${exists ? `${MANIFEST_FILE} present` : `${MANIFEST_FILE} MISSING - run: ${CLI} init`}`,
+    `watch    ${watch.running ? `running (pid ${watch.pid})` : 'stopped'}  socket=${watch.socket ? 'active' : 'inactive'}  failing=${watch.failingGates.length}`,
+    `policies protected=${agentHooksSummary.protectedPaths.length} customRules=${agentHooksSummary.blockedCommands.length} overrides=${Object.keys(agentHooksSummary.policyOverrides).length}`,
+    `cache    preCommitCache=${cacheSummary.preCommitCache ? 'on' : 'off'}  recent=${cacheSummary.recentEntries}  watchPrewarms=${cacheSummary.watchPrewarms}`,
     '',
   ];
   for (const i of installed) {

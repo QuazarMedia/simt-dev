@@ -112,6 +112,7 @@ ${CLI} hooks install [--yes]   install the shared dispatcher; report what it wou
                            (dry-run unless --yes; refuses to take over routing git
                             already uses, and --yes is that consent)
 ${CLI} hooks status            what each git event routes to, and whether it is wired
+${CLI} hooks timing [--run]    summarise gate timings, skip hits, parallel speedup, and tips
 ${CLI} hooks run <event>       run one event's gates now, as git would
                            (pre-commit, pre-push, post-merge, ...)
 ${CLI} agent-hook <event>      the entry point a harness calls: pre-tool-use decides,
@@ -558,6 +559,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --profile <name>        hooks run: select a named gate profile from gates.profiles
 --fail-fast             hooks run: stop remaining phases and cancel siblings on first
                         failure (--no-fail-fast runs every declared gate)
+--run                   hooks timing: run declared pre-commit gates live and report wall time
 --local                 distill / review: propose the answer from the configured
                          local chat model (local.chat); off by default, which
                          uses the deterministic path instead

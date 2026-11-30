@@ -94,6 +94,7 @@ test('read routes stay inside the suite latency ceilings', async (t) => {
     '/api/knowledge/graph', '/api/knowledge/why?scope=x&id=y', '/api/knowledge/rank?query=fixture&scope=x',
     '/api/work', '/api/library', '/api/library/skill?name=nope',
     '/api/bench', '/api/bench/replay?input=nope.json', '/api/bench/calibrate?input=nope.json',
+    '/api/hooks/timing', '/api/watch/status', '/api/watch/diagnostics',
     '/api/control',
   ];
   const ceiling = (path) => {

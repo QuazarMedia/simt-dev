@@ -9,7 +9,9 @@
 import { resolve } from 'node:path';
 
 import { run, renderJson } from '../run.mjs';
+import { gateTimingReport } from '../commands/hooks-bench.mjs';
 import { checkRepo } from '../commands/sync.mjs';
+import { gateDiagnosticsFacts, watchStatusFacts } from '../watch/status.mjs';
 import { benchInput, benchPayload } from './bench.mjs';
 import { boardPayload } from './board.mjs';
 import { evidenceChains } from './evidence.mjs';
@@ -49,6 +51,9 @@ export const API_READ_ROUTES = Object.freeze([
   '/api/bench',
   '/api/bench/replay',
   '/api/bench/calibrate',
+  '/api/hooks/timing',
+  '/api/watch/status',
+  '/api/watch/diagnostics',
   '/api/control',
 ]);
 
@@ -158,6 +163,30 @@ export async function apiAnswer(root, url, body = null) {
       // A blocked calibration or a failed replay relation is a verdict with its own
       // exit, so the document keeps the CLI's code instead of flattening it to zero.
       return Number.isInteger(payload.exitCode) ? payload.exitCode : payload.ok === false ? EXIT.FAIL : EXIT.OK;
+    });
+    return { status: 200, document };
+  }
+
+  if (url.pathname === '/api/hooks/timing') {
+    const document = await sealedDocument('hooks timing', async () => {
+      emitJson(await gateTimingReport(root));
+      return EXIT.OK;
+    });
+    return { status: 200, document };
+  }
+
+  if (url.pathname === '/api/watch/status') {
+    const document = await sealedDocument('watch status', async () => {
+      emitJson(await watchStatusFacts(root));
+      return EXIT.OK;
+    });
+    return { status: 200, document };
+  }
+
+  if (url.pathname === '/api/watch/diagnostics') {
+    const document = await sealedDocument('watch diagnostics', async () => {
+      emitJson(await gateDiagnosticsFacts(root));
+      return EXIT.OK;
     });
     return { status: 200, document };
   }

@@ -1,17 +1,15 @@
 // `simt watch` CLI handlers: foreground / --daemon start, status, and stop (GH15, ADR-283).
 
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
-import { readDiagnostics } from '../watch/diagnostics.mjs';
 import { isPidAlive } from '../watch/pid.mjs';
 import { WATCH_PID_FILE, readWatchPid, startWatchRunner, stopWatchDaemon } from '../watch/runner.mjs';
 import { WATCH_SOCK_FILE } from '../watch/socket.mjs';
+import { watchStatusFacts } from '../watch/status.mjs';
 
 const BIN_PATH = fileURLToPath(new URL('../../bin/simt.mjs', import.meta.url));
 
@@ -92,29 +90,17 @@ export async function watchStatusCommand(args, flags) {
     return fail(`unknown watch status argument ${args[0]}`, EXIT.USAGE, `run: ${CLI} watch status`);
   }
   const root = commandRoot(flags);
-  const [pidInfo, diagnostics] = await Promise.all([readWatchPid(root), readDiagnostics(root)]);
-  const running = Boolean(pidInfo && isPidAlive(pidInfo.pid));
-  const socketActive = running && existsSync(join(root, WATCH_SOCK_FILE));
-  const payload = {
-    ok: true,
-    command: 'watch status',
-    root,
-    running,
-    pid: running ? pidInfo.pid : null,
-    startedAt: running ? pidInfo.startedAt : null,
-    socket: socketActive,
-    failingGates: diagnostics?.failingGates ?? [],
-    diagnosticFiles: Object.keys(diagnostics?.files ?? {}).length,
-  };
+  const facts = await watchStatusFacts(root);
+  const payload = { command: 'watch status', ...facts };
   if (isJson(flags)) {
     emitJson(payload);
     return EXIT.OK;
   }
   emit([
-    `watch    ${running ? `running (pid ${payload.pid})` : 'stopped'}`,
-    `socket   ${socketActive ? WATCH_SOCK_FILE : 'inactive'}`,
-    `gates    ${payload.failingGates.length === 0 ? 'clean' : `${payload.failingGates.join(', ')} failing`}`,
-    `files    ${payload.diagnosticFiles} file(s) with diagnostics`,
+    `watch    ${facts.running ? `running (pid ${facts.pid})` : 'stopped'}`,
+    `socket   ${facts.socket ? WATCH_SOCK_FILE : 'inactive'}`,
+    `gates    ${facts.failingGates.length === 0 ? 'clean' : `${facts.failingGates.join(', ')} failing`}`,
+    `files    ${facts.diagnosticFiles} file(s) with diagnostics`,
   ].join('\n'));
   return EXIT.OK;
 }

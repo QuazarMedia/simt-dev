@@ -80,6 +80,7 @@ export const SPEC = [
   { path: 'hooks install', usage: '--yes', summary: 'install the shared dispatcher; --agent writes each harness hooks file', writes: 'repo', flags: ["yes","agent","diff","dry-run"], },
   { path: 'hooks run', usage: '<event>', summary: "run one git event's gates now, as git would", writes: 'repo', flags: ["yes","diff","dry-run","agent","profile","fail-fast"], },
   { path: 'hooks status', summary: 'what each git event routes to; --agent reports each harness instead', defaultFor: 'hooks', flags: ["agent","diff","dry-run"], },
+  { path: 'hooks timing', usage: '[--run]', mcp: { name: 'gate_timing', flags: [] }, summary: 'summarise gate timings, skip hits, parallel speedup, and optimization tips', aliases: ['hooks bench'], flags: ['run'], },
   { path: 'ignore', usage: '[--yes] [--diff]', summary: 'render the one ignore list into every harness ignore file', flags: ["diff","yes"], writes: 'repo' },
   // `--only <section>` answers with one section of the report; the set mirrors IMPACT_SECTIONS
   // in src/commands/impact.mjs, which this file cannot import without pulling the command's
@@ -198,7 +199,7 @@ export const SPEC = [
   { path: 'verify run', usage: '--changed --scope <id> [--yes]', summary: 'run selected local validators and record scoped evidence', writes: 'repo', flags: ["changed","scope","yes","dry-run"], },
   { path: 'verify status', usage: '(--input <file> | --changed --scope <id> [--input <attestations>])', mcp: { name: 'verify_status', flags: [] }, summary: 'closure over recorded obligations, and what is unresolved', defaultFor: 'verify', flags: ["input","changed","scope"], },
   { path: 'watch start', usage: '[--daemon]', summary: 'watch repository edits and pre-warm index, checks, and focused gates', defaultFor: 'watch', flags: ['daemon'], },
-  { path: 'watch status', summary: 'report background watcher state, PID, and cached diagnostics', },
+  { path: 'watch status', mcp: { name: 'watch_status', flags: [] }, summary: 'report background watcher state, PID, and cached diagnostics', },
   { path: 'watch stop', summary: 'stop a running background watcher daemon', },
   { path: 'undo', usage: '--yes', summary: 'restore the last journaled set of writes, if untouched', writes: 'repo', flags: ["yes","diff","dry-run"], },
   { path: 'workspace upgrade', usage: '--yes', summary: 'replace this installation with the pinned release', writes: 'repo', aliases: ['upgrade'], flags: ["yes","all","diff","workspace","dry-run"], },
@@ -240,6 +241,7 @@ export function tierOf(path) {
  */
 export const MCP_ONLY = [
   { tool: 'federation_query', why: 'a transport-only read: no command in this binary asks a sibling repository a question' },
+  { tool: 'gate_diagnostics', why: 'reads cached .simt/local/diagnostics.json from the background watcher without starting a watch loop' },
 ];
 
 /** The dispatchable paths, sorted - the answer to "what can this binary do". */

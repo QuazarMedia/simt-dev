@@ -5,7 +5,9 @@ import { diagnose, serialisedFindings } from '../commands/doctor.mjs';
 import { IMPACT_SECTIONS } from '../commands/impact.mjs';
 import { rulesCatalogue, rulesWhyFacts } from '../commands/rules.mjs';
 import { skillsFindFacts, skillsShowFacts, skillsWhyFacts } from '../commands/skills.mjs';
+import { gateTimingReport } from '../commands/hooks-bench.mjs';
 import { SPEC } from '../commands/spec.mjs';
+import { gateDiagnosticsFacts, watchStatusFacts } from '../watch/status.mjs';
 import { briefPayload } from './tools-facts.mjs';
 import { output, rootArg } from './schemas.mjs';
 import { registry, rootOf } from './schemas.mjs';
@@ -216,6 +218,36 @@ export const TOOLS_READ = [
     async run(args) {
       const what = typeof args?.what === 'string' ? args.what : '';
       return rulesWhyFacts(rootOf(args), what, {});
+    },
+  },
+
+  {
+    outputSchema: output.watch_status,
+    name: 'watch_status',
+    description: 'Read-only background watcher state, PID, Unix socket availability, and cached failing-gate summary.',
+    inputSchema: rootArg,
+    async run(args) {
+      return watchStatusFacts(rootOf(args));
+    },
+  },
+
+  {
+    outputSchema: output.gate_timing,
+    name: 'gate_timing',
+    description: 'Read-only gate timing analytics from the ledger: p50/p95/max latencies, skip hit rate, parallel speedup estimate, and filter/watch tips.',
+    inputSchema: rootArg,
+    async run(args) {
+      return gateTimingReport(rootOf(args));
+    },
+  },
+
+  {
+    outputSchema: output.gate_diagnostics,
+    name: 'gate_diagnostics',
+    description: 'Read-only cached per-file diagnostics and gate outcomes from the background watcher (.simt/local/diagnostics.json).',
+    inputSchema: rootArg,
+    async run(args) {
+      return gateDiagnosticsFacts(rootOf(args));
     },
   },
 

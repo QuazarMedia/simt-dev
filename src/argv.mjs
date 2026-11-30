@@ -225,6 +225,8 @@ export const VALUE_FLAGS = new Set([
   'wave',
   // plan next|done: disambiguate a slice id shared across two tracked documents.
   'doc',
+  // plan next|batch: deterministic ranking strategy (order, critical-path, unblock, tier-first).
+  'strategy',
   'workspace',
   'root',
   // skills/graph: which registry to read. A value rather than a boolean because

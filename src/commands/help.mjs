@@ -486,6 +486,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         not edit the same file
 --doc <name>            plan next|done: disambiguate a slice id shared across two
                         tracked documents by naming the one you mean
+--strategy <name>       plan next: deterministic ranking strategy among ready slices
+                        (order, critical-path, unblock, tier-first)
 --type <name>           slice finish: the Conventional Commits type (default: feat)
 --id <name>             slice start: the slice id when -- starts one from a prompt
                         (default: a slug of the prompt text)

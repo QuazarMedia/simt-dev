@@ -25,6 +25,7 @@ import { computeHitsScores } from './hits.mjs';
 export { selectiveExpansionWeights };
 import { conceptualPartners } from './lexical.mjs';
 import { rankByFileGraph } from './map.mjs';
+import { fusePhaseChannels } from './phase-fusion.mjs';
 import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { resolveQueryTermWeights } from './query-terms.mjs';
@@ -855,13 +856,16 @@ export async function rankMapV2(root, graph, task, {
     lists.push({ id: 'centrality', weight: 1, items: centrality(allowedSet, graph.edges) });
   }
   const tier = new Map(exact.map(({ path, tier: value }) => [path, value]));
-  const calState = leverOn('calibrated-fusion') && loadedCalibration?.adopted ? loadedCalibration : null;
+  const usePhaseFusion = leverOn('phase-fusion');
+  const calState = !usePhaseFusion && leverOn('calibrated-fusion') && loadedCalibration?.adopted ? loadedCalibration : null;
   const calibrated = calState
     ? fuseCalibratedChannels(lists, calState.model, { adopted: true })
     : null;
-  const fusion = calibrated?.adopted
-    ? { ranked: calibrated.ranked, qpp: null }
-    : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null });
+  const fusion = usePhaseFusion
+    ? fusePhaseChannels(lists, { familyWeights: loadedRanker?.familyWeights ?? null })
+    : (calibrated?.adopted
+      ? { ranked: calibrated.ranked, qpp: null }
+      : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null }));
   let sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
   let docTokensByPath = null;
@@ -930,7 +934,15 @@ export async function rankMapV2(root, graph, task, {
     return contrib ? { ...row, prob: contrib.prob } : row;
   });
   const evidence = explain
-    ? explainRanks(ranked, lists, matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path)), activeBm25Fields), effectiveFeedback, fusion.qpp, activeBm25Fields)
+    ? explainRanks(
+      ranked,
+      lists,
+      matchedFields(entityRows ?? overlayRows, task, new Set(ranked.map(({ path }) => path)), activeBm25Fields),
+      effectiveFeedback,
+      fusion.qpp,
+      activeBm25Fields,
+      fusion.phaseContribs ?? null,
+    )
     : [];
   if (explain && calibrated?.contributions) {
     for (const entry of evidence) {

@@ -347,8 +347,10 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --only <section>        brief: emit only one section (skills)
 --all                   skills brief: the whole packet, no byte ceiling;
                         plan list: include active and archived documents
---archived              plan list: list only archived documents (the default
-                        counts them without naming them)
+--archived              plan list|status: select only archived documents (the default
+                        plan list counts them without naming them)
+--active                plan status: show only active (non-archived) documents
+--include-archived      plan next: include archived documents when selecting or looking up slices
 --task "<text>"         the task text used for capability resolution
 --paths <globs>         comma-separated path globs used for path resolution
 --proof                 brief --json: report whether the packet proves what it kept

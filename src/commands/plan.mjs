@@ -70,17 +70,25 @@ async function runList(root, flags) {
 }
 
 async function runStatus(root, flags) {
-  const result = await planStatus(root);
+  const result = await planStatus(root, {
+    active: flags.active === true,
+    archived: flags.archived === true,
+    doc: flags.doc ?? null,
+  });
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
   if (isJson(flags)) {
     emitJson({ ok: true, command: 'plan status', ...result });
     return EXIT.OK;
   }
   const lines = [`repo     ${root}`, `template ${result.template}`, `dirs     ${result.directories.join(', ')}`];
-  if (result.documents.length === 0) lines.push(`(no tracker in ${result.directories.join(' or ')})`);
-  for (const doc of result.documents) {
+  const visible = result.scope === 'all' && !flags.doc && result.active?.documents > 0
+    ? result.documents.filter((doc) => !doc.archived)
+    : result.documents;
+  if (visible.length === 0) lines.push(`(no tracker in ${result.directories.join(' or ')})`);
+  for (const doc of visible) {
     const share = doc.progress.percent === null ? '' : `  progress=${doc.progress.percent}%`;
-    lines.push(`${doc.name}  slices=${doc.slices}  ${formatCounts(doc.counts, result.stateOrder)}${share}`);
+    const tag = doc.archived ? '  [archived]' : '';
+    lines.push(`${doc.name}${tag}  slices=${doc.slices}  ${formatCounts(doc.counts, result.stateOrder)}${share}`);
     // Only when the tracker carries a tier column at all: an untagged count on a table
     // with no tier column is every slice, and says nothing about the plan.
     const tiers = formatCounts(doc.tiers);
@@ -89,6 +97,11 @@ async function runStatus(root, flags) {
     if (waves !== '') lines.push(`  waves  ${waves}`);
     const lanes = formatCounts(doc.lanes);
     if (lanes !== '') lines.push(`  lanes  ${lanes}${doc.unlaned > 0 ? `  unlaned=${doc.unlaned}` : ''}`);
+  }
+  if (result.scope === 'all' && !flags.doc && result.archived?.documents > 0 && result.active?.documents > 0) {
+    const archCounts = formatCounts(result.archived.totals, result.stateOrder) || '-';
+    const archPct = result.archived.progress.percent === null ? '' : `  progress=${result.archived.progress.percent}%`;
+    lines.push('', `archived ${result.archived.documents} doc(s)  ${archCounts}${archPct}`);
   }
   lines.push('', `total    ${formatCounts(result.totals, result.stateOrder) || '-'}`);
   // The percent is rounded, so done and remaining travel with it: 99% of 150 rows and 99%
@@ -104,6 +117,10 @@ async function runStatus(root, flags) {
   const laneLine = formatCounts(result.lanes);
   if (laneLine !== '') lines.push(`lanes    ${laneLine}${result.unlaned > 0 ? `  unlaned=${result.unlaned}` : ''}`);
   lines.push(`ready    ${result.ready}`);
+  if (result.diagnostics?.length) {
+    lines.push('', 'diagnostics:');
+    for (const diag of result.diagnostics) lines.push(`  ${diag.code}: ${diag.message}`);
+  }
   emit(lines.join('\n'));
   return EXIT.OK;
 }
@@ -164,6 +181,7 @@ async function runNext(root, id, flags) {
     wave: flags.wave ?? null,
     lane: flags.lane ?? null,
     doc: flags.doc ?? null,
+    includeArchived: flags.includeArchived === true ? true : null,
   });
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
   if (isJson(flags)) {

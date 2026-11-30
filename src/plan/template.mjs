@@ -333,18 +333,20 @@ function compile(body, source, root) {
       waveMembers: waveMembers.names,
       crossRe,
       groupRe: groupRe.re,
+      sectionDepth: depth,
       headingRe: new RegExp(`^(#{1,${depth}})\\s+(.*\\S)\\s*$`),
       readState(raw) {
-        const plain = String(raw ?? '').replace(/\*\*/g, '').trim().toLowerCase();
+        const plain = String(raw ?? '').replace(/\*\*|__|`/g, '').trim().toLowerCase();
         if (plain === '') return 'unknown';
         if (read.has(plain)) return read.get(plain);
         // A cell may carry a note after the state — "In progress (since Monday)".
-        // The state is the longest alias that prefixes the text: "in progress"
-        // must win over a shorter alias it starts, and a word no state claims
-        // is unknown, not a state.
+        // The state is the longest alias that prefixes the text at a word/punctuation
+        // boundary (`^<alias>(?:\s|\(|:|—|–|-|$)`), so "done" never matches "donkey"
+        // and "in" never matches "incomplete".
         let best = '';
         for (const alias of read.keys()) {
-          if (alias.length > best.length && plain.startsWith(alias)) best = alias;
+          if (alias.length <= best.length || !plain.startsWith(alias)) continue;
+          if (plain.length === alias.length || /^[\s(:—–-]/.test(plain[alias.length])) best = alias;
         }
         return best !== '' ? read.get(best) : 'unknown';
       },

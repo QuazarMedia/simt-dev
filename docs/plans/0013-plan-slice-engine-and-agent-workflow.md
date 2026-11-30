@@ -357,7 +357,7 @@ Introduce `src/plan/graph.mjs`, `src/plan/lint.mjs`, and `src/plan/author.mjs`:
 | ID | State | Slice | Lane | Tier | Reviewer | Depends on | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | PS01 | Complete | Plan/slice ADRs, typed `plans.*` manifest schema, and `simt conf` integration | config | M | — | — | f0b1e488d1c7d220f16fd2e2218d58c97129b6d5 · test: node --test test/template.test.mjs test/conf.test.mjs test/manifest-schema.test.mjs |
-| PS02 | Queued | Harden tracker parser, template compiler, canonical `<doc>:<id>` identity, and active/archived scoping | parser | L | — | PS01 | — |
+| PS02 | Complete | Harden tracker parser, template compiler, canonical `<doc>:<id>` identity, and active/archived scoping | parser | L | — | PS01 | 4cd914229cf8d27a332cd20e03acd2116beec663 · test: node --test test/plan.test.mjs test/plan-parser.test.mjs test/template.test.mjs |
 | PS03 | Queued | Fix `planDone` and `planArchive` writers, lock safety, SHA/note/remedy invariants, and template-driven archiving | parser | M | — | PS02 | — |
 | PS04 | Queued | Dependency DAG engine: Tarjan cycle detection, critical-path and unlock-impact ranking, configurable selection strategies | graph | L | — | PS02 | — |
 | PS05 | Queued | Multi-agent parallel batch scheduler (`simt plan batch`) with lane, lease, and file-overlap exclusion | graph | L | — | PS04 | — |

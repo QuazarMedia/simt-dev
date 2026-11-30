@@ -11,6 +11,8 @@ import { basename, join } from 'node:path';
 import { MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
 
 export const EMPTY_AGENT_HOOKS = Object.freeze({
+  socket: true,
+  timeoutMs: 100,
   protectedPaths: [],
   blockedCommands: [],
   policies: {},
@@ -54,6 +56,8 @@ export function readAgentHooksConfig(root) {
     : null;
   const config = ah
     ? {
+        socket: ah.socket !== false,
+        timeoutMs: Number.isInteger(ah.timeoutMs) && ah.timeoutMs > 0 ? ah.timeoutMs : 100,
         protectedPaths: Array.isArray(ah.protectedPaths) ? ah.protectedPaths.filter((p) => typeof p === 'string' && p.length > 0) : [],
         blockedCommands: Array.isArray(ah.blockedCommands) ? ah.blockedCommands.filter((r) => r && typeof r === 'object') : [],
         policies: ah.policies && typeof ah.policies === 'object' && !Array.isArray(ah.policies) ? { ...ah.policies } : {},

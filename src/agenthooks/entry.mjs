@@ -9,10 +9,13 @@ import { join } from 'node:path';
 import { EXIT, emit, fail, jsonFailMode, jsonIndentDefault, note } from '../output/index.mjs';
 import { MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
 import { repoRoot } from '../repo-root.mjs';
+import { localRel } from '../state.mjs';
 import { ALLOW_ENV, EVENTS, POLICY_IDS, SESSION_ENV } from './policy.mjs';
 import { decide, factsFor } from './decide.mjs';
 import { absoluteWrites } from './facts.mjs';
 import { adapter, adapters, decisionJson, factsFrom } from './render.mjs';
+
+const WATCH_SOCK_REL = localRel('watch.sock');
 
 function parseAgentHookArgs(argv) {
   const args = [];
@@ -68,27 +71,19 @@ async function readPayload() {
   }
 }
 
-export async function runAgentHook(args, flags = {}) {
-  const event = args[0];
+export async function executeAgentHook({ event, harness, payload = {}, flags = {}, env = process.env } = {}) {
   if (!EVENTS.includes(event)) {
     return fail(`unknown agent event \`${event ?? ''}\``, EXIT.FAIL, `known events: ${EVENTS.join(', ')}`);
   }
-
-  const id = flags.harness ?? args[1];
-  const row = id ? adapter(id) : null;
+  const row = harness ? adapter(harness) : null;
   if (row === null) {
     return fail(
-      id === undefined ? `agent-hook needs --harness` : `unknown harness \`${id}\``,
+      harness === undefined ? `agent-hook needs --harness` : `unknown harness \`${harness}\``,
       EXIT.FAIL,
       `--harness <id>, one of: ${adapters().map((a) => a.id).join(', ')}`,
     );
   }
-
-  const { payload, empty, error } = await readPayload();
-  if (empty || error) {
-    note(`note     ${id}: ${empty ? 'no payload on stdin' : `payload is not JSON (${error})`}; nothing to check`);
-    return EXIT.OK;
-  }
+  const id = row.id;
 
   if (event === 'prompt-submit') {
     const { deliverPrompt } = await import('./prompt.mjs');
@@ -117,10 +112,10 @@ export async function runAgentHook(args, flags = {}) {
   const writesAbsolute = absoluteWrites(payloadRoot, writes);
   const facts = await factsFor(root, { command, writes: writesAbsolute, cwd: payloadRoot });
   const session =
-    typeof process.env[SESSION_ENV] === 'string' && process.env[SESSION_ENV] !== ''
-      ? process.env[SESSION_ENV]
+    typeof env[SESSION_ENV] === 'string' && env[SESSION_ENV] !== ''
+      ? env[SESSION_ENV]
       : (payloadSession ?? '');
-  const decision = decide({ event, facts, env: { ...process.env, [SESSION_ENV]: session } });
+  const decision = decide({ event, facts, env: { ...env, [SESSION_ENV]: session } });
 
   const hasWarnings = Array.isArray(decision.warnings) && decision.warnings.length > 0;
   if (decision.unknown.length > 0) {
@@ -202,6 +197,64 @@ export async function runAgentHook(args, flags = {}) {
   }
   if (json !== null) emit(JSON.stringify(json));
   return EXIT.OK;
+}
+
+export async function runAgentHook(args, flags = {}) {
+  const event = args[0];
+  if (!EVENTS.includes(event)) {
+    return fail(`unknown agent event \`${event ?? ''}\``, EXIT.FAIL, `known events: ${EVENTS.join(', ')}`);
+  }
+
+  const id = flags.harness ?? args[1];
+  const row = id ? adapter(id) : null;
+  if (row === null) {
+    return fail(
+      id === undefined ? `agent-hook needs --harness` : `unknown harness \`${id}\``,
+      EXIT.FAIL,
+      `--harness <id>, one of: ${adapters().map((a) => a.id).join(', ')}`,
+    );
+  }
+
+  const { payload, empty, error } = await readPayload();
+  if (empty || error) {
+    note(`note     ${id}: ${empty ? 'no payload on stdin' : `payload is not JSON (${error})`}; nothing to check`);
+    return EXIT.OK;
+  }
+
+  const candidateRoot =
+    flags.root ??
+    payload?.cwd ??
+    process.env.CLAUDE_PROJECT_DIR ??
+    process.env.CURSOR_PROJECT_DIR ??
+    process.cwd();
+  const sockRoot = repoRoot(candidateRoot);
+  if (sockRoot && existsSync(join(sockRoot, WATCH_SOCK_REL))) {
+    try {
+      const { requestWatchSocket } = await import('./client.mjs');
+      const socketRes = await requestWatchSocket({
+        root: sockRoot,
+        event,
+        harness: row.id,
+        payload,
+        flags,
+        env: {
+          ...(process.env[ALLOW_ENV] !== undefined ? { [ALLOW_ENV]: process.env[ALLOW_ENV] } : {}),
+          ...(process.env[SESSION_ENV] !== undefined ? { [SESSION_ENV]: process.env[SESSION_ENV] } : {}),
+        },
+      });
+      if (socketRes !== null && typeof socketRes.status === 'number') {
+        if (socketRes.stdout) emit(socketRes.stdout);
+        if (socketRes.stderr) {
+          for (const line of socketRes.stderr.replace(/\n$/, '').split('\n')) note(line);
+        }
+        return socketRes.status;
+      }
+    } catch {
+      // Transparent fallback to cold local evaluation.
+    }
+  }
+
+  return await executeAgentHook({ event, harness: row.id, payload, flags, env: process.env });
 }
 
 export async function runAgentHookEntry(argv) {

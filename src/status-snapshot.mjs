@@ -28,6 +28,7 @@ import { planStatus } from './plan/index.mjs';
 import { collectSliceStatus } from './commands/slice-ops.mjs';
 import { readCheckCache, renderStatusLine } from './status.mjs';
 import { gitText } from './sys/git.mjs';
+import { watchStatusFacts } from './watch/status.mjs';
 
 /** One slot's failure is that slot's answer, never the snapshot's. */
 async function slot(compute) {
@@ -176,7 +177,7 @@ export async function statusSnapshot(root) {
   // and the difference between the studio's status route meeting its read budget and
   // missing it by a few milliseconds.
   const headInfo = headAndTree(root);
-  const [check, gitHooks, agentHooks, evidence, leases, slices, journal] = await Promise.all([
+  const [check, gitHooks, agentHooks, evidence, leases, slices, journal, watch] = await Promise.all([
     slot(() => checkSlot(root, headInfo)),
     slot(() => gitHooksSlot(root)),
     slot(() => agentHooksSlot(root)),
@@ -184,6 +185,7 @@ export async function statusSnapshot(root) {
     slot(() => leasesSlot(root)),
     slot(() => slicesSlot(root)),
     slot(() => journalSlot(root)),
+    slot(() => watchStatusFacts(root)),
   ]);
   const { head } = await headInfo;
   return {
@@ -199,6 +201,7 @@ export async function statusSnapshot(root) {
     leases,
     slices,
     journal,
+    watch,
   };
 }
 
@@ -254,6 +257,12 @@ export function renderSnapshot(snapshot) {
   const journal = snapshot.journal;
   if (journal.error) lines.push(unavailable('journal', journal));
   else lines.push(`journal  ${journal.sets} set(s)${journal.last === null ? '' : `, last ${journal.last}`}`);
+
+  const watch = snapshot.watch;
+  if (watch) {
+    if (watch.error) lines.push(unavailable('watch', watch));
+    else lines.push(`watch    ${watch.running ? `running (pid ${watch.pid})` : 'stopped'}, socket=${watch.socket ? 'active' : 'inactive'}`);
+  }
 
   return lines.join('\n');
 }

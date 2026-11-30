@@ -142,12 +142,13 @@ export async function hooksSummary(root, manifest, exists) {
  * count gates and warnings, never findings; the ≤ 60-char budget is asserted
  * on a synthetic worst case, not on the hope that gates stay few.
  */
-export function renderStatusLine(record, stale) {
+export function renderStatusLine(record, stale, { watchRunning = false } = {}) {
   const outcome = record.blocking === 0 ? 'PASS' : 'FAIL';
   const rules = record.rulesOk ? '✓rules' : '✗rules';
   const hooks = record.hooksOk ? '✓hooks' : '✗hooks';
   let line = `simt ${outcome} ${rules} ${hooks} ${record.gatesRun}/${record.gatesTotal}gates`;
   if (record.warnings > 0) line += ` ⚠${record.warnings}`;
   if (stale) line += ' stale';
+  if (watchRunning && line.length + 6 <= 60) line += ' watch';
   return line;
 }

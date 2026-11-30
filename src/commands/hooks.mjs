@@ -32,6 +32,7 @@ import { commandRoot } from '../repo-root.mjs';
 import { readIfExists } from '../util/fs.mjs';
 
 import { hooksStatus } from './hooks-status.mjs';
+import { hooksTimingCommand } from './hooks-bench.mjs';
 export async function hooksCommand(sub, args, flags, { agent = false, command = null, install = null } = {}) {
   // `--agent` is the same write as `agent-hooks install|status`, reached from the command
   // a reader who is looking at git hooks already has. One implementation, two spellings,
@@ -57,6 +58,7 @@ export async function hooksCommand(sub, args, flags, { agent = false, command = 
   const ctx = repoContext(root);
   if (sub === 'install') return installHooks(root, flags, ctx);
   if (sub === 'status') return hooksStatus(root, flags, ctx);
+  if (sub === 'timing') return hooksTimingCommand(root, flags, ctx);
   if (sub === 'run') return runHook(args, flags);
   return fail(`unknown hooks subcommand ${sub}`, EXIT.USAGE, `run: ${CLI} hooks status`);
 }

@@ -375,6 +375,10 @@ export const IMPLEMENTED = {
     const { hooksCommand } = await import('./hooks.mjs');
     return (args, flags) => hooksCommand('run', args, flags);
   },
+  'hooks timing': async () => {
+    const { hooksCommand } = await import('./hooks.mjs');
+    return (args, flags) => hooksCommand('timing', args, flags);
+  },
   'agent-hook': async () => (await import('./agenthook.mjs')).agentHookCommand,
   // The alias spelling of `hooks install --agent` / `hooks status --agent`. It routes
   // through the same command so the two spellings cannot drift, and it says which one was

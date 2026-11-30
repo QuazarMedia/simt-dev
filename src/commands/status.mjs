@@ -16,6 +16,7 @@ import { EXIT, emit, emitJson, isJson, present } from '../output/index.mjs';
 import { currentHead, readCheckCache, renderStatusLine } from '../status.mjs';
 import { renderSnapshot, statusSnapshot } from '../status-snapshot.mjs';
 import { commandRoot } from '../repo-root.mjs';
+import { watchStatusFacts } from '../watch/status.mjs';
 
 export async function statusCommand(args, flags) {
   const root = commandRoot(flags, args);
@@ -41,11 +42,11 @@ async function statusLine(root, flags) {
     return EXIT.OK;
   }
 
-  const head = await currentHead(root);
+  const [head, watch] = await Promise.all([currentHead(root), watchStatusFacts(root)]);
   // Stale when HEAD moved since the check ran. When either side is unknown
   // there is nothing to compare, so the record stands as written.
   const stale = head !== null && record.head !== null && head !== record.head;
-  const line = renderStatusLine(record, stale);
+  const line = renderStatusLine(record, stale, { watchRunning: watch.running });
   const code = record.blocking === 0 ? EXIT.OK : EXIT.FAIL;
 
   if (isJson(flags)) {
@@ -62,6 +63,11 @@ async function statusLine(root, flags) {
       gatesTotal: record.gatesTotal,
       blocking: record.blocking,
       warnings: record.warnings,
+      watch: {
+        running: watch.running,
+        socket: watch.socket,
+        failingGates: watch.failingGates,
+      },
     });
     return code;
   }

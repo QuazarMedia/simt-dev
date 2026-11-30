@@ -32,7 +32,7 @@ import {
   buildRetrievalCorpus, loadV4Corpus, scaleFiles50k,
 } from '../packages/bench/src/multitask-corpus.mjs';
 import {
-  V4_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, runRetrievalAblation,
+  V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, runRetrievalAblation,
 } from '../packages/bench/src/ablate.mjs';
 import { measureMapPhases, summarizeLatency } from '../packages/bench/src/retrieval-metrics.mjs';
 
@@ -44,11 +44,13 @@ const V4_LEVER_NAMES = new Set([
   'two-stage', 'selective-expansion', 'translation', 'commit-walk', 'change-grammar',
   'query-terms', 'doc-expansion', 'calibrated-fusion', 'gam-ranker', 'diversify',
   'conformal-brief', 'exact-pack', 'role-projection', 'dense-calibrated',
+  'hyper-walk', 'code-lsa', 'ccae', 'phase-fusion', 'res-lambda-gam', 'margin-calib', 'vrisker', 'anchor-pack',
 ]);
 const V4_RANKING_LEVERS = new Set([
   'two-stage', 'selective-expansion', 'translation', 'commit-walk', 'change-grammar',
   'query-terms', 'doc-expansion', 'calibrated-fusion', 'gam-ranker', 'diversify',
   'dense-calibrated',
+  'hyper-walk', 'code-lsa', 'ccae', 'phase-fusion', 'res-lambda-gam', 'margin-calib', 'vrisker',
 ]);
 const lexOptions = {
   '+bm25f-ident': { feedbackEnabled: false, directional: false, coupling: false },
@@ -68,8 +70,14 @@ const lexOptions = {
 };
 
 function rankingOptionsForArm(arm, features) {
-  if (lexOptions[arm]) return lexOptions[arm];
-  if (arm.startsWith('+') || arm.startsWith('full-v4-no-')) {
+  if (lexOptions[arm]) {
+    if (arm === 'full-v4' && Array.isArray(features)) {
+      const v4Levers = features.filter((f) => V4_LEVER_NAMES.has(f));
+      if (v4Levers.length > 0) return { ...lexOptions[arm], v4Levers };
+    }
+    return lexOptions[arm];
+  }
+  if (arm === 'full-v5' || arm.startsWith('full-v5-no-') || arm.startsWith('+') || arm.startsWith('full-v4-no-')) {
     const v4Levers = features.filter((f) => V4_LEVER_NAMES.has(f));
     return {
       commitIr: true,
@@ -140,7 +148,7 @@ async function addCommitHistory(root, commits = []) {
 }
 
 function armRetrievalMode(arm) {
-  if (arm === 'full-v4' || arm === 'full-v4-unconditional' || arm.startsWith('full-v4-no-')) return 'v4';
+  if (arm === 'full-v4' || arm === 'full-v4-unconditional' || arm === 'full-v5' || arm.startsWith('full-v4-no-') || arm.startsWith('full-v5-no-')) return 'v4';
   if (arm === 'full-v3') return 'v3';
   if (arm.startsWith('+') && V4_LEVER_NAMES.has(arm.slice(1))) return 'v4';
   return 'v2';
@@ -268,7 +276,7 @@ async function parallelShardEvaluation({
     }
     return replayRetrievalAblation(
       { tasks: corpus.tasks, gold: corpus.gold, files: corpus.fixture.files, observations: mergedObs },
-      { selected, suite: 'v4', baselineArm: 'full-v3' },
+      { selected, suite: suite === 'v5' ? 'v5' : 'v4', baselineArm: 'full-v3' },
     );
   } finally {
     await Promise.all([
@@ -281,11 +289,12 @@ async function parallelShardEvaluation({
 async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   selected, suite = 'v2', corpusRepo = null, mode = 'quality', observationsOut = null,
 } = {}) {
+  const isV4Suite = suite === 'v4' || suite === 'v5';
   const simtCacheDir = process.env.SIMT_CACHE_DIR ? resolve(process.env.SIMT_CACHE_DIR) : join(directory, 'simt-cache');
-  const preindexedBases = corpus.tasks.some(({ base }) => base) && suite === 'v4'
+  const preindexedBases = corpus.tasks.some(({ base }) => base) && isV4Suite
     ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base))
     : new Set();
-  if (!observationsOut && suite === 'v4' && corpus.tasks.length >= 64) {
+  if (!observationsOut && isV4Suite && corpus.tasks.length >= 64) {
     return parallelShardEvaluation({
       baselinePath, corpusRepo, directory, corpus, selected, suite, simtCacheDir, mode,
     });
@@ -297,7 +306,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   const { files, cochanges, commits = [] } = corpus.fixture;
   const hasFixture = Object.keys(files).length > 0;
   const fixtureReady = hasFixture && !observationsOut ? false : (hasFixture && existsSync(join(after, '.simt')));
-  const needsLegacyCheckout = suite !== 'v4';
+  const needsLegacyCheckout = !isV4Suite;
   const histories = corpus.tasks.some(({ base }) => base)
     ? (needsLegacyCheckout ? [lexicalBefore, lexicalAfter] : [lexicalAfter])
     : [];
@@ -335,7 +344,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
     gold: corpus.gold,
     files,
     selected,
-    suite: suite === 'v4' ? 'v4' : 'v2',
+    suite: isV4Suite ? suite : 'v2',
     async evaluate(ctx) {
       const result = await evaluateInner(ctx);
       if (collectedObs) {
@@ -458,7 +467,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
 
       if (task.stratum === 'composite' || task.stratum === 'real-composite') {
         const retrieval = armRetrievalMode(arm);
-        const isV4Arm = suite === 'v4' || retrieval === 'v4';
+        const isV4Arm = isV4Suite || retrieval === 'v4';
         const split = isV4Arm || arm === '+decompose' || arm === 'full-v2' || arm === 'v2-candidate'
           || arm === '+nash-pack' || arm === 'full-v3' || (arm.startsWith('+') && arm in lexOptions);
         const repack = !isV4Arm && (arm === '+submodular-pack' || arm === '+decompose');
@@ -480,7 +489,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
           ? v4Levers.filter((l) => l !== 'conformal-brief' && l !== 'dense-calibrated')
           : (retrieval === 'v4' ? [...V4_LEVER_NAMES].filter((l) => l !== 'conformal-brief' && l !== 'dense-calibrated') : []);
         const effectiveCompRetrieval = retrieval === 'v4' && activeCompLevers.length === 0 ? 'v3' : retrieval;
-        const useExactPack = effectiveCompRetrieval === 'v4' && (!v4Levers || v4Levers.includes('exact-pack'));
+        const useExactPack = effectiveCompRetrieval === 'v4' && (!v4Levers || v4Levers.includes('exact-pack') || v4Levers.includes('anchor-pack'));
         const embed = features.includes('dense-calibrated');
         const compositeKey = `composite:${task.base ?? 'fixture'}:${effectiveCompRetrieval}:${activeCompLevers.join(',')}:${split}:${repack}:${nash}:${scopeSpans}:${embed}`;
         return replay(compositeKey, async () => {
@@ -552,7 +561,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
 
       const [impact, why] = task.requests;
       const retrieval = armRetrievalMode(arm);
-      const isV4Arm = suite === 'v4' || retrieval === 'v4';
+      const isV4Arm = isV4Suite || retrieval === 'v4';
       const symbol = isV4Arm || arm === '+symbol-bind' || arm === 'full-v2' || arm === 'v2-candidate' || arm === 'full-v3';
       const coupled = isV4Arm || arm === '+cochange' || arm === 'full-v2' || arm === 'v2-candidate' || arm === 'full-v3';
       const governs = isV4Arm || arm === '+governance' || arm === 'full-v2' || arm === 'v2-candidate' || arm === 'full-v3';
@@ -591,7 +600,7 @@ function scaleFiles(count) {
   return files;
 }
 
-async function scaleEvaluation(baseline, directory, count, { v3 = false, v4 = false } = {}) {
+async function scaleEvaluation(baseline, directory, count, { v3 = false, v4 = false, suite = 'v2' } = {}) {
   const paired = count < 50_000;
   const prior = join(directory, `scale-${count}-baseline`);
   const next = join(directory, `scale-${count}-candidate`);
@@ -722,13 +731,14 @@ async function scaleEvaluation(baseline, directory, count, { v3 = false, v4 = fa
   }
   rows.find(({ command }) => command === 'map').candidate.phases = Object.fromEntries(
     Object.entries(phaseSamples).map(([name, samples]) => [name, summarizeLatency(samples)]));
-  return [...rows, await hookEvaluation(count, paired ? prior : null, next, baseline.deliverPrompt, prompt)];
+  return [...rows, await hookEvaluation(count, paired ? prior : null, next, baseline.deliverPrompt, prompt, { suite })];
 }
 
-async function hookEvaluation(count, prior, next, baseline, prompt) {
+async function hookEvaluation(count, prior, next, baseline, prompt, { suite = 'v2' } = {}) {
   const roots = prior ? [prior, next] : [next];
   for (const root of roots) {
-    await writeFile(join(root, 'simt.json'), JSON.stringify({ brief: root === next ? { retrieval: 'v2' } : {} }));
+    const candidateConfig = suite === 'v5' ? { brief: { retrieval: 'v4' } } : { brief: { retrieval: 'v2' } };
+    await writeFile(join(root, 'simt.json'), JSON.stringify(root === next ? candidateConfig : {}));
   }
   const calls = prior ? [baseline, deliverPrompt] : [deliverPrompt];
   const row = adapter('claude');
@@ -791,8 +801,8 @@ async function main(argv) {
     }
   }
   const [baselinePath, directory, mode = 'all'] = positional;
-  if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4] [--corpus-repo <path>] [--strata <csv>] [--arms <csv>]');
+  if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4', 'v5'].includes(suite)) {
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path>] [--strata <csv>] [--arms <csv>]');
   }
   const baselineRoot = resolve(baselinePath);
   const output = resolve(directory);
@@ -835,17 +845,18 @@ async function main(argv) {
     suite,
     ...(corpusRepo ? { corpusRepo } : {}),
   };
+  const isV4OrV5 = suite === 'v4' || suite === 'v5';
   let scaleRows = null;
   if (mode === 'all' || mode === 'scale') {
     const rows = [];
-    const sizes = suite === 'v3' || suite === 'v4' ? [10_000, 50_000] : [500, 10_000];
-    for (const size of sizes) rows.push(...await scaleEvaluation(baseline, output, size, { v3: suite === 'v3' || suite === 'v4', v4: suite === 'v4' }));
+    const sizes = suite === 'v3' || isV4OrV5 ? [10_000, 50_000] : [500, 10_000];
+    for (const size of sizes) rows.push(...await scaleEvaluation(baseline, output, size, { v3: suite === 'v3' || isV4OrV5, v4: isV4OrV5, suite }));
     scaleRows = rows;
     await writeFile(join(output, 'scale.json'), JSON.stringify({ ...basis, rows }, null, 2) + '\n');
   }
   if (['all', 'quality', 'structure'].includes(mode)) {
     let corpus;
-    if (suite === 'v4') {
+    if (isV4OrV5) {
       const v4 = await loadV4Corpus({ corpusRepo });
       if (corpusRepo) {
         corpus = { tasks: v4.tasks, gold: v4.gold, fixture: { files: {}, cochanges: [] } };
@@ -871,11 +882,13 @@ async function main(argv) {
       const allowIds = new Set(JSON.parse(await readFile(taskIdsFile, 'utf8')));
       corpus.tasks = corpus.tasks.filter(({ id }) => allowIds.has(id));
     }
-    const selected = armsArg ?? (suite === 'v4'
-      ? V4_RETRIEVAL_ARMS
-      : suite === 'v3'
-        ? ['baseline-v1', 'full-v2', 'v2-candidate', '+commit-ir', '+pmi-thesaurus', '+qpp-fusion', '+sdm-constructs', '+hits-walk', '+nash-pack', 'full-v3']
-        : undefined);
+    const selected = armsArg ?? (suite === 'v5'
+      ? V5_RETRIEVAL_ARMS
+      : suite === 'v4'
+        ? V4_RETRIEVAL_ARMS
+        : suite === 'v3'
+          ? ['baseline-v1', 'full-v2', 'v2-candidate', '+commit-ir', '+pmi-thesaurus', '+qpp-fusion', '+sdm-constructs', '+hits-walk', '+nash-pack', 'full-v3']
+          : undefined);
     const report = await corpusEvaluation(baseline, baselineRoot, output, corpus, {
       selected, suite, corpusRepo, mode, observationsOut,
     });
@@ -887,10 +900,10 @@ async function main(argv) {
   if (mode === 'hooks') {
     const rows = [];
     const prompt = 'Fix rate in src/rate.mjs, and add tests for dispatch in src/dispatch.mjs.';
-    const sizes = suite === 'v3' ? [10_000, 50_000] : [500, 10_000];
+    const sizes = suite === 'v3' || isV4OrV5 ? [10_000, 50_000] : [500, 10_000];
     for (const size of sizes) {
       rows.push(await hookEvaluation(size, join(output, `scale-${size}-baseline`),
-        join(output, `scale-${size}-candidate`), baseline.deliverPrompt, prompt));
+        join(output, `scale-${size}-candidate`), baseline.deliverPrompt, prompt, { suite }));
     }
     await writeFile(join(output, 'hooks.json'), JSON.stringify({ ...basis, rows }, null, 2) + '\n');
   }

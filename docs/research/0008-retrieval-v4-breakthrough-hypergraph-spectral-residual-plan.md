@@ -677,7 +677,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 
 | ID | Slice | Phase | Lane | Tier | Depends on | Size | Needs ADR | Success metric | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| X01 | Decouple GAM fallback cliff, fix R09 preload leakage & pin regressions | 0 | rank | S | research 0007 R24 | S | — | refused GAM keeps v4 channels; v3 preload isolated; 5 failure modes pinned | Queued | — |
+| X01 | Decouple GAM fallback cliff, fix R09 preload leakage & pin regressions | 0 | rank | S | research 0007 R24 | S | — | refused GAM keeps v4 channels; v3 preload isolated; 5 failure modes pinned | Complete | 1c5b167100955283c7ffc8a791670642de8fb39a · test: node --test test/retrieval-v4-regressions.test.mjs test/retrieval-v3-freeze.test.mjs test/index-ranker.test.mjs |
 | X02 | `HyperCodeWalk` heterogeneous hypergraph & degree-norm 2-hop diffusion | 1 | history | L | X01 | L | P1 | hub suppressed; `.md`/ADR & unseen `{x}` reachable; `<= 6 ms` at 50k | Queued | — |
 | X03 | `CodeLSA` rank-64 deterministic SPPMI-SVD & morphological subword bridge | 1 | latent | L | X01 | L | P1 | byte-identical SVD; zero-overlap bridge + `--explain` terms; `<= 4 ms` at 50k | Queued | — |
 | X04 | Cross-channel consensus-anchored expansion (`CCAE`) & churn-damped R09 | 1 | query | M | X02, X03 | M | — | 0 hub hijacks; 0 drift on high-margin queries; vocab-gap recall lifted | Queued | — |

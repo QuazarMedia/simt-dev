@@ -111,7 +111,7 @@ export async function agentHookCommand(args, flags) {
   const { root: payloadRoot, command, writes, session: payloadSession } = factsFrom(row, payload, { root: flags.root });
   const root = repoRoot(payloadRoot);
   const writesAbsolute = absoluteWrites(payloadRoot, writes);
-  const facts = await factsFor(root, { command, writes: writesAbsolute });
+  const facts = await factsFor(root, { command, writes: writesAbsolute, cwd: payloadRoot });
   // Harness hook processes rarely carry SIMT_SESSION, so the payload's own
   // session id is the fallback: without it an agent is blocked by its own
   // lease. The environment still wins when it names one.

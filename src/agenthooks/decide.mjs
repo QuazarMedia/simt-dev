@@ -21,7 +21,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 
 import { lineRangeOf, parse, regionSpans } from '../projection/markers.mjs';
@@ -67,9 +68,15 @@ function applies(row, facts, env) {
     if (typeof facts.command !== 'string') return false;
     if (facts.shell !== null && facts.shell !== undefined && facts.shell.parsed === true) {
       const normalised = Array.isArray(facts.shell.facts) ? facts.shell.facts : [];
+      const hasShellWrites = Array.isArray(facts.shell.writes) && facts.shell.writes.length > 0;
+      const hasConfigEnv =
+        Array.isArray(facts.shell.assigns) &&
+        facts.shell.assigns.some(([k]) => k === 'GIT_CONFIG_PARAMETERS' || /^GIT_CONFIG_KEY_\d+$/.test(k));
       // A failed alias lookup leaves an unexpanded subcommand looking like a builtin; the
       // facts are partial, so the text is the only complete evidence (ADR-196).
-      if (normalised.length > 0 && facts.shell.aliasLookupFailed !== true) return row.match(facts);
+      if ((normalised.length > 0 || hasShellWrites || hasConfigEnv) && facts.shell.aliasLookupFailed !== true) {
+        return row.match(facts, env);
+      }
       // A command can tokenise and still produce no fact: `busybox git push` parses as a
       // wrapper plus arguments, so the push row has nothing to match. The token stream,
       // not the raw text, says whether a wrapper could be hiding one: a quoted
@@ -181,15 +188,30 @@ function holdsRegion(text) {
   return parse(text).status !== 'absent' || parse(text, 'hash').status !== 'absent';
 }
 
-/** The submodule paths `.gitmodules` declares, as repository-relative directories. */
+const submoduleCache = new Map();
+
+/** The submodule paths `.gitmodules` declares, as repository-relative directories (mtime-cached). */
 async function submodules(root) {
-  const text = await readFile(join(root, '.gitmodules'), 'utf8').catch(() => null);
-  if (text === null) return [];
-  return text
-    .split('\n')
-    .map((line) => /^\s*path\s*=\s*(.+?)\s*$/.exec(line))
-    .filter(Boolean)
-    .map((m) => m[1].replace(/\/+$/, ''));
+  const path = join(root, '.gitmodules');
+  let mtimeMs = null;
+  try {
+    mtimeMs = (await stat(path)).mtimeMs;
+  } catch {
+    submoduleCache.set(root, { mtimeMs: null, dirs: [] });
+    return [];
+  }
+  const cached = submoduleCache.get(root);
+  if (cached && cached.mtimeMs === mtimeMs) return cached.dirs;
+  const text = await readFile(path, 'utf8').catch(() => null);
+  const dirs = text === null
+    ? []
+    : text
+        .split('\n')
+        .map((line) => /^\s*path\s*=\s*(.+?)\s*$/.exec(line))
+        .filter(Boolean)
+        .map((m) => m[1].replace(/\/+$/, ''));
+  submoduleCache.set(root, { mtimeMs, dirs });
+  return dirs;
 }
 
 /**
@@ -296,7 +318,7 @@ function touchesRegion(current, edit = {}) {
  * `edit` is the renderer's detail beside the path (possibly empty). Submodule
  * writes always touch: another repository owns every byte under its directory.
  */
-async function generatedFact(root, file, edit = null) {
+async function generatedFact(root, file, edit = null, knownSubmodules = null) {
   const abs = resolve(root, file);
   const text = await readFile(abs, 'utf8').catch(() => null);
   if (text !== null && holdsRegion(text)) {
@@ -304,7 +326,7 @@ async function generatedFact(root, file, edit = null) {
   }
   const rel = relative(resolve(root), abs);
   if (!rel.startsWith('..')) {
-    const inside = await submodules(root);
+    const inside = knownSubmodules ?? await submodules(root);
     if (inside.some((dir) => rel === dir || rel.startsWith(`${dir}/`))) {
       return { path: file, generated: 'submodule', touches: true };
     }
@@ -312,15 +334,34 @@ async function generatedFact(root, file, edit = null) {
   return { path: file, generated: null, touches: false };
 }
 
+const aliasCache = new Map();
+
+function mtimeOrNull(path) {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+function aliasCacheKey(root) {
+  const repoCfg = join(root, '.git', 'config');
+  const globalCfg = process.env.GIT_CONFIG_GLOBAL || join(homedir(), '.gitconfig');
+  const xdgCfg = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'config');
+  return `${mtimeOrNull(repoCfg) ?? 'x'}:${mtimeOrNull(globalCfg) ?? 'x'}:${mtimeOrNull(xdgCfg) ?? 'x'}:${process.env.PATH ?? ''}`;
+}
+
 /**
  * The author's git aliases, name to value, as `git config` spells them.
  *
- * One spawn for the whole command, and only when a fact needs it: the lookup reads the
- * configuration the agent's own `git p` would read, and a git that is missing or cannot
- * answer yields no aliases, which leaves the facts exactly where the pre-lookup policy
- * would have found them.
+ * Cached per root against config mtimes and PATH so repeated hook evaluations in
+ * persistent runtimes avoid spawning `git config` on every call.
  */
 function gitAliases(root) {
+  const key = aliasCacheKey(root);
+  const cached = aliasCache.get(root);
+  if (cached && cached.key === key) return cached.result;
+
   const result = spawnSync('git', ['-C', root, 'config', '--get-regexp', '^alias\\.'], {
     encoding: 'utf8',
     timeout: 1000,
@@ -333,7 +374,9 @@ function gitAliases(root) {
   // A status of 1 means "no aliases configured"; a timeout or a missing git is a lookup
   // that could not finish. Both leave a map, and only the second means the map is partial.
   const failed = result.error !== undefined || result.status === null;
-  return { aliases, failed };
+  const entry = { aliases, failed };
+  if (!failed) aliasCache.set(root, { key, result: entry });
+  return entry;
 }
 
 /**
@@ -387,18 +430,30 @@ function worktreeMainRoot(root) {
 }
 
 /** Turn a renderer's extraction into the facts the table asks about. */
-export async function factsFor(root, { command = null, writes = [] } = {}) {
-  const resolved = await Promise.all(
-    writes.filter(Boolean).map(async (entry) => {
-      const split = splitWrite(entry);
-      if (split === null) return { path: String(entry), generated: null, touches: false };
-      const fact = await generatedFact(root, split.path, split.edit);
-      return { ...fact, edit: split.edit };
-    }),
-  );
+export async function factsFor(root, { command = null, writes = [], cwd = null } = {}) {
   // Shell facts, read only when the payload carried a command: the same "pay for what
   // you use" rule as the lease facts below, which a payload with no command cannot touch.
   const shell = typeof command === 'string' ? await normalizeCommand(root, command) : null;
+  const baseCwd = cwd ?? root;
+  const combined = [...writes.filter(Boolean)];
+  if (shell?.parsed === true && Array.isArray(shell.writes) && shell.writes.length > 0) {
+    const seen = new Set(combined.map((entry) => resolve(baseCwd, typeof entry === 'string' ? entry : entry.path)));
+    for (const target of shell.writes) {
+      const abs = resolve(baseCwd, target);
+      if (seen.has(abs)) continue;
+      seen.add(abs);
+      combined.push({ path: abs });
+    }
+  }
+  const knownSubmodules = combined.length > 0 ? await submodules(root) : null;
+  const resolved = await Promise.all(
+    combined.map(async (entry) => {
+      const split = splitWrite(entry);
+      if (split === null) return { path: String(entry), generated: null, touches: false };
+      const fact = await generatedFact(root, split.path, split.edit, knownSubmodules);
+      return { ...fact, edit: split.edit };
+    }),
+  );
   // Lease facts, read only when the payload named a file to write: the claim file is
   // irrelevant to a shell command, and a payload with no file pays nothing for a
   // feature it cannot touch. Expired claims are dropped here because the hook runs

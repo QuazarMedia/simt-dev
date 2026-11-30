@@ -106,16 +106,22 @@ const POLICIES = [
     // and the hooks directory this tool writes, and nothing else (ADR-195). A command that
     // names neither stays allowed, which is the position ADR-104 left it in.
     regex: /core\.hooksPath|\.simt\/hooks/i,
-    match: (facts) => {
-      const dir = (a) => a.replace(/^\.\/+/, '').replace(/\/+$/, '');
+    match: (facts, env) => {
       const key = HOOKS_PATH_KEY.toLowerCase(); // config keys are case-insensitive in git
+      if (hasGitHooksConfigEnv(facts, env)) return true;
+      if ((facts.shell?.writes ?? []).some(isHooksPathTarget)) return true;
       return facts.shell.facts.some((f) => {
         if (f.kind === 'git') {
-          if (f.globals.c.some((s) => s.toLowerCase().startsWith(`${key}=`))) return true;
+          if (f.globals.c.some((s) => {
+            const lower = s.toLowerCase();
+            return lower.startsWith(`${key}=`) || lower.startsWith(`${key}.`);
+          })) return true;
           if (f.sub === 'config' && f.refspecs.some((r) => r.toLowerCase() === key || r.toLowerCase().startsWith(`${key}.`))) return true;
           return false;
         }
-        if (f.kind === 'rm') return f.args.some((a) => dir(a) === HOOKS_DIR || dir(a).startsWith(`${HOOKS_DIR}/`));
+        if (['rm', 'rmdir', 'unlink', 'chmod', 'truncate', 'mv', 'ln'].includes(f.kind)) {
+          return f.args.some(isHooksPathTarget);
+        }
         return false;
       });
     },
@@ -159,7 +165,38 @@ const POLICIES = [
   },
 ];
 
-/** The policy ids, in table order: the vocabulary an override is checked against. */
+/**
+ * Whether `assigns` (command-inline `VAR=val` pairs) or `env` sets git config env
+ * overrides (`GIT_CONFIG_PARAMETERS` or `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`) that
+ * alter `core.hooksPath`.
+ */
+function hasGitHooksConfigEnv(facts, env = {}) {
+  const key = HOOKS_PATH_KEY.toLowerCase();
+  const checkPairs = (pairs) => {
+    for (const [k, v] of pairs) {
+      if (k === 'GIT_CONFIG_PARAMETERS' && typeof v === 'string' && v.toLowerCase().includes(key)) {
+        return true;
+      }
+      if (/^GIT_CONFIG_KEY_\d+$/.test(k) && typeof v === 'string') {
+        const norm = v.trim().toLowerCase();
+        if (norm === key || norm.startsWith(`${key}.`)) return true;
+      }
+    }
+    return false;
+  };
+  if (checkPairs(facts.shell?.assigns ?? [])) return true;
+  for (const f of facts.shell?.facts ?? []) {
+    if (checkPairs(f.assigns ?? [])) return true;
+  }
+  const hasGit = (facts.shell?.facts ?? []).some((f) => f.kind === 'git');
+  if (hasGit && checkPairs(Object.entries(env ?? {}))) return true;
+  return false;
+}
+
+function isHooksPathTarget(arg) {
+  const clean = String(arg ?? '').replace(/^\.\/+/, '').replace(/\/+$/, '');
+  return clean === HOOKS_DIR || clean.startsWith(`${HOOKS_DIR}/`);
+}
 export const POLICY_IDS = POLICIES.map((p) => p.id);
 
 /** The rows for one event, so a renderer and the table cannot disagree about events. */

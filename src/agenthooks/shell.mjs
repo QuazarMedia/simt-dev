@@ -7,40 +7,77 @@
 // act, and a reader of this file should be able to see that the act is what is matched.
 //
 // So the command is tokenised the way POSIX sh tokenises it - quotes, escapes, `; && ||
-// | &`, newlines, subshells, `$()` and backticks - each resulting command is unwrapped
-// through the wrappers a shell will execute for you, and every git invocation is reduced
-// to the fact a policy can read: which subcommand, with which options, in which
-// repository. The match is made against that fact, not against the text.
+// | &`, newlines, comments, redirections, subshells, `$()` and backticks - each resulting
+// command is unwrapped through the wrappers a shell will execute for you, and every
+// git/file invocation is reduced to the fact a policy can read. The match is made against
+// that fact, not against the text.
 //
 // This module is pure: no filesystem, no git. The one lookup that needs the outside
 // world - what the author's `alias.p` expands to - is done by the caller, because it
 // reads a configuration this module does not own.
 
-import { basename } from 'node:path';
+import { basename, posix } from 'node:path';
 
 /**
  * A POSIX shell command list: commands separated by `;`, `&&`, `||`, `|`, `&` or a
- * newline, each a list of words.
+ * newline, each a list of words, plus any redirection write targets.
  *
  * @param {string} text the command string a payload carried
- * @returns {{ok: true, commands: string[][]} | {ok: false}} `ok` is false when the text
- *   cannot be read - unbalanced quotes, an unclosed `$()`, a dangling `(`. A caller that
- *   gets false must fall back to something weaker, never to "nothing to see here": a
- *   command we cannot parse is not a command we are allowed.
+ * @returns {{ok: true, commands: string[][], redirects: string[]} | {ok: false}}
  */
 function tokenize(text) {
   if (typeof text !== 'string') return { ok: false };
   const commands = [];
+  const redirects = [];
   try {
-    parseList(text, 0, text.length, commands);
+    parseList(text, 0, text.length, commands, redirects);
   } catch {
     return { ok: false };
   }
-  return { ok: true, commands };
+  return { ok: true, commands, redirects };
+}
+
+function skipComment(text, i, end) {
+  while (i < end && text[i] !== '\n' && text[i] !== '\r') i += 1;
+  return i;
+}
+
+function isCommentBoundary(text, i, from) {
+  if (i <= from) return true;
+  const prev = text[i - 1];
+  return prev === ' ' || prev === '\t' || prev === '\n' || prev === '\r' ||
+    prev === ';' || prev === '&' || prev === '|' || prev === '(' || prev === '{';
+}
+
+function matchRedirectPrefix(text, i, end) {
+  const slice = text.slice(i, Math.min(end, i + 8));
+  const m = /^(?:([0-9]+|&)?(>>?)|<>)/.exec(slice);
+  if (m === null) return null;
+  const full = m[0];
+  const after = text[i + full.length];
+  if (after === '&') {
+    const rest = text.slice(i + full.length + 1, Math.min(end, i + full.length + 4));
+    if (/^(?:[0-9]+|-)/.test(rest)) {
+      const dup = /^(?:[0-9]+|-)/.exec(rest)[0];
+      return { length: full.length + 1 + dup.length, writes: false };
+    }
+  }
+  return { length: full.length, writes: true };
+}
+
+function matchInputRedirectPrefix(text, i, end) {
+  const slice = text.slice(i, Math.min(end, i + 8));
+  const m = /^(?:[0-9]+)?<<<?/.exec(slice);
+  return m === null ? null : { length: m[0].length };
+}
+
+function ignoreWriteTarget(target) {
+  if (!target) return true;
+  return target === '/dev/null' || target === '/dev/stdout' || target === '/dev/stderr' || target.startsWith('&');
 }
 
 /** Read one list of commands from `text[start..end)` into `out`. Throws on unbalance. */
-function parseList(text, start, end, out) {
+function parseList(text, start, end, out, redirects = []) {
   let i = start;
   let current = null; // the words of the command being read
   const flush = () => {
@@ -49,10 +86,10 @@ function parseList(text, start, end, out) {
   };
   while (i < end) {
     const c = text[i];
-    if (c === ';' || c === '&' || c === '|') {
+    if (c === ';' || c === '&' && text[i + 1] !== '>' || c === '|') {
       flush();
       i += 1;
-      if ((c === '&' && text[i] === '&') || (c === '|' && text[i] === '|')) i += 1; // && and ||
+      if ((c === '&' && text[i] === '&') || (c === '|' && text[i] === '|')) i += 1;
       continue;
     }
     if (c === '\n' || c === '\r') {
@@ -60,53 +97,131 @@ function parseList(text, start, end, out) {
       i += 1;
       continue;
     }
-    if (c === '(' || c === '{') {
-      flush();
-      const close = match(text, i, c, c === '(' ? ')' : '}');
-      parseList(text, i + 1, close, out); // a subshell is a list in its own right
-      i = close + 1;
-      continue;
-    }
     if (c === ' ' || c === '\t') {
       i += 1;
       continue;
     }
-    const word = readWord(text, i, end, out);
+    if (c === '#') {
+      i = skipComment(text, i, end);
+      continue;
+    }
+    if (c === '(' || c === '{') {
+      flush();
+      const close = match(text, i, c, c === '(' ? ')' : '}');
+      parseList(text, i + 1, close, out, redirects); // a subshell is a list in its own right
+      i = close + 1;
+      continue;
+    }
+    const outRedir = matchRedirectPrefix(text, i, end);
+    if (outRedir !== null) {
+      i += outRedir.length;
+      if (outRedir.writes) {
+        while (i < end && (text[i] === ' ' || text[i] === '\t')) i += 1;
+        if (i < end && !';&|\n\r(){}<>'.includes(text[i])) {
+          const target = readWord(text, i, end, out, redirects);
+          if (target.word !== null && !ignoreWriteTarget(target.word)) {
+            redirects.push(target.word);
+          }
+          i = target.next;
+        }
+      }
+      continue;
+    }
+    const inRedir = matchInputRedirectPrefix(text, i, end);
+    if (inRedir !== null) {
+      i += inRedir.length;
+      while (i < end && (text[i] === ' ' || text[i] === '\t')) i += 1;
+      if (i < end && !';&|\n\r(){}<>'.includes(text[i])) {
+        const target = readWord(text, i, end, out, redirects);
+        i = target.next;
+      }
+      continue;
+    }
+    const word = readWord(text, i, end, out, redirects);
     if (word.word !== null) (current ??= []).push(word.word);
     i = word.next;
   }
   flush();
 }
 
-/** The index of the `close` char that balances the `open` at `from`, through nesting. */
+/**
+ * The index of the `close` char that balances the `open` at `from`, skipping
+ * quotes, escapes, nested substitutions, and unquoted `#` comments.
+ */
 function match(text, from, open, close) {
   let depth = 0;
-  for (let i = from; i < text.length; i += 1) {
+  let i = from;
+  while (i < text.length) {
     const c = text[i];
-    if (c === open) depth += 1;
-    else if (c === close) {
+    if (c === '\\') {
+      i += 2;
+      continue;
+    }
+    if (c === "'") {
+      const endQ = text.indexOf("'", i + 1);
+      if (endQ === -1) throw new Error('unbalanced quote');
+      i = endQ + 1;
+      continue;
+    }
+    if (c === '"') {
+      i += 1;
+      let closed = false;
+      while (i < text.length) {
+        const q = text[i];
+        if (q === '"') {
+          i += 1;
+          closed = true;
+          break;
+        }
+        if (q === '\\') {
+          i += 2;
+          continue;
+        }
+        if (q === '$' && text[i + 1] === '(') {
+          i = match(text, i + 1, '(', ')') + 1;
+          continue;
+        }
+        if (q === '`') {
+          const endBt = text.indexOf('`', i + 1);
+          if (endBt === -1) throw new Error('unbalanced backtick');
+          i = endBt + 1;
+          continue;
+        }
+        i += 1;
+      }
+      if (!closed) throw new Error('unbalanced quote');
+      continue;
+    }
+    if (c === '#' && isCommentBoundary(text, i, from + 1)) {
+      i = skipComment(text, i, text.length);
+      continue;
+    }
+    if (c === open) {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (c === close) {
       depth -= 1;
       if (depth === 0) return i;
+      i += 1;
+      continue;
     }
+    i += 1;
   }
   throw new Error('unbalanced');
 }
 
 /**
  * Read one word from `text` at `i`, stopping at the next separator. A `$()` or a
- * backtick span inside the word is a command of its own: it is tokenised on its own and
- * added to `out`, because the shell will run it, and a policy that reads only the outer
- * word would see `echo` and let `$(git push)` through.
- *
- * @returns {{word: string|null, next: number}} `word` is null when the span produced no
- *   word of its own (a bare substitution).
+ * backtick span inside the word is a command of its own.
  */
-function readWord(text, i, end, out) {
+function readWord(text, i, end, out, redirects = []) {
   let buf = '';
   while (i < end) {
     const c = text[i];
     if (c === ' ' || c === '\t' || c === '\n' || c === '\r') break;
-    if (c === ';' || c === '&' || c === '|' || c === '(' || c === '{' || c === ')' || c === '}') break;
+    if (c === ';' || c === '&' || c === '|' || c === '(' || c === '{' || c === ')' || c === '}' || c === '>' || c === '<') break;
     if (c === '\\') {
       buf += text[i + 1] ?? '';
       i += 2;
@@ -136,18 +251,14 @@ function readWord(text, i, end, out) {
         }
         if (q === '$' && text[i + 1] === '(') {
           const close = match(text, i + 1, '(', ')');
-          const inner = [];
-          parseList(text, i + 2, close, inner);
-          out.push(...inner);
+          parseList(text, i + 2, close, out, redirects);
           i = close + 1;
           continue;
         }
         if (q === '`') {
           const close = text.indexOf('`', i + 1);
           if (close === -1 || close > end) throw new Error('unbalanced backtick');
-          const inner = [];
-          parseList(text, i + 1, close, inner);
-          out.push(...inner);
+          parseList(text, i + 1, close, out, redirects);
           i = close + 1;
           continue;
         }
@@ -159,18 +270,14 @@ function readWord(text, i, end, out) {
     }
     if (c === '$' && text[i + 1] === '(') {
       const close = match(text, i + 1, '(', ')');
-      const inner = [];
-      parseList(text, i + 2, close, inner);
-      out.push(...inner);
+      parseList(text, i + 2, close, out, redirects);
       i = close + 1;
       continue;
     }
     if (c === '`') {
       const close = text.indexOf('`', i + 1);
       if (close === -1 || close > end) throw new Error('unbalanced backtick');
-      const inner = [];
-      parseList(text, i + 1, close, inner);
-      out.push(...inner);
+      parseList(text, i + 1, close, out, redirects);
       i = close + 1;
       continue;
     }
@@ -182,17 +289,8 @@ function readWord(text, i, end, out) {
 
 /**
  * The words a wrapper will execute for you, with the wrapper gone.
- *
- * `sh -c 'git push'` runs `git push`; `sudo -u ci git push` runs `git push`. A policy
- * that unwraps none of these sees the wrapper and lets the wrapped command through, so
- * each one is descended into. The loop is bounded because `env env sh -c …` is legal and
- * a command that wraps forever is not a command, it is an attack on this function.
- *
- * @param {string[]} words one tokenised command
- * @returns {string[][]} the commands it will run: the unwrapped one, plus any command
- *   string a `-c`/`eval` argument carries, tokenised on its own
  */
-function unwrap(words) {
+function unwrap(words, redirects = []) {
   const out = [];
   let w = words;
   for (let depth = 0; depth < 16 && w.length > 0; depth += 1) {
@@ -200,48 +298,147 @@ function unwrap(words) {
     if (['sh', 'bash', 'zsh', 'dash'].includes(name)) {
       for (let k = 1; k < w.length; k += 1) {
         const opt = w[k];
-        if (!opt.startsWith('-') || opt === '-') break; // the first cluster that is not -c: not this form
-        if (opt.includes('c')) { // -c, -lc, -xc: the next word is a command string
+        if (!opt.startsWith('-') || opt === '-') break;
+        if (opt.includes('c')) {
           const rest = w.slice(k + 1).join(' ');
           if (rest.trim() !== '') {
             const inner = tokenize(rest);
-            if (inner.ok) out.push(...inner.commands);
+            if (inner.ok) {
+              redirects.push(...inner.redirects);
+              out.push(...inner.commands);
+            }
           }
           return out.length > 0 ? out : [w];
         }
       }
-      return [w]; // `bash script.sh` runs a file this policy cannot see; nothing to descend into
+      return [w];
     }
     if (name === 'eval') {
       const rest = w.slice(1).join(' ');
       if (rest.trim() !== '') {
         const inner = tokenize(rest);
-        if (inner.ok) out.push(...inner.commands);
+        if (inner.ok) {
+          redirects.push(...inner.redirects);
+          out.push(...inner.commands);
+        }
       }
       return out.length > 0 ? out : [w];
     }
     if (name === 'env') {
       let i = 1;
-      while (i < w.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i]) || w[i] === '-i' || w[i].startsWith('-u'))) {
-        i += 1;
+      while (i < w.length) {
+        const arg = w[i];
+        if (arg === '--') {
+          i += 1;
+          break;
+        }
+        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) {
+          i += 1;
+          continue;
+        }
+        if (arg === '-u' || arg === '-C' || arg === '--unset' || arg === '--chdir') {
+          i += 2;
+          continue;
+        }
+        if (arg === '-S' || arg === '--split-string') {
+          const str = w[i + 1] ?? '';
+          const split = tokenize(str);
+          const extra = split.ok && split.commands.length > 0 ? split.commands[0] : [];
+          w = [...extra, ...w.slice(i + 2)];
+          i = 0;
+          break;
+        }
+        if (arg === '-i' || arg === '-0' || arg.startsWith('-u') || arg.startsWith('-C') || arg.startsWith('--')) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      if (i > 0) w = w.slice(i);
+      continue;
+    }
+    if (name === 'command' || name === 'exec' || name === 'time' || name === 'nohup') {
+      w = w.slice(1);
+      continue;
+    }
+    if (name === 'timeout') {
+      let i = 1;
+      while (i < w.length) {
+        const arg = w[i];
+        if (arg === '--') {
+          i += 1;
+          break;
+        }
+        if (arg === '-k' || arg === '-s' || arg === '--kill-after' || arg === '--signal') {
+          i += 2;
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      if (i < w.length) i += 1; // duration
+      w = w.slice(i);
+      continue;
+    }
+    if (name === 'stdbuf') {
+      let i = 1;
+      while (i < w.length) {
+        const arg = w[i];
+        if (arg === '--') {
+          i += 1;
+          break;
+        }
+        if (arg === '-i' || arg === '-o' || arg === '-e') {
+          i += 2;
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          i += 1;
+          continue;
+        }
+        break;
       }
       w = w.slice(i);
       continue;
     }
-    if (name === 'command' || name === 'exec' || name === 'time') {
-      w = w.slice(1);
+    if (name === 'caffeinate') {
+      let i = 1;
+      while (i < w.length) {
+        const arg = w[i];
+        if (arg === '--') {
+          i += 1;
+          break;
+        }
+        if (arg === '-t' || arg === '-w') {
+          i += 2;
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      w = w.slice(i);
       continue;
     }
-    if (name === 'xargs') {
+    if (name === 'setsid' || name === 'xargs') {
       let i = 1;
-      while (i < w.length && w[i].startsWith('-')) i += 1; // xargs' own options
+      while (i < w.length && w[i].startsWith('-')) {
+        const arg = w[i];
+        i += 1;
+        if (arg === '--') break;
+      }
       w = w.slice(i);
-      continue; // the first remaining word is the command xargs runs
+      continue;
     }
     if (name === 'nice') {
       let i = 1;
       while (i < w.length) {
-        if (w[i] === '-n') i += 2; // -n takes a value
+        if (w[i] === '-n') i += 2;
         else if (w[i].startsWith('-')) i += 1;
         else break;
       }
@@ -251,7 +448,7 @@ function unwrap(words) {
     if (name === 'sudo') {
       let i = 1;
       while (i < w.length) {
-        if (w[i] === '-u' || w[i] === '-g' || w[i] === '-D' || w[i] === '-C') i += 2; // take a value
+        if (w[i] === '-u' || w[i] === '-g' || w[i] === '-D' || w[i] === '-C') i += 2;
         else if (w[i].startsWith('-')) i += 1;
         else break;
       }
@@ -273,21 +470,38 @@ const GLOBAL_FLAGS = new Set([
   'namespace',
   'super-prefix',
   'exec-path',
+  'config-env',
   'html-path',
+  'man-path',
+  'info-path',
   'no-replace-objects',
+  'no-lazy-fetch',
+  'no-optional-locks',
+  'no-advice',
+  'literal-pathspecs',
+  'glob-pathspecs',
+  'noglob-pathspecs',
+  'icase-pathspecs',
   'implied-gitdir',
   'bare',
 ]);
 
+const GLOBAL_VALUE_FLAGS = new Set([
+  'git-dir',
+  'work-tree',
+  'namespace',
+  'super-prefix',
+  'config-env',
+]);
+
 /**
  * The subcommands a policy can name, so an alias that is not one of them needs no
- * lookup: `git foobar` runs something this table does not police, and spending a git
- * spawn on it would buy nothing.
+ * lookup.
  */
 export const GIT_BUILTINS = new Set([
   'add', 'am', 'apply', 'archimport', 'bisect', 'blame', 'branch', 'bundle', 'checkout',
   'cherry', 'cherry-pick', 'citool', 'clean', 'clone', 'commit', 'commit-graph',
-  'count-objects', 'dap', 'diff', 'diff-tree', 'fast-export', 'fast-import',
+  'config', 'count-objects', 'dap', 'diff', 'diff-tree', 'fast-export', 'fast-import',
   'fetch-pack', 'filter-branch', 'format-patch', 'for-each-ref', 'gc', 'get-tar-commit-id',
   'grep', 'hash-object', 'help', 'init', 'interpret-trailers', 'log',
   'ls-files', 'ls-remote', 'ls-tree', 'mailinfo', 'imap-send', 'merge', 'merge-base',
@@ -300,11 +514,6 @@ export const GIT_BUILTINS = new Set([
   'verify-commit', 'verify-pack', 'web--browse', 'whatchanged', 'worktree',
 ]);
 
-/**
- * Per-subcommand short options that take a value, so the value is not mistaken for an
- * option of its own. The table is kept small on purpose: a short option it does not know
- * is treated as flag-like, which can only over-report a policy, never under.
- */
 const SHORT_VALUE = {
   commit: new Set(['m', 'C', 'c', 'F', 'S']),
   reset: new Set(['p', 'W', 'C']),
@@ -316,7 +525,6 @@ const SHORT_VALUE = {
   checkout: new Set(['b', 'B', 'm', 'o', 'p', 't', 'u', 'w']),
 };
 
-/** Long options that take a value, per subcommand: `--opt value` consumes the next word. */
 const VALUE_LONG = {
   commit: new Set(['message', 'file', 'author', 'date', 'parent', 'gpg-sign']),
   push: new Set(['user', 'receive-pack', 'depth']),
@@ -324,7 +532,6 @@ const VALUE_LONG = {
   pull: new Set(['rebase', 'strategy', 'depth']),
 };
 
-/** Git's unique-prefix rule: `--amen` is `--amend` because nothing else starts with it. */
 const LONG_OPTIONS = {
   commit: ['amend', 'all', 'allow-empty', 'allow-empty-message', 'author', 'date', 'file',
     'force', 'message', 'no-verify', 'only', 'patch', 'signoff', 'verbose'],
@@ -340,23 +547,15 @@ const LONG_OPTIONS = {
     'track', 'verbose'],
 };
 
-/** The unique full option a prefix names, or null when the prefix is ambiguous. */
 function resolveLong(sub, name) {
   const table = LONG_OPTIONS[sub] ?? [];
-  if (table.includes(name)) return name; // an exact spelling is never ambiguous
+  if (table.includes(name)) return name;
   const hits = table.filter((o) => o.startsWith(name));
   return hits.length === 1 ? hits[0] : null;
 }
 
 /**
  * The git fact one invocation reduces to, or null when the command is not a git call.
- *
- * @param {string[]} words one tokenised, unwrapped command
- * @returns {{kind: 'git', globals: {C: string|null, c: string[], gitDir: string|null},
- *   sub: string, opts: Set<string>, refspecs: string[]}|null}
- *   `opts` holds long options in full (a unique prefix resolved) and short options as
- *   single letters, a cluster expanded. `refspecs` are the positional arguments; a
- *   leading `+` is force and stays on the string, because it is the act.
  */
 function parseGit(words) {
   if (words.length === 0 || basename(words[0]) !== 'git') return null;
@@ -369,9 +568,19 @@ function parseGit(words) {
       i += 2;
       continue;
     }
+    if (w.startsWith('-C') && w.length > 2) {
+      globals.C = w.slice(2);
+      i += 1;
+      continue;
+    }
     if (w === '-c') {
       globals.c.push(words[i + 1] ?? '');
       i += 2;
+      continue;
+    }
+    if (w.startsWith('-c') && w.length > 2) {
+      globals.c.push(w.slice(2));
+      i += 1;
       continue;
     }
     if (w === '--git-dir' || w.startsWith('--git-dir=')) {
@@ -380,29 +589,42 @@ function parseGit(words) {
       continue;
     }
     if (w.startsWith('--')) {
-      const name = w.slice(2).split('=')[0];
-      if (!GLOBAL_FLAGS.has(name) && !name.startsWith('no-')) break; // an unknown global flag ends the prefix
+      const eq = w.indexOf('=');
+      const name = eq === -1 ? w.slice(2) : w.slice(2, eq);
+      if (!GLOBAL_FLAGS.has(name) && !name.startsWith('no-')) break;
+      if (eq === -1 && GLOBAL_VALUE_FLAGS.has(name) && i + 1 < words.length) {
+        if (name === 'config-env') globals.c.push(words[i + 1]);
+        i += 2;
+        continue;
+      }
+      if (name === 'config-env' && eq !== -1) {
+        globals.c.push(w.slice(eq + 1));
+      }
+      if (eq === -1 && name === 'exec-path' && i + 1 < words.length && !GIT_BUILTINS.has(words[i + 1])) {
+        i += 2;
+        continue;
+      }
       i += 1;
       continue;
     }
     if (w.startsWith('-')) {
-      i += 1; // a global short flag (-p, -P …): git takes it, so skip it
+      i += 1;
       continue;
     }
-    break; // the subcommand
+    break;
   }
-  if (i >= words.length) return null; // `git` alone runs the help; nothing to police
+  if (i >= words.length) return null;
   const sub = words[i];
   i += 1;
 
   const opts = new Set();
   const refspecs = [];
   const valueShorts = SHORT_VALUE[sub] ?? new Set();
-  let pendingLong = false; // a long option that will take its value from the next word
+  let pendingLong = false;
   while (i < words.length) {
     const w = words[i];
     if (pendingLong && !w.startsWith('-')) {
-      i += 1; // the value of --opt: consumed, not an option
+      i += 1;
       pendingLong = false;
       continue;
     }
@@ -412,7 +634,7 @@ function parseGit(words) {
       if (name !== '') {
         const full = resolveLong(sub, name);
         const spelling = full !== null ? `--${full}` : `--${name}`;
-        opts.add(spelling); // unknown to this table: keep it, it can only over-report
+        opts.add(spelling);
         pendingLong = full !== null && (VALUE_LONG[sub] ?? new Set()).has(full);
       }
       i += 1;
@@ -421,7 +643,7 @@ function parseGit(words) {
     if (w.startsWith('-') && w.length > 1) {
       for (const ch of w.slice(1)) {
         opts.add(ch);
-        if (valueShorts.has(ch)) break; // the rest of the cluster is that option's value
+        if (valueShorts.has(ch)) break;
       }
       i += 1;
       continue;
@@ -429,7 +651,7 @@ function parseGit(words) {
     if (w === '--') {
       pendingLong = false;
       i += 1;
-      continue; // everything after is a path or a refspec, never an option
+      continue;
     }
     pendingLong = false;
     refspecs.push(w);
@@ -438,45 +660,157 @@ function parseGit(words) {
   return { kind: 'git', globals, sub, opts, refspecs };
 }
 
-/**
- * The rm fact one invocation reduces to, or null when the command is not an rm call.
- *
- * `rm` is the second command a policy can name: deleting the hooks directory is how a
- * repository's gates go away, and the `hooks-disable` policy reads this fact.
- */
-function parseRm(words) {
-  if (words.length === 0 || basename(words[0]) !== 'rm') return null;
+function parseSimpleFlags(words, start = 1, valueOpts = new Set()) {
   const opts = new Set();
   const args = [];
-  for (let i = 1; i < words.length; i += 1) {
+  for (let i = start; i < words.length; i += 1) {
     const w = words[i];
     if (w === '--') {
-      args.push(...words.slice(i + 1)); // everything after is a path, never an option
+      args.push(...words.slice(i + 1));
       break;
     }
     if (w.startsWith('--')) {
-      opts.add(w.slice(2).split('=')[0]);
+      const eq = w.indexOf('=');
+      const name = eq === -1 ? w.slice(2) : w.slice(2, eq);
+      opts.add(name);
+      if (eq === -1 && valueOpts.has(name) && i + 1 < words.length) i += 1;
       continue;
     }
     if (w.startsWith('-') && w.length > 1) {
-      for (const ch of w.slice(1)) opts.add(ch); // a cluster: every letter is an option
+      let tookValue = false;
+      for (const ch of w.slice(1)) {
+        opts.add(ch);
+        if (valueOpts.has(ch)) {
+          tookValue = true;
+          break;
+        }
+      }
+      if (tookValue && w.length === 2 && i + 1 < words.length) i += 1;
       continue;
     }
     args.push(w);
   }
+  return { opts, args };
+}
+
+function parseRm(words) {
+  if (words.length === 0 || basename(words[0]) !== 'rm') return null;
+  const { opts, args } = parseSimpleFlags(words);
   return { kind: 'rm', opts, args };
 }
 
+function parseDestruct(words) {
+  if (words.length === 0) return null;
+  const cmd = basename(words[0]);
+  if (cmd === 'rmdir' || cmd === 'unlink') {
+    const { opts, args } = parseSimpleFlags(words);
+    return { kind: cmd, opts, args };
+  }
+  if (cmd === 'chmod') {
+    const CHMOD_FLAGS = new Set(['R', 'f', 'v', 'c', 'h', 'H', 'L', 'P']);
+    const opts = new Set();
+    const args = [];
+    let afterDashDash = false;
+    for (let i = 1; i < words.length; i += 1) {
+      const w = words[i];
+      if (!afterDashDash && w === '--') {
+        afterDashDash = true;
+        continue;
+      }
+      if (!afterDashDash && w.startsWith('--')) {
+        const eq = w.indexOf('=');
+        opts.add(eq === -1 ? w.slice(2) : w.slice(2, eq));
+        if (w === '--reference' && i + 1 < words.length) i += 1;
+        continue;
+      }
+      if (!afterDashDash && args.length === 0 && w.startsWith('-') && w.length > 1
+        && [...w.slice(1)].every((ch) => CHMOD_FLAGS.has(ch))) {
+        for (const ch of w.slice(1)) opts.add(ch);
+        continue;
+      }
+      args.push(w);
+    }
+    const targets = opts.has('reference') ? args : args.slice(1);
+    return { kind: 'chmod', opts, args: targets };
+  }
+  if (cmd === 'truncate') {
+    const { opts, args } = parseSimpleFlags(words, 1, new Set(['s', 'size', 'r', 'reference']));
+    return { kind: 'truncate', opts, args, writes: args.filter((a) => !ignoreWriteTarget(a)) };
+  }
+  if (cmd === 'mv') {
+    const { opts, args } = parseSimpleFlags(words, 1, new Set(['t', 'target-directory', 'S', 'suffix']));
+    const writes = [];
+    const targetDirIdx = words.findIndex((w) => w === '-t' || w === '--target-directory');
+    if (targetDirIdx !== -1 && words[targetDirIdx + 1]) {
+      const dir = words[targetDirIdx + 1];
+      for (const src of args) writes.push(posix.join(dir, basename(src)));
+    } else if (args.length >= 2) {
+      writes.push(args[args.length - 1]);
+    }
+    return { kind: 'mv', opts, args, writes: writes.filter((a) => !ignoreWriteTarget(a)) };
+  }
+  if (cmd === 'cp') {
+    const { opts, args } = parseSimpleFlags(words, 1, new Set(['t', 'target-directory', 'S', 'suffix']));
+    const writes = [];
+    const targetDirIdx = words.findIndex((w) => w === '-t' || w === '--target-directory');
+    if (targetDirIdx !== -1 && words[targetDirIdx + 1]) {
+      const dir = words[targetDirIdx + 1];
+      for (const src of args) writes.push(posix.join(dir, basename(src)));
+    } else if (args.length >= 2) {
+      writes.push(args[args.length - 1]);
+    }
+    return { kind: 'cp', opts, args, writes: writes.filter((a) => !ignoreWriteTarget(a)) };
+  }
+  if (cmd === 'ln') {
+    const { opts, args } = parseSimpleFlags(words, 1, new Set(['t', 'target-directory', 'S', 'suffix']));
+    const writes = args.length >= 2 ? [args[args.length - 1]] : args;
+    return { kind: 'ln', opts, args: writes, writes: writes.filter((a) => !ignoreWriteTarget(a)) };
+  }
+  if (cmd === 'tee') {
+    const { opts, args } = parseSimpleFlags(words);
+    return { kind: 'tee', opts, args, writes: args.filter((a) => !ignoreWriteTarget(a)) };
+  }
+  if (cmd === 'sed') {
+    let inPlace = false;
+    let hasScriptFlag = false;
+    const positionals = [];
+    for (let i = 1; i < words.length; i += 1) {
+      const w = words[i];
+      if (w === '--') {
+        positionals.push(...words.slice(i + 1));
+        break;
+      }
+      if (w === '--in-place' || w.startsWith('--in-place=')) {
+        inPlace = true;
+        continue;
+      }
+      if (w === '-e' || w === '-f' || w === '--expression' || w === '--file') {
+        hasScriptFlag = true;
+        if (i + 1 < words.length) i += 1;
+        continue;
+      }
+      if (w.startsWith('--expression=') || w.startsWith('--file=')) {
+        hasScriptFlag = true;
+        continue;
+      }
+      if (w.startsWith('-') && w.length > 1) {
+        if (w.slice(1).includes('i')) inPlace = true;
+        if (w.slice(1).includes('e') || w.slice(1).includes('f')) {
+          hasScriptFlag = true;
+          if (w.length === 2 && i + 1 < words.length) i += 1;
+        }
+        continue;
+      }
+      positionals.push(w);
+    }
+    const files = inPlace ? (hasScriptFlag ? positionals : positionals.slice(1)) : [];
+    return files.length > 0 ? { kind: 'sed', opts: new Set(['i']), args: files, writes: files } : null;
+  }
+  return null;
+}
+
 /**
- * The leading `NAME=value` words of one tokenised command, in the order a shell
- * applies them to the command's environment. The loop stops at the first word that
- * is not an assignment, so an argument that only contains `=` — a `-c` string, a
- * path, an option value — is never read as one. An `env` in front is stepped off
- * first, the way `unwrap` does, because `env NAME=value cmd` carries the
- * assignments after the wrapper.
- *
- * @param {string[]} words one tokenised command
- * @returns {Array<[string, string]>} the assignments, as name and value pairs
+ * The leading `NAME=value` words of one tokenised command.
  */
 function leadingAssigns(words) {
   const out = [];
@@ -493,63 +827,36 @@ function leadingAssigns(words) {
 /**
  * Every fact a policy can name that a command string carries, or null when it is not a
  * string.
- *
- * @param {string} text the command a payload carried
- * @returns {{parsed: true, facts: Array<ReturnType<typeof parseGit>|ReturnType<typeof parseRm>>, names: string[], assigns: Array<[string, string]>}|{parsed: false, assigns: Array<[string, string]>}}
- *   one fact per git or rm invocation, including the ones a wrapper or a substitution
- *   hides; an invocation whose subcommand is not a builtin (an alias, or nothing) is
- *   left as-is - the caller resolves aliases against the author's own configuration,
- *   which this module does not read. `assigns` is every leading environment
- *   assignment the command carries, in command-list order, so a decision can read the
- *   value a prefix like `SIMT_ALLOW=push` gives the command. `parsed` is false when the
- *   text cannot be tokenised at all, and a caller that gets it must fall back to
- *   something weaker, never to "nothing to see here".
  */
 export function commandFacts(text) {
   if (typeof text !== 'string') return null;
   const tokens = tokenize(text);
-  if (!tokens.ok) return { parsed: false, assigns: [] };
+  if (!tokens.ok) return { parsed: false, assigns: [], writes: [] };
   const facts = [];
   const assigns = [];
+  const writes = new Set(tokens.redirects);
   for (const words of tokens.commands) {
-    for (const unwrapped of unwrap(words)) {
-      const fact = parseGit(unwrapped) ?? parseRm(unwrapped);
-      // The assignments that govern THIS invocation, in the order a shell applies them:
-      // the wrapper's own prefix first, then the inner command's. Flattening them across
-      // the whole command list let one invocation's `SIMT_ALLOW` lift another that never
-      // carried it.
+    for (const unwrapped of unwrap(words, tokens.redirects)) {
+      const fact = parseGit(unwrapped) ?? parseRm(unwrapped) ?? parseDestruct(unwrapped);
       const scope = [
         ...leadingAssigns(words),
         ...(unwrapped === words ? [] : leadingAssigns(unwrapped)),
       ];
-      if (fact !== null) facts.push({ ...fact, assigns: scope });
-      // A wrapper's inner command carries its own prefix: `sh -c 'SIMT_ALLOW=push git
-      // push'` runs the assignment, so the decision must read it. `unwrap` returns the
-      // input array itself when nothing was unwrapped, so the identity check keeps a
-      // plain command's prefix out of the list twice.
+      if (fact !== null) {
+        facts.push({ ...fact, assigns: scope });
+        for (const target of fact.writes ?? []) writes.add(target);
+      }
       if (unwrapped !== words) assigns.push(...leadingAssigns(unwrapped));
     }
     assigns.push(...leadingAssigns(words));
   }
-  // Every token, by base name, so a decision can tell a wrapped command
-  // (`busybox git push`) from a word that is only an argument: a quoted `"git rebase"`
-  // is one word, not two, and names no command.
+  for (const r of tokens.redirects) writes.add(r);
   const names = tokens.commands.flat().map((word) => basename(word));
-  return { parsed: true, facts, names, assigns };
+  return { parsed: true, facts, names, assigns, writes: [...writes] };
 }
 
 /**
  * The facts with each alias subcommand resolved to what the author's git expands it to.
- *
- * `git p` with `alias.p = push` is a push, and the fact has to say so. A value that
- * starts with `!` is a shell command git runs, so it is read the way any other command
- * string is; anything else is a subcommand line. An alias that resolves to nothing this
- * table can read is left as-is: it runs something the policies do not name, which is
- * the same position as before the lookup.
- *
- * @param {Array<ReturnType<typeof parseGit>|ReturnType<typeof parseRm>>} facts
- * @param {Map<string, string>} aliases name to value, as `git config` spells them
- * @returns the facts, with git facts whose sub is an alias replaced by what it runs
  */
 export function applyAliases(facts, aliases) {
   return facts.flatMap((f) => {

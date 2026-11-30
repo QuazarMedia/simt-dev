@@ -105,3 +105,97 @@ test('a parseable git config core.hooksPath stays denied (A23)', () => {
   assert.equal(decision.decision, 'deny');
   assert.ok(decision.blocked.includes('hooks-disable'));
 });
+
+test('GH03: shell parser handles comments, quoted parens, global flags, and wrappers', () => {
+  const allowed = [
+    "git status # don't push",
+    '(echo ")" && git status)',
+    'ls .simt/hooks',
+    'echo "hello > AGENTS.md"',
+  ];
+  for (const command of allowed) {
+    const decision = decide({ facts: parsedWithoutGit(command), env: {} });
+    assert.equal(decision.decision, 'allow', `${command} was unexpectedly denied: ${decision.messages.join('; ')}`);
+  }
+
+  const deniedPush = [
+    '(echo ")" && git push)',
+    'git --work-tree /tmp push',
+    'git --namespace ns push',
+    'git --super-prefix sub/ push',
+    'git --exec-path /tmp push',
+    'env -- git push',
+    'timeout 10 git push',
+    'nohup git push',
+    'stdbuf -oL git push',
+    'caffeinate -i git push',
+    'setsid git push',
+  ];
+  for (const command of deniedPush) {
+    const decision = decide({ facts: parsedWithoutGit(command), env: {} });
+    assert.equal(decision.decision, 'deny', `${command} was allowed`);
+    assert.ok(decision.blocked.includes('push'), `${command} did not match push`);
+  }
+});
+
+test('GH03: hooks-disable closes config env, attached -c, and non-rm destruction bypasses', () => {
+  const bypasses = [
+    'git -cCore.hooksPath=/dev/null commit -m x',
+    'git --config-env core.hooksPath=HOOKS commit -m x',
+    "GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/dev/null'\" git commit -m x",
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x',
+    'mv .simt/hooks /tmp/backup',
+    'chmod -x .simt/hooks/pre-commit',
+    'truncate -s 0 .simt/hooks/pre-commit',
+    'unlink .simt/hooks/pre-commit',
+    'echo bad > .simt/hooks/pre-commit',
+  ];
+  for (const command of bypasses) {
+    const decision = decide({ facts: parsedWithoutGit(command), env: {} });
+    assert.equal(decision.decision, 'deny', `${command} was allowed`);
+    assert.ok(decision.blocked.includes('hooks-disable'), `${command} did not match hooks-disable: ${decision.blocked}`);
+  }
+});
+
+test('GH03: shell write and redirection targets enforce generated and lease policies', async () => {
+  const { writeLeases } = await import('../src/lease.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'simt-gh03-writes-'));
+  keepTemp(root);
+  await writeFile(join(root, 'AGENTS.md'), '# Header\n<!-- simt:begin -->\n<!-- simt:end -->\n');
+  await writeFile(join(root, 'leased.mjs'), 'export const x = 1;\n');
+  await writeLeases(root, [
+    {
+      resource: { kind: 'path', id: 'leased.mjs' },
+      holder: { session: 'owner', harness: null },
+      fence: 1,
+      acquiredAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    },
+  ]);
+
+  for (const cmd of [
+    'echo x >> AGENTS.md',
+    'echo x | tee AGENTS.md',
+    "sed -i 's/Header/Changed/' AGENTS.md",
+    'cp other.txt AGENTS.md',
+    'mv other.txt AGENTS.md',
+  ]) {
+    const facts = await factsFor(root, { command: cmd });
+    const decision = decide({ facts, env: { SIMT_SESSION: 'owner' } });
+    assert.equal(decision.decision, 'deny', `${cmd} was allowed`);
+    assert.ok(decision.blocked.includes('generated'), `${cmd} did not match generated`);
+  }
+
+  const leaseHit = decide({
+    facts: await factsFor(root, { command: "sed -i 's/1/2/' leased.mjs" }),
+    env: { SIMT_SESSION: 'other' },
+  });
+  assert.equal(leaseHit.decision, 'deny');
+  assert.ok(leaseHit.blocked.includes('lease'));
+
+  const ok = decide({
+    facts: await factsFor(root, { command: 'echo ok > notes.txt && echo ok > /dev/null' }),
+    env: { SIMT_SESSION: 'other' },
+  });
+  assert.equal(ok.decision, 'allow');
+});

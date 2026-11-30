@@ -60,6 +60,10 @@ export const site = {
 export const locales = [
   { code: "en", hreflang: "en", dir: "ltr", ogLocale: "en_GB" },
   { code: "fr", hreflang: "fr", dir: "ltr", ogLocale: "fr_FR" },
+  { code: "es", hreflang: "es", dir: "ltr", ogLocale: "es_ES" },
+  { code: "de", hreflang: "de", dir: "ltr", ogLocale: "de_DE" },
+  { code: "pt", hreflang: "pt", dir: "ltr", ogLocale: "pt_BR" },
+  { code: "ru", hreflang: "ru", dir: "ltr", ogLocale: "ru_RU" },
   { code: "ar", hreflang: "ar", dir: "rtl", ogLocale: "ar_AR" },
 ];
 

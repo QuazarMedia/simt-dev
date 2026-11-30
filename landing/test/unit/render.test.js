@@ -493,10 +493,13 @@ describe("built dist/ artifacts", () => {
     expect(lines.some((line) => /^Parent organization:\s*Quazar Media\b/.test(line))).toBe(true);
   });
 
-  it("dist/llms.txt contains simt-dev, install channels, and FAQ headings", () => {
+  it("dist/llms.txt contains simt-dev, install channels, every locale URL, and FAQ headings", () => {
     const llms = readFileSync(resolve(distDir, "llms.txt"), "utf8");
     expect(llms).toContain("simt-dev");
     expect(llms).toContain(site.version);
+    for (const locale of locales) {
+      expect(llms).toContain(absoluteUrl(localePath(locale)));
+    }
     for (const channel of installChannels) {
       expect(llms).toContain(channel.command);
     }
@@ -506,9 +509,12 @@ describe("built dist/ artifacts", () => {
     }
   });
 
-  it("dist/llms-full.txt exists and carries version, quickstart commands, MCP/CLI surfaces, and citation guidance", () => {
+  it("dist/llms-full.txt exists and carries version, quickstart commands, locale URLs, MCP/CLI surfaces, and citation guidance", () => {
     const llmsFull = readFileSync(resolve(distDir, "llms-full.txt"), "utf8");
     expect(llmsFull).toContain(site.version);
+    for (const locale of locales) {
+      expect(llmsFull).toContain(absoluteUrl(localePath(locale)));
+    }
     for (const step of quickstartSteps) {
       expect(llmsFull).toContain(step.cmd);
     }

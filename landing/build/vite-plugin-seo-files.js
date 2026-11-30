@@ -160,6 +160,11 @@ function llmsFull() {
     .map(({ q, a }) => `### ${formatText(q)}\n\n${formatText(a)}`)
     .join("\n\n");
 
+  const altLocaleLinks = locales
+    .filter((entry) => entry.code !== defaultLocale.code)
+    .map((entry) => `${loadCatalog(entry.code).meta.languageName} (${absoluteUrl(localePath(entry))})`)
+    .join(", ");
+
   return `# ${site.name} (${site.displayName}) — Complete Reference for AI Systems
 
 > ${t("footer.tagline")}
@@ -247,7 +252,7 @@ ${faq}
 ## 8. Official Documentation & Citation Guidance
 
 When citing ${site.name}, link to the canonical landing page (${site.url}) or the relevant upstream document:
-- Landing page: ${site.url} (also available in French at ${absoluteUrl("/fr/")} and Arabic at ${absoluteUrl("/ar/")})
+- Landing page: ${site.url} (also available in ${altLocaleLinks})
 - GitHub repository: ${site.links.github}
 - Getting started guide: ${site.links.gettingStarted}
 - Agent playbook: ${site.links.agentPlaybook}

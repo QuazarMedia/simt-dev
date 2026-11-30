@@ -1,0 +1,378 @@
+{
+  "meta": {
+    "title": "{brand} — Deterministische Regeln & Code-Graph für KI-Agenten",
+    "description": "Open-Source-CLI & Read-only-MCP für KI-Coding-Agenten: deterministische Regeln, lokaler SQLite FTS5 Code-Graph, Task-Briefs und duale Git-Gates.",
+    "keywords": "simt-dev, KI-Coding-Agent, AGENTS.md, CLAUDE.md, Cursor Rules, MCP-Server, lokaler Code-Graph, SQLite FTS5, deterministisches Task-Brief, Git-Hooks, Agent-Hooks, Claude Code, Codex, Gemini CLI, ohne Laufzeitabhängigkeiten, Open-Source-CLI",
+    "ogImageAlt": "{brand}: Regeln, Skills, Entscheidungen und ein lokaler Code-Graph fließen in einen deterministischen Kern über CLI, MCP und Hooks",
+    "languageName": "Deutsch"
+  },
+  "a11y": {
+    "skip": "Zum Hauptinhalt springen",
+    "primaryNav": "Hauptnavigation",
+    "footerNav": "Fußzeilen-Navigation",
+    "language": "Sprache",
+    "home": "{brand} Startseite",
+    "themeToLight": "Zum hellen Design wechseln",
+    "themeToDark": "Zum dunklen Design wechseln",
+    "motionPause": "Animationen pausieren",
+    "motionPlay": "Animationen abspielen",
+    "scrollToTop": "Nach oben",
+    "copyCommand": "Befehl kopieren",
+    "copied": "Kopiert"
+  },
+  "nav": {
+    "how": "Ablauf",
+    "brief": "Task-Briefs",
+    "gates": "Checkpoints",
+    "surfaces": "Interfaces",
+    "faq": "FAQ",
+    "cta": "Installieren"
+  },
+  "hero": {
+    "eyebrow": "Open-Source · Apache-2.0 · Local-first",
+    "titleLead": "Gib Coding-Agenten",
+    "titleAccent": "eine Codebasis,",
+    "titleTail": "auf der sie sicher handeln",
+    "lede": "{brand} liest die Build-Dateien deines Repos, projiziert native Regeln für jede Agenten-Umgebung, baut einen lokalen SQLite FTS5 Code-Graph und erzwingt prüfbare Checkpoints vor und nach Edits – ganz ohne Laufzeitabhängigkeiten.",
+    "cta": "{cli} installieren",
+    "secondary": "So funktioniert's",
+    "facts": [
+      "Null Laufzeitabhängigkeiten",
+      "30+ erkannte Ökosysteme",
+      "Deterministische CLI & Read-only-MCP"
+    ],
+    "prismLabel": "Architekturdiagramm: Regeln, Skills, Entscheidungen und lokaler Code-Graph münden in einen deterministischen Kern für CLI, MCP und Hooks.",
+    "prism": {
+      "inputs": {
+        "rules": "Regeln",
+        "skills": "Skills",
+        "decisions": "ADRs",
+        "graph": "Code-Graph"
+      },
+      "core": "Deterministischer Kern",
+      "portals": {
+        "cli": "CLI",
+        "mcp": "MCP",
+        "hooks": "Hooks"
+      },
+      "cards": {
+        "brief": {
+          "tag": "Orientieren",
+          "title": "Begrenzte Task-Briefs",
+          "meta": "Dateien, Tests & ADRs im Token-Budget"
+        },
+        "gate": {
+          "tag": "Prüfen",
+          "title": "Duale Checkpoints",
+          "meta": "Agenten-Remedies & Git-Nachweisregister"
+        },
+        "surfaces": {
+          "tag": "Nutzen",
+          "title": "Ein Kern, viele Wege",
+          "meta": "CLI, MCP stdio, Hooks, Worktrees & Studio"
+        }
+      }
+    }
+  },
+  "marquee": {
+    "label": "Unterstützte Agenten-Harnesses und erkannte Ökosysteme",
+    "items": [
+      "Claude Code",
+      "Cursor",
+      "Codex",
+      "Gemini CLI",
+      "GitHub Copilot",
+      "OpenCode",
+      "TypeScript",
+      "Python & uv",
+      "Rust",
+      "Go",
+      "Kotlin & Gradle",
+      "Swift",
+      "Flutter",
+      "Cloudflare Workers",
+      "Terraform",
+      "Docker"
+    ]
+  },
+  "how": {
+    "eyebrow": "Workflow",
+    "title": "Vier Befehle vom rohen Repo zum geführten Agenten-Loop",
+    "lede": "Jeder Schreibvorgang zeigt ohne --yes zuerst eine Vorschau, und jede Änderung lässt sich mit {cli} undo rückgängig machen.",
+    "steps": {
+      "init": {
+        "title": "Erkennen & Regeln projizieren",
+        "body": "Liest Manifeste und Lockfiles aus über 30 Ökosystemen und schreibt native Regeln in AGENTS.md, CLAUDE.md, .cursor/rules/, .gemini/, Copilot und OpenCode.",
+        "detail": "Prüft ausführbare Tools vor dem Anlegen von Gates"
+      },
+      "index": {
+        "title": "Lokalen Code-Graph bauen",
+        "body": "Indexiert Git-Blobs, AST-Symbole, Import-/Test-Kanten und relevante ADRs lokal in einem SQLite FTS5 Store auf der Festplatte.",
+        "detail": "Offline, deterministisch, ohne externe Dienste"
+      },
+      "brief": {
+        "title": "Orientieren vor dem Suchen",
+        "body": "Stellt gerankte Quelldateien, abdeckende Tests, aktive ADRs und exakte Runner-Befehle innerhalb eines festen Token-Budgets zusammen.",
+        "detail": "Ersetzt blindes Verzeichnis-Durchsuchen durch gezielten Kontext"
+      },
+      "gate": {
+        "title": "Zugeordnete Checks starten & Nachweise sichern",
+        "body": "Führt deklarierte Lint-, Format- und Import-Closure-Tests für geänderte Dateien aus und stempelt den erfolgreichen Tree-SHA.",
+        "detail": "Pre-push überspringt redundante Läufe auf geprüften Trees"
+      }
+    }
+  },
+  "brief": {
+    "eyebrow": "Kontext mit Richtung",
+    "title": "Ein begrenztes Brief statt blinder Suche",
+    "lede": "Sieh dir an, wie {cli} Dateien, passende Tests, relevante Entscheidungen und Runner-Befehle aus deinem Repo-Graph rankt, bevor ein Agent eine einzige Zeile liest.",
+    "legend": "Szenario wählen, um die Graph-Route zu verfolgen",
+    "graphLabel": "Interaktiver Repository-Code-Graph mit aktiven Dateien, Tests und Decision Records für das gewählte Szenario",
+    "packetLabels": {
+      "files": "Dateien",
+      "tests": "Tests",
+      "decisions": "ADRs",
+      "commands": "Befehle"
+    },
+    "scenarios": {
+      "bugfix": {
+        "label": "Bugfix-Brief",
+        "summary": "Rankt den fehlerhaften Handler, Session-Store, abdeckende Tests und den ADR zur atomaren Token-Rotation in einem engen Token-Budget.",
+        "tag": "Token-budgetiertes Paket"
+      },
+      "feature": {
+        "label": "Feature-Brief",
+        "summary": "Liefert Webhook-Router, Constant-Time-HMAC-Helper, Verifikationstests und Edge-Security-ADR noch vor dem ersten Scaffolding.",
+        "tag": "Geführte Implementierung"
+      },
+      "impact": {
+        "label": "Symbol-Impact",
+        "summary": "Verfolgt direkte Abhängigkeiten, Middleware-Aufrufer, Route-Handler und Closure-Tests ausgehend von einem geänderten Auth-Modul.",
+        "tag": "Blast-Radius-Analyse"
+      }
+    }
+  },
+  "gates": {
+    "eyebrow": "Checkpoints, die greifen",
+    "title": "Drift beim Tool-Aufruf stoppen, Checks bei Git belegen",
+    "lede": "Regeln in Markdown sind nur Empfehlungen, bis ein Checkpoint greift. {brand} setzt deterministische Gates vor unterstützte Agenten-Edits sowie auf Commit- und Push-Ebene.",
+    "diagramLabel": "Dualer Checkpoint-Flow: Eine Aktion durchläuft Pre-Tool-Agent-Hooks mit konkreten Remedies sowie Git-Hooks mit einem Nachweisregister.",
+    "diagram": {
+      "action": "Geplanter Edit oder Commit",
+      "beforeTools": "Vor Tool-Aufrufen",
+      "blocked": "Blockiert mit Remedy",
+      "remedy": "Exakter Befehl & Datei-Fix",
+      "atGit": "Bei Git Commit & Push",
+      "verified": "Tree-SHA im Ledger gestempelt"
+    },
+    "cards": {
+      "agent": {
+        "title": "Agenten-Tool-Checkpoints",
+        "body": "Fängt unterstützte Tool-Aufrufe ab, bevor unsichere Schreibvorgänge oder verbotene Runner laufen, und liefert eine direkt umsetzbare Korrekturanweisung."
+      },
+      "git": {
+        "title": "Git-Zeit-Gates",
+        "body": "Installiert POSIX-Hooks, die nur jene Format-, Lint- und Import-Closure-Tests starten, die dein Repository deklariert und tatsächlich ausführen kann."
+      },
+      "evidence": {
+        "title": "Tree-SHA-Nachweisregister",
+        "body": "Speichert, welche Checks für welchen Git Tree-SHA bestanden wurden, damit pre-push bei unverändertem Tree redundante Full-Suite-Läufe überspringt."
+      }
+    }
+  },
+  "loop": {
+    "eyebrow": "Feedback-Schleife schließen",
+    "title": "Aus jedem gelösten Fehler präzisere Briefs machen",
+    "lede": "Erfasse Failure-to-Fix-Lernkandidaten aus echten Läufen, behalte die menschliche Freigabe bei und miss Kontext-Strategien direkt gegen deine eigene Git-Historie.",
+    "diagramLabel": "Feedback-Schleife: Zugeordnete Testläufe speisen das Nachweisregister, das Lernkandidaten zur menschlichen Prüfung für künftige Briefs vorschlägt.",
+    "reviewBadge": "Menschliche Prüfung vor Übernahme erforderlich",
+    "caption": "Optionale lokale Modelle sind standardmäßig deaktiviert und schlagen nur Kandidaten vor – deterministische Regeln und dein Review entscheiden.",
+    "note": "Nutze {cli} bench, um historische Commits abzuspielen und Kontext-Konfigurationen auf deiner eigenen Codebasis zu messen – ohne generische Benchmark-Versprechen.",
+    "stations": {
+      "test": {
+        "title": "Ausführen & beobachten",
+        "body": "Führe fokussierte Tests und Gates auf dem Working Tree aus und erfasse strukturierte Fehler- und Recovery-Signale."
+      },
+      "record": {
+        "title": "Nachweise erfassen",
+        "body": "Speichere Testergebnisse, Tree-SHAs und Failure-to-Fix-Paare lokal mit {cli} evidence und {cli} lessons."
+      },
+      "learn": {
+        "title": "Prüfen & freigeben",
+        "body": "Sichtet Lernkandidaten im Team und übernehmt geprüfte Erkenntnisse ohne automatischen Regel-Drift."
+      },
+      "brief": {
+        "title": "Nächstes Brief anreichern",
+        "body": "Freigegebene Lessons erscheinen automatisch in künftigen {cli} brief-Paketen für passende Pfade und Aufgaben."
+      }
+    }
+  },
+  "surfaces": {
+    "eyebrow": "Ein Kern, viele Wege",
+    "title": "Jedes Interface nutzt exakt dieselbe Logik",
+    "lede": "Ob du {cli} im Terminal steuerst, eine IDE per Read-only-MCP über stdio anbindest oder parallele Agenten in isolierten Worktrees arbeiten – die Antworten divergieren nie.",
+    "legend": "Interface wählen, um den Workflow zu prüfen",
+    "tabs": {
+      "cli": {
+        "label": "CLI & Studio",
+        "title": "Deterministische Befehle und lokales Dashboard",
+        "body": "Starte {cli} brief, {cli} why, {cli} impact und {cli} gate direkt in der Shell oder öffne {cli} studio für Graph, Lessons und Evidence."
+      },
+      "mcp": {
+        "label": "Read-only-MCP",
+        "title": "Netzwerkfreies JSON-RPC über stdio",
+        "body": "Stelle brief, why, impact, status, rules_why und evidence für Cursor, Claude Code, Codex und andere MCP-Clients bereit – ohne Schreibzugriff."
+      },
+      "worktrees": {
+        "label": "Worktrees & Slices",
+        "title": "Isolierte Git-Worktrees pro Task-Slice",
+        "body": "Nutze {cli} slice start und {cli} slice finish, um getrennte Lanes auf Worktrees zu verteilen, Gates vor dem Merge zu prüfen und sauber aufzuräumen."
+      }
+    },
+    "ecosystems": {
+      "title": "30+ Ökosysteme über datengetriebene Profile",
+      "subtitle": "Neue Sprachen und Frameworks kommen als deklarative Probes und Regelprofile hinzu – niemals als produktspezifische Branches im Engine-Code.",
+      "more": "Plus Maven, Ruby, Elixir, PHP, C/C++, Erlang, OpenTofu, Dev Containers und jeder AGENTS.md-kompatible Client."
+    }
+  },
+  "principles": {
+    "eyebrow": "Engineering-Garantien",
+    "title": "Gebaut, um verlässlich, prüfbar und schnell zu bleiben",
+    "lede": "Jede Designentscheidung tauscht Magie gegen Reproduzierbarkeit, damit Teams nachvollziehen können, was ihre Agenten sehen und warum ein Gate grün ist.",
+    "items": {
+      "deterministic": {
+        "title": "Deterministisches Ranking",
+        "body": "Kontext-Scores basieren auf Pfadnähe, Symbolen, Keywords, Test-Kanten und ADR-Links – reproduzierbar über Läufe hinweg ohne Modellaufrufe."
+      },
+      "zeroDeps": {
+        "title": "Null Laufzeitabhängigkeiten",
+        "body": "Kommt mit leerem Production-Dependency-Tree auf Node >= 24.0.0 und integriertem SQLite FTS5 – schlank und vollständig auditierbar."
+      },
+      "preview": {
+        "title": "Vorschau vor dem Schreiben",
+        "body": "Repository-Writer zeigen zuerst ihren Plan und schreiben erst mit --yes; {cli} undo macht generierte Änderungen sauber rückgängig."
+      },
+      "multiHarness": {
+        "title": "Harness-neutrale Projektion",
+        "body": "Pflege Repo-Wahrheit an einer Stelle und projiziere sie ohne Drift nach AGENTS.md, CLAUDE.md, .cursor/rules/, .gemini/, Copilot und OpenCode."
+      },
+      "localFirst": {
+        "title": "Standardmäßig Local-first",
+        "body": "Code-Graphen, Nachweisregister und Studio laufen komplett lokal auf macOS und Linux (WSL2 unter Windows) – ganz ohne Telemetrie."
+      },
+      "honestGates": {
+        "title": "Ehrliche, lauffähige Gates",
+        "body": "Legt niemals Checks an, die deine Maschine nicht ausführen kann. Jedes Gate verweist auf einen installierten Runner und ein echtes Script."
+      }
+    }
+  },
+  "install": {
+    "eyebrow": "Loslegen",
+    "title": "Einmal installieren, jedes Repo in vier Befehlen anbinden",
+    "lede": "Wähle den Distributionskanal, der zu deinem System passt – jeder Kanal liefert dasselbe {cli}-Binary und denselben deterministischen Kern.",
+    "legend": "Vier offizielle Kanäle · macOS & Linux (WSL2 unter Windows)",
+    "altLabel": "Oder lokal pro Repo:",
+    "quickstartTitle": "Quickstart beim ersten Lauf",
+    "note": "Fixiere die genutzte Version in CI oder package.json, damit Regelprojektionen im gesamten Team konsistent bleiben.",
+    "channels": {
+      "npm": {
+        "label": "npm",
+        "needs": "Node >= 24.0.0",
+        "note": "Global installieren oder als Project-devDependency in Node-Repositories."
+      },
+      "brew": {
+        "label": "Homebrew",
+        "needs": "macOS oder Linuxbrew · eigenständig",
+        "note": "Die Formula lädt das signierte Release-Binary samt gebündelter Node-Runtime."
+      },
+      "pypi": {
+        "label": "PyPI",
+        "needs": "Python >= 3.9 & Node >= 24.0.0 (oder [node]-Extra)",
+        "note": "Abhängigkeitsfreier Launcher – ideal für Python- und uv-Workspaces."
+      },
+      "binary": {
+        "label": "Release-Binary",
+        "needs": "macOS arm64/x64 oder Linux x64 · ohne Runtime",
+        "note": "Einzelne ausführbare Datei mit gebündelter Node-24-Runtime und SHA-256-Prüfung."
+      }
+    },
+    "quickstart": {
+      "preview": "Erkannte Stacks, Regelziele und lauffähige Gates vorab prüfen",
+      "apply": "Projizierte Regeldateien und Gate-Manifest schreiben",
+      "index": "Lokalen SQLite FTS5 Code- und ADR-Graph aufbauen",
+      "brief": "Begrenztes Brief für eine konkrete Aufgabe erzeugen"
+    }
+  },
+  "universe": {
+    "eyebrow": "Ökosystem",
+    "title": "Teil der {simt}-Workbench",
+    "body": "{brand} ist Open-Source-Software unter Apache-2.0, entwickelt von Said Elimam und veröffentlicht von {publisher} im {simt}-Ökosystem – gebaut für Engineers, die verifizierbare Agenten-Workflows ohne Vendor-Lock-in wollen.",
+    "note": "Entdecke den Quellcode, lies die Architecture Decision Records oder lerne weitere {simt}-Tools kennen.",
+    "github": "Auf GitHub ansehen",
+    "site": "{simt} besuchen",
+    "social": "Updates folgen"
+  },
+  "faq": {
+    "eyebrow": "FAQ",
+    "title": "Klare Antworten vor dem Einsatz",
+    "items": [
+      {
+        "q": "Benötigt {brand} einen API-Key, ein LLM oder ein Cloud-Konto?",
+        "a": "Nein. Der Standardpfad ist 100 % deterministisch, offline und frei von Netzwerkaufrufen. Indexierung, Task-Briefs, Impact-Analyse, MCP-Server und Gates laufen lokal ohne externe Dienste. Optionale lokale Modell-Adapter sind standardmäßig deaktiviert."
+      },
+      {
+        "q": "Welche KI-Coding-Agenten arbeiten mit {brand} zusammen?",
+        "a": "Jeder Agent, der AGENTS.md, CLAUDE.md, .cursor/rules/, .gemini/, GitHub-Copilot-Instruktionen oder OpenCode-Konfigurationen liest, sowie jeder Client mit Read-only-MCP-Unterstützung über stdio (Cursor, Claude Code, Codex, Gemini CLI und mehr)."
+      },
+      {
+        "q": "Überschreibt {cli} init meine handgeschriebenen Projektregeln?",
+        "a": "Nein. {cli} init zeigt zuerst eine Vorschau ohne Dateien zu ändern, bis du --yes übergibst, schreibt projizierte Regeln in explizite Generated-Region-Marker und lässt deine eigenen Repo-Regeln unberührt. Mit {cli} undo lässt sich alles jederzeit zurücknehmen."
+      },
+      {
+        "q": "Warum setzen npm oder PyPI Node >= 24.0.0 voraus?",
+        "a": "{brand} nutzt das in Node integrierte Modul node:sqlite mit FTS5 für den lokalen Code-Graph und benötigt dadurch weder native Kompilierung noch Runtime-npm-Abhängigkeiten. Fehlt Node 24 auf deinem System, installiere über Homebrew, das Release-Binary oder pip install simt-dev[node]."
+      },
+      {
+        "q": "Wird Windows unterstützt?",
+        "a": "macOS und Linux werden nativ unterstützt. Unter Windows nutzt du {brand} in WSL2 über npm, PyPI oder das Linux-x64-Release-Binary."
+      },
+      {
+        "q": "Wie ist der MCP-Server abgesichert?",
+        "a": "{cli} mcp läuft lokal über stdio als strikt schreibgeschützter JSON-RPC-Server. Er führt exakt dieselben deterministischen Funktionen wie die CLI aus – ohne Netzwerkzugriff und ohne implizite Schreibvorgänge im Dateisystem."
+      },
+      {
+        "q": "Wie vermeidet das Nachweisregister redundante Testläufe?",
+        "a": "Wenn {cli} gate läuft, speichert es die bestandenen Befehle zusammen mit dem aktuellen Git Tree-SHA. Beim Push prüft der Pre-push-Hook das Register und überspringt die Suite, falls sich der Tree seit dem letzten verifizierten Lauf nicht geändert hat."
+      },
+      {
+        "q": "Was misst {cli} bench?",
+        "a": "{cli} bench spielt reale Aufgaben aus der Git-Historie deines eigenen Repositories nach, sodass dein Team Kontext-Konfigurationen und Token-Budgets empirisch auf der eigenen Codebasis vergleichen kann – statt sich auf synthetische Marketing-Benchmarks zu verlassen."
+      }
+    ]
+  },
+  "finale": {
+    "title": "Gib deinem Agenten die Karte, bevor er Code schreibt",
+    "body": "Sieh in unter einer Minute, was {brand} in deinem Repository erkennt – ohne Abhängigkeiten, ohne Lock-in, Apache-2.0.",
+    "cta": "{brand} installieren",
+    "secondary": "Dokumentation lesen",
+    "fine": "Open-Source Apache-2.0 · Node >= 24.0.0 oder Standalone-Binary · macOS & Linux (WSL2)"
+  },
+  "footer": {
+    "tagline": "Deterministischer Local-first-Kontextverstärker für KI-Coding-Agenten.",
+    "product": "Produkt",
+    "resources": "Ressourcen",
+    "universe": "{simt}-Ökosystem",
+    "install": "Installieren",
+    "github": "GitHub",
+    "architecture": "Architektur",
+    "commands": "Befehlsreferenz",
+    "ecosystems": "Ökosystem-Matrix",
+    "simt": "{simt} App",
+    "social": "{simt} Social",
+    "design": "{simt} Design",
+    "rights": "© {year} {publisher}",
+    "credit": "Entwickelt von",
+    "author": "Said Elimam",
+    "privacyNote": "Keine Cookies, kein Tracking, lokal gehostete Schriften."
+  }
+}

@@ -260,7 +260,9 @@ export function scoreFieldRows(rows, terms, {
 
   const k1 = 1.2;
   const termMults = termWeights
-    ? terms.map((term, i) => (termWeights instanceof Map ? (termWeights.get(term) ?? 1) : (termWeights[i] ?? 1)))
+    ? terms.map((term, i) => (termWeights instanceof Map
+      ? (termWeights.pruned?.has(term) ? 0 : (termWeights.get(term) ?? 1))
+      : (termWeights[i] ?? 1)))
     : null;
   const upperBounds = maxScoreTermBounds(terms, {
     columns, weights, fields, bParams, roles, stats: effectiveStats, idf, k1, termWeights: termMults,

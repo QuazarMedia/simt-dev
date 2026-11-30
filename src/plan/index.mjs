@@ -18,6 +18,7 @@ import {
   selectionInfo,
   validateSelectionStrategy,
 } from './graph.mjs';
+import { planAdd, planNew } from './author.mjs';
 import { planLint } from './lint.mjs';
 import {
   compareSlice,
@@ -43,7 +44,7 @@ function rankCounts(counts, order) {
   });
 }
 
-export { loadPlanState, planBatch, planGraph, planLint, renderMermaidGraph };
+export { loadPlanState, planAdd, planBatch, planGraph, planLint, planNew, renderMermaidGraph };
 
 const trimmed = (v) => (v == null ? '' : String(v).trim());
 

@@ -99,6 +99,8 @@ const JSON_COMMANDS = {
   'plan batch': [],
   'plan graph': [],
   'plan lint': [],
+  'plan new': ['Contract Plan'],
+  'plan add': ['no-such-doc', 'X1', 'Contract Slice'],
   'plan show': ['no-such-slice'],
   'plan list': [],
   'plan done': ['no-such-slice'],

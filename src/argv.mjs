@@ -233,6 +233,12 @@ export const VALUE_FLAGS = new Set([
   'capacity',
   // plan graph: output format (text, mermaid, json).
   'format',
+  // plan new: template preset or repo-local JSON file, and comma-separated lanes.
+  'template',
+  'lanes',
+  // plan add: dependency list and reviewer name.
+  'depends',
+  'reviewer',
   'workspace',
   'root',
   // skills/graph: which registry to read. A value rather than a boolean because

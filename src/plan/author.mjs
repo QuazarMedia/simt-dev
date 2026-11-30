@@ -1,0 +1,470 @@
+// Structured plan authoring (`plan new` and `plan add`).
+
+import { open, mkdir, readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, join, relative, sep } from 'node:path';
+
+import { commitJournal, journaledWriteFile, recordCreatedFile } from '../journal.mjs';
+import { CLI } from '../name.mjs';
+import { within } from '../trust/paths.mjs';
+import { withWriteLock } from '../write/lock.mjs';
+import { invalidatePlanCache } from './cache.mjs';
+import { docNumber } from './documents.mjs';
+import {
+  clean,
+  docMatchRank,
+  findColumn,
+  hitsFor,
+  isSeparator,
+  keysOf,
+  parseDocument,
+  splitDepClauses,
+  splitRow,
+} from './parser.mjs';
+import { loadPlanState } from './state.mjs';
+import { loadFormat } from './template.mjs';
+
+function slugify(text) {
+  const slug = String(text ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
+    .replace(/-+$/g, '');
+  return slug || 'plan';
+}
+
+function capitalize(word) {
+  const s = String(word ?? '').trim();
+  if (!s) return '';
+  if (s.toLowerCase() === 'id') return 'ID';
+  return s[0].toUpperCase() + s.slice(1);
+}
+
+function initialSliceId(format) {
+  for (const candidate of ['S01', 'P01', 'T01', 'A1', '1', '01']) {
+    if (format.idRe.test(candidate)) return candidate;
+  }
+  for (let code = 65; code <= 90; code += 1) {
+    const ch = String.fromCharCode(code);
+    for (const num of ['01', '1', '001']) {
+      if (format.idRe.test(`${ch}${num}`)) return `${ch}${num}`;
+    }
+  }
+  return 'S01';
+}
+
+async function maxDocNumber(dirPath) {
+  let names;
+  try {
+    names = (await readdir(dirPath, { recursive: true })).filter((n) => n.endsWith('.md'));
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return 0;
+    throw error;
+  }
+  let max = 0;
+  for (const rel of names) {
+    const num = docNumber(basename(rel));
+    if (num !== null && num > max) max = num;
+  }
+  return max;
+}
+
+function renderPlanSkeleton({ number, title, dir, format, lanes }) {
+  const wordTitle = capitalize(dir.word || dir.kind || 'Plan');
+  const readyWrite = format.canonical(format.ready) ?? 'Queued';
+  const id = initialSliceId(format);
+  const waveLabel = capitalize(format.waveLabel[0] ?? 'Wave');
+  const waveMembers = capitalize(format.waveMembers[0] ?? 'Slices');
+  const sectionMarks = '#'.repeat(format.sectionDepth ?? 3);
+
+  const columns = [
+    { key: 'id', header: capitalize(format.idHeaders[0] ?? 'ID'), value: id },
+    { key: 'title', header: capitalize(format.titleHeaders[0] ?? 'Slice'), value: `${title} (initial slice)` },
+  ];
+  if (lanes.length > 0 || (format.laneHeaders?.length ?? 0) > 0) {
+    columns.push({ key: 'lane', header: capitalize(format.laneHeaders[0] ?? 'Lane'), value: lanes[0] ?? '—' });
+  }
+  if ((format.tierHeaders?.length ?? 0) > 0) {
+    columns.push({ key: 'tier', header: capitalize(format.tierHeaders[0] ?? 'Tier'), value: 'M' });
+  }
+  if ((format.dependsHeaders?.length ?? 0) > 0) {
+    columns.push({ key: 'depends', header: capitalize(format.dependsHeaders[0] ?? 'Depends on'), value: '—' });
+  }
+  columns.push({ key: 'state', header: capitalize(format.stateHeaders[0] ?? 'State'), value: readyWrite });
+  if ((format.evidenceHeaders?.length ?? 0) > 0) {
+    const rawEv = format.evidenceHeaders[0];
+    columns.push({ key: 'evidence', header: rawEv === 'sha / evidence' ? 'SHA / evidence' : capitalize(rawEv), value: '—' });
+  }
+
+  const lines = [
+    `# ${wordTitle} ${number} — ${title}`,
+    '',
+    `Status: **${readyWrite.toLowerCase()}**`,
+    '',
+    '## 1. Scope',
+    '',
+    ...(lanes.length > 0 ? [`Lanes: ${lanes.join(', ')}`, ''] : []),
+    `- Describe the scope and goals of ${title}.`,
+    '',
+    '## 2. Decision basis',
+    '',
+    '- Cite governing ADRs or architectural constraints.',
+    '',
+    '## 3. Waves',
+    '',
+    `| ${waveLabel} | ${waveMembers} |`,
+    '| --- | --- |',
+    `| **0: foundation** | ${id} |`,
+    '',
+    '## 4. Tracker',
+    '',
+    `| ${columns.map((c) => c.header).join(' | ')} |`,
+    `| ${columns.map(() => '---').join(' | ')} |`,
+    `| ${columns.map((c) => c.value).join(' | ')} |`,
+    '',
+    `${sectionMarks} ${id} — ${title} (initial slice)`,
+    '',
+    `**Accept.** Define concrete acceptance criteria for ${id}.`,
+    '',
+  ];
+  return lines.join('\n');
+}
+
+export async function planNew(
+  root,
+  title,
+  { kind = null, template = null, lanes = null, dryRun = true } = {},
+) {
+  const cleanTitle = String(title ?? '').trim();
+  if (!cleanTitle) {
+    return { root, error: 'plan new needs a document title', remedy: `run: ${CLI} plan new "<title>"` };
+  }
+
+  const loaded = template
+    ? await loadFormat(root, { declaration: { template } })
+    : await loadFormat(root);
+  if (loaded.error) return { root, error: loaded.error, remedy: loaded.remedy };
+  const { format } = loaded;
+
+  const targetKind = kind ? String(kind).trim().toLowerCase() : format.directories[0]?.kind;
+  const dir = format.directories.find((d) => d.kind === targetKind || d.word === targetKind);
+  if (!dir) {
+    return {
+      root,
+      error: `unknown plan kind ${targetKind}`,
+      remedy: `use one of: ${format.directories.map((d) => d.kind).join(', ')}`,
+    };
+  }
+
+  const laneList = lanes
+    ? String(lanes).split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
+  const dirAbs = join(root, dir.path);
+  const currentMax = await maxDocNumber(dirAbs);
+  const slug = slugify(cleanTitle);
+
+  if (dryRun) {
+    const number = String(currentMax + 1).padStart(4, '0');
+    const file = join(dirAbs, `${number}-${slug}.md`);
+    if (!within(root, file).ok) {
+      return { root, error: `target path escapes repository: ${file}`, remedy: `check plans.directories in simt.json` };
+    }
+    const relPath = relative(root, file).split(sep).join('/');
+    const text = renderPlanSkeleton({ number, title: cleanTitle, dir, format, lanes: laneList });
+    const kindOpt = kind ? ` --kind ${JSON.stringify(dir.kind)}` : '';
+    const tplOpt = template ? ` --template ${JSON.stringify(template)}` : '';
+    const lanesOpt = laneList.length > 0 ? ` --lanes ${JSON.stringify(laneList.join(','))}` : '';
+    return {
+      root,
+      kind: dir.kind,
+      template: loaded.template.name,
+      number,
+      path: relPath,
+      file,
+      dryRun: true,
+      created: false,
+      text,
+      remedy: `run: ${CLI} plan new ${JSON.stringify(cleanTitle)}${kindOpt}${tplOpt}${lanesOpt} --yes`,
+    };
+  }
+
+  await mkdir(dirAbs, { recursive: true });
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const number = String(currentMax + 1 + attempt).padStart(4, '0');
+    const file = join(dirAbs, `${number}-${slug}.md`);
+    if (!within(root, file).ok) {
+      return { root, error: `target path escapes repository: ${file}`, remedy: 'check plans.directories in simt.json' };
+    }
+    const text = renderPlanSkeleton({ number, title: cleanTitle, dir, format, lanes: laneList });
+    let handle;
+    try {
+      handle = await open(file, 'wx');
+    } catch (error) {
+      if (error.code === 'EEXIST') continue;
+      return { root, error: `cannot create ${relative(root, file)}: ${error.code ?? error.message}`, remedy: 'check directory permissions' };
+    }
+    try {
+      await handle.writeFile(text, 'utf8');
+    } finally {
+      await handle.close();
+    }
+    const journal = [];
+    recordCreatedFile(root, journal, file, text);
+    await commitJournal(root, 'plan', journal);
+    invalidatePlanCache(root);
+    return {
+      root,
+      kind: dir.kind,
+      template: loaded.template.name,
+      number,
+      path: relative(root, file).split(sep).join('/'),
+      file,
+      dryRun: false,
+      created: true,
+      text,
+      remedy: null,
+    };
+  }
+  return { root, error: `could not allocate a free document number in ${dir.path}`, remedy: 'retry or inspect directory' };
+}
+
+function findWaveTable(lines, format) {
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    if (!lines[i].trim().startsWith('|') || !isSeparator(lines[i + 1])) continue;
+    const cols = splitRow(lines[i]).map((c) => clean(c).toLowerCase().replace(/\s+/g, ' '));
+    const waveIdx = findColumn(cols, format.waveLabel);
+    const membersIdx = findColumn(cols, format.waveMembers);
+    if (waveIdx < 0 || membersIdx < 0) continue;
+    let end = i + 2;
+    while (end < lines.length && lines[end].trim().startsWith('|')) end += 1;
+    return { start: i, end, waveIdx, membersIdx, columnCount: cols.length };
+  }
+  return null;
+}
+
+function updateWaveLines(lines, format, wave, id, eol) {
+  const table = findWaveTable(lines, format);
+  if (!table) return null;
+  const wantKeys = keysOf(wave);
+  for (let i = table.start + 2; i < table.end; i += 1) {
+    const cells = splitRow(lines[i]);
+    if (cells.length !== table.columnCount) continue;
+    const rowKeys = keysOf(cells[table.waveIdx] ?? '');
+    if (rowKeys.some((k) => wantKeys.includes(k))) {
+      const existing = clean(cells[table.membersIdx] ?? '');
+      const updated = !existing || format.empty.has(existing.toLowerCase()) ? id : `${existing}, ${id}`;
+      cells[table.membersIdx] = updated;
+      lines[i] = `| ${cells.join(' | ')} |${eol}`;
+      return true;
+    }
+  }
+  const newCells = Array.from({ length: table.columnCount }, () => '—');
+  newCells[table.waveIdx] = `**${wave}**`;
+  newCells[table.membersIdx] = id;
+  lines.splice(table.end, 0, `| ${newCells.join(' | ')} |${eol}`);
+  return true;
+}
+
+function applyAddToText(text, format, { id, title, depends, tier, lane, reviewer, wave }) {
+  const eol = text.includes('\r\n') ? '\r' : '';
+  const parsed = parseDocument(format, text);
+  if (parsed.rows.some((r) => r.id === id)) {
+    return { error: `duplicate slice id ${id}` };
+  }
+  if (parsed.trackers.length === 0 || parsed.rows.length === 0) {
+    return { error: 'document has no tracker table with existing rows to match' };
+  }
+  const lastRow = parsed.rows[parsed.rows.length - 1];
+  const columns = parsed.trackers[lastRow.tableIndex];
+  const readyWrite = format.canonical(format.ready) ?? 'Queued';
+
+  const idIdx = findColumn(columns, format.idHeaders);
+  const stateIdx = findColumn(columns, format.stateHeaders);
+  const depsIdx = findColumn(columns, format.dependsHeaders);
+  const titleIdx = findColumn(columns, format.titleHeaders);
+  const evidenceIdx = findColumn(columns, format.evidenceHeaders);
+  const tierIdx = findColumn(columns, format.tierHeaders);
+  const laneIdx = findColumn(columns, format.laneHeaders);
+  const reviewerIdx = findColumn(columns, format.reviewerHeaders);
+
+  const cells = Array.from({ length: columns.length }, () => '—');
+  if (idIdx >= 0) cells[idIdx] = id;
+  if (titleIdx >= 0 && titleIdx !== idIdx) cells[titleIdx] = title;
+  if (stateIdx >= 0) cells[stateIdx] = readyWrite;
+  if (depsIdx >= 0 && depends) cells[depsIdx] = depends;
+  if (tierIdx >= 0 && tier) cells[tierIdx] = tier;
+  if (laneIdx >= 0 && lane) cells[laneIdx] = lane;
+  if (reviewerIdx >= 0 && reviewer) cells[reviewerIdx] = reviewer;
+  if (evidenceIdx >= 0) cells[evidenceIdx] = '—';
+
+  const lines = text.split('\n');
+  const rowLineText = `| ${cells.join(' | ')} |${eol}`;
+  const insertAt = lastRow.line;
+  lines.splice(insertAt, 0, rowLineText);
+
+  if (wave) {
+    updateWaveLines(lines, format, wave, id, eol);
+  }
+
+  const sectionMarks = '#'.repeat(format.sectionDepth ?? 3);
+  const body = lines.join('\n').replace(/\s+$/, '');
+  const sectionBlock = [
+    '',
+    `${sectionMarks} ${id} — ${title}`,
+    '',
+    `**Accept.** Define concrete acceptance criteria for ${id}.`,
+    '',
+  ].join(eol ? '\r\n' : '\n');
+
+  return {
+    after: `${body}${eol ? '\r\n' : '\n'}${sectionBlock}`,
+    rowLine: insertAt + 1,
+    rowText: rowLineText.replace(/\r$/, ''),
+  };
+}
+
+function pickDoc(docs, ref) {
+  let best = Infinity;
+  let hits = [];
+  for (const d of docs) {
+    const rank = docMatchRank(d.name, ref);
+    if (rank < 0) continue;
+    if (rank < best) {
+      best = rank;
+      hits = [d];
+    } else if (rank === best) {
+      hits.push(d);
+    }
+  }
+  return hits;
+}
+
+export async function planAdd(
+  root,
+  docRef,
+  id,
+  title,
+  { depends = null, tier = null, lane = null, reviewer = null, wave = null, force = false, dryRun = true } = {},
+) {
+  const cleanId = String(id ?? '').trim();
+  const cleanTitle = String(title ?? '').trim();
+  if (!cleanId || !cleanTitle) {
+    return {
+      root,
+      error: 'plan add needs <doc> <id> "<title>"',
+      remedy: `run: ${CLI} plan add <doc> <id> "<title>"`,
+    };
+  }
+  const loaded = await loadPlanState(root);
+  if (loaded.error) return loaded;
+  const { docs, slices, format } = loaded;
+
+  if (!format.idRe.test(cleanId)) {
+    return {
+      root,
+      error: `slice id "${cleanId}" does not match template pattern ${format.idRe}`,
+      remedy: `use an ID matching ${format.idRe}`,
+    };
+  }
+
+  const activeDocs = docs.filter((d) => !d.archived);
+  let hits = pickDoc(activeDocs, docRef);
+  if (hits.length === 0) {
+    const archHits = pickDoc(docs.filter((d) => d.archived), docRef);
+    if (archHits.length > 0) {
+      return {
+        root,
+        error: `${archHits[0].name} is archived; cannot add slice ${cleanId}`,
+        remedy: `choose an active plan document via: ${CLI} plan list`,
+      };
+    }
+    return { root, error: `no tracked document matching ${docRef}`, remedy: `run: ${CLI} plan list` };
+  }
+  if (hits.length > 1) {
+    return {
+      root,
+      error: `${docRef} matches ${hits.length} documents: ${hits.map((h) => h.name).join(', ')}`,
+      remedy: `name one document explicitly`,
+    };
+  }
+  const targetDoc = hits[0];
+  if (targetDoc.rows.some((r) => r.id === cleanId)) {
+    return {
+      root,
+      error: `duplicate slice id ${cleanId} in ${targetDoc.name}`,
+      remedy: `choose a free slice id in ${targetDoc.name}`,
+    };
+  }
+
+  if (depends && !force) {
+    for (const clause of splitDepClauses(format, depends)) {
+      for (const token of clause) {
+        if (format.groupRe.test(token)) continue;
+        const found = hitsFor(slices, token, token.includes(':') ? null : targetDoc.name, { includeArchived: true });
+        const cross = found.length > 0 ? found : hitsFor(slices, token, null, { includeArchived: true });
+        if (cross.length === 0) {
+          return {
+            root,
+            error: `unknown dependency "${token}"`,
+            remedy: `add "${token}" first, fix the dependency, or pass --force`,
+          };
+        }
+        if (cross.length > 1) {
+          return {
+            root,
+            error: `ambiguous dependency "${token}" matches ${cross.map((h) => h.docName).join(', ')}`,
+            remedy: `qualify as <doc>:${token} or pass --force`,
+          };
+        }
+      }
+    }
+  }
+
+  const opts = { id: cleanId, title: cleanTitle, depends, tier, lane, reviewer, wave };
+  const preview = applyAddToText(targetDoc.text, format, opts);
+  if (preview.error) return { root, error: preview.error, remedy: `run: ${CLI} plan status` };
+
+  let finalResult = preview;
+  if (!dryRun) {
+    const locked = await withWriteLock(root, async () => {
+      let current;
+      try {
+        current = await readFile(targetDoc.path, 'utf8');
+      } catch (error) {
+        return { error: `cannot re-read ${targetDoc.name}: ${error.code ?? error.message}`, remedy: `run: ${CLI} plan status` };
+      }
+      const fresh = applyAddToText(current, format, opts);
+      if (fresh.error) return { error: fresh.error, remedy: `run: ${CLI} plan status` };
+      const journal = [];
+      await journaledWriteFile(root, journal, targetDoc.path, fresh.after);
+      await commitJournal(root, 'plan', journal);
+      invalidatePlanCache(root);
+      finalResult = fresh;
+      return null;
+    });
+    if (locked) return { root, ...locked };
+  }
+
+  const depOpt = depends ? ` --depends ${JSON.stringify(depends)}` : '';
+  const tierOpt = tier ? ` --tier ${JSON.stringify(tier)}` : '';
+  const laneOpt = lane ? ` --lane ${JSON.stringify(lane)}` : '';
+  const revOpt = reviewer ? ` --reviewer ${JSON.stringify(reviewer)}` : '';
+  const waveOpt = wave ? ` --wave ${JSON.stringify(wave)}` : '';
+  const forceOpt = force ? ' --force' : '';
+  return {
+    root,
+    id: cleanId,
+    doc: targetDoc.name,
+    path: targetDoc.relativePath,
+    file: targetDoc.path,
+    rowLine: finalResult.rowLine,
+    rowText: finalResult.rowText,
+    before: targetDoc.text,
+    after: finalResult.after,
+    dryRun,
+    changed: !dryRun,
+    remedy: dryRun
+      ? `run: ${CLI} plan add ${JSON.stringify(targetDoc.name)} ${cleanId} ${JSON.stringify(cleanTitle)}${depOpt}${tierOpt}${laneOpt}${revOpt}${waveOpt}${forceOpt} --yes`
+      : null,
+  };
+}

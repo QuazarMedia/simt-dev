@@ -349,7 +349,7 @@ backward-compatible; structured gate objects, `filters`, `profiles`, `agentHooks
 | GH04 | Complete | Fast atomic ledger: tail reads, phase-shared tree hash, SHA-256, `gate.started`, timing | ledger | L | S | GH01 | b2cb1ce2024576f61b97f9f2e738726f5a1b2852 · test: node --test --test-concurrency=4 test/ledger.test.mjs test/ledger-v2.test.mjs test/ledger-evidence.test.mjs |
 | GH05 | Complete | Pre-commit ledger skip cache and unified `slice finish` deduplication | ledger | M | S | GH04 | d3d1c801d857d85c106fcc8ba221e0db71b99ac4 · test: node --test --test-concurrency=4 test/hooks.test.mjs test/slice.test.mjs test/slice-finish.test.mjs |
 | GH06 | Complete | Lazy pre-push worktree materialization, clean-HEAD fast path, and ecosystem symlinks | dispatcher | L | S | GH04 | 9c9adbcd2135c8bbe406de461fcc755694e7ea8d · test: node --test --test-concurrency=4 test/hooks-push.test.mjs test/hooks-push-targets.test.mjs |
-| GH07 | Queued | Streaming pathspec-filtered `secret-scan` with binary and line-size bounds | ledger | M | S | GH01 | — |
+| GH07 | Complete | Streaming pathspec-filtered `secret-scan` with binary and line-size bounds | ledger | M | S | GH01 | 8cc2d0c944d2fd0227e99d8479976e5b6fd177a2 · test: node --test test/secrets.test.mjs |
 | GH08 | Queued | Modularize `dispatcher.mjs` with phased parallel execution, `failFast`, and profiles | dispatcher | L | S | GH05, GH06 | — |
 | GH09 | Queued | Multi-ecosystem staged format/lint, safe `{files}` argv templates, and path filters | dispatcher | L | S | GH08 | — |
 | GH10 | Queued | Smart focused push: custom test commands, merge-base, fail-fast reruns, `--precise`, parallel groups | dispatcher | L | S | GH08 | — |

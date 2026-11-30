@@ -795,3 +795,73 @@ test('GH02: agent-hook shim detects package manager and opencode handles spaces 
   const plugin = renderOpencodePlugin({ command: '/Applications/My Tools/agent-hook pre-tool-use --harness opencode' });
   assert.match(plugin, /const BIN = "\/Applications\/My Tools\/agent-hook";/);
 });
+
+test('GH11: slim agent-hook entry skips CLI registry, shim skips git spawn, adapter caches, and OpenCode is async', async () => {
+  // 1. Verify bin/simt.mjs + src/agenthooks/entry.mjs does not load cli.mjs or commands/spec.mjs
+  const { readFile, chmod } = await import('node:fs/promises');
+  const { resolve } = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const { adapter } = await import('../src/agenthooks/render.mjs');
+  const { renderAgentHookShim } = await import('../src/agenthooks/shim.mjs');
+  const { renderOpencodePlugin } = await import('../src/agenthooks/opencode.mjs');
+
+  const binSource = await readFile(resolve('bin/simt.mjs'), 'utf8');
+  assert.match(binSource, /agenthooks\/entry\.mjs/);
+
+  const entrySource = await readFile(resolve('src/agenthooks/entry.mjs'), 'utf8');
+  assert.doesNotMatch(entrySource, /(?:from|import\s*\()\s*['"][^'"]*(?:cli|commands\/spec|commands\/index)\.mjs['"]/);
+
+  // 2. Verify cold bin/simt.mjs agent-hook pre-tool-use runs cleanly without loading cli.mjs
+  const r = await repo();
+  const cold = spawnSync(
+    process.execPath,
+    [resolve('bin/simt.mjs'), 'agent-hook', 'pre-tool-use', '--harness', 'claude', '--root', r],
+    {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: r }),
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(cold.status, 0, cold.stderr);
+
+  // 3. Verify shim skips git rev-parse when CLAUDE_PROJECT_DIR has .simt/hooks
+  const shimDir = join(r, '.simt', 'hooks');
+  const binDir = join(r, 'fake-bin');
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  mkdirSync(shimDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  const shimPath = join(shimDir, 'agent-hook');
+  writeFileSync(shimPath, renderAgentHookShim({ npm: false, fallback: { node: process.execPath, entry: resolve('bin/simt.mjs') } }));
+  await chmod(shimPath, 0o755);
+  const gitFlag = join(r, 'git-was-called');
+  writeFileSync(join(binDir, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${gitFlag}"\nexit 0\n`);
+  await chmod(join(binDir, 'git'), 0o755);
+
+  const { dirname } = await import('node:path');
+  const shimRun = spawnSync(shimPath, ['pre-tool-use', '--harness', 'claude'], {
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: r }),
+    encoding: 'utf8',
+    env: {
+      PATH: `${binDir}:${dirname(process.execPath)}:/usr/bin:/bin`,
+      CLAUDE_PROJECT_DIR: r,
+      SIMT_DEV_BIN: resolve('bin/simt.mjs'),
+    },
+  });
+  assert.equal(shimRun.status, 0, shimRun.stderr);
+  const gitCalls = await readFile(gitFlag, 'utf8').catch(() => '');
+  assert.doesNotMatch(gitCalls, /^rev-parse --show-toplevel$/m, 'shim invoked git rev-parse despite CLAUDE_PROJECT_DIR');
+
+  // 4. Built-in adapters are statically cached in memory
+  assert.equal(adapter('claude'), adapter('claude'));
+
+  // 5. Generated OpenCode plugin uses async spawn + watch.sock + execute.after
+  const oc = renderOpencodePlugin({
+    command: '.simt/hooks/agent-hook pre-tool-use --harness opencode',
+    prompt: true,
+    post: true,
+  });
+  assert.doesNotMatch(oc, /spawnSync/);
+  assert.match(oc, /from 'node:child_process'/);
+  assert.match(oc, /watch\.sock/);
+  assert.match(oc, /execute\.after/);
+  assert.match(oc, /post-tool-use/);
+});

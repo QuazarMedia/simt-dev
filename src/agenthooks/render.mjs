@@ -46,6 +46,9 @@
 // the failure that matters is not a missing policy — it is a policy that silently never
 // fires in a harness whose payload we guessed wrong.
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { CLI } from '../name.mjs';
 import { loaders } from '../projection/loaders.mjs';
 import { harnessHooks, harnessPayloads } from '../harness/records.mjs';
@@ -72,14 +75,38 @@ export function hookCommand(id, event = EVENTS[0]) {
   return `${AGENT_HOOK_SHIM} ${event} --harness ${id}`;
 }
 
+function hasLocalHarnesses(root) {
+  return Boolean(root) && existsSync(join(root, '.simt', 'harnesses'));
+}
+
+let baseHookPathsCache = null;
+let baseHookRowsCache = null;
+
 /** The path a config file lives at, from the reader table rather than a second list. */
 export function hookPath(id, root = null) {
+  if (!hasLocalHarnesses(root)) {
+    if (baseHookPathsCache === null) {
+      baseHookPathsCache = new Map(loaders(null).map((l) => [l.id, l.hooks?.path ?? null]));
+    }
+    return baseHookPathsCache.get(id) ?? null;
+  }
   const row = loaders(root).find((l) => l.id === id);
   return row?.hooks?.path ?? null;
 }
 
 /** The reader rows that document a hooks file, and the ones that document none. */
 export function hookRows(root = null) {
+  if (!hasLocalHarnesses(root)) {
+    if (baseHookRowsCache === null) {
+      baseHookRowsCache = loaders(null).map((l) => ({
+        id: l.id,
+        label: l.label,
+        path: l.hooks?.path ?? null,
+        note: l.hooks ? l.hooks.verified : (l.hooksNote ?? 'no hooks file is documented'),
+      }));
+    }
+    return baseHookRowsCache;
+  }
   return loaders(root).map((l) => ({
     id: l.id,
     label: l.label,
@@ -257,7 +284,10 @@ function applyText(value, text) {
 // `deny`, `prompt.context` and `post.context` apply its templates. Module-internal on
 // purpose: `adapters()` and `adapter()` are the only doors in, and both check the
 // reader table, so an id with no hooks file is no adapter.
-const adaptersTable = (root = null) => {
+let baseAdaptersTableCache = null;
+let baseAdaptersListCache = null;
+
+const buildAdaptersTable = (root = null) => {
   const hooks = harnessHooks(root);
   const payloads = harnessPayloads(root);
   return Object.fromEntries(
@@ -276,9 +306,27 @@ const adaptersTable = (root = null) => {
   );
 };
 
+const adaptersTable = (root = null) => {
+  if (!hasLocalHarnesses(root)) {
+    if (baseAdaptersTableCache === null) baseAdaptersTableCache = buildAdaptersTable(null);
+    return baseAdaptersTableCache;
+  }
+  return buildAdaptersTable(root);
+};
+
 /** The adapters, in the order the reader table lists them. With a root, a repository's
  *  `.simt/harnesses/` records are adapters too, so their hooks dialect is rendered. */
 export function adapters(root = null) {
+  if (!hasLocalHarnesses(root)) {
+    if (baseAdaptersListCache === null) {
+      const table = adaptersTable(null);
+      baseAdaptersListCache = hookRows(null)
+        .filter((r) => r.path !== null)
+        .map((r) => table[r.id])
+        .filter(Boolean);
+    }
+    return baseAdaptersListCache;
+  }
   const table = adaptersTable(root);
   return hookRows(root)
     .filter((r) => r.path !== null)
@@ -467,7 +515,7 @@ function renderModule(row, options = {}) {
       packageRelative: options.packageRelative,
     });
   }
-  return renderOpencodePlugin({ command, prompt: options.prompt });
+  return renderOpencodePlugin({ command, prompt: options.prompt, post: options.post });
 }
 
 function tomlHookEntries(row, { prompt = false, post = false, command } = {}) {

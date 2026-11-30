@@ -1,11 +1,11 @@
-// `simt docs commands` — put the command reference back in step with the spec.
+// `simt docs commands` — put the command reference, reference pages, and shipped command
+// skill back in step with the spec and MCP registries.
 //
-// The reference used to be a block in README.md, which put 240 lines of command list above
-// the first paragraph of prose and made every new command a README edit. It is now
-// `docs/commands/`: an index that carries the flat list and one page per group, all
-// rendered from `src/commands/spec.mjs`. Shape copied from the other writers: the plan is
-// printed first, nothing is written without `--yes`, `--diff` shows the same plan as a
-// unified diff, and `undo` restores it.
+// Every generated page is derived from `src/commands/spec.mjs`, `src/docs/capabilities.mjs`,
+// and `src/mcp/*.mjs`. When run inside this repository (where `graph/skills.graph.json` and
+// `.agents/skills/simt-commands/SKILL.md` exist), those two synced artefacts update in the
+// same atomic, previewable, journaled plan so a new command never leaves the skill registry
+// or self-adopted copy stale.
 
 import { join } from 'node:path';
 
@@ -15,6 +15,31 @@ import { applyPlan, change, pending } from '../write/plan.mjs';
 import { diffField, emitDiffs, readBefore } from '../diff.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { DOCS_DIR, renderCommandPages, renderReferencePages } from '../docs/commands.mjs';
+import { SKILL_PATH } from '../docs/skill.mjs';
+import { digestOfFiles } from '../graph/load.mjs';
+
+const REGISTRY_PATH = 'graph/skills.graph.json';
+const ADOPTED_SKILL_PATH = '.agents/skills/simt-commands/SKILL.md';
+
+/** Update the vendored `simt-commands` bytes and sha256 in the registry when present. */
+function syncSkillRegistry(rawRegistry, skillText) {
+  let doc;
+  try {
+    doc = JSON.parse(rawRegistry);
+  } catch {
+    return null;
+  }
+  const entry = doc?.skills?.find((skill) => skill?.name === 'simt-commands');
+  const source = entry?.sources?.find((src) => src?.repo === 'simt-dev' && src?.path === 'skills/simt-commands');
+  if (!entry || !source) return null;
+  const buf = Buffer.from(skillText, 'utf8');
+  const bytes = buf.byteLength;
+  const sha256 = digestOfFiles([['SKILL.md', buf]]);
+  entry.bytes = bytes;
+  source.bytes = bytes;
+  source.sha256 = sha256;
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
 
 export async function docsCommand(sub, args, flags) {
   if (sub !== 'commands') {
@@ -26,6 +51,20 @@ export async function docsCommand(sub, args, flags) {
   }
   const root = commandRoot(flags);
   const pages = new Map([...renderCommandPages(), ...renderReferencePages()]);
+  const skillText = pages.get(SKILL_PATH);
+
+  // Sync the vendored skill registry digest and self-adopted copy only when those files
+  // already exist in `root`, keeping clean temp-dir runs focused on rendered pages.
+  if (skillText !== undefined) {
+    const rawRegistry = await readBefore(join(root, REGISTRY_PATH)).catch(() => null);
+    if (rawRegistry !== null) {
+      const updatedRegistry = syncSkillRegistry(rawRegistry, skillText);
+      if (updatedRegistry !== null) pages.set(REGISTRY_PATH, updatedRegistry);
+    }
+    const adoptedSkill = await readBefore(join(root, ADOPTED_SKILL_PATH)).catch(() => null);
+    if (adoptedSkill !== null) pages.set(ADOPTED_SKILL_PATH, skillText);
+  }
+
   const changes = [];
   for (const [path, after] of pages) {
     let before;

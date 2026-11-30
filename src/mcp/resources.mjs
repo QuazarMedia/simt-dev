@@ -24,6 +24,35 @@ const RULES_SCHEME = 'simt://rules/';
 const DECISIONS_SCHEME = 'simt://decisions/';
 
 /**
+ * Fixed resource URIs served when their backing state is present in the repository.
+ * Exported alongside `RESOURCE_TEMPLATES` so generated MCP docs and agent references
+ * enumerate every fixed and parameterized `simt://` resource from one source of truth.
+ */
+export const STATIC_RESOURCES = [
+  {
+    uri: 'simt://kernel',
+    name: 'kernel',
+    title: 'The kernel region',
+    description: 'The rules this repository packs in kernel mode, with the deferrals named by their fetch command',
+    mimeType: 'text/markdown',
+  },
+  {
+    uri: 'simt://plan/status',
+    name: 'plan/status',
+    title: 'Plan status summary',
+    description: 'Active and archived plan tracker counts and progress summary',
+    mimeType: 'text/markdown',
+  },
+  {
+    uri: 'simt://plan/next',
+    name: 'plan/next',
+    title: 'Next plan slice',
+    description: 'The next queued slice whose dependencies are complete',
+    mimeType: 'text/markdown',
+  },
+];
+
+/**
  * RFC 6570 templates, so a client can discover parameterized resource shapes.
  */
 export const RESOURCE_TEMPLATES = [
@@ -173,24 +202,17 @@ export async function listResources(root = process.cwd()) {
     return resource('decisions', id, record.title ?? record.key, record.bytes ?? 0);
   });
   const statusMd = status && !status.error ? renderPlanStatusMarkdown(status) : null;
+  const [kernelSpec, planStatusSpec, planNextSpec] = STATIC_RESOURCES;
   return [
     {
-      uri: 'simt://kernel',
-      name: 'kernel',
-      title: 'The kernel region',
-      description: 'The rules this repository packs in kernel mode, with the deferrals named by their fetch command',
-      mimeType: 'text/markdown',
+      ...kernelSpec,
       size: Buffer.byteLength(region.body),
     },
     ...(statusMd === null
       ? []
       : [
           {
-            uri: 'simt://plan/status',
-            name: 'plan/status',
-            title: 'Plan status summary',
-            description: 'Active and archived plan tracker counts and progress summary',
-            mimeType: 'text/markdown',
+            ...planStatusSpec,
             size: Buffer.byteLength(statusMd),
           },
         ]),
@@ -198,11 +220,8 @@ export async function listResources(root = process.cwd()) {
       ? []
       : [
           {
-            uri: 'simt://plan/next',
-            name: 'plan/next',
-            title: 'Next plan slice',
+            ...planNextSpec,
             description: plan.next.title ?? 'the next slice whose dependencies are complete',
-            mimeType: 'text/markdown',
             size: plan.next.sectionBytes,
           },
         ]),

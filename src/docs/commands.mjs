@@ -12,6 +12,7 @@
 // it rather than wherever it sorts.
 import { SPEC } from '../commands/spec.mjs';
 import { renderMcpPage, renderModulesPage, renderSurfacePage } from './reference.mjs';
+import { SKILL_PATH, renderCommandsSkill } from './skill.mjs';
 import { EXPLAIN_CODES } from '../explain.mjs';
 import { CLI } from '../name.mjs';
 
@@ -139,12 +140,13 @@ function renderFindingsPage() {
   ].join('\n');
 }
 
-/** Reference pages rendered from a table rather than written by hand. */
+/** Reference pages and the agent command skill, rendered from the live registries. */
 export function renderReferencePages() {
   return new Map([
     ['docs/reference/findings.md', renderFindingsPage()],
     ['docs/reference/mcp.md', renderMcpPage()],
     ['docs/reference/modules.md', renderModulesPage()],
     ['docs/reference/surface.md', renderSurfacePage()],
+    [SKILL_PATH, renderCommandsSkill()],
   ]);
 }

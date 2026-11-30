@@ -108,7 +108,10 @@ Two corollaries that are easy to get wrong:
 | `rules/stacks/*.md` | One profile per ecosystem, projected on detection |
 | `rules/work/*.md` | Optional work profiles (knowledge, procedures, remote operations), projected only on an explicit `work` declaration (ADR-146) |
 | `rules/mdc/*.mdc` | Canonical Cursor rule files, projected with per-repo substitutions |
+| `agents/simt-agent.md` | Canonical `Simt-Agent` instructions, projected per harness by `simt agents install` |
+| `skills/simt-commands/SKILL.md` | Generated agent capability, CLI, MCP tool, prompt, and resource reference (`simt docs commands --yes`) |
 | `graph/skills.graph.json` | The skill registry: capabilities, variants, byte sizes |
+| `src/docs/` | Capability taxonomy (`capabilities.mjs`) and generators for `docs/commands/`, `docs/reference/`, and `skills/simt-commands/SKILL.md` |
 | `src/projection/` | Generated-region markers, rule selection, manifest, conflict scanning |
 | `src/ci/` | The two `.github` files simt-dev ships: the gate and the Dependabot config |
 | `src/tsconfig.mjs` | The TypeScript base file, its floor, and the checks it cannot replace |
@@ -508,6 +511,6 @@ misses half of the failure they exist to catch.
 ## Disclosure
 
 - release-process — Use when releasing simt-dev: cutting a version, writing the changelog, bumping the version, tagging, the publish and publish-channels workflows, npm publishing with trusted publishing, the PyPI and Homebrew channels, or deprecating a version.
-- simt-commands — Command reference for simt-dev: which commands are mutating vs read-only, and a scenario-to-command mapping for the agent.
+- simt-commands — Complete command, MCP tool, prompt, and resource reference for simt-dev: read-only vs mutating permissions, workflow mapping, and live self-discovery for any agent.
 
 <!-- simt:end -->

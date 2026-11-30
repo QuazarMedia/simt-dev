@@ -116,10 +116,10 @@ simt workspace upgrade --yes                                                    
 simt completions <bash|zsh|fish>                                                                                                             # print a bash, zsh or fish completion script generated from this spec
 
 # conf
-simt conf lint                                                                                                                               # validate decision configuration and canonical source containment
-simt conf set <key> <value> [--yes]                                                                                                          # set one typed decision setting, previewed before it writes
-simt conf show [key]                                                                                                                         # show a typed setting, its origin and the decision sources it resolves
-simt conf unset <key> [--yes]                                                                                                                # remove one typed decision setting, previewed before it writes
+simt conf lint                                                                                                                               # validate decision and plan configuration and source containment
+simt conf set <key> <value> [--yes]                                                                                                          # set one typed decision or plan setting, previewed before it writes
+simt conf show [key]                                                                                                                         # show typed decision and plan settings, origins and resolved sources
+simt conf unset <key> [--yes]                                                                                                                # remove one typed decision or plan setting, previewed before it writes
 
 # decide
 simt decide lint                                                                                                                             # check every decision record for the structure a supersession needs
@@ -129,7 +129,7 @@ simt decide new "<title>" [--source <id>] --yes                                 
 simt distill <skill|doc>                                                                                                                     # turn a repository into a skill or rule proposal
 
 # docs
-simt docs commands                                                                                                                           # render the command reference in docs/commands from the spec
+simt docs commands                                                                                                                           # render the command reference, reference pages and command skill from the spec
 
 # doctor
 simt doctor [--fix]                                                                                                                          # report what is wrong with this installation
@@ -240,7 +240,7 @@ simt plugin <claude|gemini|cursor|opencode|qoder|pi|vibe>                       
 simt pr-body [--base <ref>]                                                                                                                  # the pull request body: evidence, decisions, gate state and residual risk
 
 # review
-simt review [--local]                                                                                                                        # review the staged diff against the estate rules
+simt review [--local]                                                                                                                        # review the staged diff against repository rules
 
 # rules
 simt rules decisions                                                                                                                         # every known decision, and which layer each came from

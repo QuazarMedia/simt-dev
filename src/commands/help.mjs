@@ -1,5 +1,6 @@
 import { emit, emitJson, fail, jsonFailMode } from '../output/index.mjs';
 import { SPEC, SPEC_PATHS, tierOf } from './spec.mjs';
+import { domainOf } from '../docs/capabilities.mjs';
 import { parse, rawJsonFlag } from '../argv.mjs';
 import { CLI, MANIFEST_FILE, STATE_DIR } from '../name.mjs';
 import { SESSION_ENV } from '../agenthooks/policy.mjs';
@@ -361,7 +362,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --max-bytes <n>         hard ceiling on emitted bytes (0 = unlimited, default 0)
 --max-hops <n>          impact: cap the importer walk at n hops (a direct importer is 1)
 --budget <n>            context budget for a brief (default 2048; slice brief default 4096)
---only <section>        brief: emit only one section (skills)
+--only <section>        brief: emit only one packet section (files, tests, decisions, skills, lessons, commands, cautions);
+                        impact: emit one section (importers, tests, cochange, conceptual, governs, owners, consumers)
 --all                   skills brief: the whole packet, no byte ceiling;
                         plan list: include active and archived documents
 --archived              plan list|status: select only archived documents (the default
@@ -386,8 +388,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         github writes the workflow there on request, none and
                         external write nothing (external prints the gate contract)
 --surfaces <ids>        comma-separated editors to write rule files for;
-                         "" means AGENTS.md only (default: every surface,
-                         or the "surfaces" list in simt-dev.json)
+                         "" means AGENTS.md only (default: opencode,
+                         or the "surfaces" list in ${MANIFEST_FILE})
 --follow-source         init: the repo runs simt-dev from a live source checkout,
                          so no release pin is recorded (ADR-200);
                          --no-follow-source returns it to a release pin
@@ -427,7 +429,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --search <task>         index: BM25 rows for a task, from the open cache
 --rank <task>           index: files ranked for a task, from the open cache
 --query <text>          knowledge rank: the question the units are ranked against
---retrieval <v1|v2|v3>  select the retrieval policy for brief, map, index, impact, why or knowledge rank
+--retrieval <v1|v2|v3|v4>  select the retrieval policy for brief, map, index, impact, why or knowledge rank
 --nash                  brief: enable Nash Social Welfare fair packing across subtasks and facets
 --scopes                brief: emit symbol-scope line spans (path:L1-L2 sym) for large files
 --seen <paths|ledger>   brief: down-weight unchanged paths, ids or session ledger items already in context
@@ -535,11 +537,12 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         (never on by default: --embed is the only switch, and the +10-point
                         recall@10 bar is the precondition for shipping them on, not a switch)
 --labels <path>         bench critic: the labelled set of historical diffs to score
+                        (default .simt/critic-labels.jsonl; one human-written
+                        {sha, verdict} pair per line)
 --cross-group           bench ablate: compare across harness, model and experiment
                         groups instead of refusing the comparison
 --expires <when>        lessons capture: how long a captured candidate stays eligible
-                        (default .simt/critic-labels.jsonl; one human-written
-                        {sha, verdict} pair per line)
+                        (ISO date or duration)
 --replace               bench mine: delete task files the current mine does not
                         reproduce (off by default: mining is append-only; a
                         re-mine adds, it does not replace the corpus)
@@ -719,11 +722,18 @@ function groupPage(group) {
   return `${lines.join('\n')}\n`;
 }
 
-/** One spec row as the JSON a UI or a harness reads. */
+/** One spec row as the machine-readable JSON a UI, harness, or agent self-discovery reads. */
 function specRow(row) {
   return {
     path: row.path,
     summary: row.summary,
+    ...(row.usage === undefined ? {} : { usage: row.usage }),
+    domain: domainOf(row.path).id,
+    tier: tierOf(row.path),
+    writes: row.writes ?? 'none',
+    flags: row.flags ?? [],
+    ...(row.values === undefined ? {} : { values: row.values }),
+    ...(row.mcp === undefined ? {} : { mcp: row.mcp.name }),
     ...(row.defaultFor === undefined ? {} : { defaultFor: row.defaultFor }),
     ...(row.stability === undefined ? {} : { stability: row.stability }),
   };
@@ -763,6 +773,8 @@ export function commandPage(path) {
   const usage = row.usage === undefined ? '' : ` ${row.usage}`;
   const lines = [`${CLI} ${path}${usage}`, '', ...wrapped(row.summary), ''];
   if (row.defaultFor !== undefined) lines.push(`default  ${CLI} ${row.defaultFor} runs this command`);
+  if (row.writes !== undefined) lines.push(`writes   ${row.writes} (previews without --yes)`);
+  if (row.mcp !== undefined) lines.push(`mcp      ${row.mcp.name} (read-only tool over ${CLI} mcp)`);
   const own = (row.flags ?? []).filter((flag) => !GLOBAL_FLAGS.has(flag));
   lines.push(own.length === 0
     ? `flags    no flags of its own; the global flags apply (${CLI} --help)`

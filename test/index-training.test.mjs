@@ -23,7 +23,7 @@ import {
   writeLearningState,
 } from '../src/index/training.mjs';
 import { writeTranslationModel } from '../src/index/translation.mjs';
-import { ensureGit, git, tempDir } from './fixture.mjs';
+import { ensureGit, tempDir } from './fixture.mjs';
 
 test('assignRollingOriginFolds is a pure function of commit order with 70/30 oldest-train split', () => {
   const commits = Array.from({ length: 10 }, (_, i) => ({ sha: `sha-${i}` }));

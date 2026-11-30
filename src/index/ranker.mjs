@@ -33,7 +33,7 @@ const clamp = (lo, hi, v) => Math.min(hi, Math.max(lo, v));
 
 /**
  * Fixed-order scale-invariant residual feature definitions (<= 8 bins each)
- * for `ResLambdaGAM` (Plan 0008 X08). Tables are zero-initialized so round 0 / eta = 0
+ * for `ResLambdaGAM`. Tables are zero-initialized so round 0 / eta = 0
  * preserves `S_base` identically.
  */
 export const GAM_FEATURES = Object.freeze([

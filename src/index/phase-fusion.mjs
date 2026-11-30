@@ -1,4 +1,4 @@
-// PhaseGraph continuous distribution-normalized rank-score energy fusion (Plan 0008 X06).
+// PhaseGraph continuous distribution-normalized rank-score energy fusion.
 //
 // Combines DBSF-Clip score normalization (arXiv:2603.28886), rank-score hybrid
 // utility (arXiv:2609.22770), per-channel maxPhi governance, and 4-family

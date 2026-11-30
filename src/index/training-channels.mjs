@@ -1,7 +1,6 @@
 import { classifyTask, inferRetrievalIntent, isMetaDocPath, kindPriorFor } from '../brief/kind.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
-import { STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
 import {
   BM25F_B, BM25F_FIELDS, BM25F_WEIGHTS, bestFieldHits, fieldProximity,
@@ -10,7 +9,7 @@ import {
 import { runCcaeExpansionSync } from './ccae.mjs';
 import { buildCodeLsa, queryCodeLsa } from './code-lsa.mjs';
 import { buildCommitFtsRows, isUntangledCommit, scoreCommitRows } from './commit-ir.mjs';
-import { V4_METADATA, fuseEntitySignals, queryEntities, resolveAnchors } from './entities.mjs';
+import { fuseEntitySignals, queryEntities, resolveAnchors } from './entities.mjs';
 import { computeHitsScores } from './hits.mjs';
 import { buildHyperGraph } from './hyper-csr.mjs';
 import { applyHyperMultiFileDamp, runHyperCodeWalk } from './hyper-walk.mjs';
@@ -23,7 +22,7 @@ import { fusePhaseChannels } from './phase-fusion.mjs';
 import { computeQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import {
-  TRANSLATION_MU, TRANSLATION_SELF_P, buildTranslationObservations,
+  buildTranslationObservations,
   fitTranslationModel, scoreTranslationModel,
 } from './translation.mjs';
 
@@ -47,7 +46,9 @@ const entityKey = (v) => foldIdentifierText(v).toLowerCase();
 
 const FIELD_INDEX = new Map(BM25F_FIELDS.map((f, i) => [f, i]));
 const ALL_FIELD_INDICES = BM25F_FIELDS.map((_, i) => i);
-const V4_META_INDICES = V4_METADATA.map((f) => FIELD_INDEX.get(f)).filter((i) => i !== undefined);
+const V4_META_INDICES = BM25F_FIELDS
+  .map((f, i) => (f !== 'body' && f !== 'invocations' && f !== 'string_literals' ? i : -1))
+  .filter((i) => i >= 0);
 const BODY_INDICES = [FIELD_INDEX.get('body')];
 
 function computeCentrality(files, edges) {

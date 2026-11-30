@@ -1,4 +1,4 @@
-// graph.csr v2 binary section builders and readers (Plan 0008 X15).
+// graph.csr v2 binary section builders and readers (ADR-272).
 //
 // Section A: Open-addressed FNV-1a entity hash directories:
 //   - symNameHash: lowercased symbol name -> symbol IDs (O(1) entity & identVocab lookup)

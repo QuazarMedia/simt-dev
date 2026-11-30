@@ -28,23 +28,21 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { lineRangeOf, parse, regionSpans } from '../projection/markers.mjs';
 import { activeLeases, canonicalLeasePath, leaseCovers, readLeases, toV2 } from '../lease.mjs';
 import { coreIgnoreCase } from '../repo-root.mjs';
+import { customPolicyIds, evaluateCustomRules, readAgentHooksConfig } from './custom.mjs';
 import { ALLOW_ENV, EVENTS, POLICY_IDS, SESSION_ENV, policiesFor } from './policy.mjs';
-import { applyAliases, commandFacts, GIT_BUILTINS } from './shell.mjs';
+import { applyAliases, commandFacts, GIT_BUILTINS, invocationFromFact } from './shell.mjs';
 
 /**
  * The policies this session has lifted, and the names in `SIMT_ALLOW` that are not
  * policies at all.
- *
- * An unknown name is reported rather than ignored: `SIMT_ALLOW=push,rewrit` typed once
- * and relied on would otherwise look like a lift that did nothing, and the author would
- * conclude the hook was broken rather than the spelling.
  */
-export function overrides(env = {}) {
+export function overrides(env = {}, extraIds = []) {
   const raw = env[ALLOW_ENV];
   const named = typeof raw === 'string' ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const known = new Set([...POLICY_IDS, ...extraIds]);
   return {
-    ids: new Set(named.filter((n) => POLICY_IDS.includes(n))),
-    unknown: named.filter((n) => !POLICY_IDS.includes(n)),
+    ids: new Set(named.filter((n) => known.has(n))),
+    unknown: named.filter((n) => !known.has(n)),
   };
 }
 
@@ -157,25 +155,66 @@ function overrideEnv(facts, env) {
  * what a reader types into `SIMT_ALLOW`. The messages carry their own override hint, so
  * a denial is actionable without the reader knowing the variable exists.
  */
-export function decide({ event = EVENTS[0], facts = {}, env = {} } = {}) {
-  const { ids: lifted, unknown } = overrides(overrideEnv(facts, env));
+export function decide({ event = EVENTS[0], facts = {}, env = {}, config = null } = {}) {
+  const cfg = config ?? facts.agentHooks ?? null;
+  const policiesMode = cfg?.policies ?? {};
+  const extraIds = customPolicyIds(cfg);
+  const { ids: lifted, unknown } = overrides(overrideEnv(facts, env), extraIds);
   const matched = policiesFor(event).filter((p) => applies(p, facts, env));
-  const blocked = matched.filter((p) => !lifted.has(p.id));
+  const customMatched = evaluateCustomRules({ event, facts, config: cfg });
+
+  const blocked = [];
+  const warned = [];
+  const liftedIds = [];
+  const messages = [];
+  const warnings = [];
+  const adrs = [];
+
+  for (const p of matched) {
+    const mode = policiesMode[p.id] ?? 'deny';
+    if (mode === 'off') continue;
+    if (lifted.has(p.id)) {
+      liftedIds.push(p.id);
+      continue;
+    }
+    const detail = typeof p.detail === 'function' ? p.detail(facts, env) : null;
+    const body = detail ? `${p.message} ${detail}` : p.message;
+    if (mode === 'warn') {
+      warned.push(p.id);
+      warnings.push(`${body} (override: ${ALLOW_ENV}=${p.id})`);
+      continue;
+    }
+    blocked.push(p.id);
+    messages.push(`${body} (override: ${ALLOW_ENV}=${p.id})`);
+    adrs.push(p.adr);
+  }
+
+  for (const c of customMatched) {
+    if (lifted.has(c.id)) {
+      liftedIds.push(c.id);
+      continue;
+    }
+    const body = c.adr ? `${c.message} (${c.adr})` : c.message;
+    if (c.action === 'warn') {
+      warned.push(c.id);
+      warnings.push(`${body} (override: ${ALLOW_ENV}=${c.id})`);
+      continue;
+    }
+    blocked.push(c.id);
+    messages.push(`${body} (override: ${ALLOW_ENV}=${c.id})`);
+    if (c.adr) adrs.push(c.adr);
+  }
+
   return {
     event,
     decision: blocked.length > 0 ? 'deny' : 'allow',
-    blocked: blocked.map((p) => p.id),
-    lifted: matched.filter((p) => lifted.has(p.id)).map((p) => p.id),
+    blocked,
+    warned,
+    warnings,
+    lifted: liftedIds,
     unknown,
-    // A row may carry a `detail` for the parts of its message that are only knowable
-    // at decision time (the lease holder's name and expiry, ADR-101 ruling 5). Every
-    // row without one renders exactly as before, override hint included.
-    messages: blocked.map((p) => {
-      const detail = typeof p.detail === 'function' ? p.detail(facts, env) : null;
-      const body = detail ? `${p.message} ${detail}` : p.message;
-      return `${body} (override: ${ALLOW_ENV}=${p.id})`;
-    }),
-    adrs: blocked.map((p) => p.adr),
+    messages,
+    adrs,
   };
 }
 
@@ -394,9 +433,11 @@ async function normalizeCommand(root, command) {
   if (parsed.facts.some((f) => f.kind === 'git' && !GIT_BUILTINS.has(f.sub))) {
     const lookup = gitAliases(root);
     parsed.facts = applyAliases(parsed.facts, lookup.aliases);
-    // Partial aliases are still applied above. The marker is set only when the failure
-    // left an unknown subcommand unexpanded: an alias the lookup did read is now the
-    // builtin it names, and that fact is better evidence than the command's text.
+    if (Array.isArray(parsed.invocations)) {
+      const nonGit = parsed.invocations.filter((inv) => inv.bin !== 'git');
+      const gitInvs = parsed.facts.filter((f) => f.kind === 'git').map((f) => invocationFromFact(f));
+      parsed.invocations = [...nonGit, ...gitInvs];
+    }
     if (lookup.failed && parsed.facts.some((f) => f.kind === 'git' && !GIT_BUILTINS.has(f.sub))) {
       parsed.aliasLookupFailed = true;
     }
@@ -459,19 +500,20 @@ export async function factsFor(root, { command = null, writes = [], cwd = null }
   // feature it cannot touch. Expired claims are dropped here because the hook runs
   // now, so a TTL needs no sweeper; ownership is left whole because `decide` is the
   // one that knows which session is asking (ADR-101 ruling 3).
-  if (resolved.length === 0) return { command, writes: resolved, leaseError: null, shell };
+  const agentHooks = readAgentHooksConfig(root);
+  if (resolved.length === 0) return { command, writes: resolved, leaseError: null, shell, agentHooks };
+  const ignoreCase = coreIgnoreCase(root);
+  for (const w of resolved) {
+    w.relPath =
+      canonicalLeasePath(root, w.path, { ignoreCase }) ??
+      relative(resolve(root), resolve(root, w.path)).replaceAll('\\', '/');
+  }
   const read = await readLeases(root);
-  if (read.error !== null) return { command, writes: resolved, leaseError: read.error, shell };
+  if (read.error !== null) return { command, writes: resolved, leaseError: read.error, shell, agentHooks };
   const mainRoot = worktreeMainRoot(root);
   const mainRead = mainRoot !== null && mainRoot !== root ? await readLeases(mainRoot) : null;
-  if (mainRead && mainRead.error !== null) return { command, writes: resolved, leaseError: mainRead.error, shell };
+  if (mainRead && mainRead.error !== null) return { command, writes: resolved, leaseError: mainRead.error, shell, agentHooks };
 
-  // Both sides of the comparison in the one spelling a claim and an edit can
-  // both reach: symlinks resolved, case folded when the repository's git
-  // compares case-insensitively. A claim made for `src/keep.mjs` must meet an
-  // edit that spells the same file `src/Keep.mjs` on a volume where those are
-  // one file, and an edit that reaches it through a symlinked directory.
-  const ignoreCase = coreIgnoreCase(root);
   const canonicalize = (baseRoot, leases) =>
     activeLeases(leases).map((l) => {
       const v2 = toV2(l);
@@ -486,7 +528,7 @@ export async function factsFor(root, { command = null, writes = [], cwd = null }
   const parentLeases = mainRead ? canonicalize(mainRoot, mainRead) : [];
 
   for (const w of resolved) {
-    const rel = canonicalLeasePath(root, w.path, { ignoreCase });
+    const rel = w.relPath;
     const matches = rel === null ? [] : localLeases.filter((l) => leaseCovers(l, rel));
     if (parentLeases.length > 0) {
       const parentRel = canonicalLeasePath(mainRoot, resolve(root, w.path), { ignoreCase });
@@ -497,5 +539,5 @@ export async function factsFor(root, { command = null, writes = [], cwd = null }
     w.leases = matches;
     w.lease = w.leases[0] ?? null;
   }
-  return { command, writes: resolved, leaseError: null, shell };
+  return { command, writes: resolved, leaseError: null, shell, agentHooks };
 }

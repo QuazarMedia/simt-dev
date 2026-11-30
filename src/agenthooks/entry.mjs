@@ -122,15 +122,26 @@ export async function runAgentHook(args, flags = {}) {
       : (payloadSession ?? '');
   const decision = decide({ event, facts, env: { ...process.env, [SESSION_ENV]: session } });
 
+  const hasWarnings = Array.isArray(decision.warnings) && decision.warnings.length > 0;
   if (decision.unknown.length > 0) {
-    note(`note     ${ALLOW_ENV} names no policy: ${decision.unknown.join(', ')}; known: ${POLICY_IDS.join(', ')}`);
+    const knownIds = [
+      ...POLICY_IDS,
+      ...(facts.agentHooks?.protectedPaths?.length > 0 ? ['protected-path'] : []),
+      ...(facts.agentHooks?.blockedCommands?.map((r) => r.id).filter(Boolean) ?? []),
+    ];
+    note(`note     ${ALLOW_ENV} names no policy: ${decision.unknown.join(', ')}; known: ${knownIds.join(', ')}`);
   }
   if (decision.lifted.length > 0) {
     note(`note     allowed by ${ALLOW_ENV}: ${decision.lifted.join(', ')}`);
   }
+  if (hasWarnings) {
+    for (const warning of decision.warnings) note(`warning  ${warning}`);
+  }
 
   const json = decisionJson(row, decision);
-  if (json === null) return EXIT.OK;
+  if (json === null && !hasWarnings && decision.lifted.length === 0 && decision.blocked.length === 0) {
+    return EXIT.OK;
+  }
 
   if (root && (existsSync(join(root, MANIFEST_FILE)) || existsSync(join(root, MANIFEST_LEGACY)))) {
     if (decision.decision === 'deny') {
@@ -148,7 +159,7 @@ export async function runAgentHook(args, flags = {}) {
         // Recording a lesson candidate must never block or alter the hook decision.
       }
     }
-    if (decision.blocked.length > 0 || decision.lifted.length > 0) {
+    if (decision.blocked.length > 0 || decision.lifted.length > 0 || (decision.warned?.length ?? 0) > 0) {
       try {
         const { appendEvent } = await import('../state/events.mjs');
         await appendEvent(root, {
@@ -159,12 +170,25 @@ export async function runAgentHook(args, flags = {}) {
             decision: decision.decision,
             event,
             blocked: decision.blocked,
+            ...(decision.warned?.length > 0 ? { warned: decision.warned } : {}),
             lifted: decision.lifted,
             unknown: decision.unknown,
             adrs: decision.adrs,
             messages: decision.messages,
           },
         });
+        if (decision.lifted.length > 0) {
+          await appendEvent(root, {
+            kind: 'policy.overridden',
+            harness: row.id,
+            subject: command ?? event,
+            data: {
+              event,
+              lifted: decision.lifted,
+              ...(decision.blocked.length > 0 ? { blocked: decision.blocked } : {}),
+            },
+          });
+        }
       } catch {
         // A missing event is a gap in the wall, not a different policy answer.
       }
@@ -172,11 +196,11 @@ export async function runAgentHook(args, flags = {}) {
   }
 
   if (decision.decision === 'deny') {
-    emit(JSON.stringify(json));
+    if (json !== null) emit(JSON.stringify(json));
     for (const message of decision.messages) note(`blocked  ${message}`);
     return row.denyExit;
   }
-  emit(JSON.stringify(json));
+  if (json !== null) emit(JSON.stringify(json));
   return EXIT.OK;
 }
 

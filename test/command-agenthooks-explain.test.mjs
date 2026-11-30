@@ -128,3 +128,37 @@ test('a payload flag with no value is a usage error', async () => {
   // name the flag and its remedy for every command rather than for this one only.
   assert.match(run.stderr, /--payload requires a value/);
 });
+
+test('GH12: explain surfaces custom blockedCommands, protectedPaths, policies, and warn mode', async () => {
+  const root = await repo();
+  await writeFile(
+    join(root, 'simt.json'),
+    JSON.stringify({
+      version: 1,
+      agentHooks: {
+        protectedPaths: ['.env*'],
+        blockedCommands: [
+          { id: 'use-uv', match: { bin: 'pip', sub: 'install' }, action: 'deny', reason: 'Use uv run instead' },
+          { id: 'warn-curl', match: { bin: 'curl' }, action: 'warn', reason: 'External fetch in tool' },
+        ],
+        policies: { push: 'warn' },
+      },
+    }),
+  );
+
+  const denied = parsed(explain(root, ['--harness', 'claude'], {
+    payload: { tool_name: 'Bash', tool_input: { command: 'pip install foo' } },
+  }));
+  assert.equal(denied.mediation.verdict, 'deny');
+  assert.deepEqual(denied.mediation.blocked, ['use-uv']);
+  assert.deepEqual(denied.customRules.protectedPaths, ['.env*']);
+  assert.equal(denied.customRules.blockedCommands.length, 2);
+  assert.deepEqual(denied.customRules.policies, { push: 'warn' });
+
+  const warned = parsed(explain(root, ['--harness', 'claude'], {
+    payload: { tool_name: 'Bash', tool_input: { command: 'curl https://example.com' } },
+  }));
+  assert.equal(warned.mediation.verdict, 'allow');
+  assert.deepEqual(warned.mediation.warned, ['warn-curl']);
+  assert.match(warned.mediation.warnings[0], /External fetch in tool/);
+});

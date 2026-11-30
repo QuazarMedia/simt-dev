@@ -15,6 +15,7 @@ import { readFile } from 'node:fs/promises';
 import { EXIT, emitJson, fail } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { factsFor } from '../agenthooks/decide.mjs';
+import { summarizeAgentHooksConfig } from '../agenthooks/custom.mjs';
 import { absoluteWrites } from '../agenthooks/facts.mjs';
 import { mediate, normaliseFacts } from '../agenthooks/normalize.mjs';
 import { adapter, adapters, factsFrom } from '../agenthooks/render.mjs';
@@ -112,6 +113,7 @@ export async function agentHooksExplainCommand(args, flags) {
     harness: row.id,
     described: normaliseFacts({ facts, harness: row.id }),
     mediation: mediate({ facts, env: process.env, harness: row.id, mediated: flags.mediated === true }),
+    customRules: summarizeAgentHooksConfig(facts.agentHooks),
   });
   return EXIT.OK;
 }

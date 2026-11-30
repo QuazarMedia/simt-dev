@@ -32,6 +32,7 @@ export const EVENT_KINDS = Object.freeze([
   'gate.started',
   'gate.finished',
   'policy.decided',
+  'policy.overridden',
   'lease.acquired',
   'lease.released',
   'lease.expired',

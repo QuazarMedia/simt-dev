@@ -221,6 +221,7 @@ export async function loadLiveGraph(root, options = {}) {
           if (!cochange) {
             Object.defineProperty(baseGraph, 'cochange', { value: [], enumerable: true, configurable: true, writable: true });
           }
+          baseGraph._dirtyFiles = false;
           baseGraph._dirtyPathSet = null;
           baseGraph._sqliteSynced = true;
           baseGraph.freshness = { state: 'current', base: 'current' };
@@ -343,6 +344,7 @@ export async function loadLiveGraph(root, options = {}) {
           symbolGraph, stale: false, ranges: new Map(),
           nativeLexical: csr.meta.ftsFields === '1',
           csrView,
+          _dirtyFiles: true,
           _dirtySymbols: parsedDirty.size > 0,
           _dirtyEdges: dirtyCodePaths.length > 0,
           _dirtyBinding: binding && dirtyCodePaths.length > 0,

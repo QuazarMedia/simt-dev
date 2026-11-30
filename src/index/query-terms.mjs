@@ -244,6 +244,7 @@ export function computeQueryTermWeights(task, {
 export async function resolveQueryTermWeights(root, task, {
   stats = null,
   symbols = null,
+  csrView = null,
   translationRows = null,
   beta = DEFAULT_QUERY_TERM_BETA,
   native = true,
@@ -260,15 +261,34 @@ export async function resolveQueryTermWeights(root, task, {
   let dirCountsByTerm = null;
   let modelRows = translationRows;
 
+  if (csrView?.hasEntityHash) {
+    identVocab = new Set();
+    for (const term of queryTerms) {
+      if (csrView.hasSymbolName(term)) identVocab.add(term);
+    }
+    if (isVerbose) {
+      pathStemVocab = new Set();
+      for (const term of queryTerms) {
+        if (csrView.hasStem(term)) pathStemVocab.add(term);
+      }
+    }
+  }
+
   if (native && root) {
-    const queries = [
-      [
+    const queries = [];
+    let identIdx = -1;
+    let transIdx = -1;
+    let ftsIdx = -1;
+    if (!identVocab) {
+      identIdx = queries.length;
+      queries.push([
         `select distinct lower(name) as name from nodes
          where kind = 'symbol' and lower(name) in (select value from json_each(?))`,
         [JSON.stringify(queryTerms)],
-      ],
-    ];
+      ]);
+    }
     if (!modelRows) {
+      transIdx = queries.length;
       queries.push([
         `select prose_term as proseTerm, code_term as codeTerm, p
          from translation_model where prose_term in (select value from json_each(?))`,
@@ -279,6 +299,7 @@ export async function resolveQueryTermWeights(root, task, {
       const ftsMatch = queryTerms
         .map((t) => `"${String(t).replaceAll('"', '""')}"`)
         .join(' OR ');
+      ftsIdx = queries.length;
       queries.push([
         `select s.path as path, f.path_tokens as pathTokens, f.symbol_names as symbolNames, f.body as body
          from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id
@@ -286,33 +307,36 @@ export async function resolveQueryTermWeights(root, task, {
         [ftsMatch],
       ]);
     }
-    const { results, error } = await readSqliteBatch(root, queries, { legacySql: null });
-    if (!error && Array.isArray(results)) {
-      identVocab = new Set((results[0] ?? []).map((r) => r.name).filter(Boolean));
-      const ftsResultIdx = modelRows ? 1 : 2;
-      if (!modelRows && results[1]) modelRows = results[1];
-      if (isVerbose && Array.isArray(results[ftsResultIdx])) {
-        pathStemVocab = new Set();
-        dirCountsByTerm = new Map();
-        const querySet = new Set(queryTerms);
-        for (const row of results[ftsResultIdx]) {
-          const path = String(row.path ?? '');
-          const slash = path.indexOf('/');
-          const topDir = slash > 0 ? path.slice(0, slash) : '.';
-          for (const pt of String(row.pathTokens ?? '').split(/\s+/)) {
-            if (pt && querySet.has(pt)) pathStemVocab.add(pt);
-          }
-          const seenInDoc = new Set();
-          const text = `${row.pathTokens ?? ''} ${row.symbolNames ?? ''} ${row.body ?? ''}`;
-          for (const tok of text.split(/\s+/)) {
-            if (tok && querySet.has(tok) && !seenInDoc.has(tok)) {
-              seenInDoc.add(tok);
-              let counts = dirCountsByTerm.get(tok);
-              if (!counts) {
-                counts = new Map();
-                dirCountsByTerm.set(tok, counts);
+    if (queries.length > 0) {
+      const { results, error } = await readSqliteBatch(root, queries, { legacySql: null });
+      if (!error && Array.isArray(results)) {
+        if (identIdx >= 0) {
+          identVocab = new Set((results[identIdx] ?? []).map((r) => r.name).filter(Boolean));
+        }
+        if (transIdx >= 0 && results[transIdx]) modelRows = results[transIdx];
+        if (ftsIdx >= 0 && Array.isArray(results[ftsIdx])) {
+          pathStemVocab ??= new Set();
+          dirCountsByTerm = new Map();
+          const querySet = new Set(queryTerms);
+          for (const row of results[ftsIdx]) {
+            const path = String(row.path ?? '');
+            const slash = path.indexOf('/');
+            const topDir = slash > 0 ? path.slice(0, slash) : '.';
+            for (const pt of String(row.pathTokens ?? '').split(/\s+/)) {
+              if (pt && querySet.has(pt)) pathStemVocab.add(pt);
+            }
+            const seenInDoc = new Set();
+            const text = `${row.pathTokens ?? ''} ${row.symbolNames ?? ''} ${row.body ?? ''}`;
+            for (const tok of text.split(/\s+/)) {
+              if (tok && querySet.has(tok) && !seenInDoc.has(tok)) {
+                seenInDoc.add(tok);
+                let counts = dirCountsByTerm.get(tok);
+                if (!counts) {
+                  counts = new Map();
+                  dirCountsByTerm.set(tok, counts);
+                }
+                counts.set(topDir, (counts.get(topDir) ?? 0) + 1);
               }
-              counts.set(topDir, (counts.get(topDir) ?? 0) + 1);
             }
           }
         }

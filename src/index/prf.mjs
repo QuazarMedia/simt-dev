@@ -16,15 +16,18 @@ const EXPANSION_WEIGHT = 0.3;
 const byScore = (a, b) => b.score - a.score || cmp(a.path, b.path);
 const round = (value) => Math.round(value * 1e6) / 1e6;
 
-function feedbackSources(ranking, edges, documents) {
+function feedbackSources(ranking, edges, documents, precomputedIncoming = null) {
   const paths = new Set(ranking.map(({ path }) => path));
-  const incoming = new Map();
-  for (const { src, dst } of edges) {
-    if (src === dst || !paths.has(dst)) continue;
-    const callers = incoming.get(dst) ?? new Set();
-    callers.add(src);
-    incoming.set(dst, callers);
-  }
+  const incoming = precomputedIncoming ?? (() => {
+    const map = new Map();
+    for (const { src, dst } of edges) {
+      if (src === dst || !paths.has(dst)) continue;
+      const callers = map.get(dst) ?? new Set();
+      callers.add(src);
+      map.set(dst, callers);
+    }
+    return map;
+  })();
   const hub = Math.max(8, Math.ceil(Math.sqrt(documents)));
   const eligible = ranking.filter(({ path, score }) =>
     score > 0 && !isTestPath(path) && (incoming.get(path)?.size ?? 0) < hub);
@@ -169,12 +172,24 @@ export async function searchWithFeedback(root, task, {
   }
 
   const index = graph ?? await readGraph(root);
-  const graphError = index.files.error ?? index.symbols.error ?? index.edges.error;
-  if (graphError) return unchanged('index-unavailable', graphError);
-  const resolvedAnchors = anchors ?? resolveEntityAnchors(task, index);
+  const cleanCsr = index.csrView && !index._dirtyFiles && !index._dirtyEdges ? index.csrView : null;
+  if (!cleanCsr) {
+    const graphError = index.files.error ?? index.symbols.error ?? index.edges.error;
+    if (graphError) return unchanged('index-unavailable', graphError);
+  }
+  const resolvedAnchors = anchors ?? resolveEntityAnchors(task, cleanCsr ? { files: [], csrView: cleanCsr } : index);
   const bareSymbolQuery = resolvedAnchors.size > 0 && String(task ?? '').trim().split(/\s+/).length === 1;
   if (hasTier1Anchor(resolvedAnchors) || bareSymbolQuery) return unchanged('exact-anchor');
-  const sources = feedbackSources(original, index.edges, index.files.length);
+  const useFastIncoming = Boolean(cleanCsr && !cleanCsr.hasEdgeKind('cochange') && cleanCsr.edgeKindsOnlyImportCall !== false);
+  const precomputedIncoming = useFastIncoming
+    ? cleanCsr.incomingCountsForTargets(original.map(({ path }) => path))
+    : null;
+  const sources = feedbackSources(
+    original,
+    precomputedIncoming ? [] : index.edges,
+    cleanCsr ? cleanCsr.fileCount : index.files.length,
+    precomputedIncoming,
+  );
   if (!sources.length) return unchanged('no-feedback-sources');
   const paths = sources.map(({ path }) => path);
   const evidence = fts === undefined ? await readFeedback(root, paths) : overlayFeedback(fts, paths);

@@ -164,11 +164,27 @@ export async function measureMapPhases({ root, graph, task, now = () => performa
     const value = await fn();
     return [value, now() - started];
   };
-  const paths = new Set(graph.files.map(({ path }) => path));
+  const cleanCsr = graph.csrView && !graph._dirtyFiles ? graph.csrView : null;
+  const paths = cleanCsr
+    ? { has: (p) => cleanCsr.hasPath(p), get size() { return cleanCsr.fileCount; }, [Symbol.iterator]: () => cleanCsr.paths[Symbol.iterator]() }
+    : new Set(graph.files.map(({ path }) => path));
   const fts = graph.nativeLexical ? undefined : graph.fieldedRows;
-  const [entityResult, entityMs] = await time(() => searchEntityCandidates(root, task, { ...graph, fts }));
+  const expectedBuild = graph.basis?.index?.build ?? cleanCsr?.meta?.build ?? null;
+  const expectedTree = graph.basis?.index?.tree ?? cleanCsr?.meta?.tree ?? null;
+  const [entityResult, entityMs] = await time(() => searchEntityCandidates(root, task, {
+    files: cleanCsr ? undefined : graph.files,
+    symbols: cleanCsr ? undefined : graph.symbols,
+    csrView: graph.csrView ?? null,
+    fts,
+    _sqliteSynced: graph._sqliteSynced,
+    _dirtyPathSet: graph._dirtyPathSet,
+    _overlayFiles: graph._overlayFiles,
+    _overlaySymbols: graph._overlaySymbols,
+    expectedBuild,
+    expectedTree,
+  }));
   const [lexicalResult, lexicalMs] = await time(async () => {
-    const rows = await searchFtsBm25F(root, task, { fts });
+    const rows = await searchFtsBm25F(root, task, { fts, expectedBuild, expectedTree, hydrateRows: false });
     const feedback = await searchWithFeedback(root, task, { ranking: rows, graph, anchors: entityResult.anchors, fts });
     return feedback.ranking.filter(({ path }) => paths.has(path));
   });
@@ -177,14 +193,28 @@ export async function measureMapPhases({ root, graph, task, now = () => performa
   const lexical = [...lexicalResult].map((row) => ({
     ...row, score: row.score + (phrases.get(row.path)?.score ?? 0), phrase: phrases.get(row.path)?.phrase ?? [],
   })).sort((a, b) => b.score - a.score || cmp(a.path, b.path));
-  const changes = [...(graph.cochange ?? []), ...graph.edges.filter(({ kind }) => kind === 'cochange')]
+  const edgeCochange = graph.csrView && !graph._dirtyEdges && !graph.csrView.hasEdgeKind('cochange')
+    ? []
+    : graph.edges.filter(({ kind }) => kind === 'cochange');
+  const changes = [...(graph.cochange ?? []), ...edgeCochange]
     .sort((a, b) => cmp(a.src, b.src) || cmp(a.dst, b.dst));
   const [directional, graphMs] = await time(() => {
-    const prepared = prepareMapStructure(graph);
+    const seedPaths = new Set([
+      ...exact.slice(0, 12).map(({ path }) => path),
+      ...lexical.slice(0, 12).map(({ path }) => path),
+    ]);
+    const prepared = graph.csrView && !graph._dirtyBinding
+      ? graph.csrView.seededSymbolStructure(seedPaths)
+      : prepareMapStructure(graph);
     return structuralHits(prepared, paths, exact, lexical);
   });
-  const [couplingResult, couplingMs] = await time(() =>
-    couplingHits(fts ?? [], changes, exact.length ? exact : lexical, paths));
+  const [couplingResult, couplingMs] = await time(() => {
+    const anchors = exact.length ? exact : lexical;
+    const precomputed = cleanCsr?.hasConceptualNeighbors
+      ? cleanCsr.conceptualPartners(new Set(anchors.slice(0, 3).map(({ path }) => path)), { limit: 60 })
+      : null;
+    return couplingHits(fts ?? [], changes, anchors, paths, precomputed);
+  });
   const [ranked, packMs] = await time(() => rrfFuse([
     { id: 'entity', weight: 3, items: exact },
     { id: 'bm25f', weight: 2, items: lexical },

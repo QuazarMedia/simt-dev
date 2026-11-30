@@ -417,7 +417,8 @@ function dirOfPath(path) {
 
 function subsystemCohesionDirs(files, seeds) {
   const dirSizes = new Map();
-  for (const { path } of files) {
+  for (const entry of files) {
+    const path = typeof entry === 'string' ? entry : entry.path;
     const dir = dirOfPath(path);
     if (dir) dirSizes.set(dir, (dirSizes.get(dir) ?? 0) + 1);
   }
@@ -453,9 +454,15 @@ export async function rankMapV2(root, graph, task, {
     ? (retrieval === 'v5' || !V5_OPT_IN_LEVERS.has(name))
     : leverSet.has(name));
   const stage1Limit = (key) => (leverOn('two-stage') ? STAGE1_CAPS[key] : LIMIT);
-  const allPaths = new Set(graph.files.map(({ path }) => path));
+  const cleanCsr = graph.csrView && !graph._dirtyFiles ? graph.csrView : null;
+  const allPaths = cleanCsr
+    ? { has: (p) => cleanCsr.hasPath(p), get size() { return cleanCsr.fileCount; }, [Symbol.iterator]: () => cleanCsr.paths[Symbol.iterator]() }
+    : new Set(graph.files.map(({ path }) => path));
   const decisions = new Map();
-  for (const file of graph.files) {
+  const decisionSource = cleanCsr
+    ? cleanCsr.decisionEntries().map(([path, decision]) => ({ path, decision }))
+    : graph.files;
+  for (const file of decisionSource) {
     if (!file.decision) continue;
     try {
       const decision = typeof file.decision === 'string' ? JSON.parse(file.decision) : file.decision;
@@ -499,6 +506,7 @@ export async function rankMapV2(root, graph, task, {
     ? await resolveQueryTermWeights(root, task, {
       stats: bundle.stats,
       symbols: graph.csrView && !graph._dirtySymbols ? null : graph.symbols,
+      csrView: graph.csrView && !graph._dirtySymbols ? graph.csrView : null,
       native: Boolean(graph.nativeLexical),
     })
     : null;
@@ -525,9 +533,9 @@ export async function rankMapV2(root, graph, task, {
     : fts;
   const entityCsr = graph.csrView && !graph._dirtySymbols ? graph.csrView : null;
   const entities = exactOnly
-    ? exactEntityCandidates(task, entityCsr ? { files: graph.files, csrView: entityCsr } : graph)
+    ? exactEntityCandidates(task, entityCsr ? { files: cleanCsr ? [] : graph.files, csrView: entityCsr } : graph)
     : await searchEntityCandidates(root, task, {
-      files: graph.files,
+      files: cleanCsr ? undefined : graph.files,
       symbols: entityCsr ? undefined : graph.symbols,
       csrView: entityCsr,
       fts: entityRows,
@@ -558,7 +566,7 @@ export async function rankMapV2(root, graph, task, {
     : (path) => allowPath(path) && !isMeta(path);
   const useFileGraphCsr = Boolean(graph.csrView && !graph._dirtyEdges && !graph._dirtySymbols);
   const fileGraph = rankByFileGraph({
-    files: graph.files,
+    files: useFileGraphCsr ? [] : graph.files,
     edges: useFileGraphCsr ? [] : graph.edges,
     symbols: useFileGraphCsr ? [] : graph.symbols,
     task,
@@ -662,7 +670,9 @@ export async function rankMapV2(root, graph, task, {
   const couplingAnchors = nonMeta(exact.length ? exact : lexical);
   const couplingSources = new Set(couplingAnchors.slice(0, 3).map(({ path }) => path));
   const nativePartnersPromise = coupling && graph.nativeLexical && couplingSources.size
-    ? nativeConceptualPartners(root, couplingSources)
+    ? (cleanCsr?.hasConceptualNeighbors
+      ? Promise.resolve(cleanCsr.conceptualPartners(couplingSources, { limit: 60 }))
+      : nativeConceptualPartners(root, couplingSources))
     : null;
   const useCommitSeeds = leverOn('commit-walk') || leverOn('hyper-walk') || leverOn('query-terms');
   const commitIrPromise = commitIr
@@ -745,13 +755,13 @@ export async function rankMapV2(root, graph, task, {
   ]);
   const commitHits = Array.isArray(commitIrResult) ? commitIrResult : (commitIrResult?.hits ?? []);
   let hitsMap = rawHits;
-  if (hitsWalk && (!hitsMap || !hitsMap.size) && graph.files?.length) {
+  if (hitsWalk && (!hitsMap || !hitsMap.size) && (cleanCsr ? cleanCsr.fileCount : graph.files?.length)) {
     hitsMap = computeHitsScores(graph.files, graph.edges ?? [], { root });
   }
   const walkIntent = hitsWalk
     ? (/\b(?:wiring|wire|entrypoint|dispatch(?:er)?|command|registry|route)\b/i.test(task) ? 'wiring' : classifyTask(task).kind)
     : 'default';
-  const cohesionDirs = hitsWalk ? subsystemCohesionDirs(graph.files ?? [], exact.length ? exact : lexical) : null;
+  const cohesionDirs = hitsWalk ? subsystemCohesionDirs(cleanCsr ? cleanCsr.paths : (graph.files ?? []), exact.length ? exact : lexical) : null;
   const tier1Paths = new Set(tier1.map(({ path }) => path));
   const effectiveLexical = hitsWalk && hitsMap && walkIntent === 'bugfix'
     ? lexical.map((row) => (hitsMap.get(row.path)?.barrel && !tier1Paths.has(row.path)
@@ -874,7 +884,9 @@ export async function rankMapV2(root, graph, task, {
     }
   }
   if (leverOn('gam-ranker') && loadedRanker?.adopted && loadedRanker?.model) {
-    const filesByPath = new Map((graph.files ?? []).map((f) => [f.path, f]));
+    const filesByPath = cleanCsr
+      ? { get: (p) => cleanCsr.fileInfo(p) }
+      : new Map((graph.files ?? []).map((f) => [f.path, f]));
     const preCompletions = loadedGrammar.length > 0
       ? completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3 })
       : [];

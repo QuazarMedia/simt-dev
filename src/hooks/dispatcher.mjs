@@ -31,7 +31,7 @@ import { readManifest } from '../projection/manifest.mjs';
 import { CLI } from '../name.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
 import { assertVersionPin } from '../package-version.mjs';
-import { recordRun } from '../ledger/index.mjs';
+import { createTreeSnapshotter, emitGateStarted, gateConfigDigest, recordRun } from '../ledger/index.mjs';
 import { renderFindings, scanStaged } from '../secrets.mjs';
 import { git, gitPaths, gitText } from '../sys/git.mjs';
 import { ZERO_SHA, parsePushedRefs, resolveAlreadyPassedSkip, resolveNonCodeSkip } from './push-skip.mjs';
@@ -541,6 +541,7 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
   const results = [];
   // What the format gate rewrote, so restage touches those files and nothing else.
   let formatted = [];
+  const treeSnapshotter = createTreeSnapshotter(root);
 
   for (const name of declared) {
     const gate = getGate(name, commands);
@@ -568,7 +569,12 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
     // and the reason line differ. The re-run lever comes first - it is a subset of what
     // the threshold path runs - and a `null` row from either falls through to the next
     // path, ending at the full suite: more runs, never fewer.
-    const focusedCtx = { root, ledgerRoot, spec: manifest?.test?.runner ?? null, name, adr: gate.adr, subjectRevision, toolchain: toolchainIdentity(runner) };
+    const focusedCtx = {
+      root, ledgerRoot, spec: manifest?.test?.runner ?? null, name, adr: gate.adr,
+      subjectRevision, toolchain: toolchainIdentity(runner), phase: event,
+      treeSnapshot: (skipTest === null && (rerun !== null || focusTest !== null) && name === 'test')
+        ? await treeSnapshotter.get() : null,
+    };
     if (rerun !== null && name === 'test') {
       const ms = gateTimeoutMs(timeouts, name);
       const row = await rerunGate({ ...focusedCtx, timeoutMs: ms === 0 ? focusedRunTimeoutMs() : ms, rerun });
@@ -617,13 +623,12 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
     // declared command for this name takes the shell path below instead.
     if (resolution.builtin !== undefined) {
       const startedBuiltin = Date.now();
-      // The manifest's per-builtin options, where a builtin has any: the secret
-      // scan takes its ignore globs from gates.secretScan.
-      const outcome = await runBuiltinGate(resolution.builtin, {
-        root,
-        staged,
-        options: { ...(manifest?.gates?.secretScan ?? {}), ...(diffRange ? { range: diffRange } : {}) },
-      });
+      const snapshot = await treeSnapshotter.get();
+      const builtinOpts = { ...(manifest?.gates?.secretScan ?? {}), ...(diffRange ? { range: diffRange } : {}) };
+      const configDigest = gateConfigDigest({ gate: name, builtin: resolution.builtin, options: builtinOpts });
+      await emitGateStarted(ledgerRoot, { tree: snapshot?.worktreeTree ?? null, cmd: `builtin:${resolution.builtin}`, gate: name, kind: 'builtin', phase: event, gateConfigDigest: configDigest });
+      // The manifest's per-builtin options, where a builtin has any.
+      const outcome = await runBuiltinGate(resolution.builtin, { root, staged, options: builtinOpts });
       try {
         await recordRun(ledgerRoot, {
           cmd: `builtin:${resolution.builtin}`,
@@ -636,6 +641,8 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
           revision: subjectRevision,
           toolchain: toolchainIdentity(null),
           outcome: outcome.ok ? 'passed' : 'failed',
+          phase: event, gateConfigDigest: configDigest,
+          ...(snapshot?.worktreeTree ? { worktreeTree: snapshot.worktreeTree, indexTree: snapshot.indexTree } : {}),
         });
       } catch {
         // Recorded by absence: the next evidence read for this tree has no line.
@@ -687,8 +694,15 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
     }
 
     const timeoutMs = gateTimeoutMs(timeouts, name);
+    const cmd = typeof resolution.command === 'string' ? resolution.command : resolution.argv.join(' ');
+    const kind =
+      name === 'test' || name === 'coverage' ? 'test' : name === 'lint' ? 'lint' : name === 'format' ? 'format' : (gate.kind ?? name);
+    const snapshot = await treeSnapshotter.get();
+    const configDigest = gateConfigDigest({ gate: name, kind, cmd, cwd: cwd !== root ? cwd : null, staged: gate.kind === 'staged' });
+    await emitGateStarted(ledgerRoot, { tree: snapshot?.worktreeTree ?? null, cmd, gate: name, kind, phase: event, gateConfigDigest: configDigest });
     const started = Date.now();
     const outcome = await runGate(resolution, cwd, timeoutMs);
+    if (gate.kind === 'staged') treeSnapshotter.invalidate();
     // A gate that ran out of time is not a pass, whatever code its process managed to
     // exit with: a child that traps SIGTERM and exits 0 used to reach the pass path and
     // leave a green ledger line for a run the bound had already failed.
@@ -706,12 +720,6 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
     // The ledger is not the gate. A tree that cannot be named leaves no line, and the
     // claim check then finds nothing, which is the direction that cannot invent a run.
     try {
-      const cmd = typeof resolution.command === 'string' ? resolution.command : resolution.argv.join(' ');
-      // The evidence claim needs the gate and its kind: a passing secret-scan is
-      // not a passing test run. Coverage proves tests; anything
-      // else keeps its own kind or the gate name.
-      const kind =
-        name === 'test' || name === 'coverage' ? 'test' : name === 'lint' ? 'lint' : name === 'format' ? 'format' : (gate.kind ?? name);
       await recordRun(ledgerRoot, {
         cmd,
         exit: recordedExit,
@@ -727,6 +735,8 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
         toolchain: toolchainIdentity(runner),
         ...(cwd !== root ? { cwd } : {}),
         outcome: outcome.timedOut ? 'timeout' : passed ? 'passed' : 'failed',
+        phase: event, gateConfigDigest: configDigest,
+        ...(snapshot?.worktreeTree ? { worktreeTree: snapshot.worktreeTree, indexTree: snapshot.indexTree } : {}),
       });
     } catch {
       // Recorded by absence: the next evidence read for this tree has no line.

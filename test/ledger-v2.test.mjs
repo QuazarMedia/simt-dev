@@ -97,3 +97,124 @@ test('a ledger past the ceiling archives the older half and keeps the newest', a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('GH04: atomic rotateLedger survives concurrent calls without truncating or leaving temp files', async () => {
+  const { readdir } = await import('node:fs/promises');
+  const root = await repo();
+  try {
+    const lines = Array.from({ length: 12 }, (_, i) =>
+      JSON.stringify({ v: 2, tree: `t${i}`, exit: 0, cmd: `run ${i}` }),
+    );
+    await mkdir(join(root, '.simt', 'local'), { recursive: true });
+    await writeFile(join(root, LEDGER_FILE), `${lines.join('\n')}\n`);
+    await Promise.all([
+      rotateLedger(root, { maxLines: 6 }),
+      rotateLedger(root, { maxLines: 6 }),
+      rotateLedger(root, { maxLines: 6 }),
+    ]);
+    const keptText = await readFile(join(root, LEDGER_FILE), 'utf8');
+    const kept = keptText.trim().split('\n');
+    assert.ok(kept.length >= 1, 'ledger was truncated');
+    for (const raw of kept) assert.doesNotThrow(() => JSON.parse(raw));
+    const files = await readdir(join(root, '.simt', 'local'));
+    assert.deepEqual(files.filter((f) => f.includes('.tmp-')), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('GH04: SHA-256 object IDs and precomputed tree snapshots + phase/gateConfigDigest work end-to-end', async () => {
+  const { createTreeSnapshotter, gateConfigDigest, isGitOid } = await import('../src/ledger/index.mjs');
+  const { parsePushedRefs } = await import('../src/hooks/push-skip.mjs');
+  const { runGates } = await import('../src/hooks/dispatcher.mjs');
+  const sha256a = 'a'.repeat(64);
+  const sha256b = 'b'.repeat(64);
+  assert.equal(isGitOid(sha256a), true);
+  assert.equal(isGitOid('c'.repeat(40)), true);
+  assert.equal(isGitOid('c'.repeat(39)), false);
+  const parsed = parsePushedRefs(`refs/heads/main ${sha256a} refs/heads/main ${sha256b}\n`);
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.refs[0].localSha, sha256a);
+
+  const root = await repo();
+  try {
+    const snap = createTreeSnapshotter(root);
+    const first = await snap.get();
+    const second = await snap.get();
+    assert.strictEqual(first, second, 'phase-shared tree snapshot reused the same promise/result');
+
+    const line = await recordRun(root, {
+      cmd: 'npm test',
+      exit: 0,
+      ms: 5,
+      output: 'ok',
+      gate: 'test',
+      kind: 'test',
+      worktreeTree: sha256a,
+      indexTree: sha256b,
+      phase: 'pre-commit',
+      gateConfigDigest: gateConfigDigest({ cmd: 'npm test' }),
+    });
+    assert.equal(line.tree, sha256a);
+    assert.equal(line.indexTree, sha256b);
+    assert.equal(line.phase, 'pre-commit');
+    assert.match(line.gateConfigDigest, /^sha256-/);
+
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({ name: 'fx', scripts: { lint: 'exit 0', test: 'exit 0' } }),
+    );
+    await writeFile(
+      join(root, 'simt.json'),
+      JSON.stringify({ id: 'fx', gates: { preCommit: ['lint', 'test'], prePush: [] } }),
+    );
+    await git(['-C', root, 'add', 'package.json', 'simt.json']);
+    const run = await runGates('pre-commit', {
+      root,
+      manifest: { gates: { preCommit: ['lint', 'test'], prePush: [] } },
+    });
+    assert.equal(run.failed, false);
+    const { events } = await readEvents(root);
+    const started = events.filter((e) => e.kind === 'gate.started');
+    const finished = events.filter((e) => e.kind === 'gate.finished');
+    assert.equal(started.length, 2);
+    assert.ok(finished.length >= 3);
+    assert.deepEqual(started.map((e) => e.data.gate), ['lint', 'test']);
+    assert.ok(started.every((e) => e.data.phase === 'pre-commit' && typeof e.data.gateConfigDigest === 'string'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('GH04: resolveAlreadyPassedSkip tolerates older corrupt lines and refuses corrupt tail lines', async () => {
+  const { inspectAlreadyPassedSkip, resolveAlreadyPassedSkip } = await import('../src/hooks/push-skip.mjs');
+  const root = await repo();
+  try {
+    const tree = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+    await mkdir(join(root, '.simt', 'local'), { recursive: true });
+    // Older corrupt line followed by clean passing run for HEAD tree: tolerated with warning.
+    const passLine = JSON.stringify({
+      v: 2,
+      tree,
+      subjectTree: tree,
+      exit: 0,
+      gate: 'test',
+      kind: 'test',
+      cmd: 'npm test',
+      outcome: 'passed',
+    });
+    await writeFile(join(root, LEDGER_FILE), `{corrupt old line\n${passLine}\n`);
+    const tolerated = await inspectAlreadyPassedSkip(root, 'HEAD');
+    assert.ok(tolerated.skip !== null);
+    assert.equal(tolerated.warnings.length, 1);
+
+    // Corrupt line AFTER the passing run: refused fail-closed with diagnostic.
+    await writeFile(join(root, LEDGER_FILE), `${passLine}\n{corrupt tail line\n`);
+    const refused = await inspectAlreadyPassedSkip(root, 'HEAD');
+    assert.equal(refused.skip, null);
+    assert.match(refused.diagnostic, /corrupt ledger tail record/);
+    assert.equal(await resolveAlreadyPassedSkip(root, 'HEAD'), null);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

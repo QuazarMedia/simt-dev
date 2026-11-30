@@ -5,8 +5,8 @@
 // left unstaged. Editing any file afterwards produces a different tree, so the old line
 // no longer proves anything about what is on disk now.
 
-import { createHash } from 'node:crypto';
-import { appendFile, copyFile, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { appendFile, copyFile, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -17,7 +17,7 @@ import {
   recordFailThenFix,
 } from '../memory/lessons.mjs';
 import { TREE_EXCLUDES, localRel, readStateFile } from '../state.mjs';
-import { appendEvent } from '../state/events.mjs';
+import { appendEvent, noteEvent } from '../state/events.mjs';
 import { LEDGER_FILE_LEGACY, LEDGER_FILE_REL } from '../name.mjs';
 import { git, gitText } from '../sys/git.mjs';
 
@@ -108,6 +108,53 @@ async function ignoredSet(root, paths) {
   }
 }
 
+export const GIT_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+export const ZERO_OID_RE = /^0{40}(?:0{24})?$/;
+
+export function isGitOid(value) {
+  return typeof value === 'string' && GIT_OID_RE.test(value);
+}
+
+export function isZeroOid(value) {
+  return typeof value === 'string' && ZERO_OID_RE.test(value);
+}
+
+export function gateConfigDigest(config) {
+  return `sha256-${createHash('sha256').update(JSON.stringify(config ?? null)).digest('hex').slice(0, 16)}`;
+}
+
+export function createTreeSnapshotter(root) {
+  let pending = null;
+  return {
+    get() {
+      if (pending === null) {
+        pending = Promise.all([
+          treeId(root).catch(() => null),
+          indexTreeId(root).catch(() => null),
+        ]).then(([worktreeTree, indexTree]) => ({ worktreeTree, indexTree }));
+      }
+      return pending;
+    },
+    invalidate() {
+      pending = null;
+    },
+  };
+}
+
+export async function emitGateStarted(ledgerRoot, { tree = null, cmd = null, gate = null, kind = null, phase = null, gateConfigDigest: digest = null }) {
+  return noteEvent(ledgerRoot, {
+    kind: 'gate.started',
+    tree,
+    subject: typeof cmd === 'string' ? cmd : null,
+    data: {
+      ...(gate === null ? {} : { gate }),
+      ...(kind === null ? {} : { kind }),
+      ...(phase === null ? {} : { phase }),
+      ...(digest === null ? {} : { gateConfigDigest: digest }),
+    },
+  });
+}
+
 /**
  * Append one run. The output itself is not stored: the digest is enough to notice a
  * change, and a ledger that kept logs would keep whatever the command printed.
@@ -118,7 +165,7 @@ async function ignoredSet(root, paths) {
 export async function indexTreeId(root) {
   try {
     const tree = await gitText(root, ['write-tree']);
-    return /^[0-9a-f]{40}$/.test(tree) ? tree : null;
+    return isGitOid(tree) ? tree : null;
   } catch {
     return null;
   }
@@ -126,17 +173,44 @@ export async function indexTreeId(root) {
 
 export async function recordRun(
   root,
-  { cmd, exit, ms, output, gate = null, kind = null, subject = null, revision = null, toolchain = null, cwd = null, outcome = null, verification = null, failedTests = null },
+  {
+    cmd,
+    exit,
+    ms,
+    output,
+    gate = null,
+    kind = null,
+    subject = null,
+    revision = null,
+    toolchain = null,
+    cwd = null,
+    outcome = null,
+    verification = null,
+    failedTests = null,
+    worktreeTree: givenWorktreeTree = undefined,
+    indexTree: givenIndexTree = undefined,
+    phase = null,
+    gateConfigDigest: configDigest = null,
+    tailEntries = 500,
+    tailBytes = 256 * 1024,
+    rotateAboveBytes = 512 * 1024,
+  },
 ) {
-  const { entries: prior } = await readLedger(root).catch(() => ({ entries: [] }));
+  const { entries: prior } = await readLedgerTail(root, { entries: tailEntries, bytes: tailBytes }).catch(() => ({ entries: [] }));
   // The tree the gate RAN ON, which is not always the tree the ledger lives in. A
   // pre-push gate executes in a scratch worktree at the pushed revision; computing the
   // subject from `root` recorded the caller's checkout instead, so the skip query matched
   // a tree no gate had run against - the defect this binding prevents. `tree` keeps
   // its old meaning for readers that predate `subjectTree`.
   const subjectRoot = subject ?? root;
-  const worktreeTree = verification?.evidence?.subject?.tree ?? await treeId(subjectRoot);
-  const indexTree = verification === null ? await indexTreeId(subjectRoot) : null;
+  const worktreeTree =
+    typeof givenWorktreeTree === 'string'
+      ? givenWorktreeTree
+      : (verification?.evidence?.subject?.tree ?? (await treeId(subjectRoot)));
+  const indexTree =
+    givenIndexTree !== undefined
+      ? givenIndexTree
+      : (verification === null ? await indexTreeId(subjectRoot) : null);
   const line = {
     v: 2,
     ts: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
@@ -146,6 +220,8 @@ export async function recordRun(
     ...(indexTree !== null ? { indexTree } : {}),
     ...(typeof gate === 'string' ? { gate } : {}),
     ...(typeof kind === 'string' ? { kind } : {}),
+    ...(typeof phase === 'string' || typeof phase === 'number' ? { phase } : {}),
+    ...(typeof configDigest === 'string' ? { gateConfigDigest: configDigest } : {}),
     // Where an execution is named, it is named here rather than inferred from where the
     // line was written: the revision is the pushed commit, the toolchain is what ran it,
     // and the outcome distinguishes a clean exit from a timeout that happened to exit 0.
@@ -171,14 +247,20 @@ export async function recordRun(
       : {}),
   };
   await mkdir(join(root, '.simt', 'local'), { recursive: true });
-  await appendFile(join(root, LEDGER_FILE), `${JSON.stringify(line)}\n`);
+  const ledgerPath = join(root, LEDGER_FILE);
+  await appendFile(ledgerPath, `${JSON.stringify(line)}\n`);
   // The same record in the log every other store writes to : a tailing consumer has
   // one file to follow, and a ledger line lost to rotation is still recoverable here.
   await appendEvent(root, {
     kind: 'gate.finished',
     tree: worktreeTree,
     subject: typeof cmd === 'string' ? cmd : null,
-    data: { ...(gate === null ? {} : { gate }), ...(kind === null ? {} : { kind }), line },
+    data: {
+      ...(gate === null ? {} : { gate }),
+      ...(kind === null ? {} : { kind }),
+      ...(phase === null || phase === undefined ? {} : { phase }),
+      line,
+    },
   });
 
   if (exit === 0 && typeof cmd === 'string') {
@@ -196,7 +278,10 @@ export async function recordRun(
     }
   }
 
-  await rotateLedger(root).catch(() => {});
+  const st = await stat(ledgerPath).catch(() => null);
+  if (st !== null && st.size >= rotateAboveBytes) {
+    await rotateLedger(root).catch(() => {});
+  }
   return line;
 }
 
@@ -212,39 +297,75 @@ export async function recordRun(
  * offset lands mid-line and half a JSON object is not evidence.
  */
 export async function readLedgerTail(root, { entries = 200, bytes = 128 * 1024 } = {}) {
-  const path = join(root, LEDGER_FILE);
+  const candidates = [join(root, LEDGER_FILE), join(root, LEDGER_FILE_LEGACY)];
   let text = '';
   let partial = false;
-  try {
-    const st = await stat(path);
-    const start = Math.max(0, st.size - bytes);
-    partial = start > 0;
-    const handle = await open(path, 'r');
+  let found = false;
+  for (const path of candidates) {
     try {
-      const buffer = Buffer.alloc(st.size - start);
-      await handle.read(buffer, 0, buffer.length, start);
-      text = buffer.toString('utf8');
-    } finally {
-      await handle.close();
+      const st = await stat(path);
+      const start = Math.max(0, st.size - bytes);
+      partial = start > 0;
+      const handle = await open(path, 'r');
+      try {
+        const buffer = Buffer.alloc(st.size - start);
+        await handle.read(buffer, 0, buffer.length, start);
+        text = buffer.toString('utf8');
+      } finally {
+        await handle.close();
+      }
+      found = true;
+      break;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
     }
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    return { entries: [], errors: [], partial: false };
+  }
+  if (!found) {
+    return { entries: [], errors: [], partial: false, diagnostics: [], entryLineIndices: [] };
   }
   const lines = text.split('\n').filter((line) => line.trim() !== '');
   if (partial && lines.length > 0) lines.shift();
   const parsed = [];
+  const entryLineIndices = [];
   const errors = [];
-  for (const raw of lines) {
+  const diagnostics = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i];
     try {
       const line = JSON.parse(raw);
-      if (typeof line.tree === 'string' && typeof line.exit === 'number') parsed.push(line);
-      else errors.push('a line has no tree or exit');
+      if (typeof line.tree === 'string' && typeof line.exit === 'number') {
+        parsed.push(line);
+        entryLineIndices.push(i);
+      } else {
+        const message = 'a line has no tree or exit';
+        errors.push(message);
+        diagnostics.push({ lineIndex: i, raw, message });
+      }
     } catch (error) {
-      errors.push(`a line does not parse (${error.message})`);
+      const message = `a line does not parse (${error.message})`;
+      errors.push(message);
+      diagnostics.push({ lineIndex: i, raw, message });
     }
   }
-  return { entries: parsed.slice(-entries), errors, partial };
+  const sliceStart = Math.max(0, parsed.length - entries);
+  return {
+    entries: parsed.slice(sliceStart),
+    errors,
+    partial,
+    diagnostics,
+    entryLineIndices: entryLineIndices.slice(sliceStart),
+  };
+}
+
+async function atomicWriteFile(target, content) {
+  const tmp = `${target}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    await writeFile(tmp, content, 'utf8');
+    await rename(tmp, target);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 /**
@@ -269,8 +390,8 @@ export async function rotateLedger(root, { maxLines = 5000 } = {}) {
   const keep = Math.max(1, Math.floor(maxLines / 2));
   const archived = lines.slice(0, lines.length - keep);
   const kept = lines.slice(lines.length - keep);
-  await writeFile(join(root, `${LEDGER_FILE}.1`), `${archived.join('\n')}\n`, 'utf8');
-  await writeFile(path, `${kept.join('\n')}\n`, 'utf8');
+  await atomicWriteFile(join(root, `${LEDGER_FILE}.1`), `${archived.join('\n')}\n`);
+  await atomicWriteFile(path, `${kept.join('\n')}\n`);
   return { rotated: true, archived: archived.length, kept: kept.length };
 }
 

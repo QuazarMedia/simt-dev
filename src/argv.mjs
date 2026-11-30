@@ -169,6 +169,8 @@ export const BOOL_FLAGS = new Set([
   'verify-sha',
   // plan batch: ignore lane conflicts against active slices/worktrees when scheduling.
   'allow-busy-lane',
+  // slice finish: transition into the review state instead of Complete.
+  'review',
 ]);
 
 export const VALUE_FLAGS = new Set([
@@ -319,6 +321,8 @@ export const VALUE_FLAGS = new Set([
   // prompt text. A value, because the derived slug is a guess a reader may want to
   // pin, and a flag without a value would not say what to name the slice.
   'id',
+  // slice finish: override the generated ADR-230 commit message.
+  'message',
 ]);
 
 /**

@@ -295,7 +295,7 @@ export async function scanStaged(root, options = {}) {
     // what the repository asked for.
     stdout = await git(root, [
       'diff',
-      '--cached',
+      ...(typeof options.range === 'string' && options.range !== '' ? [options.range] : ['--cached']),
       '--no-ext-diff',
       '--no-textconv',
       '--text',

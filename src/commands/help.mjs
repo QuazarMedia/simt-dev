@@ -478,7 +478,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --test <cmd>            plan done / slice finish: the test command that closes the row
 --note <text>           plan done: free-text annotation recorded in the evidence column
 --verify-sha            plan done: verify that the given commit SHA exists in git
---state <name>          plan done: target state (default: Complete)
+--state <name>          plan done / slice finish: target state (default: Complete)
 --force                 plan archive: close a document that still has rows open. The
                         refusal is the default, because an archived unfinished
                         document stops being counted as work
@@ -493,8 +493,10 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         not edit the same file
 --doc <name>            plan next|done / slice start|finish|abandon: disambiguate a slice id shared across two
                         tracked documents by naming the one you mean
---strategy <name>       plan next|batch: deterministic ranking strategy among ready slices
-                        (order, critical-path, unblock, tier-first)
+--strategy <name>       plan next|batch: selection strategy (order, critical-path, unblock, tier-first);
+                        slice finish: landing strategy (merge, squash, ff-only, branch)
+--review                slice finish: transition into the review state and emit a review summary
+--message <text>        slice finish: override the generated ADR-230 commit message
 --capacity <n>          plan batch: maximum number of conflict-free slices to select (default: 4)
 --allow-busy-lane       plan batch: allow selecting slices in lanes with an active slice or worktree
 --format <kind>         plan graph: output format (text, mermaid, json)

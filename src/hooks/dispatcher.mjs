@@ -163,7 +163,7 @@ function describeShape(value) {
  *   push is being classified (every other event, a manual run with no stdin)
  * @returns {Promise<{event: string, gates: object[], failed: boolean}>}
  */
-export async function runGates(event, { root, manifest, pushed }) {
+export async function runGates(event, { root, manifest, pushed, files = null, diffRange = null }) {
   const key = DEFAULT_EVENTS[event];
   if (key === undefined) {
     return { event, gates: [], failed: true, error: `unknown hook event ${event}` };
@@ -176,7 +176,7 @@ export async function runGates(event, { root, manifest, pushed }) {
 
   const prepared = prepareDeclaration(manifest, key, event);
   if (prepared.result) return prepared.result;
-  return runGatesAt(event, { root, ledgerRoot: root, manifest, declared: prepared.declared, key });
+  return runGatesAt(event, { root, ledgerRoot: root, manifest, declared: prepared.declared, key, files, diffRange });
 }
 
 /**
@@ -506,7 +506,7 @@ async function runPushTarget(root, callerManifest, target, pushed, notes) {
  *   before the threshold path would run
  * @returns {Promise<{event: string, gates: object[], failed: boolean}>}
  */
-async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, skipTest = null, focusTest = null, rerun = null, subjectRevision = null }) {
+async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, skipTest = null, focusTest = null, rerun = null, subjectRevision = null, files = null, diffRange = null }) {
   const pkg = await readPkg(root);
   // the runner is committed evidence (lockfile, then `packageManager`),
   // resolved once per hook run so every script gate spawns the same manager.
@@ -526,8 +526,8 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
       packageManager: typeof pkg.packageManager === 'string' ? pkg.packageManager : null,
     }).id;
   }
-  const staged = event === 'pre-commit' ? await stagedFiles(root) : [];
-  const unstaged = event === 'pre-commit' ? await unstagedFiles(root) : new Set();
+  const staged = files !== null ? files : (event === 'pre-commit' ? await stagedFiles(root) : []);
+  const unstaged = files !== null ? new Set() : (event === 'pre-commit' ? await unstagedFiles(root) : new Set());
   const commands = manifest?.gates?.commands;
   // `gates.cwd` is a separate map rather than a second shape for `gates.commands`.
   // A monorepo needs the gate to run inside one package, and the reader declaring it
@@ -619,7 +619,11 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
       const startedBuiltin = Date.now();
       // The manifest's per-builtin options, where a builtin has any: the secret
       // scan takes its ignore globs from gates.secretScan.
-      const outcome = await runBuiltinGate(resolution.builtin, { root, staged, options: manifest?.gates?.secretScan });
+      const outcome = await runBuiltinGate(resolution.builtin, {
+        root,
+        staged,
+        options: { ...(manifest?.gates?.secretScan ?? {}), ...(diffRange ? { range: diffRange } : {}) },
+      });
       try {
         await recordRun(ledgerRoot, {
           cmd: `builtin:${resolution.builtin}`,
@@ -754,7 +758,7 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
   // the add fail, the catch swallowed it, and the hook reported success while the
   // commit recorded unformatted bytes. It also claimed to have re-staged files
   // whenever anything was staged, formatted or not.
-  if (results.some((r) => r.name === 'format' && r.status === 'passed')) {
+  if (files === null && results.some((r) => r.name === 'format' && r.status === 'passed')) {
     const outcome = await restage(root, formatted);
     if (outcome.error) {
       results.push({

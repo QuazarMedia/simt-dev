@@ -172,7 +172,7 @@ export const SPEC = [
   { path: 'skills show', usage: '<name>', mcp: { name: 'skills_show', flags: [] }, summary: 'one skill packet', flags: ["all"], },
   { path: 'skills why', usage: '<name>', mcp: { name: 'skills_why', flags: [] }, summary: 'which skill covers a task', flags: ["all","task"], },
   { path: 'slice abandon', usage: '<id> [--doc <name>] --yes', summary: 'remove a slice worktree, delete its branch, and return the row', writes: 'repo', aliases: ['plan abandon'], flags: ["yes","doc","session","test","type"], },
-  { path: 'slice finish', usage: '<id> [--doc <name>] --yes', summary: 'run the gates, commit or land the slice, record it, merge it and remove its worktree', writes: 'repo', aliases: ['plan finish'], flags: ["yes","doc","session","test","type"], },
+  { path: 'slice finish', usage: '<id> [--doc <name>] [--strategy merge|squash|ff-only|branch] [--review] [--state <name>] [--message <text>] --yes', summary: 'run the gates, commit or land the slice, record it, merge it and remove its worktree', writes: 'repo', aliases: ['plan finish'], flags: ["yes","dry-run","doc","strategy","review","state","message","session","test","type"], values: { strategy: ['merge', 'squash', 'ff-only', 'branch'] }, },
   // Both halves write, so a bare `slice` has no read to default to.
   // `start` is the default because with the id it is missing it fails with a usage error
   // before anything is created - the one default here that cannot mutate.

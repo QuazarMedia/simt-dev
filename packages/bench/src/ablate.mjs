@@ -35,6 +35,7 @@ export {
   PROMOTION_GATE_BARS,
   SATURATED_STRATA,
   V4_RETRIEVAL_ARMS,
+  V5_RETRIEVAL_ARMS,
   benjaminiHochberg,
   buildRegressionLedger,
   evaluateRetrievalGates,

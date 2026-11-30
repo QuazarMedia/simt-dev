@@ -617,11 +617,12 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = V3_BM25F_
       hits: withReadError(scoreFtsBm25F(fts, task, { fields, stats }), fts.error),
       rows: fts,
       stats,
+      fields,
       error: fts.error ?? null,
     };
   }
   const terms = fieldQueryTerms(task);
-  if (!terms.length) return { hits: [], rows: [], stats: null, error: null };
+  if (!terms.length) return { hits: [], rows: [], stats: null, fields, error: null };
   let columns = BM25F_FIELDS;
   let weights = BM25F_WEIGHTS;
   let activeFields = fields;
@@ -650,32 +651,32 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = V3_BM25F_
     columns = V3_BM25F_FIELDS;
     weights = V3_BM25F_WEIGHTS;
     activeFields = fields.filter((name) => columns.includes(name));
-    if (!activeFields.length) return { hits: [], rows: [], stats: null, error: null };
+    if (!activeFields.length) return { hits: [], rows: [], stats: null, fields: activeFields, error: null };
     ({ results, error } = await runBatch());
   }
   if (error && String(error.message ?? error).includes('no such column')) {
     columns = LEGACY_BM25F_FIELDS;
     weights = LEGACY_BM25F_WEIGHTS;
     activeFields = fields.filter((name) => columns.includes(name));
-    if (!activeFields.length) return { hits: [], rows: [], stats: null, error: null };
+    if (!activeFields.length) return { hits: [], rows: [], stats: null, fields: activeFields, error: null };
     ({ results, error } = await runBatch());
   }
   if (error) {
     if (String(error.message ?? error).includes('no such column')) {
-      return { hits: [], rows: [], stats: null, error: null };
+      return { hits: [], rows: [], stats: null, fields: activeFields, error: null };
     }
-    return { hits: withReadError([], error), rows: [], stats: null, error };
+    return { hits: withReadError([], error), rows: [], stats: null, fields: activeFields, error };
   }
   const metaMap = new Map((results?.[0] ?? []).map(({ key, value }) => [key, value]));
-  if (metaMap.get('fts_fields') !== '1') return { hits: [], rows: [], stats: null, error: null };
+  if (metaMap.get('fts_fields') !== '1') return { hits: [], rows: [], stats: null, fields: activeFields, error: null };
   const candidateRows = results?.[1] ?? [];
-  if (!candidateRows.length) return { hits: [], rows: [], stats: null, error: null };
+  if (!candidateRows.length) return { hits: [], rows: [], stats: null, fields: activeFields, error: null };
   const rawStats = metaMap.get('fts_field_stats');
   const parsedStats = rawStats ? JSON.parse(rawStats) : null;
   if (!parsedStats) {
     const [sql, params] = fieldSearchStatement(terms, activeFields, { columns, weights });
     const fallback = await readSqliteRows(root, sql, params, { legacySql: null });
-    return { hits: withReadError(bestFieldHits(fallback.rows), fallback.error), rows: candidateRows, stats: null, error: fallback.error ?? null };
+    return { hits: withReadError(bestFieldHits(fallback.rows), fallback.error), rows: candidateRows, stats: null, fields: activeFields, error: fallback.error ?? null };
   }
   const df = terms.map((_, index) => results?.[2 + index]?.[0]?.df ?? 0);
   const cfRows = includeTermStats ? (results?.[2 + terms.length] ?? []) : [];
@@ -688,6 +689,7 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = V3_BM25F_
     hits: scoreFtsBm25F(candidateRows, task, { fields: activeFields, stats: fullStats }),
     rows: candidateRows,
     stats: fullStats,
+    fields: activeFields,
     error: null,
   };
 }

@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+
+import { BM25F_FIELDS, V3_BM25F_FIELDS, scoreFtsBm25F } from '../src/index/bm25f.mjs';
+import { RANKER_ADOPTION_KEY } from '../src/index/calibrate.mjs';
+import { loadLiveGraph } from '../src/index/live.mjs';
+import { rankMapV2 } from '../src/index/map-v2.mjs';
+import { SQLITE_FILE } from '../src/index/persist.mjs';
+import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
+import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
+import { ensureGit, git, tempDir } from './fixture.mjs';
+
+export async function stagePlan0008RegressionFixture(prefix = 'plan-0008-reg-') {
+  const root = await tempDir(prefix);
+  const files = {
+    'package.json': JSON.stringify({
+      name: 'plan-0008-regression-fixture',
+      type: 'module',
+      scripts: { test: 'node --test' },
+    }, null, 2) + '\n',
+    '.gitignore': '.simt/\n',
+    'src/parser.mjs': [
+      'export function parseTokenStream(input) {',
+      '  return String(input ?? "").trim().split(/\\s+/u).filter(Boolean);',
+      '}',
+      'export function tokenizeEdgeCase(text) {',
+      '  return parseTokenStream(text);',
+      '}',
+    ].join('\n') + '\n',
+    'src/scheduler.mjs': [
+      'export function scheduleBatch(items) {',
+      '  return Array.isArray(items) ? items.slice(0, 8) : [];',
+      '}',
+    ].join('\n') + '\n',
+    'src/billing.mjs': [
+      'export function settleLedgerBalance(entries) {',
+      '  return entries.reduce((sum, e) => sum + e.amount, 0);',
+      '}',
+    ].join('\n') + '\n',
+    'src/hub.mjs': [
+      'export function sharedHubRegistry(name) {',
+      '  return { name };',
+      '}',
+    ].join('\n') + '\n',
+    'test/parser.test.mjs': [
+      'import assert from "node:assert/strict";',
+      'import { test } from "node:test";',
+      'import { parseTokenStream } from "../src/parser.mjs";',
+      'test("parseTokenStream", () => {',
+      '  assert.deepEqual(parseTokenStream("a b"), ["a", "b"]);',
+      '});',
+    ].join('\n') + '\n',
+    'test/scheduler.test.mjs': [
+      'import assert from "node:assert/strict";',
+      'import { test } from "node:test";',
+      'import { scheduleBatch } from "../src/scheduler.mjs";',
+      'test("scheduleBatch", () => {',
+      '  assert.deepEqual(scheduleBatch([1]), [1]);',
+      '});',
+    ].join('\n') + '\n',
+    'test/billing.test.mjs': [
+      'import assert from "node:assert/strict";',
+      'import { test } from "node:test";',
+      'import { settleLedgerBalance } from "../src/billing.mjs";',
+      'test("settleLedgerBalance", () => {',
+      '  assert.equal(settleLedgerBalance([{ amount: 5 }]), 5);',
+      '});',
+    ].join('\n') + '\n',
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    const abs = join(root, rel);
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, body);
+  }
+  await ensureGit(root);
+
+  // Build co-change & commit history linking parser + test/parser.test.mjs and
+  // making src/hub.mjs a high-churn commit hub mentioning unrelated domain words.
+  for (let i = 0; i < 4; i += 1) {
+    await writeFile(join(root, 'src/parser.mjs'), files['src/parser.mjs'] + `// parser rev ${i}\n`);
+    await writeFile(join(root, 'test/parser.test.mjs'), files['test/parser.test.mjs'] + `// test rev ${i}\n`);
+    await git(['add', '--', 'src/parser.mjs', 'test/parser.test.mjs'], { cwd: root });
+    await git(['commit', '-qm', `fix(parser): handle delimiter edge case ${i}`], { cwd: root });
+  }
+  for (let i = 0; i < 6; i += 1) {
+    await writeFile(join(root, 'src/hub.mjs'), files['src/hub.mjs'] + `// hub rev ${i}\n`);
+    await git(['add', '--', 'src/hub.mjs'], { cwd: root });
+    await git(['commit', '-qm', `chore(hub): touch shared registry during settleLedgerBalance batch ${i}`], { cwd: root });
+  }
+  await reindex(root, { fielded: true });
+  return root;
+}
+
+test('X01(a): refused GAM adoption preserves deterministic v4 channels instead of falling back to v3', async () => {
+  const root = await stagePlan0008RegressionFixture('x01-gam-cliff-');
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    db.exec(LEARNING_STATE_DDL);
+    writeLearningState(db, RANKER_ADOPTION_KEY, {
+      adopted: 0,
+      reason: 'holdout-regression-gate',
+      holdoutCount: 40,
+    });
+  } finally {
+    db.close();
+  }
+
+  const graph = await loadLiveGraph(root, {
+    fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+  });
+  const v4Opts = {
+    retrieval: 'v4',
+    commitIr: true,
+    conceptMap: true,
+    qppFusion: true,
+    sdm: true,
+    hitsWalk: true,
+    explain: true,
+  };
+  const v4Res = await rankMapV2(root, graph, 'delimiter edge case', v4Opts);
+  const v4DetRes = await rankMapV2(root, graph, 'delimiter edge case', {
+    ...v4Opts,
+    v4Levers: ['two-stage', 'selective-expansion', 'translation', 'commit-walk', 'change-grammar', 'query-terms', 'doc-expansion', 'diversify'],
+  });
+  assert.deepEqual(v4Res.ranked, v4DetRes.ranked);
+  assert.ok(v4Res.evidence.some((e) => e.channels.commit_walk || e.channels.change_grammar || e.channels.translation));
+  assert.equal(v4Res.evidence[0].gamContribs, undefined);
+});
+
+test('X01(b): preloaded v4 bundle never leaks history_terms or anchor_terms into v3', async () => {
+  const root = await stagePlan0008RegressionFixture('x01-preload-leak-');
+  const graph = await loadLiveGraph(root, {
+    fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+  });
+  const task = 'shared registry settleLedgerBalance';
+  const v4Bundle = await searchFtsBm25FBundle(root, task, { fields: BM25F_FIELDS });
+  assert.deepEqual(v4Bundle.fields, BM25F_FIELDS);
+
+  const v3WithV4Bundle = await rankMapV2(root, graph, task, {
+    retrieval: 'v3',
+    preloadedBundle: v4Bundle,
+    commitIr: true,
+    conceptMap: true,
+    qppFusion: true,
+    sdm: true,
+    hitsWalk: true,
+    explain: true,
+  });
+  const expectedHits = scoreFtsBm25F(v4Bundle.rows, task, {
+    fields: V3_BM25F_FIELDS,
+    stats: v4Bundle.stats,
+  });
+  const expectedBm25fBundle = { ...v4Bundle, fields: V3_BM25F_FIELDS, hits: expectedHits };
+  const v3Clean = await rankMapV2(root, graph, task, {
+    retrieval: 'v3',
+    preloadedBundle: expectedBm25fBundle,
+    commitIr: true,
+    conceptMap: true,
+    qppFusion: true,
+    sdm: true,
+    hitsWalk: true,
+    explain: true,
+  });
+  assert.deepEqual(v3WithV4Bundle, v3Clean);
+  for (const row of v3WithV4Bundle.evidence) {
+    const fields = row.channels.bm25f?.matchedFields ?? [];
+    assert.ok(!fields.includes('history_terms'), 'v3 must never report history_terms');
+    assert.ok(!fields.includes('anchor_terms'), 'v3 must never report anchor_terms');
+  }
+});

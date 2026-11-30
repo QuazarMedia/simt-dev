@@ -290,7 +290,9 @@ export async function assembleBrief({
       embed: flags?.embed === true,
     }),
     isV3 && searching ? searchFtsBm25FBundle(root, task, {
-      fields: retrieval === 'v4' ? BM25F_FIELDS : V3_BM25F_FIELDS,
+      fields: retrieval === 'v4' && (!effectiveV4Levers || effectiveV4Levers.includes('doc-expansion'))
+        ? BM25F_FIELDS
+        : V3_BM25F_FIELDS,
     }).catch(() => null) : null,
     retrieval === 'v4' && searching ? readConformalState(root) : null,
   ]);

@@ -43,6 +43,15 @@ const V4_LEVERS = Object.freeze([
   'query-terms', 'doc-expansion', 'calibrated-fusion', 'gam-ranker', 'diversify',
   'conformal-brief', 'exact-pack', 'role-projection', 'dense-calibrated',
 ]);
+const V5_BASE_LEVERS = Object.freeze([
+  'two-stage', 'translation', 'change-grammar', 'query-terms', 'doc-expansion',
+  'conformal-brief', 'role-projection',
+]);
+const V5_NEW_LEVERS = Object.freeze([
+  'hyper-walk', 'code-lsa', 'ccae', 'phase-fusion',
+  'res-lambda-gam', 'margin-calib', 'vrisker', 'anchor-pack',
+]);
+const V5_LEVERS = Object.freeze([...V5_BASE_LEVERS, ...V5_NEW_LEVERS]);
 const v4Arms = new Map([
   ['full-v3', [...FEATURES, ...TRACK_A, ...TRACK_B]],
   ...V4_LEVERS.map((lever) => [`+${lever}`, [...FEATURES, ...TRACK_A, ...TRACK_B, lever]]),
@@ -53,7 +62,18 @@ const v4Arms = new Map([
     [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_LEVERS.filter((l) => l !== 'dense-calibrated' && l !== lever)],
   ]),
 ]);
+const v5Arms = new Map([
+  ['full-v3', [...FEATURES, ...TRACK_A, ...TRACK_B]],
+  ['full-v4', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_LEVERS.filter((l) => l !== 'dense-calibrated')]],
+  ...V5_NEW_LEVERS.map((lever) => [`+${lever}`, [...FEATURES, ...TRACK_A, ...TRACK_B, lever]]),
+  ['full-v5', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_LEVERS]],
+  ...V5_LEVERS.map((lever) => [
+    `full-v5-no-${lever}`,
+    [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_LEVERS.filter((l) => l !== lever)],
+  ]),
+]);
 export const V4_RETRIEVAL_ARMS = Object.freeze([...v4Arms.keys()].filter((name) => name !== 'full-v4-unconditional'));
+export const V5_RETRIEVAL_ARMS = Object.freeze([...v5Arms.keys()]);
 
 function createBootstrapRng(seed = DEFAULT_BOOTSTRAP_SEED) {
   let state = seed >>> 0;
@@ -256,7 +276,7 @@ export const PROMOTION_GATE_BARS = Object.freeze({
  */
 export function evaluateRetrievalGates(report, scale = null) {
   const gates = [];
-  if (report?.suite === 'v4') {
+  if (report?.suite === 'v4' || report?.suite === 'v5') {
     const q = report.bhQ ?? V4_BH_Q;
     const margin = report.nonInferiorityMargin ?? V4_NON_INFERIORITY_MARGIN;
     const maxSevereShare = report.ledgerMaxSevereShare ?? V4_LEDGER_MAX_SEVERE_SHARE;
@@ -405,7 +425,7 @@ function compareRetrieval(summary, baselineRows, candidateRows, options) {
       pSuperior: ni?.pSuperior ?? null,
     };
   }));
-  if (options.suite === 'v4' && raw.length > 0) {
+  if ((options.suite === 'v4' || options.suite === 'v5') && raw.length > 0) {
     const bhNi = benjaminiHochberg(raw.map((r) => r.pNonInferior ?? 1), { q: options.bhQ ?? V4_BH_Q });
     const bhSup = benjaminiHochberg(raw.map((r) => r.pSuperior ?? 1), { q: options.bhQ ?? V4_BH_Q });
     raw.forEach((row, i) => {
@@ -421,15 +441,16 @@ function compareRetrieval(summary, baselineRows, candidateRows, options) {
 export async function runRetrievalAblation({
   tasks, gold, files = {}, evaluate, selected = RETRIEVAL_ARMS,
   samples = DEFAULT_BOOTSTRAP_SAMPLES, seed = DEFAULT_BOOTSTRAP_SEED,
-  suite = 'v2', baselineArm = suite === 'v4' ? 'full-v3' : BASELINE,
+  suite = 'v2', baselineArm = (suite === 'v4' || suite === 'v5') ? 'full-v3' : BASELINE,
   margin = V4_NON_INFERIORITY_MARGIN, bhQ = V4_BH_Q,
 }) {
   if (!Array.isArray(tasks) || tasks.length === 0 || !gold || typeof evaluate !== 'function') {
     throw new Error('retrieval ablation requires public tasks, gold and a local evaluator');
   }
   if (!Number.isSafeInteger(samples) || samples < 1) throw new Error('bootstrap samples must be a positive integer');
-  const armRegistry = suite === 'v4' ? v4Arms : arms;
-  const armList = suite === 'v4' ? [...v4Arms.keys()] : RETRIEVAL_ARMS;
+  const isV4Suite = suite === 'v4' || suite === 'v5';
+  const armRegistry = suite === 'v5' ? v5Arms : suite === 'v4' ? v4Arms : arms;
+  const armList = suite === 'v5' ? [...v5Arms.keys()] : suite === 'v4' ? [...v4Arms.keys()] : RETRIEVAL_ARMS;
   for (const name of selected) if (!armRegistry.has(name)) throw new Error(`unknown retrieval arm: ${name}`);
   const taskOrder = [...tasks].sort((a, b) => cmp(a.id, b.id));
   const ids = new Set();
@@ -474,7 +495,7 @@ export async function runRetrievalAblation({
       comparisons: isBase ? [] : compareRetrieval(summary, baselineRows, rows, {
         samples, seed, taskCount: taskOrder.length, suite, margin, bhQ,
       }),
-      ...(suite === 'v4' && !isBase ? {
+      ...(isV4Suite && !isBase ? {
         ledger: buildRegressionLedger(baselineRows, rows, { baselineObs, candidateObs: obsByArm.get(name) }),
       } : {}),
     };
@@ -483,7 +504,7 @@ export async function runRetrievalAblation({
     tasks: taskOrder.length,
     samples,
     seed,
-    ...(suite === 'v4' ? { suite: 'v4', baselineArm, nonInferiorityMargin: margin, bhQ } : {}),
+    ...(isV4Suite ? { suite, baselineArm, nonInferiorityMargin: margin, bhQ } : {}),
     arms: results,
   };
 }

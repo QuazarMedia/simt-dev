@@ -63,6 +63,14 @@ test('both composite probes cover their tasks and stay inside the byte ceiling',
   for (let id = 1; id <= 4; id += 1) {
     assert.ok(compositeV4.sections.FILES.some((line) => new RegExp(`\\[[^\\]]*\\bT${id}\\b`).test(line)), compositeV4.packed.text);
   }
+
+  const compositeV5 = await assembleBrief({ root, task: scenario.compositePrompt, retrieval: 'v5' });
+  assert.equal(compositeV5.composite.retrieval, 'v5');
+  assert.equal(compositeV5.composite.subtasks.length, 4);
+  assert.ok(compositeV5.packed.after <= 2048);
+  for (let id = 1; id <= 4; id += 1) {
+    assert.ok(compositeV5.sections.FILES.some((line) => new RegExp(`\\[[^\\]]*\\bT${id}\\b`).test(line)), compositeV5.packed.text);
+  }
 });
 
 test('CLI, MCP and opted-in prompt delivery use identical rendered content', async () => {

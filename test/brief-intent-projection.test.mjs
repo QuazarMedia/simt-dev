@@ -101,3 +101,35 @@ test('v4 composite intent projection instantiates mined change_grammar rules fro
   const fallbackRes = await assembleBrief({ root, task: 'Update noopOther and add tests for noopOther', retrieval: 'v4', budget: 4096 });
   assert.equal(fallbackRes.composite.subtasks[1].files[0].path, 'test/other.test.mjs');
 });
+
+test('v4/v5 precision-gated role projection protects rank-1 code hits on mixed code+test subtasks and rejects weak grammar rules', async () => {
+  const root = await tempDir('brief-v5-precision-proj-');
+  const files = {
+    'src/handlers/ledger.mjs': 'export function postLedgerEntry() { return true; } // double entry ledger posting\n',
+    'test/integration_ledger.test.mjs': "import { postLedgerEntry } from '../src/handlers/ledger.mjs';\n",
+    'test/unrelated_smoke.test.mjs': "import { test } from 'node:test';\n",
+    'src/handlers/scheduler.mjs': 'export function scheduleBatch(items) { return items; }\n',
+  };
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  writeChangeGrammar(db, [
+    // Low-confidence / low-lift rule must be rejected by X13 precision gate
+    { lhs: 'src/handlers/{x}.mjs', rhs: 'test/unrelated_smoke.test.mjs', support: 3, confidence: 0.45, lift: 2.2 },
+    // High-precision corroborated rule
+    { lhs: 'src/handlers/{x}.mjs', rhs: 'test/integration_{x}.test.mjs', support: 5, confidence: 0.9, lift: 4.0 },
+  ]);
+  db.close();
+
+  const mixedTask = '- fix(handlers): postLedgerEntry ledger posting with tests.\n- fix(handlers): scheduleBatch batching.';
+  const res = await assembleBrief({ root, task: mixedTask, retrieval: 'v5', budget: 4096 });
+  assert.equal(res.composite.retrieval, 'v5');
+  assert.equal(res.composite.subtasks[0].files[0].path, 'src/handlers/ledger.mjs');
+  assert.ok(res.composite.subtasks[0].files.some((f, i) => i >= 1 && f.path === 'test/integration_ledger.test.mjs'));
+  assert.ok(!res.composite.subtasks[0].files.some((f) => f.path === 'test/unrelated_smoke.test.mjs'));
+});

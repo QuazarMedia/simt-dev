@@ -184,11 +184,12 @@ export async function executeProcessTask(task, ctx, { signal = null } = {}) {
     }
   }
 
-  const timeoutMs = gateTimeoutMs(timeouts, name);
+  const timeoutMs =
+    typeof resolution.timeout === 'number' ? resolution.timeout * 1000 : gateTimeoutMs(timeouts, name);
   const cmd = typeof resolution.command === 'string' ? resolution.command : resolution.argv.join(' ');
   const kind = gateKind(name, gate);
   const snapshot = await treeSnapshotter.get();
-  const configDigest = gateConfigDigest({ gate: name, kind, cmd, cwd: cwd !== root ? cwd : null, staged: gate.kind === 'staged' });
+  const configDigest = gateConfigDigest({ gate: name, kind, cmd, cwd: cwd !== root ? cwd : null, staged: gate.kind === 'staged' || resolution.staged === true });
   const skipHit = await maybePreCommitSkip({
     canCache: canUsePreCommitCache,
     gateName: name,
@@ -210,11 +211,12 @@ export async function executeProcessTask(task, ctx, { signal = null } = {}) {
   });
   const started = Date.now();
   const outcome = await runGate(resolution, cwd, timeoutMs, { signal });
-  if (gate.kind === 'staged') treeSnapshotter.invalidate();
+  if (!resolution.checkOnly && (gate.kind === 'staged' || resolution.staged === true)) treeSnapshotter.invalidate();
 
   const cancelled = outcome.cancelled === true && !outcome.timedOut;
-  const passed = !cancelled && outcome.code === 0 && !outcome.timedOut;
-  const recordedExit = (outcome.timedOut || cancelled) && outcome.code === 0 ? 1 : outcome.code;
+  const failedByStdout = resolution.failOnStdout === true && (outcome.stdout ?? '').trim() !== '';
+  const passed = !cancelled && outcome.code === 0 && !outcome.timedOut && !failedByStdout;
+  const recordedExit = (outcome.timedOut || cancelled || failedByStdout) && outcome.code === 0 ? 1 : outcome.code;
   const outputText = `${outcome.stdout ?? ''}\n${outcome.stderr ?? ''}`;
   let failedTests = null;
   if (name === 'test' && !passed && !cancelled) {
@@ -263,18 +265,20 @@ export async function executeProcessTask(task, ctx, { signal = null } = {}) {
     status: passed ? 'passed' : 'failed',
     detail: outcome.timedOut
       ? `${resolution.detail}: timed out after ${Math.round(timeoutMs / 1000)} s`
-      : `${resolution.detail}${outcome.code === 0 ? '' : `: exit ${outcome.code}`}`,
-    output: passed ? '' : tail(outcome.stderr || outcome.stdout),
+      : failedByStdout
+        ? `${resolution.detail}: unformatted files reported`
+        : `${resolution.detail}${outcome.code === 0 ? '' : `: exit ${outcome.code}`}`,
+    output: passed ? '' : tail(outcome.stderr || outcome.stdout || (failedByStdout ? outcome.stdout : '')),
     ...(outcome.timedOut
       ? { remedy: 'fix the hang, raise gates.timeout to give it longer, or set gates.timeout to 0 to remove the bound' }
       : {}),
     adr: gate.adr,
-    exitCode: outcome.code,
+    exitCode: failedByStdout && outcome.code === 0 ? 1 : outcome.code,
   };
 
   let extra = null;
-  if (ctx.files === null && name === 'format' && passed) {
-    const targets = resolution.declared === true ? ctx.staged : resolution.argv.slice(2);
+  if (ctx.files === null && event === 'pre-commit' && !resolution.checkOnly && (gate.kind === 'staged' || resolution.staged === true) && passed) {
+    const targets = resolution.targets ?? ctx.staged;
     const restagedOutcome = await restage(root, targets);
     if (restagedOutcome.error) {
       extra = {

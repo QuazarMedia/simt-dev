@@ -306,3 +306,16 @@ export function evalTemplate(template, { scripts = {}, runner = null } = {}) {
   const run = runner?.run ?? 'npm';
   return template.dynamic.replaceAll('{runner}', run);
 }
+
+/**
+ * Staged formatter descriptors declared by ecosystem records (ADR-013).
+ */
+export function ecosystemFormatters(root = null) {
+  const out = [];
+  for (const r of loadEcosystems(root)) {
+    for (const fmt of r.formatters ?? []) {
+      out.push({ ecosystem: r.id, ...fmt });
+    }
+  }
+  return out;
+}

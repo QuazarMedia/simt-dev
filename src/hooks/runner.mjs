@@ -163,7 +163,32 @@ export async function runGate(resolution, cwd, timeoutMs, { signal = null } = {}
   if (resolution.shell === true && typeof resolution.command === 'string') {
     return await runBounded(['sh', '-c', resolution.command], { cwd, env, timeoutMs, signal });
   }
-  return await runBounded(resolution.argv, { cwd, env, timeoutMs, signal });
+  if (Array.isArray(resolution.chunks) && resolution.chunks.length > 1) {
+    const started = Date.now();
+    const outParts = [];
+    const errParts = [];
+    let dropped = 0;
+    for (const chunk of resolution.chunks) {
+      const remaining = timeoutMs > 0 ? Math.max(1, timeoutMs - (Date.now() - started)) : 0;
+      const res = await runBounded(chunk, { cwd, env, timeoutMs: remaining, signal });
+      if (res.stdout) outParts.push(res.stdout);
+      if (res.stderr) errParts.push(res.stderr);
+      dropped += res.dropped;
+      if (res.code !== 0 || res.timedOut || res.cancelled) {
+        return {
+          code: res.code,
+          stdout: outParts.join('\n'),
+          stderr: errParts.join('\n'),
+          timedOut: res.timedOut,
+          cancelled: res.cancelled,
+          dropped,
+        };
+      }
+    }
+    return { code: 0, stdout: outParts.join('\n'), stderr: errParts.join('\n'), timedOut: false, cancelled: false, dropped };
+  }
+  const argv = Array.isArray(resolution.chunks) && resolution.chunks.length === 1 ? resolution.chunks[0] : resolution.argv;
+  return await runBounded(argv, { cwd, env, timeoutMs, signal });
 }
 
 /**

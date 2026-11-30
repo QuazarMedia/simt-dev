@@ -16,5 +16,16 @@
   ],
   "languages": [
     { "lang": "python", "exts": [".py"], "testConventions": { "base": ["^test_[^/]+\\.py$"] } }
+  ],
+  "formatters": [
+    {
+      "tool": "ruff",
+      "markers": ["pyproject.toml", "requirements.txt", "uv.lock", "ruff.toml", ".ruff.toml"],
+      "localBins": [".venv/bin/ruff", "venv/bin/ruff"],
+      "pathLookup": true,
+      "extensions": [".py", ".pyi"],
+      "writeArgs": ["format"],
+      "checkArgs": ["format", "--check"]
+    }
   ]
 }

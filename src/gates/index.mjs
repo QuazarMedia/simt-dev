@@ -131,17 +131,21 @@ export function gateRunnable(gate, capability = {}) {
     };
   }
   // staged: a formatter must actually be installed
+  const acceptedTools = new Set([...(gate.tools ?? []), 'biome', 'oxfmt', 'prettier']);
+  const binaries = capability.binaries ?? [];
+  if (binaries.some((b) => acceptedTools.has(b))) {
+    const found = binaries.filter((b) => acceptedTools.has(b));
+    return { runnable: true, why: `formats staged files with ${found.join(', ')}` };
+  }
   for (const tool of gate.tools ?? []) {
-    if (!(capability.binaries ?? []).includes(tool)) {
-      return {
-        runnable: false,
-        cause: { id: `tool:${tool}`, detail: `${tool} is unavailable to the configured gates`,
-          remedy: 'install the declared tool or configure the gate command for the repository runner' },
-        why: foreign
-          ? `${tool} is not installed, and this repo has no node_modules/.bin to install it into`
-          : `${tool} is not installed in node_modules/.bin`,
-      };
-    }
+    return {
+      runnable: false,
+      cause: { id: `tool:${tool}`, detail: `${tool} is unavailable to the configured gates`,
+        remedy: 'install the declared tool or configure the gate command for the repository runner' },
+      why: foreign
+        ? `${tool} is not installed, and this repo has no node_modules/.bin to install it into`
+        : `${tool} is not installed in node_modules/.bin`,
+    };
   }
   return { runnable: true, why: `formats staged files with ${(gate.tools ?? []).join(', ')}` };
 }

@@ -1,23 +1,17 @@
 // Resolve a gate to something executable, or explain precisely why it cannot be.
 //
-// Every failure mode returns a remedy the author can act on without reading
-// this source. That is the difference between a hook people keep and a hook
-// people disable: a hook that fails vaguely gets `--no-verify`, and once
-// `--no-verify` is normal, no hook in the estate means anything.
-//
-// ADR-010: nothing here invokes `npx` or `npm exec`. Script gates go through
-// `npm run`, and staged gates resolve the formatter from the project's own
-// `node_modules/.bin` - the declared dependency's binary, not one fetched at
-// hook time.
+// ADR-010: nothing here invokes `npx` or `npm exec`. Script gates go through the
+// repo's own manager, and staged gates resolve binaries from ecosystem data (ADR-013).
 
 import { access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { extname, join } from 'node:path';
 
-import { FORMATTABLE } from './gates.mjs';
+import { ecosystemFormatters } from '../ecosystem/records.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
+import { chunkFilesForArgv, hasFilesPlaceholder, matchesGateFilter, tokenizeArgv } from './argv-template.mjs';
+import { FORMATTABLE, gateCommandSpec } from './gates.mjs';
 
-/** Is this path an executable file? */
 async function isExecutable(path) {
   try {
     await access(path, constants.X_OK);
@@ -27,25 +21,89 @@ async function isExecutable(path) {
   }
 }
 
-/**
- * Resolve the formatter binary a `staged` gate should invoke.
- *
- * Prettier is required because ADR-004 makes format a staged-files obligation
- * and the estate's single agreed formatter is prettier. A repo without it gets a
- * failure with a remedy, never a silent pass.
- */
-export async function resolveStagedTool(root, gate, fallbackRoot = null) {
-  const tools = gate.tools ?? [];
-  const roots = fallbackRoot === null || fallbackRoot === root ? [root] : [root, fallbackRoot];
-  const tried = [];
-  for (const tool of tools) {
-    for (const base of roots) {
-      const path = join(base, 'node_modules', '.bin', tool);
-      if (await isExecutable(path)) return { tool, path, tried };
-      tried.push(path);
+async function existsAny(root, paths) {
+  for (const rel of paths ?? []) {
+    try {
+      await access(join(root, rel));
+      return true;
+    } catch {
+      // Absent.
     }
   }
-  return { tool: null, path: null, tried };
+  return false;
+}
+
+async function findOnPath(tool) {
+  const dirs = (process.env.PATH ?? '').split(':').filter(Boolean);
+  for (const dir of dirs) {
+    const candidate = join(dir, tool);
+    if (await isExecutable(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Resolve the formatter binary a `staged` gate should invoke, driven by ecosystem records.
+ */
+export async function resolveStagedTool(root, gate, fallbackRoot = null, { staged = [] } = {}) {
+  const ecoList = ecosystemFormatters(root);
+  const byTool = new Map(ecoList.map((f) => [f.tool, f]));
+  const roots = fallbackRoot === null || fallbackRoot === root ? [root] : [root, fallbackRoot];
+  const stagedExts = new Set(staged.map((f) => extname(f).toLowerCase()).filter(Boolean));
+  const tried = [];
+
+  // Node/explicit gate.tools first if locally installed, plus non-Node ecosystem tools
+  // when their markers or staged file extensions match the repository.
+  const candidates = [];
+  const seenTools = new Set();
+  const pushCandidate = (fmt) => {
+    if (!fmt || seenTools.has(fmt.tool)) return;
+    seenTools.add(fmt.tool);
+    candidates.push(fmt);
+  };
+
+  for (const fmt of ecoList) {
+    if (fmt.pathLookup === false) pushCandidate(fmt);
+  }
+  for (const toolName of gate.tools ?? []) {
+    pushCandidate(
+      byTool.get(toolName) ?? {
+        tool: toolName,
+        localBins: [`node_modules/.bin/${toolName}`],
+        pathLookup: false,
+        extensions: [...FORMATTABLE],
+        writeArgs: ['--write'],
+        checkArgs: ['--check'],
+      },
+    );
+  }
+  for (const fmt of ecoList) {
+    if (fmt.pathLookup !== true) continue;
+    const hasMarker = await existsAny(root, fmt.markers ?? []);
+    const hasStagedMatch = (fmt.extensions ?? []).some((e) => stagedExts.has(e.toLowerCase()));
+    if (hasMarker || hasStagedMatch) pushCandidate(fmt);
+  }
+
+  for (const fmt of candidates) {
+    const localBins = fmt.localBins ?? [`node_modules/.bin/${fmt.tool}`];
+    for (const rel of localBins) {
+      for (const base of roots) {
+        const path = join(base, rel);
+        if (await isExecutable(path)) return { tool: fmt.tool, path, tried, spec: fmt };
+        // Keep `tried` deterministic with existing contract when only default Node tools apply.
+        if ((gate.tools ?? []).includes(fmt.tool) || fmt.pathLookup === true) {
+          tried.push(path);
+        }
+      }
+    }
+    if (fmt.pathLookup === true) {
+      const onPath = await findOnPath(fmt.tool);
+      if (onPath !== null) return { tool: fmt.tool, path: onPath, tried, spec: fmt };
+      tried.push(fmt.tool);
+    }
+  }
+
+  return { tool: null, path: null, tried, spec: null };
 }
 
 /** Does package.json declare this script? */
@@ -55,44 +113,18 @@ export function hasScript(pkg, script) {
 }
 
 /**
- * Build the argv for a gate, or return a structured refusal.
- *
- * @param {object} gate
- * @param {object} ctx
- * @param {string} ctx.root
- * @param {object|null} ctx.pkg parsed package.json, or null when absent
- * @param {string[]} ctx.staged staged paths (empty for pre-push)
- * @param {Record<string,string>|undefined} ctx.commands manifest gates.commands
- * @returns {Promise<{ok: true, argv: string[], kind: string, detail: string}
- *                  | {ok: false, gate: string, kind: string, reason: string, remedy: string}>}
+ * Build the argv or shell command for a gate, or return a structured refusal.
  */
-export async function resolveGate(gate, { root, pkg, staged, commands, runner = null, fallbackRoot = null }) {
+export async function resolveGate(
+  gate,
+  { root, pkg, staged = [], commands, runner = null, fallbackRoot = null, checkOnly = false, trackedFiles = null },
+) {
   const name = gate.name;
-  const declared = commands?.[name];
+  const rawDeclared = commands?.[name];
+  const spec = rawDeclared !== undefined ? gateCommandSpec(rawDeclared) : null;
 
-  // A declared command wins for EVERY kind, not just `command` gates.
-  //
-  // This is what makes `gates.commands` the ecosystem escape hatch it is advertised as.
-  // A Gradle repo has no `test` npm script and never will, so `test` is declared as
-  // `command` kind instead — but the repo also has no `npm run lint` for a gate named
-  // `lint`, or a prettier for `format`. In each case the reader is told, by this tool's
-  // own remedy, to "name the program under gates.commands"; a dispatcher that then
-  // ignored that declaration would contradict the remedy, and so would `check`.
-  if (declared) {
-    // The declaration is a SHELL COMMAND LINE, not an argv (ADR-019, ruling 8).
-    //
-    // It was split on whitespace, so every declaration a repository would plausibly
-    // write was wrong: `npm run test -- --watch=false` became seven arguments with the
-    // flag value as a separate one, and `sh -c "a && b"` became eleven, with the quotes
-    // passed to the program. A repository had no way to write a gate with a quoted
-    // argument, and nothing said so — the gate simply ran the wrong thing.
-    //
-    // Splitting is also a parse without an owner. `execFile` takes an argv because it
-    // must not use a shell, which is right for a path this tool chose and wrong for a
-    // line the repository wrote in full view of its own shell. The two cases are now
-    // different types rather than one `argv` field carrying both.
-    const line = declared.trim();
-    if (line === '') {
+  if (rawDeclared !== undefined) {
+    if (spec === null) {
       return {
         ok: false,
         gate: name,
@@ -101,27 +133,66 @@ export async function resolveGate(gate, { root, pkg, staged, commands, runner = 
         remedy: `set gates.commands["${name}"] to the command that proves it, or remove "${name}" from ${MANIFEST_FILE} gates`,
       };
     }
+
+    const candidateFiles = checkOnly ? (trackedFiles ?? []) : staged;
+    const filteredTargets =
+      spec.extensions || spec.paths ? candidateFiles.filter((f) => matchesGateFilter(f, spec)) : candidateFiles;
+
+    if (hasFilesPlaceholder(spec.cmd)) {
+      if (filteredTargets.length === 0) {
+        return {
+          ok: true,
+          kind: gate.kind,
+          argv: null,
+          targets: [],
+          staged: spec.staged,
+          declared: true,
+          detail: `no ${checkOnly ? 'tracked' : 'staged'} files this gate handles`,
+        };
+      }
+      const parsed = tokenizeArgv(spec.cmd);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          gate: name,
+          kind: gate.kind,
+          reason: `gates.commands["${name}"]: ${parsed.reason}`,
+          remedy: `rewrite gates.commands["${name}"] as an argv template without shell operators`,
+        };
+      }
+      const chunks = chunkFilesForArgv(parsed.tokens, filteredTargets);
+      return {
+        ok: true,
+        kind: gate.kind,
+        argv: chunks[0],
+        chunks,
+        targets: filteredTargets,
+        staged: spec.staged === true || gate.kind === 'staged',
+        checkOnly,
+        shell: false,
+        declared: true,
+        timeout: spec.timeout,
+        cwd: spec.cwd,
+        detail: `declared staged command (${filteredTargets.length} file(s)): ${spec.cmd}`,
+      };
+    }
+
     return {
       ok: true,
       kind: gate.kind,
-      // Kept alongside `command` because the dispatcher prints and passes it to
-      // `hooks status`, and two representations of one thing is how they drift.
-      argv: line.split(/\s+/).filter(Boolean),
-      command: line,
+      argv: spec.cmd.split(/\s+/).filter(Boolean),
+      command: spec.cmd,
       shell: true,
-      // The dispatcher has to know whether these argv entries are paths it chose or
-      // words it was handed. Sniffing the detail string meant the safety guard on
-      // partial stages would quietly stop working the day that wording changed.
       declared: true,
-      detail: `declared command: ${line}`,
+      staged: spec.staged,
+      targets: filteredTargets,
+      timeout: spec.timeout,
+      cwd: spec.cwd,
+      detail: `declared command: ${spec.cmd}`,
     };
   }
 
   if (gate.kind === 'builtin') {
-    // Nothing on disk to resolve: the implementation IS this binary, which is
-    // the whole point of the kind (ADR-100). A declared command was handled
-    // above and still wins, so a repository can swap the built-in for its own
-    // program exactly the way it can for any other gate.
     return {
       ok: true,
       kind: gate.kind,
@@ -132,7 +203,8 @@ export async function resolveGate(gate, { root, pkg, staged, commands, runner = 
   }
 
   if (gate.kind === 'staged') {
-    const tool = await resolveStagedTool(root, gate, fallbackRoot);
+    const candidateFiles = checkOnly ? (trackedFiles ?? []) : staged;
+    const tool = await resolveStagedTool(root, gate, fallbackRoot, { staged: candidateFiles });
     if (tool.path === null) {
       return {
         ok: false,
@@ -142,20 +214,30 @@ export async function resolveGate(gate, { root, pkg, staged, commands, runner = 
         remedy: `run the repo install command, or remove "format" from ${MANIFEST_FILE} gates`,
       };
     }
-    const files = staged.filter((f) => FORMATTABLE.has(extname(f).toLowerCase()));
+    const allowedExts = new Set((tool.spec?.extensions ?? [...FORMATTABLE]).map((e) => e.toLowerCase()));
+    const files = candidateFiles.filter((f) => allowedExts.has(extname(f).toLowerCase()));
     if (files.length === 0) {
       return {
         ok: true,
         kind: gate.kind,
-        argv: null, // nothing to do; the dispatcher reports this as a pass with a count
-        detail: `no staged files this gate handles (looked for ${[...FORMATTABLE].join(', ')})`,
+        argv: null,
+        targets: [],
+        detail: `no ${checkOnly ? 'tracked' : 'staged'} files this gate handles (looked for ${[...allowedExts].join(', ')})`,
       };
     }
+    const modeArgs = checkOnly ? (tool.spec?.checkArgs ?? ['--check']) : (tool.spec?.writeArgs ?? ['--write']);
+    const chunks = chunkFilesForArgv([tool.path, ...modeArgs, '{files}'], files);
+    const label = tool.path.includes('node_modules/.bin/') ? `node_modules/.bin/${tool.tool}` : tool.tool;
     return {
       ok: true,
       kind: gate.kind,
-      argv: [tool.path, '--write', ...files],
-      detail: `${files.length} staged file(s) via node_modules/.bin/${tool.tool}`,
+      argv: [tool.path, ...modeArgs, ...files],
+      chunks,
+      targets: files,
+      staged: !checkOnly,
+      checkOnly,
+      failOnStdout: checkOnly && tool.spec?.failOnStdout === true,
+      detail: `${files.length} ${checkOnly ? 'tracked' : 'staged'} file(s) via ${label}${checkOnly ? ' (check)' : ''}`,
     };
   }
 
@@ -170,9 +252,6 @@ export async function resolveGate(gate, { root, pkg, staged, commands, runner = 
         remedy: `add "${script}" to scripts, or remove "${name}" from ${MANIFEST_FILE} gates`,
       };
     }
-    // script gates run through the repo's own manager — `pnpm run`, not
-    // `npm run`, in a pnpm checkout. The default stays npm for callers that do
-    // not report one (older capabilities, hand-built contexts).
     const { runScriptArgv, runScript } = await import('../ecosystem/node-runner.mjs');
     const manager = runner ?? pkg?.packageManager?.split('@')?.[0] ?? 'npm';
     const known = ['npm', 'pnpm', 'yarn', 'bun'].includes(manager) ? manager : 'npm';
@@ -185,15 +264,13 @@ export async function resolveGate(gate, { root, pkg, staged, commands, runner = 
   }
 
   if (gate.kind === 'command') {
-    if (!declared) {
-      return {
-        ok: false,
-        gate: name,
-        kind: gate.kind,
-        reason: `no command declared for this gate in ${MANIFEST_FILE}`,
-        remedy: `set gates.commands["${name}"] to the command that proves it, or remove "${name}" from ${MANIFEST_FILE} gates`,
-      };
-    }
+    return {
+      ok: false,
+      gate: name,
+      kind: gate.kind,
+      reason: `no command declared for this gate in ${MANIFEST_FILE}`,
+      remedy: `set gates.commands["${name}"] to the command that proves it, or remove "${name}" from ${MANIFEST_FILE} gates`,
+    };
   }
 
   return {

@@ -21,5 +21,36 @@
   "languages": [
     { "lang": "javascript", "exts": [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"], "canonical": [".js", ".mjs", ".cjs", ".jsx"] },
     { "lang": "typescript", "exts": [".ts", ".tsx", ".js", ".mjs", ".jsx"], "canonical": [".ts", ".tsx"] }
+  ],
+  "formatters": [
+    {
+      "tool": "biome",
+      "markers": ["biome.json", "biome.jsonc"],
+      "localBins": ["node_modules/.bin/biome"],
+      "pathLookup": false,
+      "extensions": [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".json", ".jsonc", ".css"],
+      "writeArgs": ["format", "--write"],
+      "checkArgs": ["format", "--check"]
+    },
+    {
+      "tool": "oxfmt",
+      "markers": ["oxfmtrc.json", ".oxfmtrc.json"],
+      "localBins": ["node_modules/.bin/oxfmt"],
+      "pathLookup": false,
+      "extensions": [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".json", ".jsonc"],
+      "writeArgs": ["--write"],
+      "checkArgs": ["--check"]
+    },
+    {
+      "tool": "prettier",
+      "localBins": ["node_modules/.bin/prettier"],
+      "pathLookup": false,
+      "extensions": [
+        ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".json", ".jsonc",
+        ".css", ".less", ".scss", ".html", ".md", ".yml", ".yaml", ".graphql"
+      ],
+      "writeArgs": ["--write"],
+      "checkArgs": ["--check"]
+    }
   ]
 }

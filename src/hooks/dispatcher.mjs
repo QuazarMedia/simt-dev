@@ -6,7 +6,7 @@
 //   Report what did not run: every gate names its disposition, reason, and remedy.
 
 import { MANIFEST_FILE } from '../name.mjs';
-import { gitText } from '../sys/git.mjs';
+import { gitPaths, gitText } from '../sys/git.mjs';
 import { preparePushTree, readManifestAtRevision } from './head-worktree.mjs';
 import { ZERO_SHA, parsePushedRefs, resolveAlreadyPassedSkip, resolveNonCodeSkip } from './push-skip.mjs';
 import { focusedThreshold, rerunFailures } from './focused-push.mjs';
@@ -247,6 +247,29 @@ async function runPushTarget(root, callerManifest, target, pushed, notes, opts =
   }
 
   const symlinks = Array.isArray(basisManifest?.gates?.worktreeSymlinks) ? basisManifest.gates.worktreeSymlinks : [];
+  let touchedFiles = null;
+  if (typeof pushed === 'string' && pushed.trim() !== '') {
+    const parsed = parsePushedRefs(pushed);
+    if (parsed.error === null && parsed.refs.length > 0) {
+      const targetRefs = new Set(target.refs);
+      const matching = parsed.refs.filter((r) => targetRefs.has(r.ref) && r.localSha !== ZERO_SHA);
+      if (matching.length > 0 && matching.every((r) => r.remoteSha !== ZERO_SHA)) {
+        const union = new Set();
+        let ok = true;
+        for (const ref of matching) {
+          try {
+            for (const f of await gitPaths(root, ['diff', '--name-only', `${ref.remoteSha}..${revision}`])) {
+              union.add(f);
+            }
+          } catch {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) touchedFiles = [...union];
+      }
+    }
+  }
   const prepared = await preparePushTree(root, revision, { allowCleanHead: true, symlinks });
   if (prepared.path === null) return { ref: label, revision, basis: null, gates: [prepared.gate], failed: true };
   try {
@@ -260,6 +283,7 @@ async function runPushTarget(root, callerManifest, target, pushed, notes, opts =
       focusTest,
       rerun,
       subjectRevision: revision,
+      touchedFiles,
       concurrency: declaration.concurrency,
       failFast: declaration.failFast,
     });

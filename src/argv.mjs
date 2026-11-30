@@ -173,6 +173,8 @@ export const BOOL_FLAGS = new Set([
   'review',
   // slice start / brief: opt out of building a cold index (`--no-index`).
   'index',
+  // hooks run: stop remaining phases/gates on first failure (--no-fail-fast overrides).
+  'fail-fast',
 ]);
 
 export const VALUE_FLAGS = new Set([
@@ -327,6 +329,8 @@ export const VALUE_FLAGS = new Set([
   'message',
   // slice block: reason why the slice is blocked.
   'reason',
+  // hooks run: named gate profile under gates.profiles.
+  'profile',
 ]);
 
 /**

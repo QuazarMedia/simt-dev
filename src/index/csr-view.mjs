@@ -1,11 +1,14 @@
 // Lazy typed-array view over a decoded CSR graph snapshot (ADR-272).
 
+import { foldIdentifierText } from '../text/identifiers.mjs';
 import { cmp } from '../util/sort.mjs';
 import { symbolKey, symbolNodePaths } from './bind.mjs';
+import { lookupHashTable } from './csr-v2-sections.mjs';
 import { directionalGraph } from './directional.mjs';
 import { buildLinks, pageRank, segments, stemOf, termsOf } from './map.mjs';
 
 const NULL_U32 = 0xffffffff;
+const entityKey = (value) => foldIdentifierText(value).toLowerCase();
 
 class CsrFileView {
   #ctx;
@@ -34,11 +37,20 @@ export function createCsrView({
   symEdgeSrcFile, symEdgeDstFile, symEdgeKindIds, symEdgeOwnerFile,
   coSrc, coDst, coConf, coLift, coSupp, coDecayed,
   paths, blobs, symNames, symSigs,
+  v2 = null,
 }) {
   const pathToId = new Map();
   for (let i = 0; i < N; i += 1) pathToId.set(paths[i], i);
   const decisionById = new Map(meta.decisions ?? []);
   const symEdgePropsMap = new Map(meta.symEdgeProps ?? []);
+  const symNameHash = v2?.symNameHash ?? null;
+  const stemHash = v2?.stemHash ?? null;
+  const suffixHash = v2?.suffixHash ?? null;
+  const symEdgeByFileOffsets = v2?.symEdgeByFileOffsets ?? null;
+  const symEdgeByFileIds = v2?.symEdgeByFileIds ?? null;
+  const conceptNbrOffsets = v2?.conceptNbrOffsets ?? null;
+  const conceptNbrIds = v2?.conceptNbrIds ?? null;
+  const conceptNbrWeights = v2?.conceptNbrWeights ?? null;
 
   const ctx = {
     langs: meta.langs,
@@ -56,8 +68,10 @@ export function createCsrView({
   let cachedSymEdges = null;
   let cachedCochange = null;
   let cachedHits = null;
-  let cachedInOffsets = null;
-  let cachedInSources = null;
+  let cachedInOffsets = v2?.inOffsets ?? null;
+  let cachedInSources = v2?.inSources ?? null;
+  let cachedCoByFileOffsets = null;
+  let cachedCoByFileIds = null;
 
   function ensureIncoming() {
     if (cachedInOffsets) return;
@@ -101,17 +115,41 @@ export function createCsrView({
     };
   }
 
+  function ensureCoByFile() {
+    if (cachedCoByFileOffsets) return;
+    const counts = new Uint32Array(N);
+    for (let i = 0; i < CC; i += 1) {
+      counts[coSrc[i]] += 1;
+      if (coDst[i] !== coSrc[i]) counts[coDst[i]] += 1;
+    }
+    const offsets = new Uint32Array(N + 1);
+    for (let i = 0; i < N; i += 1) offsets[i + 1] = offsets[i] + counts[i];
+    const ids = new Uint32Array(offsets[N]);
+    const write = new Uint32Array(offsets);
+    for (let i = 0; i < CC; i += 1) {
+      ids[write[coSrc[i]]++] = i;
+      if (coDst[i] !== coSrc[i]) ids[write[coDst[i]]++] = i;
+    }
+    cachedCoByFileOffsets = offsets;
+    cachedCoByFileIds = ids;
+  }
+
+  function fileIdOfSym(sid) {
+    let lo = 0;
+    let hi = N - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (symOffsets[mid] <= sid) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+
   function decodeSymRef(type, val) {
     if (type === 0) return `file:${paths[val]}`;
     if (type === 1) {
-      let lo = 0;
-      let hi = N - 1;
-      while (lo < hi) {
-        const mid = (lo + hi + 1) >>> 1;
-        if (symOffsets[mid] <= val) lo = mid;
-        else hi = mid - 1;
-      }
-      return symbolKey(paths[lo], symNames[val], symLines[val]);
+      const fid = fileIdOfSym(val);
+      return symbolKey(paths[fid], symNames[val], symLines[val]);
     }
     return meta.extraNodes[val] ?? '';
   }
@@ -134,9 +172,127 @@ export function createCsrView({
     meta,
     fileCount: N,
     paths,
+    hasPath: (path) => pathToId.has(path),
     fileId: (path) => pathToId.get(path) ?? -1,
     hasEdgeKind: (kind) => meta.edgeKinds.includes(kind),
+    hasEntityHash: Boolean(symNameHash && stemHash && suffixHash),
+    hasIncomingIndex: Boolean(cachedInOffsets && cachedInSources),
+    hasConceptualNeighbors: Boolean(v2?.hasConceptualNeighbors && conceptNbrOffsets),
+    incomingCountsForTargets(targetPaths) {
+      ensureIncoming();
+      const incoming = new Map();
+      for (const dstPath of targetPaths) {
+        const dst = pathToId.get(dstPath);
+        if (dst === undefined) continue;
+        const callers = new Set();
+        for (let p = cachedInOffsets[dst]; p < cachedInOffsets[dst + 1]; p += 1) {
+          const src = cachedInSources[p];
+          if (src !== dst) callers.add(paths[src]);
+        }
+        if (callers.size > 0) incoming.set(dstPath, callers);
+      }
+      return incoming;
+    },
+    decisionEntries() {
+      return (meta.decisions ?? []).map(([fid, raw]) => [paths[fid], raw]);
+    },
+    fileInfo(path) {
+      const fid = pathToId.get(path);
+      if (fid === undefined) return null;
+      return {
+        path,
+        lang: meta.langs[fileLang[fid]] ?? '',
+        blob: blobs[fid],
+        bytes: fileBytes[fid],
+        pkg: meta.pkgs[filePkg[fid]] ?? '',
+        decision: decisionById.get(fid) ?? null,
+        provenance: 'committed',
+        revision: `staged:${blobs[fid]}`,
+      };
+    },
+    hasSymbolName(name) {
+      if (!symNameHash || !name) return false;
+      const key = entityKey(String(name)).replaceAll('::', '.');
+      return lookupHashTable(symNameHash, key) !== null;
+    },
+    hasStem(token) {
+      if (!stemHash || !token) return false;
+      return lookupHashTable(stemHash, entityKey(String(token))) !== null;
+    },
+    lookupEntityDirectory(terms, dirtyPathSet = null) {
+      if (!suffixHash || !symNameHash) return null;
+      const pathsMap = new Map();
+      const namesMap = new Map();
+      const wanted = [...new Set(terms.map(({ raw }) => entityKey(raw)))];
+      for (const key of wanted) {
+        const fids = lookupHashTable(suffixHash, key);
+        if (fids) {
+          for (let i = 0; i < fids.length; i += 1) {
+            const p = paths[fids[i]];
+            if (dirtyPathSet?.has(p)) continue;
+            let arr = pathsMap.get(key);
+            if (!arr) { arr = []; pathsMap.set(key, arr); }
+            arr.push(p);
+          }
+        }
+        const symKey = key.replaceAll('::', '.');
+        const sids = lookupHashTable(symNameHash, symKey);
+        if (sids) {
+          for (let i = 0; i < sids.length; i += 1) {
+            const sid = sids[i];
+            const fid = fileIdOfSym(sid);
+            const path = paths[fid];
+            if (dirtyPathSet?.has(path)) continue;
+            const exported = (symMeta[sid] & 0x8000) !== 0;
+            let arr = namesMap.get(symKey);
+            if (!arr) { arr = []; namesMap.set(symKey, arr); }
+            arr.push({ path, name: symNames[sid], qualified: false, exported });
+          }
+        }
+      }
+      return { paths: pathsMap, names: namesMap, ok: true };
+    },
+    conceptualPartners(sources, { limit = 60, allowPath = null } = {}) {
+      if (!v2?.hasConceptualNeighbors || !conceptNbrOffsets) return [];
+      const sourceSet = new Set();
+      const anchors = [];
+      for (const item of sources ?? []) {
+        const path = typeof item === 'string' ? item : item?.path;
+        if (!path || sourceSet.has(path)) continue;
+        sourceSet.add(path);
+        const fid = pathToId.get(path);
+        if (fid !== undefined) anchors.push({ fid, path });
+      }
+      if (!anchors.length) return [];
+      const scored = [];
+      for (const { fid, path: anchorPath } of anchors) {
+        const start = conceptNbrOffsets[fid];
+        const end = conceptNbrOffsets[fid + 1];
+        for (let idx = start; idx < end; idx += 1) {
+          const otherPath = paths[conceptNbrIds[idx]];
+          if (sourceSet.has(otherPath) || (allowPath && !allowPath(otherPath))) continue;
+          const score = conceptNbrWeights[idx];
+          if (score > 0) scored.push({ path: otherPath, source: anchorPath, score });
+        }
+      }
+      return scored
+        .sort((a, b) => (a.score !== b.score ? (a.score < b.score ? 1 : -1) : cmp(a.path, b.path) || cmp(a.source, b.source)))
+        .slice(0, limit);
+    },
     scanEntitySymbols(wantedSymbols, wantedLengths, asciiOnly, normalizeKey, addHit) {
+      if (symNameHash) {
+        for (const symKey of wantedSymbols) {
+          const sids = lookupHashTable(symNameHash, symKey);
+          if (!sids) continue;
+          for (let i = 0; i < sids.length; i += 1) {
+            const sid = sids[i];
+            const fid = fileIdOfSym(sid);
+            const exported = (symMeta[sid] & 0x8000) !== 0;
+            addHit(symKey, { path: paths[fid], name: symNames[sid], qualified: false, exported });
+          }
+        }
+        return;
+      }
       for (let fid = 0; fid < N; fid += 1) {
         const sStart = symOffsets[fid];
         const sEnd = symOffsets[fid + 1];
@@ -163,6 +319,25 @@ export function createCsrView({
       const importsId = meta.symEdgeKinds.indexOf('imports_symbol');
       if (targetIds.size === 0 || (callsId === -1 && importsId === -1)) return new Map();
       const callers = new Map();
+      if (symEdgeByFileOffsets && symEdgeByFileIds) {
+        const seen = new Set();
+        for (const fid of targetIds) {
+          for (let p = symEdgeByFileOffsets[fid]; p < symEdgeByFileOffsets[fid + 1]; p += 1) {
+            const i = symEdgeByFileIds[p];
+            if (seen.has(i)) continue;
+            seen.add(i);
+            const k = symEdgeKindIds[i];
+            if (k !== callsId && k !== importsId) continue;
+            if (!targetIds.has(symEdgeDstFile[i])) continue;
+            const dst = decodeSymRef(symEdgeDstType[i], symEdgeDstVal[i]);
+            const src = decodeSymRef(symEdgeSrcType[i], symEdgeSrcVal[i]);
+            let set = callers.get(dst);
+            if (!set) { set = new Set(); callers.set(dst, set); }
+            set.add(src);
+          }
+        }
+        return new Map([...callers].map(([key, sources]) => [key, sources.size]));
+      }
       for (let i = 0; i < SE; i += 1) {
         const k = symEdgeKindIds[i];
         if (k !== callsId && k !== importsId) continue;
@@ -185,6 +360,28 @@ export function createCsrView({
       }
       if (targetIds.size === 0) return [];
       const out = [];
+      if (cachedInOffsets && cachedInSources) {
+        const seenSrc = new Set();
+        for (const dst of targetIds) {
+          for (let p = cachedInOffsets[dst]; p < cachedInOffsets[dst + 1]; p += 1) {
+            const src = cachedInSources[p];
+            if (seenSrc.has(src)) continue;
+            seenSrc.add(src);
+            for (let idx = edgeOffsets[src]; idx < edgeOffsets[src + 1]; idx += 1) {
+              if (edgeKindIds[idx] === importKindId && targetIds.has(edgeTargets[idx])) {
+                out.push({
+                  src: paths[src],
+                  dst: paths[edgeTargets[idx]],
+                  kind: 'import',
+                  weight: edgeWeights[idx],
+                  provenance: 'committed',
+                });
+              }
+            }
+          }
+        }
+        return out.sort((a, b) => cmp(a.src, b.src) || cmp(a.dst, b.dst));
+      }
       for (let src = 0; src < N; src += 1) {
         for (let idx = edgeOffsets[src]; idx < edgeOffsets[src + 1]; idx += 1) {
           if (edgeKindIds[idx] !== importKindId) continue;
@@ -306,12 +503,33 @@ export function createCsrView({
       const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const preParts = [...new Set([...forms].map((t) => escapeRe(t.length > 3 && t.endsWith('s') ? t.slice(0, -1) : t)))];
       const prefilter = preParts.length ? new RegExp(preParts.join('|'), 'i') : null;
+      const useHashFast = Boolean(stemHash && symNameHash && (N > 512 || longTerms.length === 0));
 
       const spelled = [];
-      for (let i = 0; i < N; i += 1) {
-        const path = paths[i];
-        if (allowPath && !allowPath(path)) continue;
-        if (text.includes(path.toLowerCase())) spelled.push(path);
+      if (useHashFast && suffixHash) {
+        const candIds = new Set();
+        for (const rawTok of text.split(/\s+/)) {
+          const clean = rawTok.replace(/^['"`(\[]+|['"`)\],:;!?]+$/g, '');
+          if (!clean) continue;
+          const sf = lookupHashTable(suffixHash, entityKey(clean));
+          if (sf) for (let i = 0; i < sf.length; i += 1) candIds.add(sf[i]);
+        }
+        for (const qTerm of [...forms, ...segments(text)]) {
+          const st = lookupHashTable(stemHash, qTerm);
+          if (st) for (let i = 0; i < st.length; i += 1) candIds.add(st[i]);
+        }
+        for (const fid of candIds) {
+          const path = paths[fid];
+          if (allowPath && !allowPath(path)) continue;
+          if (text.includes(path.toLowerCase())) spelled.push(path);
+        }
+        spelled.sort(cmp);
+      } else {
+        for (let i = 0; i < N; i += 1) {
+          const path = paths[i];
+          if (allowPath && !allowPath(path)) continue;
+          if (text.includes(path.toLowerCase())) spelled.push(path);
+        }
       }
       const scores = new Map();
       if (spelled.length > 0) {
@@ -320,37 +538,84 @@ export function createCsrView({
         const segFreq = new Map();
         const termFreq = new Map();
         const matchedFiles = [];
-        for (let i = 0; i < N; i += 1) {
-          const path = paths[i];
-          if (prefilter && !prefilter.test(path)) continue;
-          if (allowPath && !allowPath(path)) continue;
-          const lower = path.toLowerCase();
-          const segs = segments(lower);
-          const rawSegs = scopeTokens.size ? lower.split(/[^a-z0-9]+/).filter((s) => s.length >= 2) : [];
-          for (const seg of segs) segFreq.set(seg, (segFreq.get(seg) ?? 0) + 1);
-          for (const term of terms) {
-            if (term.length >= 6 && lower.includes(term)) termFreq.set(term, (termFreq.get(term) ?? 0) + 1);
+        if (useHashFast) {
+          const candFids = new Set();
+          const lookupKeys = new Set([...forms, ...scopeTokens]);
+          for (const k of [...lookupKeys]) {
+            if (k.length > 3 && k.endsWith('s')) lookupKeys.add(k.slice(0, -1));
+            for (const sub of k.split(/[^a-z0-9]+/)) if (sub.length >= 2) lookupKeys.add(sub);
           }
-          matchedFiles.push({ path, lower, segs, rawSegs });
+          for (const key of lookupKeys) {
+            const fids = lookupHashTable(stemHash, key);
+            if (fids) for (let i = 0; i < fids.length; i += 1) candFids.add(fids[i]);
+          }
+          for (const fid of [...candFids].sort((a, b) => a - b)) {
+            const path = paths[fid];
+            if (prefilter && !prefilter.test(path)) continue;
+            if (allowPath && !allowPath(path)) continue;
+            const lower = path.toLowerCase();
+            const segs = segments(lower);
+            const rawSegs = scopeTokens.size ? lower.split(/[^a-z0-9]+/).filter((s) => s.length >= 2) : [];
+            for (const seg of segs) segFreq.set(seg, (segFreq.get(seg) ?? 0) + 1);
+            for (const term of terms) {
+              if (term.length >= 6 && lower.includes(term)) termFreq.set(term, (termFreq.get(term) ?? 0) + 1);
+            }
+            matchedFiles.push({ path, lower, segs, rawSegs });
+          }
+        } else {
+          for (let i = 0; i < N; i += 1) {
+            const path = paths[i];
+            if (prefilter && !prefilter.test(path)) continue;
+            if (allowPath && !allowPath(path)) continue;
+            const lower = path.toLowerCase();
+            const segs = segments(lower);
+            const rawSegs = scopeTokens.size ? lower.split(/[^a-z0-9]+/).filter((s) => s.length >= 2) : [];
+            for (const seg of segs) segFreq.set(seg, (segFreq.get(seg) ?? 0) + 1);
+            for (const term of terms) {
+              if (term.length >= 6 && lower.includes(term)) termFreq.set(term, (termFreq.get(term) ?? 0) + 1);
+            }
+            matchedFiles.push({ path, lower, segs, rawSegs });
+          }
         }
         const symFreq = new Map();
         const fileSymHits = new Map();
-        for (let fid = 0; fid < N; fid += 1) {
-          const sStart = symOffsets[fid];
-          const sEnd = symOffsets[fid + 1];
-          if (sStart === sEnd) continue;
-          const path = paths[fid];
-          if (allowPath && !allowPath(path)) continue;
-          for (let sid = sStart; sid < sEnd; sid += 1) {
-            const name = symNames[sid];
-            if (name.length < 3 || (prefilter && !prefilter.test(name))) continue;
-            const lower = name.toLowerCase();
-            if (!(terms.has(lower) || longTerms.some((term) => lower.includes(term)))) continue;
-            let perFile = fileSymHits.get(path);
-            if (!perFile) { perFile = new Set(); fileSymHits.set(path, perFile); }
-            if (!perFile.has(lower)) {
-              perFile.add(lower);
-              symFreq.set(lower, (symFreq.get(lower) ?? 0) + 1);
+        if (useHashFast) {
+          for (const symKey of terms) {
+            if (symKey.length < 3) continue;
+            const sids = lookupHashTable(symNameHash, symKey);
+            if (!sids) continue;
+            for (let i = 0; i < sids.length; i += 1) {
+              const sid = sids[i];
+              const fid = fileIdOfSym(sid);
+              const path = paths[fid];
+              if (allowPath && !allowPath(path)) continue;
+              const lower = symNames[sid].toLowerCase();
+              let perFile = fileSymHits.get(path);
+              if (!perFile) { perFile = new Set(); fileSymHits.set(path, perFile); }
+              if (!perFile.has(lower)) {
+                perFile.add(lower);
+                symFreq.set(lower, (symFreq.get(lower) ?? 0) + 1);
+              }
+            }
+          }
+        } else {
+          for (let fid = 0; fid < N; fid += 1) {
+            const sStart = symOffsets[fid];
+            const sEnd = symOffsets[fid + 1];
+            if (sStart === sEnd) continue;
+            const path = paths[fid];
+            if (allowPath && !allowPath(path)) continue;
+            for (let sid = sStart; sid < sEnd; sid += 1) {
+              const name = symNames[sid];
+              if (name.length < 3 || (prefilter && !prefilter.test(name))) continue;
+              const lower = name.toLowerCase();
+              if (!(terms.has(lower) || longTerms.some((term) => lower.includes(term)))) continue;
+              let perFile = fileSymHits.get(path);
+              if (!perFile) { perFile = new Set(); fileSymHits.set(path, perFile); }
+              if (!perFile.has(lower)) {
+                perFile.add(lower);
+                symFreq.set(lower, (symFreq.get(lower) ?? 0) + 1);
+              }
             }
           }
         }
@@ -444,16 +709,53 @@ export function createCsrView({
         if (fid !== undefined) seedIds.add(fid);
       }
       const hop1Nodes = new Set();
-      for (let i = 0; i < SE; i += 1) {
-        const sf = symEdgeSrcFile[i];
-        const df = symEdgeDstFile[i];
-        if (seedIds.has(sf)) hop1Nodes.add(decodeSymRef(symEdgeDstType[i], symEdgeDstVal[i]));
-        if (seedIds.has(df)) hop1Nodes.add(decodeSymRef(symEdgeSrcType[i], symEdgeSrcVal[i]));
-      }
+      const hop1FileIds = new Set(seedIds);
       const coKindId = meta.edgeKinds.indexOf('cochange');
-      for (let i = 0; i < CC; i += 1) {
-        if (seedIds.has(coSrc[i])) hop1Nodes.add(`file:${paths[coDst[i]]}`);
-        if (seedIds.has(coDst[i])) hop1Nodes.add(`file:${paths[coSrc[i]]}`);
+      const useIndexedEdges = Boolean(symEdgeByFileOffsets && symEdgeByFileIds && coKindId === -1);
+
+      if (useIndexedEdges) {
+        const seenHop1 = new Set();
+        for (const fid of seedIds) {
+          for (let p = symEdgeByFileOffsets[fid]; p < symEdgeByFileOffsets[fid + 1]; p += 1) {
+            const i = symEdgeByFileIds[p];
+            if (seenHop1.has(i)) continue;
+            seenHop1.add(i);
+            const sf = symEdgeSrcFile[i];
+            const df = symEdgeDstFile[i];
+            if (seedIds.has(sf)) {
+              hop1Nodes.add(decodeSymRef(symEdgeDstType[i], symEdgeDstVal[i]));
+              if (df !== NULL_U32) hop1FileIds.add(df);
+            }
+            if (seedIds.has(df)) {
+              hop1Nodes.add(decodeSymRef(symEdgeSrcType[i], symEdgeSrcVal[i]));
+              if (sf !== NULL_U32) hop1FileIds.add(sf);
+            }
+          }
+        }
+      } else {
+        for (let i = 0; i < SE; i += 1) {
+          const sf = symEdgeSrcFile[i];
+          const df = symEdgeDstFile[i];
+          if (seedIds.has(sf)) hop1Nodes.add(decodeSymRef(symEdgeDstType[i], symEdgeDstVal[i]));
+          if (seedIds.has(df)) hop1Nodes.add(decodeSymRef(symEdgeSrcType[i], symEdgeSrcVal[i]));
+        }
+      }
+
+      if (CC > 0) {
+        ensureCoByFile();
+        for (const fid of seedIds) {
+          for (let p = cachedCoByFileOffsets[fid]; p < cachedCoByFileOffsets[fid + 1]; p += 1) {
+            const i = cachedCoByFileIds[p];
+            if (coSrc[i] === fid) {
+              hop1Nodes.add(`file:${paths[coDst[i]]}`);
+              hop1FileIds.add(coDst[i]);
+            }
+            if (coDst[i] === fid) {
+              hop1Nodes.add(`file:${paths[coSrc[i]]}`);
+              hop1FileIds.add(coSrc[i]);
+            }
+          }
+        }
       }
       if (coKindId !== -1) {
         for (const fid of seedIds) {
@@ -473,17 +775,33 @@ export function createCsrView({
       }
       if (cochangeRows && CC === 0) {
         for (const { src, dst } of cochangeRows) {
-          if (seedPaths.has(src)) hop1Nodes.add(`file:${dst}`);
-          if (seedPaths.has(dst)) hop1Nodes.add(`file:${src}`);
+          if (seedPaths.has(src)) {
+            hop1Nodes.add(`file:${dst}`);
+            const df = pathToId.get(dst);
+            if (df !== undefined) hop1FileIds.add(df);
+          }
+          if (seedPaths.has(dst)) {
+            hop1Nodes.add(`file:${src}`);
+            const sf = pathToId.get(src);
+            if (sf !== undefined) hop1FileIds.add(sf);
+          }
         }
       }
 
       const coEdges = [];
-      for (let i = 0; i < CC; i += 1) {
-        const sKey = `file:${paths[coSrc[i]]}`;
-        const dKey = `file:${paths[coDst[i]]}`;
-        if (seedIds.has(coSrc[i]) || seedIds.has(coDst[i]) || hop1Nodes.has(sKey) || hop1Nodes.has(dKey)) {
-          coEdges.push({ src: sKey, dst: dKey, kind: 'cochange', weight: coConf[i] });
+      if (CC > 0) {
+        const seenCo = new Set();
+        for (const fid of hop1FileIds) {
+          for (let p = cachedCoByFileOffsets[fid]; p < cachedCoByFileOffsets[fid + 1]; p += 1) {
+            const i = cachedCoByFileIds[p];
+            if (seenCo.has(i)) continue;
+            seenCo.add(i);
+            const sKey = `file:${paths[coSrc[i]]}`;
+            const dKey = `file:${paths[coDst[i]]}`;
+            if (seedIds.has(coSrc[i]) || seedIds.has(coDst[i]) || hop1Nodes.has(sKey) || hop1Nodes.has(dKey)) {
+              coEdges.push({ src: sKey, dst: dKey, kind: 'cochange', weight: coConf[i] });
+            }
+          }
         }
       }
       if (coKindId !== -1) {
@@ -513,18 +831,39 @@ export function createCsrView({
 
       const localEdges = [];
       const localPaths = new Set(seedPaths);
-      for (let i = 0; i < SE; i += 1) {
-        const sf = symEdgeSrcFile[i];
-        const df = symEdgeDstFile[i];
-        const sSeed = seedIds.has(sf);
-        const dSeed = seedIds.has(df);
-        const srcKey = decodeSymRef(symEdgeSrcType[i], symEdgeSrcVal[i]);
-        const dstKey = decodeSymRef(symEdgeDstType[i], symEdgeDstVal[i]);
-        if (sSeed || dSeed || hop1Nodes.has(srcKey) || hop1Nodes.has(dstKey)) {
-          const edge = hydrateSymEdge(i);
-          localEdges.push(edge);
-          if (sf !== NULL_U32) localPaths.add(paths[sf]);
-          if (df !== NULL_U32) localPaths.add(paths[df]);
+      if (useIndexedEdges) {
+        const seenEdges = new Set();
+        for (const fid of hop1FileIds) {
+          for (let p = symEdgeByFileOffsets[fid]; p < symEdgeByFileOffsets[fid + 1]; p += 1) {
+            const i = symEdgeByFileIds[p];
+            if (seenEdges.has(i)) continue;
+            seenEdges.add(i);
+            const sf = symEdgeSrcFile[i];
+            const df = symEdgeDstFile[i];
+            const sSeed = seedIds.has(sf);
+            const dSeed = seedIds.has(df);
+            const srcKey = decodeSymRef(symEdgeSrcType[i], symEdgeSrcVal[i]);
+            const dstKey = decodeSymRef(symEdgeDstType[i], symEdgeDstVal[i]);
+            if (sSeed || dSeed || hop1Nodes.has(srcKey) || hop1Nodes.has(dstKey)) {
+              localEdges.push(hydrateSymEdge(i));
+              if (sf !== NULL_U32) localPaths.add(paths[sf]);
+              if (df !== NULL_U32) localPaths.add(paths[df]);
+            }
+          }
+        }
+      } else {
+        for (let i = 0; i < SE; i += 1) {
+          const sf = symEdgeSrcFile[i];
+          const df = symEdgeDstFile[i];
+          const sSeed = seedIds.has(sf);
+          const dSeed = seedIds.has(df);
+          const srcKey = decodeSymRef(symEdgeSrcType[i], symEdgeSrcVal[i]);
+          const dstKey = decodeSymRef(symEdgeDstType[i], symEdgeDstVal[i]);
+          if (sSeed || dSeed || hop1Nodes.has(srcKey) || hop1Nodes.has(dstKey)) {
+            localEdges.push(hydrateSymEdge(i));
+            if (sf !== NULL_U32) localPaths.add(paths[sf]);
+            if (df !== NULL_U32) localPaths.add(paths[df]);
+          }
         }
       }
       for (const ce of coEdges) {

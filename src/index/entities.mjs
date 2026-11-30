@@ -86,6 +86,9 @@ function filteredDirectory(files, symbols, terms, csrView = null) {
   const paths = new Map();
   const names = new Map();
   if (!terms.length) return { paths, names };
+  if (csrView?.hasEntityHash && (!files || !files.length)) {
+    return csrView.lookupEntityDirectory(terms);
+  }
   const wanted = new Set(terms.map(({ raw }) => entityKey(raw)));
   const wantedBasenames = new Set([...wanted].map((target) => {
     const slash = target.lastIndexOf('/');
@@ -333,7 +336,12 @@ export async function searchEntityCandidates(root, task, {
   const pairs = queryPairs(task);
   const terms = queryEntities(task);
   const metaFields = fields === BM25F_FIELDS ? V4_METADATA : V3_METADATA;
-  const canUseSqliteDir = Boolean(root && (files === undefined || _sqliteSynced === true));
+  const canUseCsrDir = Boolean(
+    csrView?.hasEntityHash
+    && (!(_dirtyPathSet?.size > 16))
+    && (files === undefined || _sqliteSynced === true || !files.length),
+  );
+  const canUseSqliteDir = !canUseCsrDir && Boolean(root && (files === undefined || _sqliteSynced === true));
   const [sqliteRes, metadata, body] = await Promise.all([
     sqliteDirectoryAndProximity(root, terms, pairs, {
       dirtyPathSet: _dirtyPathSet,
@@ -350,6 +358,18 @@ export async function searchEntityCandidates(root, task, {
   ]);
   const proximity = fts === undefined ? sqliteRes.proximity : { hits: fieldProximity(fts, pairs, { fields }), error: fts.error };
   let dir = sqliteRes.directory;
+  if (canUseCsrDir) {
+    dir = terms.length === 0 ? { paths: new Map(), names: new Map(), ok: true } : csrView.lookupEntityDirectory(terms, _dirtyPathSet);
+    if (dir?.ok && _dirtyPathSet?.size && (_overlayFiles?.length || _overlaySymbols?.length)) {
+      const over = filteredDirectory(_overlayFiles ?? [], _overlaySymbols ?? [], terms);
+      for (const [k, vals] of over.paths) {
+        for (const v of vals) add(dir.paths, k, v);
+      }
+      for (const [k, vals] of over.names) {
+        for (const v of vals) add(dir.names, k, v);
+      }
+    }
+  }
   let graphError = null;
   if (!dir.ok) {
     const graph = files && (symbols || csrView) ? { files, symbols: symbols ?? [], csrView } : await readGraph(root);

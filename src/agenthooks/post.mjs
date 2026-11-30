@@ -8,8 +8,9 @@
 //   (c) generated-region boundary drift / malformed markers
 //   (d) O(1) read of cached watcher diagnostics (.simt/local/diagnostics.json)
 
+import { realpathSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 
 import { deliverLessonRecall } from '../memory/lessons.mjs';
 import { parse } from '../projection/markers.mjs';
@@ -111,6 +112,22 @@ function generatedRegionFinding(relPath, text, editedText) {
   return null;
 }
 
+function resolveRepoRelative(root, targetPath) {
+  let rel = relative(root, targetPath).replaceAll('\\', '/');
+  if (rel !== '' && !rel.startsWith('..')) return rel;
+  try {
+    rel = relative(root, realpathSync(targetPath)).replaceAll('\\', '/');
+    if (rel !== '' && !rel.startsWith('..')) return rel;
+  } catch {
+    try {
+      const realParent = realpathSync(dirname(targetPath));
+      rel = relative(root, join(realParent, basename(targetPath))).replaceAll('\\', '/');
+      if (rel !== '' && !rel.startsWith('..')) return rel;
+    } catch {}
+  }
+  return null;
+}
+
 /**
  * Run post-tool-use handling: lesson recall on failed commands, or bounded micro-diagnostics
  * after file edits when `agentHooks.postEdit` is opted in.
@@ -146,8 +163,8 @@ export async function deliverPostToolUse(row, payload, options = {}) {
     if (Date.now() - startMs >= DEADLINE_MS) break;
     if (!w?.path || seenPaths.has(w.path)) continue;
     seenPaths.add(w.path);
-    const relPath = relative(root, w.path).replaceAll('\\', '/');
-    if (relPath === '' || relPath.startsWith('..')) continue;
+    const relPath = resolveRepoRelative(root, w.path);
+    if (!relPath) continue;
 
     const diskText =
       cfg.fileLines !== false || cfg.generatedRegions !== false || editedText === null

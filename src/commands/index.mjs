@@ -201,6 +201,10 @@ export const IMPLEMENTED = {
     const { planCommand } = await import('./plan.mjs');
     return (args, flags) => planCommand('archive', args, flags);
   },
+  'plan batch': async () => {
+    const { planCommand } = await import('./plan.mjs');
+    return (args, flags) => planCommand('batch', args, flags);
+  },
   'plan labels': async () => {
     const { planCommand } = await import('./plan.mjs');
     return (args, flags) => planCommand('labels', args, flags);

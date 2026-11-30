@@ -2,10 +2,10 @@
 
 import { CLI } from '../name.mjs';
 import { PLAN_SELECTION_STRATEGIES } from './config.mjs';
-import { readDocuments } from './documents.mjs';
 import {
   buildPlanGraph,
   compareByStrategy,
+  planBatch,
   selectionInfo,
   validateSelectionStrategy,
 } from './graph.mjs';
@@ -15,27 +15,14 @@ import {
   hitsFor,
   keyOf,
   keysOf,
-  linkSlices,
   matchesDoc,
-  parseDocument,
   parseSliceRef,
   sectionFor,
   sliceKey,
   splitRow,
 } from './parser.mjs';
-import { loadFormat } from './template.mjs';
+import { loadPlanState } from './state.mjs';
 import { planDone as writePlanDone } from './writer.mjs';
-
-async function readDocs(root, fmt, limits) {
-  const result = await readDocuments(root, fmt.directories, limits);
-  if (result.error) return result;
-  return {
-    docs: result.docs.flatMap((doc) => {
-      const parsed = parseDocument(fmt, doc.text);
-      return parsed.rows.length === 0 ? [] : [{ ...doc, ...parsed }];
-    }),
-  };
-}
 
 function rankCounts(counts, order) {
   return Object.keys(counts).sort((a, b) => {
@@ -46,21 +33,7 @@ function rankCounts(counts, order) {
   });
 }
 
-export async function loadPlanState(root) {
-  const loaded = await loadFormat(root);
-  if (loaded.error) return { root, error: loaded.error, remedy: loaded.remedy };
-  const read = await readDocs(root, loaded.format, loaded.config?.limits ?? null);
-  if (read.error) return { root, error: read.error, remedy: read.remedy };
-  const { slices, diagnostics } = linkSlices(read.docs, loaded.format);
-  return {
-    root,
-    docs: read.docs,
-    slices,
-    diagnostics,
-    format: loaded.format,
-    config: loaded.config,
-  };
-}
+export { loadPlanState, planBatch };
 
 const trimmed = (v) => (v == null ? '' : String(v).trim());
 

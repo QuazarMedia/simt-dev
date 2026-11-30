@@ -165,6 +165,8 @@ export const BOOL_FLAGS = new Set([
   'force',
   // plan done: verify the given commit SHA exists in git before recording it.
   'verify-sha',
+  // plan batch: ignore lane conflicts against active slices/worktrees when scheduling.
+  'allow-busy-lane',
 ]);
 
 export const VALUE_FLAGS = new Set([
@@ -227,6 +229,8 @@ export const VALUE_FLAGS = new Set([
   'doc',
   // plan next|batch: deterministic ranking strategy (order, critical-path, unblock, tier-first).
   'strategy',
+  // plan batch: maximum number of conflict-free slices to select.
+  'capacity',
   'workspace',
   'root',
   // skills/graph: which registry to read. A value rather than a boolean because

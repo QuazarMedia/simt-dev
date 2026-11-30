@@ -8,6 +8,7 @@ import { test } from 'node:test';
 
 import { runGates } from '../src/hooks/dispatcher.mjs';
 import { tailCollector } from '../src/hooks/runner.mjs';
+import { chunkFilesForArgv, tokenizeArgv } from '../src/hooks/argv-template.mjs';
 import { MANIFEST_FILE } from '../src/name.mjs';
 import { git, keepTemp, simt as simtCli } from './fixture.mjs';
 
@@ -173,4 +174,155 @@ test('GH08: gates.profiles selects via --profile, SIMT_GATE_PROFILE, and fails c
   assert.equal(missing.failed, true);
   assert.equal(missing.gates[0].name, 'profile');
   assert.match(missing.gates[0].detail, /unknown gate profile/);
+});
+
+test('GH09: {files} argv templates prevent shell injection, chunk under ARG_MAX, and restage non-format staged gates', async () => {
+  const { chmod } = await import('node:fs/promises');
+  const root = await fixture({
+    files: {
+      'fix.mjs': [
+        'import { writeFileSync } from "node:fs";',
+        'const args = process.argv.slice(2);',
+        'writeFileSync("seen-args.json", JSON.stringify(args));',
+        'for (const f of args) writeFileSync(f, "// fixed\\n");',
+      ].join('\n'),
+    },
+  });
+  // Filename with spaces, quotes, and $(...) shell metacharacters must pass literally without shell expansion.
+  const tricky = "a 'b' $(touch pwned) c.js";
+  await writeFile(join(root, tricky), 'const x=1;\n');
+  const nonAscii = 'café-données.js';
+  await writeFile(join(root, nonAscii), 'const y=2;\n');
+  await writeFile(join(root, 'README.md'), '# docs\n');
+  await git(['add', '--', tricky, nonAscii, 'README.md'], { cwd: root });
+
+  const manifest = {
+    gates: {
+      preCommit: ['lint'],
+      prePush: [],
+      commands: {
+        lint: { cmd: 'node fix.mjs {files}', staged: true, extensions: ['.js'] },
+      },
+    },
+  };
+  const res = await runGates('pre-commit', { root, manifest });
+  assert.equal(res.failed, false, JSON.stringify(res));
+  // Shell injection did not run $(touch pwned).
+  const pwned = await readFile(join(root, 'pwned'), 'utf8').catch(() => null);
+  assert.equal(pwned, null, 'shell metacharacters in filename must never execute');
+  const seenArgs = JSON.parse(await readFile(join(root, 'seen-args.json'), 'utf8'));
+  assert.deepEqual(seenArgs.sort(), [tricky, nonAscii].sort());
+  // Non-format staged gate restages rewritten files including non-ASCII and space-containing paths!
+  const restageRow = res.gates.find((g) => g.name === 'restage');
+  assert.equal(restageRow?.status, 'passed');
+  const stagedAfter = (await exec('git', ['show', `:${nonAscii}`], { cwd: root })).stdout;
+  assert.equal(stagedAfter, '// fixed\n');
+
+  // Verify ARG_MAX chunking splits oversized file lists into multiple bounded argv batches.
+  const tokens = tokenizeArgv('eslint --fix {files}');
+  assert.equal(tokens.ok, true);
+  const chunks = chunkFilesForArgv(tokens.tokens, ['a/1.js', 'b/2.js', 'c/3.js', 'd/4.js'], { maxBytes: 30 });
+  assert.ok(chunks.length >= 2, `expected multi-chunk split, got ${JSON.stringify(chunks)}`);
+  assert.deepEqual(chunks.flatMap((c) => c.slice(2)), ['a/1.js', 'b/2.js', 'c/3.js', 'd/4.js']);
+
+  // Verify shell operators in {files} templates are refused fail-closed.
+  const badRes = await runGates('pre-commit', {
+    root,
+    manifest: { gates: { preCommit: ['lint'], prePush: [], commands: { lint: 'echo ok && node fix.mjs {files}' } } },
+  });
+  assert.equal(badRes.failed, true);
+  assert.match(badRes.gates[0].detail, /shell operators/);
+  void chmod;
+});
+
+test('GH09: ecosystem-driven formatters (biome, ruff) and pre-push check-only format mode', async () => {
+  const { chmod, unlink } = await import('node:fs/promises');
+  // Biome in Node repo
+  const nodeRoot = await fixture({
+    files: { 'biome.json': '{}', 'src/app.ts': 'const a=1;\n' },
+  });
+  const biomeLog = join(nodeRoot, '.git', 'biome-argv.txt');
+  await mkdir(join(nodeRoot, 'node_modules', '.bin'), { recursive: true });
+  await writeFile(
+    join(nodeRoot, 'node_modules', '.bin', 'biome'),
+    `#!/bin/sh\nprintf "%s\\n" "$@" > "${biomeLog}"\nexit 0\n`,
+  );
+  await chmod(join(nodeRoot, 'node_modules', '.bin', 'biome'), 0o755);
+  await git(['add', '-A'], { cwd: nodeRoot });
+  await git(['commit', '-qm', 'base'], { cwd: nodeRoot });
+
+  await writeFile(join(nodeRoot, 'src/app.ts'), 'const a = 2;\n');
+  await git(['add', 'src/app.ts'], { cwd: nodeRoot });
+  const preCommitBiome = await runGates('pre-commit', {
+    root: nodeRoot,
+    manifest: { gates: { preCommit: ['format'], prePush: [] } },
+  });
+  assert.equal(preCommitBiome.failed, false, JSON.stringify(preCommitBiome));
+  const argvPre = (await readFile(biomeLog, 'utf8')).trim().split('\n');
+  assert.deepEqual(argvPre, ['format', '--write', 'src/app.ts']);
+
+  await unlink(biomeLog);
+  await git(['commit', '-qm', 'edit'], { cwd: nodeRoot });
+  const prePushBiome = await runGates('pre-push', {
+    root: nodeRoot,
+    manifest: { gates: { preCommit: [], prePush: ['format'] } },
+  });
+  assert.equal(prePushBiome.failed, false, JSON.stringify(prePushBiome));
+  assert.match(prePushBiome.gates[0].detail, /\(check\)$/);
+  const argvPush = (await readFile(biomeLog, 'utf8')).trim().split('\n');
+  assert.deepEqual(argvPush.slice(0, 2), ['format', '--check']);
+  assert.ok(argvPush.includes('src/app.ts'));
+
+  // Ruff in Python repo (.venv/bin/ruff)
+  const pyRoot = await fixture({
+    files: { 'pyproject.toml': '[project]\nname="p"\n', 'app.py': 'x=1\n' },
+  });
+  await mkdir(join(pyRoot, '.venv', 'bin'), { recursive: true });
+  await writeFile(
+    join(pyRoot, '.venv', 'bin', 'ruff'),
+    '#!/bin/sh\nprintf "%s\\n" "$@" > ruff-argv.txt\nexit 0\n',
+  );
+  await chmod(join(pyRoot, '.venv', 'bin', 'ruff'), 0o755);
+  await git(['add', 'app.py'], { cwd: pyRoot });
+  const pyRes = await runGates('pre-commit', {
+    root: pyRoot,
+    manifest: { gates: { preCommit: ['format'], prePush: [] } },
+  });
+  assert.equal(pyRes.failed, false, JSON.stringify(pyRes));
+  const ruffArgv = (await readFile(join(pyRoot, 'ruff-argv.txt'), 'utf8')).trim().split('\n');
+  assert.deepEqual(ruffArgv, ['format', 'app.py']);
+});
+
+test('GH09: gates.filters skips gates when no matching paths or extensions are touched', async () => {
+  const root = await fixture({
+    files: { 'docs/guide.md': '# hi\n', 'src/index.js': 'export const a = 1;\n' },
+  });
+  await git(['add', '-A'], { cwd: root });
+  await git(['commit', '-qm', 'base'], { cwd: root });
+
+  await writeFile(join(root, 'docs/guide.md'), '# updated\n');
+  await git(['add', 'docs/guide.md'], { cwd: root });
+  const manifest = {
+    gates: {
+      preCommit: ['lint', 'test'],
+      prePush: [],
+      commands: { lint: 'exit 1', test: 'echo ok' },
+      filters: {
+        lint: { paths: ['src/**'], extensions: ['.js', '.ts'] },
+      },
+    },
+  };
+  const docsOnly = await runGates('pre-commit', { root, manifest });
+  assert.equal(docsOnly.failed, false, JSON.stringify(docsOnly));
+  const lintSkipped = docsOnly.gates.find((g) => g.name === 'lint');
+  assert.equal(lintSkipped.status, 'skipped');
+  assert.equal(lintSkipped.detail, 'no matching files touched');
+  assert.equal(docsOnly.gates.find((g) => g.name === 'test').status, 'passed');
+
+  // Touching src/index.js triggers the filtered lint gate (which exits 1).
+  await writeFile(join(root, 'src/index.js'), 'export const a = 2;\n');
+  await git(['add', 'src/index.js'], { cwd: root });
+  const srcTouched = await runGates('pre-commit', { root, manifest });
+  assert.equal(srcTouched.failed, true);
+  assert.equal(srcTouched.gates.find((g) => g.name === 'lint').status, 'failed');
 });

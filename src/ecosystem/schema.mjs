@@ -225,5 +225,39 @@ export function validateRecord(id, rec, { bytes = 0 } = {}) {
     }
   }
 
+  if (rec.formatters !== undefined) {
+    if (!Array.isArray(rec.formatters)) bad('formatters must be a list');
+    else {
+      for (const [i, fmt] of rec.formatters.entries()) {
+        if (!isObject(fmt)) {
+          bad(`formatters[${i}] must be an object`);
+          continue;
+        }
+        if (typeof fmt.tool !== 'string' || fmt.tool === '') bad(`formatters[${i}].tool must be a non-empty string`);
+        if (!Array.isArray(fmt.extensions) || fmt.extensions.length === 0 || !fmt.extensions.every((e) => typeof e === 'string' && EXT.test(e))) {
+          bad(`formatters[${i}].extensions must be a list of file extensions`);
+        }
+        if (fmt.markers !== undefined && (!Array.isArray(fmt.markers) || !fmt.markers.every(inside))) {
+          bad(`formatters[${i}].markers must be repository-relative paths`);
+        }
+        if (fmt.localBins !== undefined && (!Array.isArray(fmt.localBins) || !fmt.localBins.every(inside))) {
+          bad(`formatters[${i}].localBins must be repository-relative paths`);
+        }
+        if (fmt.pathLookup !== undefined && typeof fmt.pathLookup !== 'boolean') {
+          bad(`formatters[${i}].pathLookup must be a boolean`);
+        }
+        if (fmt.writeArgs !== undefined && (!Array.isArray(fmt.writeArgs) || !fmt.writeArgs.every((a) => typeof a === 'string'))) {
+          bad(`formatters[${i}].writeArgs must be a list of strings`);
+        }
+        if (fmt.checkArgs !== undefined && (!Array.isArray(fmt.checkArgs) || !fmt.checkArgs.every((a) => typeof a === 'string'))) {
+          bad(`formatters[${i}].checkArgs must be a list of strings`);
+        }
+        if (fmt.failOnStdout !== undefined && typeof fmt.failOnStdout !== 'boolean') {
+          bad(`formatters[${i}].failOnStdout must be a boolean`);
+        }
+      }
+    }
+  }
+
   return problems.length === 0 ? { ok: true, record: rec } : { ok: false, problems };
 }

@@ -21,5 +21,17 @@
   "dependabot": [
     { "order": 5, "fact": "has-go-mod", "value": "gomod", "manifest": "go.mod" }
   ],
-  "languages": [{ "lang": "go", "exts": [".go"] }]
+  "languages": [{ "lang": "go", "exts": [".go"] }],
+  "formatters": [
+    {
+      "tool": "gofmt",
+      "markers": ["go.mod"],
+      "localBins": [],
+      "pathLookup": true,
+      "extensions": [".go"],
+      "writeArgs": ["-w"],
+      "checkArgs": ["-l"],
+      "failOnStdout": true
+    }
+  ]
 }

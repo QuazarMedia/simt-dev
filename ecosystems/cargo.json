@@ -21,5 +21,16 @@
   "dependabot": [
     { "order": 6, "fact": "has-cargo-toml", "value": "cargo", "manifest": "Cargo.toml" }
   ],
-  "languages": [{ "lang": "rust", "exts": [".rs"] }]
+  "languages": [{ "lang": "rust", "exts": [".rs"] }],
+  "formatters": [
+    {
+      "tool": "rustfmt",
+      "markers": ["Cargo.toml"],
+      "localBins": [],
+      "pathLookup": true,
+      "extensions": [".rs"],
+      "writeArgs": [],
+      "checkArgs": ["--check"]
+    }
+  ]
 }

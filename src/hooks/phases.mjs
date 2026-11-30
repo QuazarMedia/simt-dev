@@ -1,12 +1,12 @@
 // Three-phase gate execution engine (ADR-281):
 //   Phase 0: built-in in-process gates (secret-scan)
-//   Phase 1: mutating staged gates sequentially, restaging immediately after format
+//   Phase 1: mutating staged gates sequentially, restaging immediately after any staged gate
 //   Phase 2: independent read-only gates in a bounded parallel worker pool
 
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { GATES, getGate } from './gates.mjs';
+import { GATES, gateCommandSpec, getGate } from './gates.mjs';
 import { resolveGateCwd } from './cwd.mjs';
 import { resolveGate } from './resolve.mjs';
 import { resolveNodeRunner } from '../ecosystem/node-runner.mjs';
@@ -14,6 +14,8 @@ import { MANIFEST_FILE } from '../name.mjs';
 import { assertVersionPin } from '../package-version.mjs';
 import { createTreeSnapshotter } from '../ledger/index.mjs';
 import { isPreCommitCacheEnabled, readPreCommitEntries } from './precommit-skip.mjs';
+import { gitPaths } from '../sys/git.mjs';
+import { hasFilesPlaceholder, matchesGateFilter, mergeGateFilters } from './argv-template.mjs';
 import { stagedFiles, unstagedFiles } from './restage.mjs';
 import { runPool } from './runner.mjs';
 import { defaultConcurrency } from './profiles.mjs';
@@ -61,6 +63,7 @@ export async function runGatesAt(
     subjectRevision = null,
     files = null,
     diffRange = null,
+    touchedFiles: givenTouchedFiles = undefined,
     concurrency = defaultConcurrency(),
     failFast = event === 'pre-commit',
   },
@@ -69,7 +72,14 @@ export async function runGatesAt(
   const runner = await detectNodeRunner(root, pkg);
   const staged = files !== null ? files : (event === 'pre-commit' ? await stagedFiles(root) : []);
   const unstaged = files !== null ? new Set() : (event === 'pre-commit' ? await unstagedFiles(root) : new Set());
+  const touchedFiles =
+    givenTouchedFiles !== undefined
+      ? givenTouchedFiles
+      : event === 'pre-commit'
+        ? (files !== null ? files : await gitPaths(root, ['diff', '--cached', '--name-only']).catch(() => []))
+        : null;
   const commands = manifest?.gates?.commands;
+  const filters = manifest?.gates?.filters ?? {};
   const cwds = manifest?.gates?.cwd ?? {};
   const timeouts = manifest?.gates?.timeout;
   const treeSnapshotter = createTreeSnapshotter(root);
@@ -79,6 +89,11 @@ export async function runGatesAt(
   const getPreCommitEntries = async () => {
     if (cachedPreCommitEntries === null) cachedPreCommitEntries = await readPreCommitEntries(ledgerRoot);
     return cachedPreCommitEntries;
+  };
+  let cachedTrackedFiles = null;
+  const getTrackedFiles = async () => {
+    if (cachedTrackedFiles === null) cachedTrackedFiles = await gitPaths(root, ['ls-files']).catch(() => []);
+    return cachedTrackedFiles;
   };
 
   const results = new Array(declared.length);
@@ -111,17 +126,36 @@ export async function runGatesAt(
       continue;
     }
 
+    const cmdSpec = commands?.[name] !== undefined ? gateCommandSpec(commands[name]) : null;
+    const gateFilter = mergeGateFilters(filters[name], cmdSpec);
+    if (gateFilter !== null && touchedFiles !== null && !touchedFiles.some((f) => matchesGateFilter(f, gateFilter))) {
+      results[i] = { name, status: 'skipped', detail: 'no matching files touched', adr: gate.adr, exitCode: null };
+      continue;
+    }
+
     const focusedKind = name === 'test' ? (rerun !== null ? 'rerun' : focusTest !== null ? 'focus' : null) : null;
-    const placement = await resolveGateCwd(root, cwds[name], name);
+    const placement = await resolveGateCwd(root, cwds[name] ?? cmdSpec?.cwd, name);
     if (!placement.ok) {
       results[i] = { name, status: 'failed', detail: placement.detail, remedy: placement.remedy, adr: gate.adr };
       noteFailure(name);
       continue;
     }
 
-    const cwd = gate.kind === 'staged' ? root : placement.path;
+    const checkOnly = event === 'pre-push';
+    const needsFiles = gate.kind === 'staged' || cmdSpec?.staged === true || hasFilesPlaceholder(cmdSpec?.cmd);
+    const cwd = (gate.kind === 'staged' || cmdSpec?.staged === true) ? root : placement.path;
     const scopedPkg = cwd === root ? pkg : await readPkg(cwd);
-    const resolution = await resolveGate(gate, { root: cwd, pkg: scopedPkg, staged, commands, runner, fallbackRoot: root });
+    const trackedFiles = checkOnly && needsFiles ? await getTrackedFiles() : null;
+    const resolution = await resolveGate(gate, {
+      root: cwd,
+      pkg: scopedPkg,
+      staged,
+      commands,
+      runner,
+      fallbackRoot: root,
+      checkOnly,
+      trackedFiles,
+    });
     if (!resolution.ok) {
       results[i] = { name, status: 'failed', detail: resolution.reason, remedy: resolution.remedy, adr: gate.adr };
       noteFailure(name);
@@ -132,7 +166,7 @@ export async function runGatesAt(
       phase0.push({ i, name, gate, resolution, cwd, focusedKind: null });
     } else if (resolution.argv === null && focusedKind === null) {
       results[i] = { name, status: 'skipped', detail: resolution.detail, adr: gate.adr, exitCode: null };
-    } else if (gate.kind === 'staged') {
+    } else if (!resolution.checkOnly && (gate.kind === 'staged' || resolution.staged === true)) {
       phase1.push({ i, name, gate, resolution, cwd, focusedKind: null });
     } else {
       phase2.push({ i, name, gate, resolution, cwd, focusedKind });
@@ -190,7 +224,7 @@ export async function runGatesAt(
         skipRemaining(phase1.slice(p1));
         break;
       }
-      const targets = task.resolution.declared === true ? staged : task.resolution.argv.slice(2);
+      const targets = task.resolution.targets ?? staged;
       const conflicts = targets.filter((f) => unstaged.has(f));
       if (conflicts.length > 0) {
         results[task.i] = {

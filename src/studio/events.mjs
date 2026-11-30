@@ -7,14 +7,15 @@
 // the inode and size are both tracked; when either says the file was rotated, the client
 // gets a resync event rather than a silent gap.
 
+import { watch } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { EVENTS_FILE } from '../state/events.mjs';
 
 export const EVENT_REPLAY_LIMIT = 100;
 export const EVENT_REPLAY_BYTES = 64 * 1024;
-export const EVENT_POLL_MS = 100;
+export const EVENT_POLL_MS = 2000;
 export const EVENT_HEARTBEAT_MS = 15000;
 
 const EVENT_PATH = (root) => join(root, EVENTS_FILE);
@@ -142,16 +143,30 @@ export function streamEvents({
   heartbeatMs = EVENT_HEARTBEAT_MS,
 } = {}) {
   const path = EVENT_PATH(root);
+  const eventsDir = dirname(path);
   let stopped = false;
   let timer = null;
   let heartbeat = null;
+  let watcher = null;
+  let watchingEventsDir = false;
+  let polling = false;
+  let rerun = false;
   let state = { exists: false, offset: 0, ino: null, prefix: '' };
+
+  const closeWatcher = () => {
+    if (watcher) {
+      watcher.close();
+      watcher = null;
+    }
+    watchingEventsDir = false;
+  };
 
   const stop = () => {
     if (stopped) return;
     stopped = true;
     if (timer) clearTimeout(timer);
     if (heartbeat) clearInterval(heartbeat);
+    closeWatcher();
     timer = null;
     heartbeat = null;
     res?.removeListener?.('close', stop);
@@ -167,8 +182,53 @@ export function streamEvents({
 
   const schedule = () => {
     if (stopped) return;
-    timer = setTimeout(poll, pollMs);
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      void poll();
+    }, pollMs);
     timer.unref?.();
+  };
+
+  const triggerPoll = () => {
+    if (stopped) return;
+    if (polling) {
+      rerun = true;
+      return;
+    }
+    void poll();
+  };
+
+  const attachWatcher = () => {
+    if (stopped) return;
+    if (watcher && watchingEventsDir) return;
+    try {
+      const next = watch(eventsDir, (_ev, filename) => {
+        if (!filename || filename === 'events.jsonl') triggerPoll();
+      });
+      next.on('error', () => {
+        closeWatcher();
+      });
+      closeWatcher();
+      watcher = next;
+      watchingEventsDir = true;
+      return;
+    } catch {
+      // `.simt/local` does not exist yet; watch root until it is created.
+    }
+    if (!watcher) {
+      try {
+        watcher = watch(root, () => {
+          attachWatcher();
+          triggerPoll();
+        });
+        watcher.on('error', () => {
+          closeWatcher();
+        });
+      } catch {
+        // Fallback safety timer handles polling when fs.watch is unavailable.
+      }
+    }
   };
 
   const accept = (events) => {
@@ -182,8 +242,13 @@ export function streamEvents({
   };
 
   async function poll() {
-    timer = null;
     if (stopped) return;
+    if (polling) {
+      rerun = true;
+      return;
+    }
+    polling = true;
+    if (!watchingEventsDir) attachWatcher();
     try {
       const info = await stat(path);
       if (stopped) return;
@@ -225,6 +290,13 @@ export function streamEvents({
         stop();
         return;
       }
+    } finally {
+      polling = false;
+    }
+    if (rerun && !stopped) {
+      rerun = false;
+      void poll();
+      return;
     }
     schedule();
   }
@@ -236,17 +308,19 @@ export function streamEvents({
   heartbeat.unref?.();
 
   // Replay before the first poll, so the connecting client sees the recent past without
-  // waiting a poll interval. The poll still runs even when the file is absent.
+  // waiting a poll interval. The watcher + safety timer still run even when absent.
   void (async () => {
     try {
       const window = await replayWindow(path, { limit: replayLimit, bytes: replayBytes });
       if (stopped) return;
       if (window.exists && !accept(window.events)) return;
       state = { exists: window.exists, offset: window.offset, ino: window.ino ?? null, prefix: window.prefix ?? '' };
+      attachWatcher();
       schedule();
     } catch (error) {
       if (stopped) return;
       sendResync(res, `the event log could not be read: ${error.message}`);
+      attachWatcher();
       schedule();
     }
   })();

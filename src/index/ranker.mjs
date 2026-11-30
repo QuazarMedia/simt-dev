@@ -8,6 +8,15 @@ import {
 } from './calibrate.mjs';
 import { readSqliteRows } from './persist.mjs';
 import {
+  DEFAULT_FAMILY_WEIGHTS,
+  SHRINKAGE_ETA,
+  SIMPLEX_ALPHA,
+  evaluateShrinkageGrid,
+  recallAtK,
+  reciprocalRank,
+  tuneFamilyWeights,
+} from './ranker-guard.mjs';
+import {
   REFIT_MIN_COMMITS, buildTrainingSet, readLearningState, shouldRefitModels, writeLearningState,
 } from './training.mjs';
 
@@ -15,6 +24,7 @@ export const RANKER_STATE_KEY = 'ranker_v4';
 export const DEFAULT_RESIDUAL_ROUNDS = 120;
 export const DEFAULT_RESIDUAL_LR = 0.06;
 export const DEFAULT_RESIDUAL_L2 = 1.5;
+export { DEFAULT_FAMILY_WEIGHTS, SHRINKAGE_ETA, SIMPLEX_ALPHA, tuneFamilyWeights };
 
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
@@ -213,14 +223,6 @@ function buildFeatureVector(cand, poolStats, precisionPriors, recencyMap = null)
     tier1Anchor: tier1,
     symbolDirectHit: symHit,
   };
-}
-
-function reciprocalRank(order, positives) {
-  const posSet = new Set(positives ?? []);
-  for (let i = 0; i < order.length; i += 1) {
-    if (posSet.has(order[i])) return 1 / (i + 1);
-  }
-  return 0;
 }
 
 /**
@@ -454,32 +456,14 @@ export function scoreResLambdaCandidate(baseScore, features, model, { deltaMax =
   return { score: finalScore, baseScore: round6(baseScore), residualDelta, eta, contributions };
 }
 
-/** Paired bootstrap lower bound (95% CI, B=500) over per-task RR deltas. */
-function pairedBootstrapLower95(deltas, iterations = 500) {
-  const n = deltas.length;
-  if (n === 0) return 0;
-  let state = 0x51a70007;
-  const nextInt = (max) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state % max;
-  };
-  const means = new Float64Array(iterations);
-  for (let b = 0; b < iterations; b += 1) {
-    let sum = 0;
-    for (let i = 0; i < n; i += 1) {
-      sum += deltas[nextInt(n)];
-    }
-    means[b] = sum / n;
-  }
-  means.sort();
-  return round6(means[Math.floor(0.025 * iterations)]);
-}
-
 /**
- * Guarded adoption check on held-out fold:
- * adopt only if paired bootstrap lower bound of delta MRR > 0 AND <= 2% of tasks lose >= 0.25 RR.
+ * Guarded tiered shrinkage adoption check on held-out fold (`eta in {0, 0.25, 0.5, 0.75, 1.0}`).
  */
-export function evaluateGamAdoption(examples, model, _calibration = null, { recencyMap = null, eta = 1 } = {}) {
+export function evaluateGamAdoption(examples, model, _calibration = null, {
+  recencyMap = null,
+  eta = null,
+  etaGrid = SHRINKAGE_ETA,
+} = {}) {
   const holdout = examples.filter((ex) => ex.fold === 'holdout');
   if (holdout.length < 5) {
     return {
@@ -490,55 +474,35 @@ export function evaluateGamAdoption(examples, model, _calibration = null, { rece
       meanGamMrr: 0,
       deltaMrrMean: 0,
       deltaMrrLower95: 0,
+      deltaR10Mean: 0,
+      deltaR10Lower95: 0,
       regressionRate: 0,
+      severeDropRate: 0,
       reason: 'insufficient-holdout',
     };
   }
 
-  const deltas = [];
-  let sumBase = 0;
-  let sumGam = 0;
-  let regressions = 0;
-
-  for (const ex of holdout) {
+  const prepped = holdout.map((ex) => {
     const baseOrder = ex.stage1Order ?? ex.v3Order ?? [];
+    const v3Order = ex.v3Order ?? baseOrder;
     const pool = (ex.candidates ?? []).filter((c) => c.inStage1 !== false && c.inV3Pool !== false);
     const pStats = poolStatsForCandidates(pool);
-    const scored = pool.map((c) => {
+    const scoredZero = pool.map((c) => {
       const fv = buildFeatureVector(c, pStats, model.precisionPriors, recencyMap);
       const baseScore = Number(c.baseScore ?? c.v3Score ?? 0);
-      return {
-        path: c.path,
-        score: scoreResLambdaCandidate(baseScore, fv, model, { deltaMax: pStats.deltaMax, eta }).score,
-      };
-    }).sort((a, b) => b.score - a.score || cmp(a.path, b.path));
+      const res = scoreResLambdaCandidate(baseScore, fv, model, { deltaMax: pStats.deltaMax, eta: 1 });
+      return { path: c.path, baseScore, residualDelta: res.residualDelta };
+    });
+    return {
+      ex,
+      scoredZero,
+      baseRR: reciprocalRank(baseOrder, ex.positives),
+      v3RR: reciprocalRank(v3Order, ex.positives),
+      baseR10: recallAtK(baseOrder, ex.positives, 10),
+    };
+  });
 
-    const baseRR = reciprocalRank(baseOrder, ex.positives);
-    const gamRR = reciprocalRank(scored.map((r) => r.path), ex.positives);
-    const d = gamRR - baseRR;
-    deltas.push(d);
-    sumBase += baseRR;
-    sumGam += gamRR;
-    if (d <= -0.25) regressions += 1;
-  }
-
-  const n = holdout.length;
-  const deltaMrrMean = round6((sumGam - sumBase) / n);
-  const deltaMrrLower95 = pairedBootstrapLower95(deltas);
-  const regressionRate = round6(regressions / n);
-  const adopted = deltaMrrLower95 > 0 && regressionRate <= 0.02 ? 1 : 0;
-
-  return {
-    adopted,
-    eta: adopted ? eta : 0,
-    holdoutCount: n,
-    meanV3Mrr: round6(sumBase / n),
-    meanGamMrr: round6(sumGam / n),
-    deltaMrrMean,
-    deltaMrrLower95,
-    regressionRate,
-    reason: adopted ? 'adopted' : (deltaMrrLower95 <= 0 ? 'no-significant-gain' : 'regression-budget-exceeded'),
-  };
+  return evaluateShrinkageGrid(holdout, prepped, { eta, etaGrid });
 }
 
 /** Read persisted GAM + adoption status from SQLite learning_state. */
@@ -562,6 +526,7 @@ export async function readRankerState(root) {
       adopted: adoption ? (adoption.adopted === 1 || adoption.adopted === true) : false,
       adoption,
       model,
+      familyWeights: adoption?.familyWeights ?? model?.familyWeights ?? null,
     };
   } catch {
     return null;
@@ -593,6 +558,7 @@ export function fitAndPersistLearning(db, {
       reason: gate.reason,
       adopted: prevAdopt?.adopted ?? 0,
       eta: prevAdopt?.eta ?? 0,
+      familyWeights: prevAdopt?.familyWeights ?? null,
       holdoutEce: prevAdopt?.holdoutEce ?? null,
       deltaMrrLower95: prevAdopt?.deltaMrrLower95 ?? null,
       regressionRate: prevAdopt?.regressionRate ?? null,
@@ -614,7 +580,11 @@ export function fitAndPersistLearning(db, {
   });
 
   const calibration = fitChannelCalibration(built.examples);
-  const ranker = fitMonotoneGam(built.examples, calibration);
+  const familyTune = tuneFamilyWeights(built.examples);
+  const ranker = {
+    ...fitMonotoneGam(built.examples, calibration),
+    familyWeights: familyTune.familyWeights,
+  };
   const adoption = evaluateGamAdoption(built.examples, ranker, calibration);
   const holdoutEx = built.examples.filter((ex) => ex.fold === 'holdout');
   const conformal = fitConformalThreshold(holdoutEx.length ? holdoutEx : built.examples, {
@@ -622,6 +592,8 @@ export function fitAndPersistLearning(db, {
   });
   const summary = {
     ...adoption,
+    familyWeights: familyTune.familyWeights,
+    familyAlphaMix: familyTune.alphaMix,
     holdoutEce: calibration.metrics.holdoutEce,
     holdoutTop1Ece: calibration.metrics.holdoutTop1Ece,
     conformalTau: conformal.tau,

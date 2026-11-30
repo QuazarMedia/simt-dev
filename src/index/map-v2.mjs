@@ -750,7 +750,7 @@ export async function rankMapV2(root, graph, task, {
     leverOn('calibrated-fusion')
       ? (calibration !== undefined ? Promise.resolve(calibration) : readCalibrationState(root))
       : Promise.resolve(null),
-    leverOn('gam-ranker') || leverOn('res-lambda-gam')
+    leverOn('gam-ranker') || leverOn('res-lambda-gam') || leverOn('phase-fusion')
       ? (ranker !== undefined ? Promise.resolve(ranker) : readRankerState(root))
       : Promise.resolve(null),
   ]);
@@ -862,7 +862,7 @@ export async function rankMapV2(root, graph, task, {
     ? fuseCalibratedChannels(lists, calState.model, { adopted: true })
     : null;
   const fusion = usePhaseFusion
-    ? fusePhaseChannels(lists, { familyWeights: loadedRanker?.familyWeights ?? null })
+    ? fusePhaseChannels(lists, { familyWeights: loadedRanker?.familyWeights ?? loadedRanker?.adoption?.familyWeights ?? null })
     : (calibrated?.adopted
       ? { ranked: calibrated.ranked, qpp: null }
       : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null }));

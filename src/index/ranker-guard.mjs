@@ -1,0 +1,265 @@
+import { cmp } from '../util/sort.mjs';
+
+export const SHRINKAGE_ETA = Object.freeze([0.0, 0.25, 0.5, 0.75, 1.0]);
+export const SIMPLEX_ALPHA = Object.freeze([0, 0.25, 0.5]);
+export const DEFAULT_FAMILY_WEIGHTS = Object.freeze({ F_lex: 1, F_hist: 1, F_sem: 1, F_graph: 1 });
+
+const round4 = (v) => Math.round(v * 1e4) / 1e4;
+const round6 = (v) => Math.round(v * 1e6) / 1e6;
+const clamp = (lo, hi, v) => Math.min(hi, Math.max(lo, v));
+
+const FAMILIES = Object.freeze(['F_lex', 'F_hist', 'F_sem', 'F_graph']);
+const CHANNEL_TO_FAMILY = Object.freeze({
+  entity: 'F_lex',
+  bm25f: 'F_lex',
+  stem: 'F_lex',
+  ccae: 'F_lex',
+  commit_ir: 'F_hist',
+  commit_walk: 'F_hist',
+  hyper_walk: 'F_hist',
+  translation: 'F_sem',
+  code_lsa: 'F_sem',
+  embedding: 'F_sem',
+  resolver: 'F_graph',
+  directional: 'F_graph',
+  pagerank: 'F_graph',
+  coupling: 'F_graph',
+});
+
+export function reciprocalRank(order, positives) {
+  const posSet = new Set(positives ?? []);
+  for (let i = 0; i < order.length; i += 1) {
+    if (posSet.has(order[i])) return 1 / (i + 1);
+  }
+  return 0;
+}
+
+export function recallAtK(order, positives, k = 10) {
+  const posSet = new Set(positives ?? []);
+  if (!posSet.size) return 0;
+  let hits = 0;
+  const lim = Math.min(k, order.length);
+  for (let i = 0; i < lim; i += 1) {
+    if (posSet.has(order[i])) hits += 1;
+  }
+  return hits / posSet.size;
+}
+
+/** Paired bootstrap lower bound (95% CI, B=500) over per-task metric deltas. */
+export function pairedBootstrapLower95(deltas, iterations = 500) {
+  const n = deltas.length;
+  if (n === 0) return 0;
+  let state = 0x51a70007;
+  const nextInt = (max) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state % max;
+  };
+  const means = new Float64Array(iterations);
+  for (let b = 0; b < iterations; b += 1) {
+    let sum = 0;
+    for (let i = 0; i < n; i += 1) {
+      sum += deltas[nextInt(n)];
+    }
+    means[b] = sum / n;
+  }
+  means.sort();
+  return round6(means[Math.floor(0.025 * iterations)]);
+}
+
+function candidateFamilyVector(cand) {
+  const vec = { F_lex: 0, F_hist: 0, F_sem: 0, F_graph: 0 };
+  for (const [id, hit] of Object.entries(cand?.channels ?? {})) {
+    if (!hit) continue;
+    const f = CHANNEL_TO_FAMILY[id];
+    if (!f) continue;
+    const rankTerm = hit.rank > 0 ? 1 / (10 + hit.rank) : 0;
+    const scoreTerm = Number.isFinite(hit.score) ? Math.max(0, Math.min(1, hit.score / 10)) : 0;
+    vec[f] += rankTerm + 0.5 * scoreTerm;
+  }
+  return vec;
+}
+
+/**
+ * Tune the 4-family base weights `(F_lex, F_hist, F_sem, F_graph)` on a 5-point simplex
+ * shrinkage grid (`alpha_mix in {0, 0.25, 0.5}`) under the same risk-budget guard.
+ */
+export function tuneFamilyWeights(examples) {
+  const train = examples.filter((ex) => ex.fold === 'train');
+  const holdout = examples.filter((ex) => ex.fold === 'holdout');
+  if (train.length < 5 || holdout.length < 5) {
+    return { familyWeights: { ...DEFAULT_FAMILY_WEIGHTS }, alphaMix: 0, adopted: 0, reason: 'insufficient-data' };
+  }
+
+  const sep = { F_lex: 0, F_hist: 0, F_sem: 0, F_graph: 0 };
+  let trainUsed = 0;
+  for (const ex of train) {
+    const pos = [];
+    const neg = [];
+    for (const c of ex.candidates ?? []) {
+      const v = candidateFamilyVector(c);
+      if (c.label) pos.push(v);
+      else neg.push(v);
+    }
+    if (!pos.length || !neg.length) continue;
+    trainUsed += 1;
+    for (const f of FAMILIES) {
+      const mp = pos.reduce((a, v) => a + v[f], 0) / pos.length;
+      const mn = neg.reduce((a, v) => a + v[f], 0) / neg.length;
+      sep[f] += Math.max(0, mp - mn);
+    }
+  }
+  const sumSep = trainUsed ? FAMILIES.reduce((a, f) => a + sep[f], 0) : 0;
+  const emp = { ...DEFAULT_FAMILY_WEIGHTS };
+  if (sumSep > 1e-6) {
+    for (const f of FAMILIES) emp[f] = clamp(0.4, 1.8, (sep[f] / sumSep) * 4);
+  }
+
+  const corners = [
+    emp,
+    { F_lex: 1.6, F_hist: 0.8, F_sem: 0.8, F_graph: 0.8 },
+    { F_lex: 0.8, F_hist: 1.6, F_sem: 0.8, F_graph: 0.8 },
+    { F_lex: 0.8, F_hist: 0.8, F_sem: 1.6, F_graph: 0.8 },
+    { F_lex: 0.8, F_hist: 0.8, F_sem: 0.8, F_graph: 1.6 },
+  ];
+  const candidates = [];
+  for (const alpha of SIMPLEX_ALPHA) {
+    if (alpha === 0) continue;
+    for (const target of corners) {
+      const w = {};
+      for (const f of FAMILIES) w[f] = round4((1 - alpha) + alpha * target[f]);
+      candidates.push({ alphaMix: alpha, weights: w });
+    }
+  }
+
+  const evalPool = holdout.map((ex) => {
+    const pool = (ex.candidates ?? []).filter((c) => c.inStage1 !== false && c.inV3Pool !== false);
+    const baseOrder = ex.stage1Order ?? ex.v3Order ?? [];
+    return {
+      ex,
+      pool: pool.map((c) => ({ path: c.path, base: Number(c.baseScore ?? c.v3Score ?? 0), fv: candidateFamilyVector(c) })),
+      baseRR: reciprocalRank(baseOrder, ex.positives),
+      baseR10: recallAtK(baseOrder, ex.positives, 10),
+    };
+  });
+
+  let best = null;
+  for (const cand of candidates) {
+    const dMrr = [];
+    const dR10 = [];
+    let drops = 0;
+    for (const item of evalPool) {
+      const ord = item.pool.map((c) => {
+        let s = c.base;
+        for (const f of FAMILIES) s += (cand.weights[f] - 1) * c.fv[f];
+        return { path: c.path, s };
+      }).sort((a, b) => b.s - a.s || cmp(a.path, b.path)).map((r) => r.path);
+      const dm = reciprocalRank(ord, item.ex.positives) - item.baseRR;
+      const dr = recallAtK(ord, item.ex.positives, 10) - item.baseR10;
+      dMrr.push(dm);
+      dR10.push(dr);
+      if (dm <= -0.25) drops += 1;
+    }
+    const dropRate = drops / evalPool.length;
+    if (dropRate > 0.015) continue;
+    const lbMrr = pairedBootstrapLower95(dMrr);
+    const lbR10 = pairedBootstrapLower95(dR10);
+    const gainOk = (lbMrr > 0 && lbR10 >= -0.005) || (lbR10 > 0 && lbMrr >= -0.005);
+    if (!gainOk) continue;
+    const meanMrr = dMrr.reduce((a, b) => a + b, 0) / evalPool.length;
+    if (!best || meanMrr > best.meanMrr) {
+      best = {
+        familyWeights: cand.weights,
+        alphaMix: cand.alphaMix,
+        adopted: 1,
+        deltaMrrLower95: lbMrr,
+        deltaR10Lower95: lbR10,
+        severeDropRate: round6(dropRate),
+        meanMrr: round6(meanMrr),
+        reason: 'adopted',
+      };
+    }
+  }
+  return best ?? { familyWeights: { ...DEFAULT_FAMILY_WEIGHTS }, alphaMix: 0, adopted: 0, reason: 'uniform-retained' };
+}
+
+/**
+ * Guarded tiered shrinkage adoption check on held-out fold (`eta in {0, 0.25, 0.5, 0.75, 1.0}`).
+ */
+export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = SHRINKAGE_ETA } = {}) {
+  const n = holdout.length;
+  const meanV3Mrr = round6(prepped.reduce((a, p) => a + p.baseRR, 0) / n);
+  const etas = eta !== null
+    ? [eta]
+    : [...etaGrid].filter((e) => e > 0).sort((a, b) => b - a);
+
+  const etaGridResults = [];
+  let selected = null;
+  let bestDiagnostic = null;
+
+  for (const e of etas) {
+    const dMrr = [];
+    const dMrrV3 = [];
+    const dR10 = [];
+    let sumGam = 0;
+    let drops = 0;
+    for (const item of prepped) {
+      const ord = item.scoredZero
+        .map((c) => ({ path: c.path, score: c.baseScore + e * c.residualDelta }))
+        .sort((a, b) => b.score - a.score || cmp(a.path, b.path))
+        .map((r) => r.path);
+      const gamRR = reciprocalRank(ord, item.ex.positives);
+      const gamR10 = recallAtK(ord, item.ex.positives, 10);
+      const dm = gamRR - item.baseRR;
+      dMrr.push(dm);
+      dMrrV3.push(gamRR - item.v3RR);
+      dR10.push(gamR10 - item.baseR10);
+      sumGam += gamRR;
+      if (dm <= -0.25) drops += 1;
+    }
+    const deltaMrrMean = round6(dMrr.reduce((a, b) => a + b, 0) / n);
+    const deltaMrrLower95 = pairedBootstrapLower95(dMrr);
+    const deltaMrrVsV3Lower95 = pairedBootstrapLower95(dMrrV3);
+    const deltaR10Mean = round6(dR10.reduce((a, b) => a + b, 0) / n);
+    const deltaR10Lower95 = pairedBootstrapLower95(dR10);
+    const severeDropRate = round6(drops / n);
+    const dropsOk = severeDropRate <= 0.015;
+    const gainOk = (deltaMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
+      || (deltaR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
+    const v3Ok = deltaMrrVsV3Lower95 >= -0.005;
+    const passed = dropsOk && gainOk && v3Ok;
+
+    const entry = {
+      eta: e,
+      passed,
+      meanGamMrr: round6(sumGam / n),
+      deltaMrrMean,
+      deltaMrrLower95,
+      deltaMrrVsV3Lower95,
+      deltaR10Mean,
+      deltaR10Lower95,
+      severeDropRate,
+    };
+    etaGridResults.push(entry);
+    if (passed && !selected) selected = entry;
+    if (!bestDiagnostic || deltaMrrLower95 > bestDiagnostic.deltaMrrLower95) bestDiagnostic = entry;
+  }
+
+  const ref = selected ?? bestDiagnostic;
+  return {
+    adopted: selected ? 1 : 0,
+    eta: selected ? selected.eta : 0,
+    holdoutCount: n,
+    meanV3Mrr,
+    meanGamMrr: selected ? selected.meanGamMrr : meanV3Mrr,
+    deltaMrrMean: selected ? selected.deltaMrrMean : 0,
+    deltaMrrLower95: ref?.deltaMrrLower95 ?? 0,
+    deltaR10Mean: selected ? selected.deltaR10Mean : 0,
+    deltaR10Lower95: ref?.deltaR10Lower95 ?? 0,
+    regressionRate: ref?.severeDropRate ?? 0,
+    severeDropRate: ref?.severeDropRate ?? 0,
+    etaGridResults,
+    reason: selected
+      ? 'adopted'
+      : ((ref?.severeDropRate ?? 0) > 0.015 ? 'regression-budget-exceeded' : 'no-significant-gain'),
+  };
+}

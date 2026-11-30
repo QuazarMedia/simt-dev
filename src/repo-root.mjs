@@ -15,7 +15,7 @@
 // definition.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { MANIFEST_FILE, STATE_DIR } from './name.mjs';
@@ -114,10 +114,77 @@ export function implicitRoot(cwd = process.cwd()) {
  * the strict spelling: the two case variants are then treated as distinct, the
 // way they are on the filesystem the comparison is being done for.
  */
+const ignoreCaseCache = new Map();
+
+function gitConfigFileForRoot(root) {
+  const dotGit = join(root, '.git');
+  try {
+    const st = statSync(dotGit);
+    if (st.isDirectory()) return join(dotGit, 'config');
+    if (st.isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
+      if (!m) return null;
+      const gitdir = resolve(root, m[1].trim());
+      if (gitdir.includes('/worktrees/') || gitdir.includes('\\worktrees\\')) {
+        return join(dirname(dirname(gitdir)), 'config');
+      }
+      return join(gitdir, 'config');
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function readCoreIgnoreCaseFromConfig(configPath) {
+  try {
+    const text = readFileSync(configPath, 'utf8');
+    if (/^\s*\[include(?:If)?\b/im.test(text)) return null;
+    let inCore = false;
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.replace(/[;#].*$/, '').trim();
+      if (!line) continue;
+      const sec = /^\[([^\]]+)\]$/.exec(line);
+      if (sec) {
+        inCore = sec[1].trim().toLowerCase() === 'core';
+        continue;
+      }
+      if (!inCore) continue;
+      const kv = /^ignorecase\s*=\s*(.+)$/i.exec(line);
+      if (kv) return kv[1].trim().toLowerCase() === 'true';
+    }
+    return false;
+  } catch {
+    return null;
+  }
+}
+
 export function coreIgnoreCase(root) {
+  const cfgPath = gitConfigFileForRoot(root);
+  let mtimeMs = null;
+  if (cfgPath !== null) {
+    try {
+      mtimeMs = statSync(cfgPath).mtimeMs;
+    } catch {
+      mtimeMs = null;
+    }
+    const cached = ignoreCaseCache.get(root);
+    if (cached && cached.cfgPath === cfgPath && cached.mtimeMs === mtimeMs) {
+      return cached.value;
+    }
+    if (mtimeMs !== null) {
+      const direct = readCoreIgnoreCaseFromConfig(cfgPath);
+      if (direct !== null) {
+        ignoreCaseCache.set(root, { cfgPath, mtimeMs, value: direct });
+        return direct;
+      }
+    }
+  }
   const result = spawnSync('git', ['-C', root, 'config', '--get', 'core.ignorecase'], {
     encoding: 'utf8',
     timeout: 1000,
   });
-  return result.status === 0 && String(result.stdout ?? '').trim().toLowerCase() === 'true';
+  const value = result.status === 0 && String(result.stdout ?? '').trim().toLowerCase() === 'true';
+  if (cfgPath !== null) ignoreCaseCache.set(root, { cfgPath, mtimeMs, value });
+  return value;
 }

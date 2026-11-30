@@ -344,7 +344,7 @@ backward-compatible; structured gate objects, `filters`, `profiles`, `agentHooks
 | ID | State | Slice | Lane | Tier | Reviewer | Depends on | SHA / Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | GH01 | Complete | ADRs and typed manifest schema for parallel gates, agentHooks, and watch | config | M | S | — | 3eaf40d75a8100fdd564bb344ab4210ee87b3e75 · test: node --test test/manifest-schema.test.mjs test/hooks.test.mjs |
-| GH02 | Queued | P0 fixes: Cursor allow-denial bug, lesson root order, leaseCovers, shim/resolve typos | agenthooks | M | S | — | — |
+| GH02 | Complete | P0 fixes: Cursor allow-denial bug, lesson root order, leaseCovers, shim/resolve typos | agenthooks | M | S | — | 5813edc0b34180488bc3524c842238940d4aa5c4 · test: node --test test/agenthooks.test.mjs test/agenthooks-delivery.test.mjs test/hooks.test.mjs |
 | GH03 | Queued | Hardened shell parser and policy bypass closure with cached git aliases | agenthooks | L | S | GH02 | — |
 | GH04 | Queued | Fast atomic ledger: tail reads, phase-shared tree hash, SHA-256, `gate.started`, timing | ledger | L | S | GH01 | — |
 | GH05 | Queued | Pre-commit ledger skip cache and unified `slice finish` deduplication | ledger | M | S | GH04 | — |

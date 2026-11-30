@@ -902,3 +902,85 @@ test('structured gates.commands objects resolve through getGate and gateRunnable
   assert.equal(gateRunnable(scoped, { commands }).runnable, true);
   assert.equal(gateRunnable(GATES.format, { commands }).runnable, true);
 });
+
+test('GH05: pre-commit skips non-mutating gates on unchanged staged indexTree and invalidates on edit, restage, or SIMT_NO_CACHE=1', async () => {
+  const { readFileSync } = await import('node:fs');
+  const manifest = { gates: { preCommit: ['lint'], prePush: [] } };
+  const root = await fixture({
+    scripts: { lint: 'node count.mjs' },
+    files: {
+      'count.mjs': "import { appendFileSync } from 'node:fs'; appendFileSync('lint-runs.txt', '1\\n');\n",
+      'a.js': 'export const a = 1;\n',
+    },
+    manifest,
+  });
+  await git(['add', '-A'], { cwd: root });
+
+  const first = await runGates('pre-commit', { root, manifest });
+  assert.equal(first.failed, false);
+  assert.equal(first.gates[0].status, 'passed');
+  assert.equal(readFileSync(join(root, 'lint-runs.txt'), 'utf8').trim().split('\n').length, 1);
+
+  const second = await runGates('pre-commit', { root, manifest });
+  assert.equal(second.failed, false);
+  assert.equal(second.gates[0].status, 'skipped');
+  assert.match(second.gates[0].detail, /already passed on staged tree/);
+  assert.equal(second.gates[0].adr, 'ADR-281');
+  assert.equal(readFileSync(join(root, 'lint-runs.txt'), 'utf8').trim().split('\n').length, 1);
+
+  // SIMT_NO_CACHE=1 forces a re-run on the identical staged tree.
+  process.env.SIMT_NO_CACHE = '1';
+  try {
+    const forced = await runGates('pre-commit', { root, manifest });
+    assert.equal(forced.gates[0].status, 'passed');
+    assert.equal(readFileSync(join(root, 'lint-runs.txt'), 'utf8').trim().split('\n').length, 2);
+  } finally {
+    delete process.env.SIMT_NO_CACHE;
+  }
+
+  // gates.preCommitCache: false also disables the cache.
+  const disabled = await runGates('pre-commit', {
+    root,
+    manifest: { gates: { preCommit: ['lint'], prePush: [], preCommitCache: false } },
+  });
+  assert.equal(disabled.gates[0].status, 'passed');
+  assert.equal(readFileSync(join(root, 'lint-runs.txt'), 'utf8').trim().split('\n').length, 3);
+
+  // Changing a staged file invalidates the indexTree and re-runs.
+  await writeFile(join(root, 'a.js'), 'export const a = 2;\n');
+  await git(['add', 'a.js'], { cwd: root });
+  const third = await runGates('pre-commit', { root, manifest });
+  assert.equal(third.gates[0].status, 'passed');
+  assert.equal(readFileSync(join(root, 'lint-runs.txt'), 'utf8').trim().split('\n').length, 4);
+
+  // When format rewrites and restages a staged file, Phase 2 (lint) must see the new
+  // indexTree and re-run even if lint previously passed on the pre-format indexTree.
+  const fmtManifest = {
+    gates: {
+      preCommit: ['format', 'lint'],
+      prePush: [],
+      commands: { lint: 'node count.mjs' },
+    },
+  };
+  await writeFile(join(root, 'b.js'), 'export const b = 1;\n');
+  await mkdir(join(root, 'node_modules', '.bin'), { recursive: true });
+  await writeFile(
+    join(root, 'node_modules', '.bin', 'prettier'),
+    '#!/usr/bin/env node\nimport { writeFileSync } from "node:fs";\nfor (const f of process.argv.slice(2)) if (!f.startsWith("-") && f.endsWith(".js")) writeFileSync(f, "export const b = 1; // formatted\\n");\n',
+    { mode: 0o755 },
+  );
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'fx', type: 'module', devDependencies: { prettier: '^3.0.0' }, scripts: { lint: 'node count.mjs' } }),
+  );
+  await git(['add', 'b.js', 'package.json'], { cwd: root });
+  // Seed a lint pass on the PRE-format staged indexTree using the exact same fmtManifest lint command.
+  await runGates('pre-commit', { root, manifest: { gates: { preCommit: ['lint'], prePush: [], commands: fmtManifest.gates.commands } } });
+  const beforeFmtCount = readFileSync(join(root, 'lint-runs.txt'), 'utf8').trim().split('\n').length;
+  // Now run ['format', 'lint']: format mutates & restages b.js, so lint MUST run on the restaged tree!
+  const afterFmt = await runGates('pre-commit', { root, manifest: fmtManifest });
+  assert.equal(afterFmt.failed, false, JSON.stringify(afterFmt));
+  assert.equal(afterFmt.gates.find((g) => g.name === 'restage')?.status, 'passed');
+  assert.equal(afterFmt.gates.find((g) => g.name === 'lint')?.status, 'passed');
+  assert.equal(readFileSync(join(root, 'lint-runs.txt'), 'utf8').trim().split('\n').length, beforeFmtCount + 1);
+});

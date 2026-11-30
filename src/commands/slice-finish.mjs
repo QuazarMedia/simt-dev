@@ -4,11 +4,10 @@ import { existsSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 
 import { renderGateReport, runGates } from '../hooks/dispatcher.mjs';
-import { GATES } from '../hooks/gates.mjs';
-import { indexTreeId, passEntryForGate, readLedger } from '../ledger/index.mjs';
+import { splitPreCommitGates } from '../hooks/precommit-skip.mjs';
+import { indexTreeId, passEntryForGate, readLedgerTail } from '../ledger/index.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
-import { assertVersionPin } from '../package-version.mjs';
 import { PLAN_LAND_STRATEGIES } from '../plan/config.mjs';
 import { planDone } from '../plan/index.mjs';
 import { loadFormat } from '../plan/template.mjs';
@@ -36,26 +35,6 @@ import {
   validateContainment,
   validateSliceId,
 } from './slice-shared.mjs';
-
-async function splitGates(root, declared, manifestDoc) {
-  if (!Array.isArray(declared) || declared.length === 0) return { fresh: [], skipped: [], tree: null };
-  if (assertVersionPin(manifestDoc)) return { fresh: [...declared], skipped: [], tree: null };
-  const stagedTree = await indexTreeId(root).catch(() => null);
-  if (stagedTree === null) return { fresh: [...declared], skipped: [], tree: null };
-  const { entries } = await readLedger(root).catch(() => ({ entries: [] }));
-  const fresh = [];
-  const skipped = [];
-  for (const name of declared) {
-    if (GATES[name] === undefined) {
-      fresh.push(name);
-      continue;
-    }
-    const pass = passEntryForGate(entries, name, stagedTree);
-    if (pass === null) fresh.push(name);
-    else skipped.push({ name, at: pass.ts });
-  }
-  return { fresh, skipped, tree: stagedTree };
-}
 
 function cachedResult({ name, at }) {
   return {
@@ -181,7 +160,7 @@ export async function finishSlice(root, id, flags) {
   const apply = buildFinishApplyHint(id, { docFilter, strategy, type, flags, test });
 
   const staged = await gitPaths(work, ['diff', '--cached', '--name-only']).catch(() => []);
-  const split = await splitGates(work, declared, manifest.manifest);
+  const split = await splitPreCommitGates(work, declared, manifest.manifest);
   const committed = worktreeExists
     ? await committedSlice(work, main, { staged: staged.length > 0 })
     : null;
@@ -304,7 +283,7 @@ export async function finishSlice(root, id, flags) {
   if (skipped.length > 0 && split.tree !== null) {
     const afterTree = await indexTreeId(work).catch(() => null);
     if (afterTree !== null && afterTree !== split.tree) {
-      const { entries } = await readLedger(work).catch(() => ({ entries: [] }));
+      const { entries } = await readLedgerTail(work, { entries: 300, bytes: 256 * 1024 }).catch(() => ({ entries: [] }));
       const stale = skipped.filter((s) => passEntryForGate(entries, s.name, afterTree) === null);
       if (stale.length > 0) {
         const rerun = await runGates('pre-commit', {

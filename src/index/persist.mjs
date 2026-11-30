@@ -17,6 +17,9 @@ import { COMMIT_FTS_DDL } from './commit-ir.mjs';
 import {
   buildCommitCsr, COMMIT_GRAPH_DDL, encodeCommitCsrBuffer, writeCommitCsr,
 } from './commit-walk.mjs';
+import {
+  buildHyperGraphFromDb, encodeHyperCsrBuffer, writeHyperCsr,
+} from './hyper-walk.mjs';
 import { DOC_EXPANSION_STATE_DDL, syncDocExpansionInDb } from './doc-expansion.mjs';
 import { syncLearningFromDb } from './ranker.mjs';
 import { TRANSLATION_MODEL_DDL } from './translation.mjs';
@@ -705,6 +708,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   let learning = null;
   let csrBuffer = null;
   let commitCsrBuffer = null;
+  let hyperCsrBuffer = null;
   try {
     if (meta.fielded && meta.trainLearning !== false) {
       learning = syncLearningFromDb(db, {
@@ -718,12 +722,18 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
         buildCommitCsr(meta.cochange.commitGraphRows, { build: meta.build ?? '' }),
       );
     }
+    hyperCsrBuffer = encodeHyperCsrBuffer(buildHyperGraphFromDb(db, {
+      commitRecords: meta.cochange?.commitRecords ?? null,
+      root,
+      build: meta.build ?? '',
+    }));
   } finally {
     db.close();
   }
   if (cold) await rename(target, file);
   if (csrBuffer) await writeCsrBuffer(root, csrBuffer);
   if (commitCsrBuffer) await writeCommitCsr(root, commitCsrBuffer);
+  if (hyperCsrBuffer) await writeHyperCsr(root, hyperCsrBuffer);
   return { learning };
 }
 

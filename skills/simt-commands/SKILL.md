@@ -13,21 +13,22 @@ add `--yes` and hope.
 
 ### Mutating commands (need `--yes` to write)
 
-`init`, `sync`, `plan done`, `slice start`, `slice finish`, `slice abandon`,
-`agents install`, `agent-hooks install`, `hooks install`, `mcp install`, `doctor --fix`,
-`ignore`, `shared install`, `lessons review`, `decide`, `conf set|unset`, `undo`,
-`skills install`, `bench mine|run|ablate|probes`, `pack new|publish`,
-`lease`, `plugin <harness>`, `workspace upgrade`
+`init`, `sync`, `plan done`, `plan new`, `plan add`, `plan archive`, `slice start`,
+`slice finish`, `slice abandon`, `slice block`, `slice gc`, `slice handoff`,
+`slice resume`, `slice sync`, `agents install`, `agent-hooks install`, `hooks install`,
+`mcp install`, `doctor --fix`, `ignore`, `shared install`, `lessons review`, `decide`,
+`conf set|unset`, `undo`, `skills install`, `bench mine|run|ablate|probes`,
+`pack new|publish`, `lease`, `plugin <harness>`, `workspace upgrade`
 
 ### Read-only commands (no flag needed)
 
 `brief`, `why`, `tests`, `gate`, `impact`, `map`, `check`, `status`, `studio`,
-`plan status|next|list`, `rules *`, `agents status`, `agent-hooks status`,
-`hooks status`, `evidence`, `evidence check`, `evidence validate`,
-`pr-body`, `explain`, `graph lint`, `conf show|lint`,
-`skills index|brief|show|why|find|compile|eval`, `index`, `index overlay`,
-`review`, `tokens`, `harness *`, `compare`, `workspace compare|share`,
-`distill`, `docs readme`, `local doctor`, `shared plan`,
+`plan status|next|list|batch|lint|graph|show`, `slice status|brief|verify`,
+`rules *`, `agents status`, `agent-hooks status`, `hooks status`, `evidence`,
+`evidence check`, `evidence validate`, `pr-body`, `explain`, `graph lint`,
+`conf show|lint`, `skills index|brief|show|why|find|compile|eval`, `index`,
+`index overlay`, `review`, `tokens`, `harness *`, `compare`,
+`workspace compare|share`, `distill`, `docs readme`, `local doctor`, `shared plan`,
 `bench report|critic`, `pack lint`, `mcp`, `mcp status`, `completions`,
 `lessons list|capture|discover`, `knowledge *`, `work *`, `verify *`,
 `action status|review`, `adapter check`
@@ -50,9 +51,20 @@ Pick the command by what you need, not by what you remember:
 | See what the tool read from a tracker | `simt plan labels` | Matched headers, unmatched columns |
 | List available plans, research and reviews | `simt plan list` | Active documents by default; archives are a count. `--all` includes archives; `--archived` lists only them |
 | Mark a slice done | `simt plan done <id> <sha> --test "<cmd>" --yes` | Dry-run without `--yes` |
+| Select parallel conflict-free slices | `simt plan batch [--capacity N]` | Excludes busy lanes, leases, and file overlaps |
+| Lint trackers for cycles and drift | `simt plan lint [--strict]` | Cycles, duplicate IDs, missing sections, worktree drift |
+| Inspect tracker graph or one slice | `simt plan graph` / `simt plan show <id>` | Critical path, upstream/downstream, worktree/leases |
+| Create a plan or add a slice row | `simt plan new "<title>" --yes` / `simt plan add <doc> <id> "<title>" --yes` | Template-driven authoring |
+| Archive a completed plan | `simt plan archive <doc> --yes` | Moves finished plan to archive |
 | Start a slice in a worktree | `simt slice start <id> --yes` | Branch `slice/<id>`, brief beside it |
-| Finish a slice | `simt slice finish <id> --yes` | Gates, commit, record SHA |
+| Finish a slice | `simt slice finish <id> --yes` | Gates, commit, record SHA; supports `--strategy`, `--review` |
 | Abandon a slice | `simt slice abandon <id> --yes` | Removes worktree, returns row |
+| Inspect active slices, leases, briefs | `simt slice status [<id>]` | Worktree ahead/behind/dirty, lease TTL, anomalies |
+| Read or refresh a slice brief | `simt slice brief <id> [--refresh]` | Bounded `SLICE CONTRACT` brief |
+| Verify slice acceptance before finish | `simt slice verify <id>` | Checks extracted tests, paths, and commands |
+| Sync a slice worktree with main | `simt slice sync <id> --yes` | Rebases or merges base branch cleanly |
+| Handoff or resume a slice session | `simt slice handoff <id> --yes` / `simt slice resume <id> --yes` | Bounded continuation capsule and revalidation |
+| Mark a slice blocked or prune orphans | `simt slice block <id> --reason "<why>" --yes` / `simt slice gc --yes` | Blocker state or safe worktree/lease cleanup |
 | Check the gate | `simt check` | Projection drift, manifest, policy |
 | Regenerate projection | `simt sync --yes` | Idempotent; `--check` for drift only |
 | Explain a finding | `simt explain <CODE>` | Decision, fix, trigger |

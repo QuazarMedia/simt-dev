@@ -25,6 +25,7 @@ import { activeLeases, readLeases } from './lease.mjs';
 import { hasTestEvidence, readLedger } from './ledger/index.mjs';
 import { CLI } from './name.mjs';
 import { planStatus } from './plan/index.mjs';
+import { collectSliceStatus } from './commands/slice-ops.mjs';
 import { readCheckCache, renderStatusLine } from './status.mjs';
 import { gitText } from './sys/git.mjs';
 
@@ -138,9 +139,23 @@ async function leasesSlot(root) {
 }
 
 async function slicesSlot(root) {
-  const status = await planStatus(root);
+  const [status, sliceStatus] = await Promise.all([
+    planStatus(root),
+    collectSliceStatus(root).catch(() => null),
+  ]);
   if (status.error) return { error: status.error };
-  return { ready: status.ready, totals: status.totals };
+  const activeSlices = sliceStatus && !sliceStatus.error ? sliceStatus.slices.length : 0;
+  const activeWorktrees = sliceStatus && !sliceStatus.error
+    ? sliceStatus.slices.filter((s) => s.worktree !== null).length
+    : 0;
+  return {
+    ready: status.ready,
+    totals: status.totals,
+    active: status.active,
+    archived: status.archived,
+    activeSlices,
+    activeWorktrees,
+  };
 }
 
 async function journalSlot(root) {
@@ -225,8 +240,15 @@ export function renderSnapshot(snapshot) {
   const slices = snapshot.slices;
   if (slices.error) lines.push(unavailable('slices', slices));
   else {
-    const counts = Object.entries(slices.totals).map(([state, count]) => `${count} ${state.toLowerCase()}`);
-    lines.push(`slices   ${slices.ready} ready${counts.length > 0 ? ` - ${counts.join(', ')}` : ''}`);
+    const activeTotals = slices.active?.totals ?? slices.totals ?? {};
+    const counts = Object.entries(activeTotals).map(([state, count]) => `${count} ${state.toLowerCase()}`);
+    const pct = slices.active?.progress?.percent;
+    const pctNote = pct === null || pct === undefined ? '' : ` (${pct}% done)`;
+    const archDocs = slices.archived?.documents ?? 0;
+    const archDone = slices.archived?.progress?.done ?? 0;
+    const archNote = archDocs > 0 ? `; archived ${archDocs} doc(s) (${archDone} done)` : '';
+    const wtNote = `; ${slices.activeSlices ?? 0} active slice(s), ${slices.activeWorktrees ?? 0} worktree(s)`;
+    lines.push(`slices   ${slices.ready} ready${pctNote}${counts.length > 0 ? ` - ${counts.join(', ')}` : ''}${archNote}${wtNote}`);
   }
 
   const journal = snapshot.journal;

@@ -382,6 +382,30 @@ export const EXPLAIN_CODES = {
     fix: 'Record the printed digest as its digest, then: simt sync --yes.',
     example: 'A freshly vendored pack before the first pin: PACK-UNPINNED prints the digest.',
   },
+  'plan-config-invalid': {
+    what: 'The plans configuration or configured tracker template in simt.json is malformed or resolves outside the repository.',
+    why: 'ADR-082 / ADR-205: plan configuration fails closed so tracker commands and gates never guess a layout or read outside the repo.',
+    fix: 'Fix the `plans` section in simt.json (or restore the configured template file), then run: simt conf lint and simt check.',
+    example: 'plans.template pointing at a missing file: PLAN-CONFIG-INVALID simt.json.',
+  },
+  'plan-dependency-cycle': {
+    what: 'Two or more slices in a plan tracker form a circular dependency chain.',
+    why: 'A dependency cycle prevents any slice in the cycle from ever becoming ready and breaks topological scheduling.',
+    fix: 'Edit the tracker table to break the cycle, then verify with: simt plan lint.',
+    example: 'S01 depends on S02 and S02 depends on S01: PLAN-DEPENDENCY-CYCLE.',
+  },
+  'plan-duplicate-id': {
+    what: 'Two rows in the same plan tracker document share the same slice ID.',
+    why: 'Duplicate slice IDs make `plan done`, `slice start`, and dependency links ambiguous within a document.',
+    fix: 'Rename or remove the duplicate row in the tracker file, then verify with: simt plan lint.',
+    example: 'Two rows both declaring ID S04 in one plan file: PLAN-DUPLICATE-ID.',
+  },
+  'plan-malformed-row': {
+    what: 'A tracker table row does not have enough cells to parse its required columns.',
+    why: 'Malformed rows silently drop slices or corrupt column alignment during tracker writes.',
+    fix: 'Repair the pipe-delimited row in the plan document, then verify with: simt plan lint.',
+    example: 'A tracker row missing trailing cells: PLAN-MALFORMED-ROW.',
+  },
   'pointer-blocked': {
     what: 'The pointer file cannot be written where it belongs: something the tool does not own blocks the path.',
     why: 'ADR-051: the pointer is the reader\u2019s only route to the rules, so a blocked pointer is not a convenience failing — it is the rules going unread. The gate fails rather than leaving a reader with a pointer at a file that is not the rules.',

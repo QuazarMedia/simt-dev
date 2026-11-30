@@ -371,7 +371,7 @@ Introduce `src/plan/graph.mjs`, `src/plan/lint.mjs`, and `src/plan/author.mjs`:
 | PS13 | Complete | CLI command spec cleanup (dead flags, `--doc`/`--dry-run` parity), completions, and regenerated command docs | config | M | — | PS05, PS06, PS07, PS10, PS12 | 4a627e3e · test: node --test test/spec.test.mjs test/help.test.mjs test/completions.test.mjs test/plan-surfaces.test.mjs |
 | PS14 | Complete | Read-only MCP parity (`plan_next` upgrades, `plan_status`, `plan_batch`, `plan_lint`, `slice_status`, RFC 6570 resources, consumer-clean prompt) | surfaces | L | — | PS05, PS06, PS10, PS11 | 53b25d3168a7e8985f693fe2fbe4ff5d873219eb · test: node --test test/mcp.test.mjs test/mcp-spec.test.mjs test/resources.test.mjs test/shipped.test.mjs test/docs.test.mjs |
 | PS15 | Complete | Studio Board and Control fidelity (`resolvedDeps`, `cycles`, `doc:id`, prompt slices, `planOf` digest guard) and `local-tracker` short-SHA fix | surfaces | M | — | PS04, PS08, PS10 | 128bd0fd3517a3ac10a524327e4bc6c449224caa · test: node --test test/studio-plans.test.mjs test/studio-control.test.mjs test/workgraph.test.mjs |
-| PS16 | Queued | `check`, `doctor`, `status`, and `pr-body` plan/slice integration, rule/guide refresh, and isolated no-siblings qualification | surfaces | M | — | PS12, PS13, PS14, PS15 | — |
+| PS16 | Complete | `check`, `doctor`, `status`, and `pr-body` plan/slice integration, rule/guide refresh, and isolated no-siblings qualification | surfaces | M | — | PS12, PS13, PS14, PS15 | b75ad926 · test: npm test (isolated 3306/3307) & studio (40/40) |
 
 ### PS01 — Plan/slice ADRs, typed `plans.*` manifest schema, and `simt conf` integration
 

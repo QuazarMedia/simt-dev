@@ -107,6 +107,17 @@ test('the CLI explains every architectural and graph finding', async () => {
   }
 });
 
+test('the CLI explains every plan and slice finding (PS16)', async () => {
+  const codes = ['plan-config-invalid', 'plan-dependency-cycle', 'plan-duplicate-id', 'plan-malformed-row'];
+  for (const status of codes) {
+    const { code, stdout } = await run(['explain', status, '--json']);
+    assert.equal(code, 0, stdout);
+    const document = JSON.parse(stdout);
+    assert.equal(document.code, status);
+    assert.ok(document.what.length > 0 && document.why.length > 0 && document.fix.length > 0);
+  }
+});
+
 test('every entry carries what, why, fix and example', () => {
   for (const [code, row] of Object.entries(EXPLAIN_CODES)) {
     for (const field of ['what', 'why', 'fix', 'example']) {

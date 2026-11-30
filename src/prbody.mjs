@@ -22,6 +22,8 @@ import { parseFrontmatter } from './text/frontmatter.mjs';
 import { loadDecisionAuthority } from './decisions/authority.mjs';
 import { decisionsDir } from './decisions/dir.mjs';
 import { resolveDecisionSources } from './decisions/source.mjs';
+import { clean, optionalOf, parseDocument } from './plan/parser.mjs';
+import { loadPlanState } from './plan/state.mjs';
 import { git, gitText } from './sys/git.mjs';
 
 /**
@@ -147,6 +149,47 @@ async function changedDecisions(root, paths) {
   return out.sort((a, b) => (a.key ?? a.id).localeCompare(b.key ?? b.id) || a.path.localeCompare(b.path));
 }
 
+async function changedSlices(root, base, paths) {
+  const loaded = await loadPlanState(root).catch(() => null);
+  if (!loaded || loaded.error) return [];
+  const pathSet = new Set(paths);
+  const ref = base ?? 'HEAD';
+  const out = [];
+  for (const doc of loaded.docs) {
+    if (!pathSet.has(doc.relativePath)) continue;
+    const baseText = await gitText(root, ['show', `${ref}:${doc.relativePath}`]).catch(() => null);
+    const baseRows = baseText !== null ? parseDocument(loaded.format, baseText).rows : [];
+    const baseById = new Map(
+      baseRows.map((row) => [
+        row.id.toLowerCase(),
+        {
+          state: row.stateIdx >= 0 ? loaded.format.readState(clean(row.cells[row.stateIdx] ?? '')) : '',
+          evidence: row.evidenceIdx >= 0 ? optionalOf(row.cells[row.evidenceIdx] ?? '', loaded.format.empty) : '',
+        },
+      ]),
+    );
+    for (const slice of loaded.slices) {
+      if (slice.docPath !== doc.path) continue;
+      const prev = baseById.get(slice.id.toLowerCase()) ?? null;
+      const transitioned = prev === null
+        ? slice.state !== loaded.format.ready
+        : prev.state !== slice.state || (prev.evidence !== slice.evidence && slice.evidence !== '');
+      if (!transitioned) continue;
+      const sha = /\b[0-9a-f]{7,64}\b/.exec(slice.evidence ?? '')?.[0] ?? null;
+      out.push({
+        doc: slice.docName,
+        key: slice.key,
+        id: slice.id,
+        title: slice.title,
+        from: prev?.state || null,
+        state: slice.state,
+        sha,
+      });
+    }
+  }
+  return out.sort((a, b) => a.key.localeCompare(b.key));
+}
+
 /**
  * Assemble the whole body. Never throws for a missing ledger, cache or base:
  * each absence is a line in the report, because a PR body whose evidence is
@@ -183,7 +226,10 @@ export async function buildPrBody(root, { base = null } = {}) {
   const evidenceMode = manifest?.gates?.evidence;
 
   const paths = await changedPaths(root, resolved.base);
-  const decisions = await changedDecisions(root, paths);
+  const [decisions, slices] = await Promise.all([
+    changedDecisions(root, paths),
+    changedSlices(root, resolved.base, paths),
+  ]);
 
   const passing = entries.filter((e) => e.exit === 0);
   const unreviewed = [];
@@ -205,6 +251,7 @@ export async function buildPrBody(root, { base = null } = {}) {
     tree,
     evidence: { entries, errors: ledgerErrors },
     decisions,
+    slices,
     paths,
     gates: {
       declared,
@@ -252,6 +299,16 @@ export function renderPrBody(report) {
       const label = d.key ?? d.id;
       const eff = d.effective === false ? ', not effective' : '';
       lines.push(`- ${label} — ${d.title} (${d.status}${eff})`);
+    }
+  }
+  if ((report.slices?.length ?? 0) > 0) {
+    lines.push('');
+    lines.push('## Changed slices');
+    lines.push('');
+    for (const s of report.slices) {
+      const transition = s.from ? `${s.from} -> ${s.state}` : s.state;
+      const shaPart = s.sha ? ` · ${s.sha}` : '';
+      lines.push(`- \`${s.doc}\` **${s.id}** (${transition}${shaPart})`);
     }
   }
   lines.push('');

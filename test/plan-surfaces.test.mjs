@@ -32,3 +32,24 @@ test('the installed first-session commands in plan 6 are dispatchable', async ()
   assert.ok(commands.length >= 10, 'the plan declared no first-session sequence');
   assert.deepEqual([...new Set(commands.filter((path) => !SPEC_PATHS.includes(path)))], []);
 });
+
+test('every command plan 13 names dispatches (PS16)', async () => {
+  const { ALIASES, GROUP_DEFAULTS } = await import('../src/commands/spec.mjs');
+  const known = new Set([
+    ...SPEC_PATHS,
+    ...ALIASES.keys(),
+    ...GROUP_DEFAULTS.keys(),
+    ...SPEC_PATHS.map((p) => p.split(' ')[0]),
+  ]);
+  const text = await readFile(
+    new URL('../docs/plans/0013-plan-slice-engine-and-agent-workflow.md', import.meta.url),
+    'utf8',
+  );
+  const named = new Set();
+  for (const match of text.matchAll(/`simt ([a-z][a-z-]*(?: [a-z][a-z-]*)?)/g)) {
+    if (match[1] !== 'simt-dev') named.add(match[1]);
+  }
+  assert.ok(named.size >= 15, 'plan 13 named too few commands');
+  const missing = [...named].filter((path) => !known.has(path)).sort();
+  assert.deepEqual(missing, [], `named by plan 13 and absent from the command spec: ${missing.join(', ')}`);
+});

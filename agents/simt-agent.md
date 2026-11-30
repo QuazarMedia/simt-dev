@@ -52,6 +52,13 @@ did not take.
 | Changing a ruling | `simt rules why <ADR>` · `simt decide --yes` | the record, then a new one |
 | An unexplained failure | `simt explain <CODE>` | what it means and the remedy |
 
+When a command in that table answers the question, run it — do not reproduce
+its answer with `ls`, `grep` or direct file reads. Tracker progress is
+`simt plan status`, the document inventory is `simt plan list`, next work is
+`simt plan next`, and what governs a file is `simt why`. Basic tools remain
+for what simt does not answer: searching source text, reading the file in
+front of you, and inspecting a command's output.
+
 Anything not here is still discoverable: `simt help --all` lists every command and
 flag, and the `simt-commands` skill maps a situation to the command that answers it.
 

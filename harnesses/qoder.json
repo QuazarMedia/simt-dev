@@ -1,0 +1,187 @@
+{
+  "id": "qoder",
+  "loaderOrder": 9,
+  "surfaceOrder": 6,
+  "scopeKey": true,
+  "surface": {
+    "id": "qoder",
+    "label": "Qoder rules",
+    "readers": "Qoder CLI, Qoder IDE",
+    "primary": null,
+    "kind": "file",
+    "rule": ".qoder/rules/{name}.md",
+    "readsAgentsMd": "all",
+    "configDirs": [
+      ".qoder"
+    ],
+    "documentedKeys": [
+      "trigger",
+      "alwaysApply",
+      "description",
+      "glob",
+      "paths"
+    ],
+    "readsPrimary": true,
+    "skills": ".qoder/skills",
+    "documentedSkillsPaths": [
+      ".qoder/skills"
+    ],
+    "verified": "Qoder Memory & Rules docs (docs.qoder.com/cli/memory, read 2026-11-30) — Qoder loads AGENTS.md, AGENTS.local.md and .qoder/rules/**/*.md; rules use YAML frontmatter with trigger (always_on | manual | model_decision | glob), alwaysApply (true | false), description, glob or paths, and omitting frontmatter or setting trigger: always_on loads at session start",
+    "note": "No substitutions are set because Qoder built-in tools do not include AskUserQuestion; intake-questions uses its harness-agnostic default."
+  },
+  "loader": {
+    "id": "qoder",
+    "label": "Qoder",
+    "readers": "Qoder CLI, Qoder IDE",
+    "surface": "qoder",
+    "chainMerge": "all",
+    "start": [
+      {
+        "scope": "project",
+        "path": "AGENTS.md",
+        "tree": "chain",
+        "atStart": true,
+        "why": "Qoder Memory docs: Qoder traverses upward from the working directory to the git root, loading AGENTS.md (default context.fileName) along the directory chain"
+      },
+      {
+        "scope": "project",
+        "path": "AGENTS.local.md",
+        "tree": "chain",
+        "atStart": true,
+        "why": "Qoder Memory docs: AGENTS.local.md loads alongside AGENTS.md at each directory in the upward chain"
+      },
+      {
+        "scope": "user",
+        "path": "~/.qoder/AGENTS.md",
+        "tree": "single",
+        "atStart": true,
+        "why": "Qoder Memory docs: user-level instructions at ~/.qoder/AGENTS.md (or $QODER_CONFIG_DIR/AGENTS.md) load at session start"
+      },
+      {
+        "scope": "project",
+        "path": ".qoder/rules/{name}.md",
+        "tree": "nested",
+        "dir": ".qoder/rules",
+        "suffix": ".md",
+        "atStart": true,
+        "why": "Qoder Memory docs: .qoder/rules/**/*.md files with trigger: always_on, alwaysApply: true, or no loading frontmatter load at session start; scoped rules load on demand"
+      },
+      {
+        "scope": "user",
+        "path": "~/.qoder/rules/*.md",
+        "tree": "nested",
+        "dir": ".qoder/rules",
+        "suffix": ".md",
+        "atStart": true,
+        "why": "Qoder Memory docs: user-level rules in ~/.qoder/rules/ load before project rules when unscoped or marked always_on"
+      },
+      {
+        "scope": "project",
+        "path": ".qoder/skills/{name}/SKILL.md",
+        "tree": "nested",
+        "dir": ".qoder/skills",
+        "suffix": "/SKILL.md",
+        "atStart": true,
+        "metadata": true,
+        "why": "Qoder Skills docs (docs.qoder.com/cli/Skills): skills in .qoder/skills/<name>/SKILL.md advertise name and description at session start"
+      }
+    ],
+    "alsoReads": [
+      {
+        "what": "context.fileName configured memory files",
+        "atStart": true,
+        "why": "Qoder Memory docs: settings.json context.fileName can add or override memory filenames; context.discoveryMaxDirs limits upward scan (default 200)"
+      }
+    ],
+    "order": "user memory (~/.qoder/) then project chain up to git root, followed by .qoder/rules/",
+    "cap": null,
+    "capNote": "no byte or token cap is published in Qoder's memory documentation (only context.discoveryMaxDirs, defaulting to 200 directories)",
+    "imports": {
+      "syntax": "@path",
+      "depth": 4,
+      "why": "Qoder Memory docs: `@path/to/file` imports resolve relative, absolute or ~/ paths, skipping inline code spans and fenced code blocks, recursively up to a bounded depth"
+    },
+    "nested": "on demand — subdirectory AGENTS.md and .qoder/rules/ files load when Qoder reads files in that subdirectory",
+    "skills": [
+      ".qoder/skills"
+    ],
+    "hooks": {
+      "path": ".qoder/settings.json",
+      "verified": "Qoder Hooks docs (docs.qoder.com/cli/hooks and hooks-reference, read 2026-11-30): project hooks live under `hooks` in .qoder/settings.json or .qoder/settings.local.json"
+    },
+    "agents": {
+      "dir": ".qoder/agents",
+      "ext": ".md",
+      "verified": "Qoder Subagents docs (docs.qoder.com/cli/subagent, read 2026-11-30): project subagents live in .qoder/agents/<name>.md with YAML frontmatter (name, description)"
+    },
+    "mcp": {
+      "path": ".qoder/settings.json",
+      "key": "mcpServers",
+      "verified": "Qoder MCP Reference (docs.qoder.com/cli/mcp-reference, read 2026-11-30): project-scoped MCP servers are configured under `mcpServers` in .qoder/settings.json"
+    },
+    "verified": "Qoder CLI documentation (docs.qoder.com/cli/memory, Skills, subagent, hooks, mcp-reference, read 2026-11-30) — loads ~/.qoder/AGENTS.md, upward AGENTS.md / AGENTS.local.md, .qoder/rules/**/*.md, @path imports, .qoder/skills/, .qoder/agents/, .qoder/settings.json hooks and mcpServers",
+    "note": "Qoder shares the Claude-style grouped JSON hooks shape in .qoder/settings.json alongside mcpServers."
+  },
+  "hooks": {
+    "id": "qoder",
+    "event": "PreToolUse",
+    "matcher": "Bash|Write|Edit",
+    "denyExit": 2,
+    "verified": "docs.qoder.com/cli/hooks and docs.qoder.com/cli/hooks-reference, read 2026-11-30",
+    "prompt": {
+      "event": "UserPromptSubmit",
+      "verified": "docs.qoder.com/cli/hooks-reference, read 2026-11-30",
+      "delivery": {
+        "hookSpecificOutput": {
+          "hookEventName": "UserPromptSubmit",
+          "additionalContext": "__SIMT_TEXT__"
+        }
+      }
+    },
+    "post": {
+      "event": "PostToolUse",
+      "matcher": "Bash",
+      "verified": "docs.qoder.com/cli/hooks-reference, read 2026-11-30",
+      "delivery": {
+        "hookSpecificOutput": {
+          "hookEventName": "PostToolUse",
+          "additionalContext": "__SIMT_TEXT__"
+        }
+      }
+    },
+    "deny": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "__SIMT_TEXT__"
+      }
+    }
+  },
+  "payload": {
+    "toolKey": "tool_name",
+    "inputKey": "tool_input",
+    "shellTools": [
+      "Bash"
+    ],
+    "commandKey": "command",
+    "writeTools": [
+      "Write",
+      "Edit"
+    ],
+    "pathKeys": [
+      "file_path"
+    ],
+    "rootKeys": [
+      [
+        "cwd"
+      ]
+    ]
+  },
+  "pluginOrder": 5,
+  "plugin": {
+    "rootVar": "QODER_PLUGIN_ROOT",
+    "projectVar": "QODER_PROJECT_DIR",
+    "hooksPath": "hooks/hooks.json",
+    "runtimeDir": "."
+  }
+}

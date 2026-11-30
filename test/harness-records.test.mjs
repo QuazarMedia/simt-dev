@@ -53,13 +53,25 @@ async function tmpRoot() {
   return await mkdtemp(join(tmpdir(), 'harness-records-'));
 }
 
-const ALL_IDS = ['opencode', 'claude', 'codex', 'cursor', 'antigravity', 'gemini', 'copilot', 'deepseek'];
+const ALL_IDS = [
+  'opencode',
+  'claude',
+  'codex',
+  'cursor',
+  'antigravity',
+  'gemini',
+  'copilot',
+  'deepseek',
+  'qoder',
+  'pi',
+  'vibe',
+];
 
 // --- The records load ----------------------------------------------------------
 
-test('the shipped records load, one per file, ids unique and exactly the eight harnesses', () => {
+test('the shipped records load, one per file, ids unique and exactly the eleven harnesses', () => {
   const records = loadHarnesses();
-  assert.equal(records.length, 8);
+  assert.equal(records.length, 11);
   assert.deepEqual([...records.map((r) => r.id)].sort(), [...ALL_IDS].sort());
 });
 
@@ -67,18 +79,18 @@ test('the shipped records load, one per file, ids unique and exactly the eight h
 
 test('each view returns exactly the records that declare the facet, in their declared order', () => {
   // Surfaces, by surfaceOrder — the order `project` iterates them.
-  assert.deepEqual(harnessSurfaces().map((r) => r.id), ['opencode', 'cursor', 'claude', 'antigravity', 'copilot']);
+  assert.deepEqual(harnessSurfaces().map((r) => r.id), ['opencode', 'cursor', 'claude', 'antigravity', 'copilot', 'qoder']);
   // Pointers, by pointerOrder.
   assert.deepEqual(harnessPointers().map((r) => r.id), ['claude-md', 'gemini-md']);
-  // Reader rows, by loaderOrder — all eight harnesses read a rule surface.
+  // Reader rows, by loaderOrder — all eleven harnesses read a rule surface.
   assert.deepEqual(harnessLoaders().map((r) => r.id), ALL_IDS);
   // Plugin layouts, by pluginOrder — the order the `simt plugin` help line names them.
-  assert.deepEqual(harnessPlugins().map((r) => r.id), ['claude', 'gemini', 'cursor', 'opencode']);
-  // Hook dialect and payload contract, by id — six: copilot and deepseek declare neither.
-  assert.deepEqual(Object.keys(harnessHooks()).sort(), ['antigravity', 'claude', 'codex', 'cursor', 'gemini', 'opencode']);
-  assert.deepEqual(Object.keys(harnessPayloads()).sort(), ['antigravity', 'claude', 'codex', 'cursor', 'gemini', 'opencode']);
-  // Scoping keys — the three surfaces whose scoping key was read in the vendor's docs.
-  assert.deepEqual([...harnessScopeKeys()].sort(), ['antigravity', 'copilot', 'cursor']);
+  assert.deepEqual(harnessPlugins().map((r) => r.id), ['claude', 'gemini', 'cursor', 'opencode', 'qoder', 'pi', 'vibe']);
+  // Hook dialect and payload contract, by id — nine: copilot and deepseek declare neither.
+  assert.deepEqual(Object.keys(harnessHooks()).sort(), ['antigravity', 'claude', 'codex', 'cursor', 'gemini', 'opencode', 'pi', 'qoder', 'vibe']);
+  assert.deepEqual(Object.keys(harnessPayloads()).sort(), ['antigravity', 'claude', 'codex', 'cursor', 'gemini', 'opencode', 'pi', 'qoder', 'vibe']);
+  // Scoping keys — the four surfaces whose scoping key was read in the vendor's docs.
+  assert.deepEqual([...harnessScopeKeys()].sort(), ['antigravity', 'copilot', 'cursor', 'qoder']);
 });
 
 test('absence is a fact: deepseek declares a reader row and nothing else', async () => {
@@ -168,7 +180,7 @@ test('a repo-local .simt/harnesses/ overrides the shipped set', async (t) => {
   assert.equal(claude.surfaceOrder, 99, 'the local override wins');
   assert.ok(claude.loader, 'an omitted field keeps the shipped value');
   assert.ok(records.some((r) => r.id === 'myharness'), 'a new id appends');
-  assert.equal(records.length, 9, 'the broken record is skipped, not fatal');
+  assert.equal(records.length, ALL_IDS.length + 1, 'the broken record is skipped, not fatal');
 });
 
 test('a root with no .simt/ reads the shipped set alone', async (t) => {

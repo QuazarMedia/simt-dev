@@ -16,7 +16,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { adapters, hookPath, installedIn } from './agenthooks/render.mjs';
+import { adapters, hookPath, inspectHookConfig } from './agenthooks/render.mjs';
 import { readHooksState, wantsShim } from './compare/hooksstate.mjs';
 import { repoContext } from './context.mjs';
 import { gateList } from './manifest/schema.mjs';
@@ -103,26 +103,12 @@ async function agentHooksSlot(root) {
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
-    if (existing === null) {
-      harnesses.push({ id: row.id, path, state: 'absent' });
-      continue;
-    }
-    if (row.file) {
-      harnesses.push({ id: row.id, path, state: 'present' });
-      continue;
-    }
-    let config;
-    try {
-      config = JSON.parse(existing);
-    } catch {
-      harnesses.push({ id: row.id, path, state: 'unreadable' });
-      continue;
-    }
-    if (config === null || typeof config !== 'object' || Array.isArray(config)) {
-      harnesses.push({ id: row.id, path, state: 'unreadable' });
-      continue;
-    }
-    harnesses.push({ id: row.id, path, state: installedIn(row, config).length > 0 ? 'present' : 'absent' });
+    const { state } = inspectHookConfig(row, existing, { checkFileBytes: false });
+    harnesses.push({
+      id: row.id,
+      path,
+      state: state === 'drift' ? 'present' : state,
+    });
   }
   return {
     wired: harnesses.filter((h) => h.state === 'present').length,

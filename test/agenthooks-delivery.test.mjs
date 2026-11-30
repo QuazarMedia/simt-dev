@@ -302,3 +302,119 @@ test('an empty surfaces list installs nothing and names both remedies', async ()
   assert.equal(forced.code, 0, forced.text);
   assert.equal(existsSync(join(root, hookPath('claude'))), true);
 });
+
+test('qoder, pi and vibe deliver prompt packets and post-tool lessons in their own dialects', async () => {
+  const root = await served();
+  const qPrompt = DELIVER('qoder', JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'fix src/keep.mjs', cwd: root }));
+  assert.equal(qPrompt.code, 0, qPrompt.text);
+  assert.equal(JSON.parse(qPrompt.stdout).hookSpecificOutput.hookEventName, 'UserPromptSubmit');
+  assert.match(JSON.parse(qPrompt.stdout).hookSpecificOutput.additionalContext, /^TASK\n/);
+
+  const pPrompt = DELIVER('pi', JSON.stringify({ prompt: 'fix src/keep.mjs', cwd: root }));
+  assert.equal(pPrompt.code, 0, pPrompt.text);
+  const pJson = JSON.parse(pPrompt.stdout);
+  assert.equal(pJson.message.customType, 'simt-dev');
+  assert.equal(pJson.message.display, false);
+  assert.match(pJson.message.content, /^TASK\n/);
+
+  const vPrompt = DELIVER('vibe', JSON.stringify({ prompt: 'fix src/keep.mjs', cwd: root }));
+  assert.equal(vPrompt.code, 0, vPrompt.text);
+  assert.match(JSON.parse(vPrompt.stdout).hook_specific_output.additional_context, /^TASK\n/);
+
+  // Promoted lesson recall on post-tool-use, including Vibe's `returncode` / `tool_status` / `tool_output_text`.
+  const { createHash } = await import('node:crypto');
+  const { mkdir: mk } = await import('node:fs/promises');
+  const errLine = 'Error: missing env token';
+  const sig = `sha256-${createHash('sha256').update(errLine, 'utf8').digest('hex')}`;
+  await mk(join(root, 'docs', 'lessons'), { recursive: true });
+  await writeFile(
+    join(root, 'docs', 'lessons', '0001-env-token.md'),
+    `---\nid: 0001-env-token\ntitle: Export env token first\nsignature: ${sig}\n---\nRun with ENV_TOKEN set.\n`,
+  );
+
+  const qPost = cli(['agent-hook', 'post-tool-use', '--harness', 'qoder'], {
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { exit_code: 1, stderr: errLine }, cwd: root }),
+  });
+  assert.equal(qPost.code, 0, qPost.text);
+  assert.equal(JSON.parse(qPost.stdout).hookSpecificOutput.hookEventName, 'PostToolUse');
+  assert.match(JSON.parse(qPost.stdout).hookSpecificOutput.additionalContext, /0001-env-token/);
+
+  const pPost = cli(['agent-hook', 'post-tool-use', '--harness', 'pi'], {
+    input: JSON.stringify({ toolName: 'bash', input: { command: 'npm test' }, tool_response: { isError: true, content: [{ type: 'text', text: errLine }] }, cwd: root }),
+  });
+  assert.equal(pPost.code, 0, pPost.text);
+  assert.equal(JSON.parse(pPost.stdout).content[0].type, 'text');
+  assert.match(JSON.parse(pPost.stdout).content[0].text, /0001-env-token/);
+
+  const vPost = cli(['agent-hook', 'post-tool-use', '--harness', 'vibe'], {
+    input: JSON.stringify({
+      tool_name: 'file_system.bash',
+      tool_input: { command: 'npm test' },
+      tool_status: 'failure',
+      tool_output: { returncode: 1 },
+      tool_output_text: errLine,
+      cwd: root,
+    }),
+  });
+  assert.equal(vPost.code, 0, vPost.text);
+  assert.match(JSON.parse(vPost.stdout).hook_specific_output.additional_context, /0001-env-token/);
+});
+
+test('pi edit with oldText or edits[] respects the generated region boundary', async () => {
+  const root = await repo({ 'AGENTS.md': REGION_HTML });
+  const outside = HOOK(
+    'pi',
+    JSON.stringify({ toolName: 'edit', input: { path: 'AGENTS.md', edits: [{ oldText: '# Notes', newText: '# Changed' }] }, cwd: root }),
+  );
+  assert.equal(outside.code, 0, outside.text);
+
+  const inside = HOOK(
+    'pi',
+    JSON.stringify({ toolName: 'edit', input: { path: 'AGENTS.md', edits: [{ oldText: '- a rule', newText: '- edited' }] }, cwd: root }),
+  );
+  assert.equal(inside.code, 2, inside.text);
+  assert.match(inside.text, /ADR-036/);
+});
+
+test('pi extension and vibe TOML hooks install, round-trip, and preserve non-owned TOML entries', async () => {
+  const root = await served({ brief: {} }, { warm: false });
+  await writeFile(
+    join(root, '.vibe', 'hooks.toml'),
+    '[[hooks]]\ntrigger = "pre_tool"\nmatcher = "re:echo"\ntype = "command"\ncommand = "echo custom-user-hook"\n',
+  ).catch(async () => {
+    const { mkdir: mk } = await import('node:fs/promises');
+    await mk(join(root, '.vibe'), { recursive: true });
+    await writeFile(
+      join(root, '.vibe', 'hooks.toml'),
+      '[[hooks]]\ntrigger = "pre_tool"\nmatcher = "re:echo"\ntype = "command"\ncommand = "echo custom-user-hook"\n',
+    );
+  });
+
+  const piInstall = cli(['agent-hooks', 'install', '--root', root, '--harness', 'pi', '--yes']);
+  assert.equal(piInstall.code, 0, piInstall.text);
+  const piFile = join(root, hookPath('pi'));
+  const piText = await readFile(piFile, 'utf8');
+  assert.match(piText, /pi\.on\('tool_call'/);
+  assert.match(piText, /pi\.on\('before_agent_start'/);
+  const syntax = spawnSync(process.execPath, ['--check', piFile]);
+  assert.equal(syntax.status, 0, syntax.stderr);
+
+  const vibeInstall = cli(['agent-hooks', 'install', '--root', root, '--harness', 'vibe', '--yes']);
+  assert.equal(vibeInstall.code, 0, vibeInstall.text);
+  const vibeFile = join(root, hookPath('vibe'));
+  const vibeText = await readFile(vibeFile, 'utf8');
+  assert.match(vibeText, /command = "echo custom-user-hook"/, 'user hook survived');
+  assert.match(vibeText, /trigger = "pre_tool"/);
+  assert.match(vibeText, /trigger = "pre_agent"/);
+
+  const vibeStatus = cli(['agent-hooks', 'status', '--root', root, '--harness', 'vibe', '--json']);
+  const statusJson = JSON.parse(vibeStatus.stdout);
+  assert.equal(statusJson.ok, true);
+  const vibeRow = statusJson.harnesses.find((h) => h.id === 'vibe');
+  assert.equal(vibeRow.state, 'present');
+  assert.equal(vibeRow.prompt, 'present');
+
+  // Re-installing Vibe is unchanged.
+  const vibeAgain = cli(['agent-hooks', 'install', '--root', root, '--harness', 'vibe', '--yes']);
+  assert.match(vibeAgain.text, /UNCHANGED\s+vibe/);
+});

@@ -49,7 +49,9 @@
 import { CLI } from '../name.mjs';
 import { loaders } from '../projection/loaders.mjs';
 import { harnessHooks, harnessPayloads } from '../harness/records.mjs';
+import { parseToml, replaceOwnedArrayTables } from '../mcpconfig/toml.mjs';
 import { renderOpencodePlugin } from './opencode.mjs';
+import { renderPiExtension } from './pi.mjs';
 import { EVENTS } from './policy.mjs';
 import { AGENT_HOOK_SHIM } from './shim.mjs';
 
@@ -102,8 +104,8 @@ function asString(value) {
 
 function editFields(input = {}) {
   const edit = {};
-  const oldString = asString(input.old_string ?? input.oldString ?? input.OldText ?? input.old_text);
-  const newString = asString(input.new_string ?? input.newString ?? input.NewText ?? input.new_text);
+  const oldString = asString(input.old_string ?? input.oldString ?? input.oldText ?? input.OldText ?? input.old_text);
+  const newString = asString(input.new_string ?? input.newString ?? input.newText ?? input.NewText ?? input.new_text);
   const content = asString(input.content ?? input.CodeContent ?? input.file_content ?? input.new_source ?? input.newSource);
   if (oldString !== null) edit.old_string = oldString;
   if (newString !== null) edit.new_string = newString;
@@ -112,8 +114,8 @@ function editFields(input = {}) {
     const edits = input.edits
       .filter((e) => e && typeof e === 'object')
       .map((e) => ({
-        old_string: asString(e.old_string ?? e.oldString),
-        new_string: asString(e.new_string ?? e.newString),
+        old_string: asString(e.old_string ?? e.oldString ?? e.oldText),
+        new_string: asString(e.new_string ?? e.newString ?? e.newText),
       }))
       .filter((e) => e.old_string !== null || e.new_string !== null);
     if (edits.length > 0) edit.edits = edits;
@@ -430,6 +432,11 @@ export function group(row, event = EVENTS[0], command = hookCommand(row.id, even
   return { matcher: row.matcher, hooks: [{ type: 'command', command, timeout }] };
 }
 
+/** Whether a command string invokes this tool's agent-hook entrypoint. */
+function oursCommand(cmd) {
+  return typeof cmd === 'string' && (cmd.includes(AGENT_HOOK_SHIM) || cmd.includes(`${CLI} agent-hook`));
+}
+
 /** Whether a group is this tool's, judged by the command it runs and not by position. */
 function ours(entry) {
   const text = JSON.stringify(entry);
@@ -448,6 +455,56 @@ function entries(row, config, event = EVENTS[0]) {
 /** Our entries in this document for one event, for `status`; the document is not modified. */
 export function installedIn(row, config, event = EVENTS[0]) {
   return entries(row, config, event).filter(ours);
+}
+
+function renderModule(row, options = {}) {
+  const command = options.command ?? hookCommand(row.id);
+  if (row.moduleKind === 'pi') {
+    return renderPiExtension({
+      command,
+      prompt: options.prompt,
+      post: options.post,
+      packageRelative: options.packageRelative,
+    });
+  }
+  return renderOpencodePlugin({ command, prompt: options.prompt });
+}
+
+function tomlHookEntries(row, { prompt = false, post = false, command } = {}) {
+  const timeout = row.timeout ?? TIMEOUT_SECONDS;
+  const out = [
+    {
+      trigger: row.event,
+      ...(row.matcher ? { matcher: row.matcher } : {}),
+      type: 'command',
+      command: command ?? hookCommand(row.id, EVENTS[0]),
+      timeout,
+    },
+  ];
+  if (prompt && row.prompt) {
+    out.push({
+      trigger: row.prompt.event,
+      type: 'command',
+      command: hookCommand(row.id, 'prompt-submit'),
+      timeout,
+    });
+  }
+  if (post && row.post) {
+    out.push({
+      trigger: row.post.event,
+      ...(row.post.matcher ? { matcher: row.post.matcher } : {}),
+      type: 'command',
+      command: hookCommand(row.id, 'post-tool-use'),
+      timeout,
+    });
+  }
+  return out;
+}
+
+function sameEntry(a, b) {
+  const sort = (obj) =>
+    Object.fromEntries(Object.keys(obj ?? {}).sort().map((k) => [k, obj[k]]));
+  return JSON.stringify(sort(a)) === JSON.stringify(sort(b));
 }
 
 /**
@@ -477,8 +534,21 @@ function withHook(row, config, { prompt = false, post = false, command } = {}) {
 export function rendered(row, existing, options = {}) {
   if (row.file) {
     // The tool owns this file whole, so there is nothing to merge: the text is
-    // the plugin source and `updated` means only that the bytes differ.
-    const text = renderOpencodePlugin({ command: options.command ?? hookCommand(row.id), prompt: options.prompt });
+    // the module source and `updated` means only that the bytes differ.
+    const text = renderModule(row, options);
+    return { text, action: existing === null ? 'created' : text === existing ? 'unchanged' : 'updated' };
+  }
+  if (row.format === 'toml') {
+    const key = row.container ?? 'hooks';
+    if (existing !== null) {
+      const { errors } = parseToml(existing);
+      const owned = (table) => table !== null && (table === key || table.startsWith(`${key}.`));
+      const bad = errors.filter((e) => owned(e.table)).map((e) => `line ${e.line}: ${e.text}`);
+      if (bad.length > 0) return { error: `outside the TOML subset (${bad.join('; ')}); left alone` };
+    }
+    const text = replaceOwnedArrayTables(existing ?? '', key, tomlHookEntries(row, options), (obj) =>
+      oursCommand(obj?.command),
+    );
     return { text, action: existing === null ? 'created' : text === existing ? 'unchanged' : 'updated' };
   }
   if (existing === null) return { text: `${JSON.stringify(withHook(row, {}, options), null, 2)}\n`, action: 'created' };
@@ -496,15 +566,121 @@ export function rendered(row, existing, options = {}) {
 }
 
 /**
+ * Inspect an existing hook config (JSON, TOML, or whole-file JS module) for status
+ * reporting. Shared by `agent-hooks status` and `statusSnapshot` so both agree.
+ */
+export function inspectHookConfig(
+  row,
+  existing,
+  { prompt = false, post = false, checkFileBytes = true, install = 'agent-hooks install' } = {},
+) {
+  if (existing === null) {
+    return { state: 'absent', entries: 0, prompt: row.prompt ? 'absent' : null, note: null, problem: null };
+  }
+  if (row.file) {
+    if (!checkFileBytes) {
+      return {
+        state: 'present',
+        entries: 1,
+        prompt: row.prompt ? (prompt ? 'present' : 'absent') : null,
+        note: row.trust ?? null,
+        problem: null,
+      };
+    }
+    const present = rendered(row, existing, { prompt, post }).action === 'unchanged';
+    return {
+      state: present ? 'present' : 'drift',
+      entries: present ? 1 : 0,
+      prompt: row.prompt ? (present && prompt ? 'present' : 'absent') : null,
+      note: present ? (row.trust ?? null) : 'differs from what install would write; run install to restore it',
+      problem: null,
+    };
+  }
+  if (row.format === 'toml') {
+    const key = row.container ?? 'hooks';
+    const { arrayTables, errors } = parseToml(existing);
+    const owned = (table) => table !== null && (table === key || table.startsWith(`${key}.`));
+    const bad = errors.filter((e) => owned(e.table)).map((e) => `line ${e.line}: ${e.text}`);
+    if (bad.length > 0) {
+      return {
+        state: 'unreadable',
+        entries: 0,
+        prompt: row.prompt ? 'unknown' : null,
+        note: bad.join('; '),
+        problem: `is outside the TOML subset this tool reads (${bad.join('; ')})`,
+      };
+    }
+    const list = arrayTables.get(key) ?? [];
+    const oursAll = list.filter((e) => oursCommand(e?.command));
+    const preEntries = oursAll.filter((e) => e.trigger === row.event);
+    const expectedPre = tomlHookEntries(row)[0];
+    const stale = preEntries.some((e) => !sameEntry(e, expectedPre));
+    const prompts = row.prompt ? oursAll.filter((e) => e.trigger === row.prompt.event).length : 0;
+    return {
+      state: preEntries.length === 0 ? 'absent' : stale ? 'drift' : 'present',
+      entries: preEntries.length,
+      prompt: row.prompt ? (prompts > 0 ? 'present' : 'absent') : null,
+      note:
+        preEntries.length === 0
+          ? null
+          : stale
+            ? `entry differs from what install would write; run ${CLI} ${install} --yes to restore it`
+            : (row.trust ?? null),
+      problem: null,
+    };
+  }
+  let config;
+  try {
+    config = JSON.parse(existing);
+  } catch (e) {
+    return {
+      state: 'unreadable',
+      entries: 0,
+      prompt: row.prompt ? 'unknown' : null,
+      note: e.message,
+      problem: `is not valid JSON: ${e.message}`,
+    };
+  }
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    return {
+      state: 'unreadable',
+      entries: 0,
+      prompt: row.prompt ? 'unknown' : null,
+      note: 'not a JSON object',
+      problem: 'is not a JSON object, so this tool will not write into it',
+    };
+  }
+  const matched = installedIn(row, config);
+  const expected = JSON.stringify(group(row));
+  const stale = matched.some((entry) => JSON.stringify(entry) !== expected);
+  const prompts = row.prompt ? installedIn(row, config, EVENTS[1]).length : 0;
+  return {
+    state: matched.length === 0 ? 'absent' : stale ? 'drift' : 'present',
+    entries: matched.length,
+    prompt: row.prompt ? (prompts > 0 ? 'present' : 'absent') : null,
+    note:
+      matched.length === 0
+        ? null
+        : stale
+          ? `entry differs from what install would write; run ${CLI} ${install} --yes to restore it`
+          : (row.trust ?? null),
+    problem: null,
+  };
+}
+
+/**
  * A fresh config document carrying only this tool's hooks, for a package that ships its
  * own runtime: the shape comes from the same table `install` merges into a repository,
  * and only the entry point differs — the package's copy of the binary, named by `command`.
  * Returns null for a harness this tool has no adapter for or that documents no hooks file.
  */
-export function hookDocument(id, { command, prompt = false, post = false } = {}, root = null) {
+export function hookDocument(id, { command, prompt = false, post = false, packageRelative = false } = {}, root = null) {
   const row = adapter(id, root);
   if (!row) return null;
-  if (row.file) return renderOpencodePlugin({ command: command ?? hookCommand(id), prompt });
+  if (row.file) return renderModule(row, { command, prompt, post, packageRelative });
+  if (row.format === 'toml') {
+    return replaceOwnedArrayTables('', row.container ?? 'hooks', tomlHookEntries(row, { prompt, post, command }), () => false);
+  }
   const config = withHook(row, {}, { prompt, post, command });
   return `${JSON.stringify(config, null, 2)}\n`;
 }

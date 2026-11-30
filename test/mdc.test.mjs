@@ -266,18 +266,20 @@ test('every surface that declares a rule path is scanned, and nothing else is', 
     '.claude/rules',
     '.cursor/rules',
     '.github/instructions',
+    '.qoder/rules',
   ]);
 
   // Each one, with a file that contradicts ADR-001, plus a file in one of those
   // directories whose extension the surface does not use.
   const dir = await scratch();
-  // Four files a person wrote, one per surface directory. Plus two that must be
+  // Five files a person wrote, one per surface directory. Plus two that must be
   // missed: a `.txt` in a rule directory, and a `.md` in the copilot directory.
   const missed = ['.claude/rules/notes.txt', '.github/instructions/notes.markdown'];
   const planted = {
     '.cursor/rules/hand-written.mdc': 'Always commit and pushed with a conventional message.\n',
     '.claude/rules/hand-written.md': 'Always commit and pushed with a conventional message.\n',
     '.agents/rules/hand-written.md': 'Always commit and pushed with a conventional message.\n',
+    '.qoder/rules/hand-written.md': 'Always commit and pushed with a conventional message.\n',
     '.github/instructions/hand-written.instructions.md': 'Always commit and pushed with a conventional message.\n',
     // `.md`, NOT `.instructions.md` — and it is still scanned. The extension taken
     // from the template is the final one, so the copilot directory is scanned at

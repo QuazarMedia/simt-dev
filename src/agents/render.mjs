@@ -30,6 +30,7 @@ import { loaders } from '../projection/loaders.mjs';
 import { applyPlan, change } from '../write/plan.mjs';
 import { readBefore } from '../diff.mjs';
 import { readIfExists } from '../util/fs.mjs';
+import { skillsDir } from '../projection/disclosure.mjs';
 
 /** The one agent this tool ships, and the filename stem every harness shares. */
 const AGENT_FILE = 'simt-agent.md';
@@ -79,6 +80,11 @@ const ADAPTERS = {
   codex: {
     id: 'codex',
     format: 'toml',
+    tomlMeta: (agent) => [
+      ['name', agent.name],
+      ['description', agent.description],
+    ],
+    bodyKey: 'developer_instructions',
   },
   antigravity: {
     id: 'antigravity',
@@ -87,6 +93,24 @@ const ADAPTERS = {
       ['name', agent.name],
       ['description', agent.description],
     ],
+  },
+  qoder: {
+    id: 'qoder',
+    format: 'md',
+    frontmatter: (agent) => [
+      ['name', agent.name],
+      ['description', agent.description],
+    ],
+  },
+  vibe: {
+    id: 'vibe',
+    format: 'toml',
+    tomlMeta: (agent) => [
+      ['agent_type', 'subagent'],
+      ['display_name', agent.name],
+      ['description', agent.description],
+    ],
+    bodyKey: 'instructions',
   },
 };
 
@@ -176,12 +200,7 @@ async function skillDestPath(root) {
     const { readdir } = await import('node:fs/promises');
     entries = await readdir(root);
   } catch { /* fresh repo, no entries */ }
-  let dir;
-  if (entries.includes('.agents')) dir = '.agents/skills';
-  else if (entries.includes('.cursor')) dir = '.cursor/skills';
-  else if (entries.includes('.claude')) dir = '.claude/skills';
-  else dir = '.agents/skills';
-  return join(dir, SKILL_STEM, 'SKILL.md');
+  return join(skillsDir(root, entries), SKILL_STEM, 'SKILL.md');
 }
 
 /** A basic TOML string: double-quoted, with backslashes and quotes escaped. */
@@ -200,9 +219,10 @@ function renderMarkdown(adapterRow, agent) {
  * multi-line basic string; a literal `"""` in the body would end the string, so
  * one of its quotes is escaped.
  */
-function renderToml(agent) {
+function renderToml(adapterRow, agent) {
   const body = agent.body.replace(/"""/g, '\\"""');
-  return `name = ${tomlString(agent.name)}\ndescription = ${tomlString(agent.description)}\ndeveloper_instructions = """\n${body}\n"""\n`;
+  const meta = adapterRow.tomlMeta(agent).map(([k, v]) => `${k} = ${tomlString(v)}`);
+  return `${meta.join('\n')}\n${adapterRow.bodyKey} = """\n${body}\n"""\n`;
 }
 
 /**
@@ -211,7 +231,7 @@ function renderToml(agent) {
  * created, unchanged, updated.
  */
 export function rendered(adapterRow, agent, existing) {
-  const text = adapterRow.format === 'toml' ? renderToml(agent) : renderMarkdown(adapterRow, agent);
+  const text = adapterRow.format === 'toml' ? renderToml(adapterRow, agent) : renderMarkdown(adapterRow, agent);
   if (existing === null) return { text, action: 'created' };
   if (existing === text) return { text, action: 'unchanged' };
   return { text, action: 'updated' };

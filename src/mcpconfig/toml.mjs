@@ -9,49 +9,84 @@
 // writer, which is what makes "subset" safe on a file with a full TOML life of its own.
 
 /**
- * Parse the subset: `[table]` headers (dotted), `key = value` pairs, and values of
- * basic strings, literal strings, booleans, integers and single-line arrays of those.
+ * Parse the subset: `[table]` headers (dotted), `[[array]]` array-of-tables headers,
+ * `key = value` pairs, and values of basic strings, literal strings, booleans, integers
+ * and single-line arrays of those.
  *
- * @returns {{tables: Map<string, object>, errors: Array<{line: number, table: string|null, text: string}>}}
- *   `tables` maps a dotted table name to its parsed keys. `errors` names every line the
- *   subset cannot parse; the caller decides which of them make the file unreadable -
- *   an error inside a table this tool owns does, one outside it does not.
+ * @returns {{tables: Map<string, object>, arrayTables: Map<string, object[]>, errors: Array<{line: number, table: string|null, text: string}>}}
+ *   `tables` maps a dotted table name to its parsed keys. `arrayTables` maps a dotted
+ *   array name to an array of parsed objects. `errors` names every line the subset
+ *   cannot parse; the caller decides which of them make the file unreadable - an error
+ *   inside a table this tool owns does, one outside it does not.
  */
 export function parseToml(text) {
   const tables = new Map();
+  const arrayTables = new Map();
   const errors = [];
-  let current = null;
+  let currentTable = null;
+  let currentArray = null;
   for (const [index, raw] of text.split('\n').entries()) {
     const line = raw.trim();
     if (line === '' || line.startsWith('#')) continue;
+    if (line.startsWith('[[')) {
+      const arrHeader = line.match(/^\[\[([A-Za-z0-9_.\-]+)\]\]$/);
+      if (!arrHeader) {
+        errors.push({ line: index + 1, table: currentTable ?? currentArray?.name ?? null, text: line });
+        currentTable = null;
+        currentArray = null;
+        continue;
+      }
+      const name = arrHeader[1];
+      if (!arrayTables.has(name)) arrayTables.set(name, []);
+      const item = {};
+      arrayTables.get(name).push(item);
+      currentTable = null;
+      currentArray = { name, item, sub: null };
+      continue;
+    }
     const header = line.match(/^\[([A-Za-z0-9_.\-]+)\]$/);
     if (header) {
-      current = header[1];
-      if (!tables.has(current)) tables.set(current, {});
+      const name = header[1];
+      if (currentArray && name.startsWith(`${currentArray.name}.`)) {
+        currentArray.sub = name.slice(currentArray.name.length + 1);
+        ensureDotted(currentArray.item, currentArray.sub);
+        currentTable = null;
+      } else {
+        currentArray = null;
+        currentTable = name;
+        if (!tables.has(currentTable)) tables.set(currentTable, {});
+      }
       continue;
     }
-    // `[[array]]` starts an array of tables: a shape this tool does not read, and the
-    // keys under it belong to no table we name, so ownership ends with the header.
-    if (line.startsWith('[[')) {
-      current = null;
-      continue;
-    }
+    const owner = currentTable ?? currentArray?.name ?? null;
     const kv = line.match(/^([A-Za-z0-9_.\-]+)\s*=\s*(.+)$/);
     if (!kv) {
-      errors.push({ line: index + 1, table: current, text: line });
+      errors.push({ line: index + 1, table: owner, text: line });
       continue;
     }
     const { value, ok } = parseValue(kv[2]);
     if (!ok) {
-      errors.push({ line: index + 1, table: current, text: line });
+      errors.push({ line: index + 1, table: owner, text: line });
       continue;
     }
-    if (current !== null) {
-      if (!tables.has(current)) tables.set(current, {});
-      setDotted(tables.get(current), kv[1], value);
+    if (currentArray) {
+      const target = currentArray.sub ? ensureDotted(currentArray.item, currentArray.sub) : currentArray.item;
+      setDotted(target, kv[1], value);
+    } else if (currentTable !== null) {
+      if (!tables.has(currentTable)) tables.set(currentTable, {});
+      setDotted(tables.get(currentTable), kv[1], value);
     }
   }
-  return { tables, errors };
+  return { tables, arrayTables, errors };
+}
+
+function ensureDotted(target, dotted) {
+  let node = target;
+  for (const part of dotted.split('.')) {
+    if (node[part] === undefined || typeof node[part] !== 'object' || Array.isArray(node[part])) node[part] = {};
+    node = node[part];
+  }
+  return node;
 }
 
 /** Assign `a.b.c` into a nested object, creating the intermediate tables. */
@@ -171,6 +206,64 @@ export function replaceOwnedTables(text, container, entries) {
     for (const [key, value] of Object.entries(obj)) kept.push(`${key} = ${renderTomlValue(value)}`);
   }
   return `${kept.join('\n')}\n`;
+}
+
+/**
+ * Replace `[[container]]` blocks matching `isOwned(parsedObj)` with `entries`,
+ * preserving every other line and every non-owned `[[container]]` block byte for byte.
+ */
+export function replaceOwnedArrayTables(text, container, entries, isOwned) {
+  const arrLine = `[[${container}]]`;
+  const subPrefix = `[${container}.`;
+  const blocks = [];
+  let current = { ownedCandidate: false, lines: [] };
+
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('[')) {
+      if (current.ownedCandidate && !line.startsWith('[[') && line.startsWith(subPrefix)) {
+        current.lines.push(raw);
+        continue;
+      }
+      blocks.push(current);
+      current = { ownedCandidate: line === arrLine, lines: [raw] };
+      continue;
+    }
+    current.lines.push(raw);
+  }
+  blocks.push(current);
+
+  const kept = [];
+  for (const block of blocks) {
+    if (block.ownedCandidate) {
+      const parsed = parseToml(block.lines.join('\n'));
+      const obj = parsed.arrayTables.get(container)?.[0] ?? null;
+      if (obj && isOwned(obj)) continue;
+    }
+    kept.push(...block.lines);
+  }
+
+  while (kept.length > 0 && kept.at(-1).trim() === '') kept.pop();
+  for (const obj of entries) {
+    if (kept.length > 0) kept.push('');
+    kept.push(arrLine);
+    const subtables = [];
+    for (const [key, value] of Object.entries(obj)) {
+      if (value === undefined || value === null) continue;
+      if (typeof value === 'object' && !Array.isArray(value)) {
+        subtables.push([key, value]);
+        continue;
+      }
+      kept.push(`${key} = ${renderTomlValue(value)}`);
+    }
+    for (const [subKey, subObj] of subtables) {
+      kept.push(`[${container}.${subKey}]`);
+      for (const [k, v] of Object.entries(subObj)) {
+        if (v !== undefined && v !== null) kept.push(`${k} = ${renderTomlValue(v)}`);
+      }
+    }
+  }
+  return kept.length === 0 ? '' : `${kept.join('\n')}\n`;
 }
 
 /** A basic string with escapes, and the check that only a comment may follow it. */

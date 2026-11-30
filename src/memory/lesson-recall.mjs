@@ -113,14 +113,21 @@ export function extractFailureSignals(payloadOrOutput) {
     p.exitCode,
     p.exit,
     p.status,
+    p.returncode,
     respObj.exit_code,
     respObj.exitCode,
     respObj.exit,
     respObj.status,
+    respObj.returncode,
     respObj.code,
   ]);
+  const rawStatus = p.tool_status ?? respObj.tool_status;
   const isError =
-    p.is_error ?? p.isError ?? respObj.is_error ?? respObj.isError ?? undefined;
+    p.is_error ??
+    p.isError ??
+    respObj.is_error ??
+    respObj.isError ??
+    (rawStatus === 'failure' ? true : rawStatus === 'success' ? false : undefined);
 
   if (exitCode === 0 && isError !== true) {
     return { failed: false, reason: 'the tool call exited 0', signatures: [] };
@@ -159,6 +166,8 @@ export function extractFailureSignals(payloadOrOutput) {
     p.stderr,
     p.stdout,
     p.output,
+    p.tool_output_text,
+    p.tool_error,
     p.error,
     p.summary,
   ]) {

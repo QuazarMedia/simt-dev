@@ -77,9 +77,15 @@ test('each harness renders the file it documents, from the one body', async () =
     const { text } = rendered(row, agent, null);
     assert.ok(text.includes(head), `${row.id} does not carry the shared body`);
     if (row.format === 'toml') {
-      assert.match(text, /^name = "Simt-Agent"\n/, 'codex names the agent');
-      assert.match(text, /^description = "/m, 'codex carries a description');
-      assert.match(text, /developer_instructions = """/, 'codex holds the body in developer_instructions');
+      if (row.id === 'vibe') {
+        assert.match(text, /^agent_type = "subagent"\ndisplay_name = "Simt-Agent"\n/, 'vibe names the agent');
+        assert.match(text, /^description = "/m, 'vibe carries a description');
+        assert.match(text, /instructions = """/, 'vibe holds the body in instructions');
+      } else {
+        assert.match(text, /^name = "Simt-Agent"\n/, 'codex names the agent');
+        assert.match(text, /^description = "/m, 'codex carries a description');
+        assert.match(text, /developer_instructions = """/, 'codex holds the body in developer_instructions');
+      }
     } else {
       assert.match(text, /^---\n/, 'the markdown form opens with a frontmatter');
       assert.match(text, /\n---\n\n/, 'the frontmatter is closed before the body');
@@ -91,7 +97,7 @@ test('each harness renders the file it documents, from the one body', async () =
   const opencode = rendered(adapters().find((a) => a.id === 'opencode'), agent, null).text;
   assert.match(opencode, /^---\ndescription: /);
   assert.doesNotMatch(opencode, /^name:/m, 'opencode documents no name key');
-  for (const id of ['claude', 'cursor', 'gemini', 'antigravity']) {
+  for (const id of ['claude', 'cursor', 'gemini', 'antigravity', 'qoder']) {
     const text = rendered(adapters().find((a) => a.id === id), agent, null).text;
     assert.match(text, /^---\nname: Simt-Agent\ndescription: /, `${id} documents name and description`);
   }
@@ -106,7 +112,7 @@ test('install writes one file per harness that documents an agents directory', a
 
   const install = cli(['agents', 'install', '--root', root, '--yes']);
   assert.equal(install.code, 0, install.text);
-  assert.match(install.text, /WROTE    7 agent file\(s\)/);
+  assert.match(install.text, new RegExp(`WROTE    ${adapters().length + 1} agent file\\(s\\)`));
   for (const row of adapters()) {
     const text = await readFile(join(root, agentPath(row.id)), 'utf8');
     assert.ok(text.length > 0, `${row.id} was not written`);
@@ -115,7 +121,7 @@ test('install writes one file per harness that documents an agents directory', a
   // A second install is a no-op, which is what makes it safe to run from a script.
   const again = cli(['agents', 'install', '--root', root, '--yes']);
   assert.equal(again.code, 0, again.text);
-  assert.equal(again.text.match(/UNCHANGED/g)?.length, adapters().length + 1, again.text); // 6 agents + 1 skill
+  assert.equal(again.text.match(/UNCHANGED/g)?.length, adapters().length + 1, again.text);
 });
 
 test('install reports the harnesses that document no agents file, rather than staying quiet', async () => {
@@ -124,9 +130,9 @@ test('install reports the harnesses that document no agents file, rather than st
   const payload = JSON.parse(json.stdout);
   assert.equal(payload.ok, true);
   assert.equal(payload.filesWritten, true);
-  assert.equal(payload.written.length, adapters().length + 1); // 6 agents + 1 skill
+  assert.equal(payload.written.length, adapters().length + 1);
   const noFile = payload.notWritten.filter((n) => n.state === 'none').map((n) => n.id).sort();
-  assert.deepEqual(noFile, ['copilot', 'deepseek'], 'the two harnesses that document no agents file are named');
+  assert.deepEqual(noFile, ['copilot', 'deepseek', 'pi'], 'the harnesses that document no agents file are named');
   // The plan carries the file facts and not the rendered bytes.
   assert.deepEqual(Object.keys(payload.plan[0]).sort(), ['action', 'id', 'path']);
 });
@@ -138,6 +144,7 @@ test('status reports absent, then present, then drift, and the readers with no f
   for (const row of adapters()) assert.match(fresh.text, new RegExp(`ABSENT\\s+${row.id}`));
   assert.match(fresh.text, /NO FILE\s+copilot/);
   assert.match(fresh.text, /NO FILE\s+deepseek/);
+  assert.match(fresh.text, /NO FILE\s+pi/);
 
   cli(['agents', 'install', '--root', root, '--yes']);
   const installed = cli(['agents', 'status', '--root', root]);
@@ -188,11 +195,9 @@ test('agents install --harness with an unknown id is a usage error that names th
 });
 
 test('a harness with no renderer is reported, not written', async () => {
-  // The reader table documents eight harnesses and this tool renders six. The two it
-  // does not write are named in the status, the way ADR-079 ruling 11 requires.
   const root = await repo();
   const status = cli(['agents', 'status', '--root', root]);
-  for (const id of ['copilot', 'deepseek']) {
+  for (const id of ['copilot', 'deepseek', 'pi']) {
     assert.equal(adapter(id), null, `${id} has no renderer`);
     assert.match(status.text, new RegExp(`NO FILE\\s+${id}`));
   }

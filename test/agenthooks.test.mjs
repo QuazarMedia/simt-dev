@@ -29,6 +29,9 @@ test('every harness blocks a push, in its own dialect and with its own exit code
     antigravity: (json) => json.decision === 'deny',
     gemini: (json) => json.decision === 'deny',
     opencode: (json) => typeof json.reason === 'string' && json.reason.length > 0,
+    qoder: (json) => json.hookSpecificOutput.permissionDecision === 'deny',
+    pi: (json) => json.block === true && typeof json.reason === 'string' && json.reason.length > 0,
+    vibe: (json) => json.decision === 'deny' && typeof json.reason === 'string' && json.reason.length > 0,
   };
   for (const row of adapters()) {
     const result = HOOK(row.id, shell[row.id]('git push origin main', root));

@@ -74,14 +74,20 @@ async function readServers(root, d) {
     return { servers: {}, problem: null };
   }
   if (d.format === 'toml') {
-    const { tables, errors } = parseToml(text);
+    const { tables, arrayTables, errors } = parseToml(text);
     const owned = (table) => table !== null && (table === d.container || table.startsWith(`${d.container}.`));
     const problems = errors.filter((error) => owned(error.table)).map((error) => `${d.path} line ${error.line} is outside the TOML subset this tool reads: ${error.text}`);
     if (problems.length > 0) return { servers: null, problem: problems.join('; ') };
     const servers = {};
-    for (const [name, obj] of tables) {
-      if (!name.startsWith(`${d.container}.`)) continue;
-      servers[name.slice(d.container.length + 1)] = obj;
+    if (d.arrayTable) {
+      for (const obj of arrayTables.get(d.container) ?? []) {
+        if (typeof obj?.name === 'string') servers[obj.name] = obj;
+      }
+    } else {
+      for (const [name, obj] of tables) {
+        if (!name.startsWith(`${d.container}.`)) continue;
+        servers[name.slice(d.container.length + 1)] = obj;
+      }
     }
     return { servers, problem: null };
   }

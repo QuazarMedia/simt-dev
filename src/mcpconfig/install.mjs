@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { change } from '../write/plan.mjs';
 import { dialects, renderEntry } from './dialects.mjs';
-import { parseToml, replaceOwnedTables } from './toml.mjs';
+import { parseToml, replaceOwnedArrayTables, replaceOwnedTables } from './toml.mjs';
 
 /**
  * The changes `mcp install` would make, plus one note per harness it does not write.
@@ -52,11 +52,20 @@ export async function planMcpInstall(root, scope, registry) {
         problems.push(`${d.path} is outside the TOML subset this tool reads (${bad.join('; ')}); fix it, or move the tables out of ${d.container}`);
         continue;
       }
+      const ownedNames = new Set(Object.keys(entries));
+      const after = d.arrayTable
+        ? replaceOwnedArrayTables(
+            text ?? '',
+            d.container,
+            Object.values(entries),
+            (obj) => typeof obj?.name === 'string' && ownedNames.has(obj.name),
+          )
+        : replaceOwnedTables(text ?? '', d.container, entries);
       changes.push(
         change({
           path: d.path,
           before: text,
-          after: replaceOwnedTables(text ?? '', d.container, entries),
+          after,
           owner: 'mcp install',
           reason: `writes the registry servers into the ${id} config`,
         }),

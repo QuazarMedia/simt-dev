@@ -139,7 +139,72 @@ async function packageFiles(kind, { root = process.cwd(), out } = {}) {
     });
   }
 
-  files.push({ path: hooksPath(kind, root), text: hookDocument(kind, { command }, root) });
+  if (kind === 'qoder') {
+    files.push({
+      path: join('.qoder-plugin', 'plugin.json'),
+      text: json({
+        name: PACKAGE_NAME,
+        displayName: 'simt-dev',
+        version: pkg.version,
+        description: pkg.description,
+      }),
+    });
+    files.push({
+      path: '.mcp.json',
+      text: json({
+        mcpServers: { [PACKAGE_NAME]: { command: 'node', args: [`\${QODER_PLUGIN_ROOT}/${BIN_REL}`, 'mcp'] } },
+      }),
+    });
+  }
+
+  if (kind === 'pi') {
+    files.push({
+      path: 'package.json',
+      text: json({
+        ...pkg,
+        name: `${PACKAGE_NAME}-pi`,
+        private: true,
+        keywords: [...new Set([...(pkg.keywords ?? []), 'pi-package'])],
+        pi: { extensions: ['./extensions/simt-dev.js'] },
+      }),
+    });
+  }
+
+  if (kind === 'vibe') {
+    files.push({
+      path: 'plugin.json',
+      text: json({
+        $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+        name: PACKAGE_NAME,
+        version: pkg.version,
+        description: pkg.description,
+        extensions: {
+          'ai.mistral.vibe': {
+            schemaVersion: 1,
+            displayName: 'simt-dev',
+          },
+        },
+      }),
+    });
+    files.push({
+      path: 'mcp.json',
+      text: json({
+        $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+        mcpServers: {
+          [PACKAGE_NAME]: {
+            type: 'stdio',
+            command: 'node',
+            args: [`./${BIN_REL}`, 'mcp'],
+          },
+        },
+      }),
+    });
+  }
+
+  files.push({
+    path: hooksPath(kind, root),
+    text: hookDocument(kind, { command, packageRelative: kind === 'pi' }, root),
+  });
   return files;
 }
 

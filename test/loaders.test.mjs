@@ -337,3 +337,35 @@ test('a skill body is never measured into the start cost, in the command output 
   const skill = rows[0].files.find((f) => f.channel === 'skills');
   assert.equal(skill.countedBytes, 6);
 });
+
+test('qoder, pi and vibe load their documented instruction files and rule activation filters', async () => {
+  const qRoot = await repo({
+    'AGENTS.md': 'root\n@docs/extra.md\n',
+    'AGENTS.local.md': 'local\n',
+    'docs/extra.md': 'imported\n',
+    '.qoder/rules/always.md': '---\ntrigger: always_on\n---\nalways\n',
+    '.qoder/rules/plain.md': 'plain always on\n',
+    '.qoder/rules/scoped.md': '---\ntrigger: glob\nglob: ["src/**"]\n---\nscoped\n',
+    '.qoder/rules/manual.md': '---\ntrigger: manual\n---\nmanual\n',
+    '.qoder/rules/disabled.md': '---\nalwaysApply: false\n---\ndisabled\n',
+  });
+  const qView = await viewOf(qRoot, loader('qoder'));
+  const qFiles = qView.files.map((f) => f.file).sort();
+  assert.deepEqual(qFiles, ['.qoder/rules/always.md', '.qoder/rules/plain.md', 'AGENTS.local.md', 'AGENTS.md', 'docs/extra.md']);
+
+  const pRoot = await repo({
+    'AGENTS.override.md': 'override\n',
+    'AGENTS.md': 'ignored\n',
+    'CLAUDE.md': 'also ignored\n',
+    '.pi/skills/s1/SKILL.md': '---\nname: s1\ndescription: first\n---\nbody\n',
+  });
+  const pView = await viewOf(pRoot, loader('pi'));
+  assert.deepEqual(pView.files.map((f) => f.file), ['AGENTS.override.md', '.pi/skills/s1/SKILL.md']);
+
+  const vRoot = await repo({
+    'AGENTS.md': 'vibe agents\n',
+    '.vibe/skills/v1/SKILL.md': '---\nname: v1\ndescription: vibe skill\n---\nbody\n',
+  });
+  const vView = await viewOf(vRoot, loader('vibe'));
+  assert.deepEqual(vView.files.map((f) => f.file), ['AGENTS.md', '.vibe/skills/v1/SKILL.md']);
+});

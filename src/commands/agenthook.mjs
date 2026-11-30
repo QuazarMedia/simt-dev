@@ -41,10 +41,9 @@ import {
   adapters,
   decisionJson,
   factsFrom,
-  group,
   hookPath,
   hookRows,
-  installedIn,
+  inspectHookConfig,
   rendered,
 } from '../agenthooks/render.mjs';
 import { commandRoot } from '../repo-root.mjs';
@@ -321,7 +320,7 @@ export async function applyAgentHooks(root, journal, { plan, shim, owner }) {
 
 async function installHooks(root, flags, command = 'agent-hooks install') {
   const mode = writeMode(flags);
-  const scope = await resolveHarnessScope(root, flags);
+  const scope = await resolveHarnessScope(root, flags, { known: adapters().map((r) => r.id) });
   if (scope.error) return fail(scope.error, EXIT.USAGE, scope.remedy);
   if (scope.ids.length === 0) {
     if (isJson(flags)) {
@@ -438,69 +437,36 @@ async function installHooks(root, flags, command = 'agent-hooks install') {
 async function hooksStatus(root, flags, command = 'agent-hooks status', install = 'agent-hooks install') {
   const rows = [];
   const problems = [];
-  const scope = await resolveHarnessScope(root, flags);
+  const scope = await resolveHarnessScope(root, flags, { known: adapters().map((r) => r.id) });
   if (scope.error) return fail(scope.error, EXIT.USAGE, scope.remedy);
   // The plugin file this tool owns whole is compared against what `install` would write
-  // right now, so status reads the same opt-in install reads: a file that matches the
-  // preview is present, anything else is drift an install will rewrite.
+  // right now, so status reads the same opt-in and lesson state install reads: a file
+  // that matches the preview is present, anything else is drift an install will rewrite.
   const { promptOptIn } = await import('../agenthooks/prompt.mjs');
-  const optIn = await promptOptIn(root);
+  const { listPromotedLessons } = await import('../memory/lessons.mjs');
+  const [optIn, promotedLessons] = await Promise.all([
+    promptOptIn(root),
+    listPromotedLessons(root).catch(() => []),
+  ]);
+  const hasLessons = promotedLessons.length > 0;
 
   for (const row of adapters()) {
     if (!scope.ids.includes(row.id)) continue;
     const path = hookPath(row.id);
     const existing = await readIfExists(join(root, path));
-    if (row.file) {
-      if (existing === null) {
-        rows.push({ id: row.id, path, state: 'absent', entries: 0, prompt: row.prompt ? 'absent' : null, note: null });
-      } else {
-        const present = rendered(row, existing, { prompt: optIn.optedIn }).action === 'unchanged';
-        rows.push({
-          id: row.id,
-          path,
-          state: present ? 'present' : 'drift',
-          entries: present ? 1 : 0,
-          prompt: row.prompt ? (present && optIn.optedIn ? 'present' : 'absent') : null,
-          note: present ? null : 'differs from what install would write; run install to restore it',
-        });
-      }
-      continue;
-    }
-    if (existing === null) {
-      rows.push({ id: row.id, path, state: 'absent', entries: 0, prompt: row.prompt ? 'absent' : null, note: null });
-      continue;
-    }
-    let config;
-    try {
-      config = JSON.parse(existing);
-    } catch (e) {
-      rows.push({ id: row.id, path, state: 'unreadable', entries: 0, prompt: row.prompt ? 'unknown' : null, note: e.message });
-      problems.push(`${path} is not valid JSON: ${e.message}`);
-      continue;
-    }
-    // A file that parses but is not an object cannot hold a hooks table, and `install`
-    // refuses to write into one. Status has to agree with it, or one question gets two
-    // answers and the quiet one is the one a reader acts on.
-    if (config === null || typeof config !== 'object' || Array.isArray(config)) {
-      rows.push({ id: row.id, path, state: 'unreadable', entries: 0, prompt: row.prompt ? 'unknown' : null, note: 'not a JSON object' });
-      problems.push(`${path} is not a JSON object, so this tool will not write into it`);
-      continue;
-    }
-    // Entry-level, not whole-file: a repo that reformats the file or adds keys of its
-    // own is not drift. Only the entry this tool wrote is compared, against what the
-    // current version renders — an entry written by an older release reads as drift,
-    // because the bytes in the file are what the harness runs until install rewrites them.
-    const ours = installedIn(row, config);
-    const expected = JSON.stringify(group(row));
-    const stale = ours.some((entry) => JSON.stringify(entry) !== expected);
-    const prompts = row.prompt ? installedIn(row, config, EVENTS[1]).length : 0;
+    const inspected = inspectHookConfig(row, existing, {
+      prompt: optIn.optedIn,
+      post: hasLessons,
+      install,
+    });
+    if (inspected.problem) problems.push(`${path} ${inspected.problem}`);
     rows.push({
       id: row.id,
       path,
-      state: ours.length === 0 ? 'absent' : stale ? 'drift' : 'present',
-      entries: ours.length,
-      prompt: row.prompt ? (prompts > 0 ? 'present' : 'absent') : null,
-      note: ours.length === 0 ? null : stale ? `entry differs from what install would write; run ${CLI} ${install} --yes to restore it` : row.trust ?? null,
+      state: inspected.state,
+      entries: inspected.entries,
+      prompt: inspected.prompt,
+      note: inspected.note,
     });
   }
 

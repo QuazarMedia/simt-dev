@@ -1,0 +1,148 @@
+{
+  "id": "vibe",
+  "loaderOrder": 11,
+  "loader": {
+    "id": "vibe",
+    "label": "Mistral Vibe",
+    "readers": "Mistral Vibe CLI",
+    "surface": null,
+    "start": [
+      {
+        "scope": "user",
+        "path": "~/.vibe/AGENTS.md",
+        "tree": "single",
+        "atStart": true,
+        "why": "Mistral Vibe docs: global instructions in ~/.vibe/AGENTS.md (or $VIBE_HOME/AGENTS.md) load at session start"
+      },
+      {
+        "scope": "project",
+        "path": "AGENTS.md",
+        "tree": "chain",
+        "atStart": true,
+        "why": "Mistral Vibe docs: loads every AGENTS.md from the working directory up to the trusted folder root, nearest winning on conflict"
+      },
+      {
+        "scope": "project",
+        "path": ".vibe/skills/{name}/SKILL.md",
+        "tree": "nested",
+        "dir": ".vibe/skills",
+        "suffix": "/SKILL.md",
+        "atStart": true,
+        "metadata": true,
+        "why": "Mistral Vibe skills docs (docs.mistral.ai/vibe/code/cli/skills): skills under .vibe/skills/ advertise name and description at session start"
+      },
+      {
+        "scope": "project",
+        "path": ".agents/skills/{name}/SKILL.md",
+        "tree": "nested",
+        "dir": ".agents/skills",
+        "suffix": "/SKILL.md",
+        "atStart": true,
+        "metadata": true,
+        "why": "Mistral Vibe skills docs (docs.mistral.ai/vibe/code/cli/skills): Vibe also discovers .agents/skills/ when the workspace is trusted"
+      }
+    ],
+    "alsoReads": [
+      {
+        "what": "trusted-folder .vibe/config.toml system prompt overrides",
+        "atStart": true,
+        "why": "Mistral Vibe configuration docs: project-level .vibe/ config loads only when the folder is trusted"
+      }
+    ],
+    "order": "global ~/.vibe/AGENTS.md then trusted-folder root down to cwd (nearest AGENTS.md wins on conflict)",
+    "cap": null,
+    "capNote": "no byte or token cap is published in Mistral Vibe's AGENTS.md documentation",
+    "imports": {
+      "syntax": null,
+      "depth": 0,
+      "why": "no @path import syntax documented for AGENTS.md in Mistral Vibe"
+    },
+    "nested": "on demand — subdirectory AGENTS.md files load automatically when Vibe reads files inside those subdirectories",
+    "skills": [
+      ".vibe/skills",
+      ".agents/skills"
+    ],
+    "hooks": {
+      "path": ".vibe/hooks.toml",
+      "verified": "Mistral Vibe hooks docs (docs.mistral.ai/vibe/code/cli/hooks, read 2026-11-30): project hooks live in .vibe/hooks.toml under [[hooks]] tables"
+    },
+    "agents": {
+      "dir": ".vibe/agents",
+      "ext": ".toml",
+      "verified": "Mistral Vibe agents docs (docs.mistral.ai/vibe/code/cli/agents, read 2026-11-30): project subagents are TOML files in .vibe/agents/<name>.toml with agent_type = \"subagent\", display_name, description and instructions"
+    },
+    "mcp": {
+      "path": ".vibe/config.toml",
+      "key": "mcp_servers",
+      "arrayTable": true,
+      "verified": "Mistral Vibe MCP docs (docs.mistral.ai/vibe/code/cli/mcp-servers, read 2026-11-30): project MCP servers are configured as [[mcp_servers]] array-of-tables entries in .vibe/config.toml"
+    },
+    "verified": "Mistral Vibe CLI documentation (docs.mistral.ai/vibe/code/cli/agents, hooks, skills, mcp-servers, plugins, read 2026-11-30) — hierarchical AGENTS.md in trusted folders, .vibe/skills & .agents/skills, .vibe/agents/*.toml, .vibe/hooks.toml [[hooks]], .vibe/config.toml [[mcp_servers]], and Agent Plugins 1.0 layout",
+    "note": "Vibe denies pre_tool hooks by exiting 0 with {\"decision\": \"deny\", \"reason\": ...} JSON on stdout, and configures both hooks and MCP servers in TOML array tables."
+  },
+  "hooks": {
+    "id": "vibe",
+    "format": "toml",
+    "container": "hooks",
+    "event": "pre_tool",
+    "matcher": "re:bash|process_start|write_file|edit",
+    "denyExit": 0,
+    "verified": "docs.mistral.ai/vibe/code/cli/hooks, read 2026-11-30",
+    "trust": "Mistral Vibe only loads project .vibe/ hooks, skills, agents and MCP servers in trusted folders.",
+    "prompt": {
+      "event": "pre_agent",
+      "verified": "docs.mistral.ai/vibe/code/cli/hooks, read 2026-11-30",
+      "delivery": {
+        "hook_specific_output": {
+          "additional_context": "__SIMT_TEXT__"
+        }
+      }
+    },
+    "post": {
+      "event": "post_tool",
+      "matcher": "re:bash|process_start",
+      "verified": "docs.mistral.ai/vibe/code/cli/hooks, read 2026-11-30",
+      "delivery": {
+        "hook_specific_output": {
+          "additional_context": "__SIMT_TEXT__"
+        }
+      }
+    },
+    "deny": {
+      "decision": "deny",
+      "reason": "__SIMT_TEXT__"
+    }
+  },
+  "payload": {
+    "toolKey": "tool_name",
+    "inputKey": "tool_input",
+    "shellTools": [
+      "file_system.bash",
+      "process.start",
+      "bash",
+      "process_start"
+    ],
+    "commandKey": "command",
+    "writeTools": [
+      "file_system.write_file",
+      "file_system.edit",
+      "write_file",
+      "edit"
+    ],
+    "pathKeys": [
+      "path"
+    ],
+    "rootKeys": [
+      [
+        "cwd"
+      ]
+    ]
+  },
+  "pluginOrder": 7,
+  "plugin": {
+    "rootVar": "PLUGIN_ROOT",
+    "projectVar": null,
+    "hooksPath": "ai.mistral.vibe/hooks.toml",
+    "runtimeDir": "."
+  }
+}

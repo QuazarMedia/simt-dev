@@ -87,6 +87,12 @@ const shell = {
     JSON.stringify({ hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command }, cwd: root }),
   opencode: (command, root) =>
     JSON.stringify({ tool: 'shell', input: { command }, cwd: root }),
+  qoder: (command, root) =>
+    JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: root }),
+  pi: (command, root) =>
+    JSON.stringify({ toolName: 'bash', input: { command }, cwd: root }),
+  vibe: (command, root) =>
+    JSON.stringify({ tool_name: 'file_system.bash', tool_input: { command }, cwd: root }),
 };
 
 /** The payload each harness documents for a file write, in its own field names. */
@@ -108,6 +114,12 @@ const write = {
     JSON.stringify({ hook_event_name: 'BeforeTool', tool_name: 'write_file', tool_input: { file_path: file, content: 'x' }, cwd: root }),
   opencode: (file, root) =>
     JSON.stringify({ tool: 'write', input: { path: file, content: 'x' }, cwd: root }),
+  qoder: (file, root) =>
+    JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: file, content: 'x' }, cwd: root }),
+  pi: (file, root) =>
+    JSON.stringify({ toolName: 'write', input: { path: file, content: 'x' }, cwd: root }),
+  vibe: (file, root) =>
+    JSON.stringify({ tool_name: 'file_system.write_file', tool_input: { path: file, content: 'x' }, cwd: root }),
 };
 
 /** A generated region, in the html style and in the hash style the baselines use. */

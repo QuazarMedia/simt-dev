@@ -36,7 +36,7 @@ import { extractFrontmatter } from '../projection/targets.mjs';
 import { readLimitFindings } from '../projection/project.mjs';
 import { loader } from '../projection/loaders.mjs';
 import { bytes, filesUnder, frontmatter, readText } from './fs.mjs';
-import { expandClaudeImports, viewOf } from './loaderView.mjs';
+import { expandClaudeImports, isStartRule, viewOf } from './loaderView.mjs';
 import { TOOLS } from '../mcp/tools.mjs';
 
 /**
@@ -121,12 +121,7 @@ function generatedSpanBytes(text) {
 function isAlwaysOnRule(surfaceId, ruleEntry, text) {
   const block = extractFrontmatter(text);
   if (!block) return true;
-  const meta = frontmatter(text);
-  if (surfaceId === 'claude' && meta.paths) return false;
-  if (ruleEntry?.frontmatter) {
-    return Object.entries(ruleEntry.frontmatter).every(([k, v]) => meta[k] === v);
-  }
-  return true;
+  return isStartRule(surfaceId, ruleEntry, frontmatter(text));
 }
 
 /** Every document a selected surface puts in front of a reader, with what it costs.
@@ -273,8 +268,14 @@ export async function measureRoot(root) {
   const { manifest, exists, error } = await readManifest(root);
   const resolved = resolveSurfaces(manifest, {}, root);
   const documents = [];
+  const seenDocs = new Set();
   for (const surface of resolved.surfaces) {
-    documents.push(...(await documentsFor(root, surface)));
+    for (const doc of await documentsFor(root, surface)) {
+      const key = `${doc.channel}\0${doc.file}`;
+      if (seenDocs.has(key)) continue;
+      seenDocs.add(key);
+      documents.push(doc);
+    }
   }
 
   const generatedBytes = documents.reduce((sum, d) => sum + d.generatedBytes, 0);

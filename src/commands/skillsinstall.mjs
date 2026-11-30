@@ -40,19 +40,9 @@ import { MANIFEST_FILE } from '../name.mjs';
 import { nameProblems } from '../graph/spec.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { parseFrontmatter } from '../text/frontmatter.mjs';
+import { skillsDir } from '../projection/disclosure.mjs';
 
-/**
- * Where skills live in this repo. The estate already has a convention - a
- * canonical directory plus symlink fan-out - and it is not the same directory in
- * every repo (`.agents/skills` in some, `.cursor/skills` in others). So the
- * existing layout is respected and only invented when there is none.
- */
-export function skillsDir(root, entries) {
-  if (entries.includes('.agents')) return '.agents/skills';
-  if (entries.includes('.cursor')) return '.cursor/skills';
-  if (entries.includes('.claude')) return '.claude/skills';
-  return '.agents/skills';
-}
+export { skillsDir };
 
 export async function installCommand(args, flags) {
   const name = args[0];

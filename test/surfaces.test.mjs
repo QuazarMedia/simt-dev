@@ -950,3 +950,31 @@ test('check and sync name the same problem the same way', async () => {
   assert.equal(check.code, 1);
   assert.equal(sync.code, 1);
 });
+
+test('qoder projects .qoder/rules/*.md with documented frontmatter and init supports qoder, pi, and vibe', async () => {
+  const root = await scratch();
+  await exec('git', ['init', '-q'], { cwd: root });
+  await writeFile(join(root, 'package.json'), '{"name":"qoder-proj"}\n');
+  const qInit = await capture(['init', '--root', root, '--harness', 'qoder', '--yes']);
+  assert.equal(qInit.code, 0, `${qInit.stdout}\n${qInit.stderr}`);
+  const qRule = await readFile(join(root, '.qoder', 'rules', 'slice-commit.md'), 'utf8');
+  assert.match(qRule, /^---\ntrigger: always_on\ndescription: /);
+  const qSettings = JSON.parse(await readFile(join(root, '.qoder', 'settings.json'), 'utf8'));
+  assert.ok(Array.isArray(qSettings.hooks?.PreToolUse));
+  const qAgent = await readFile(join(root, '.qoder', 'agents', 'simt-agent.md'), 'utf8');
+  assert.match(qAgent, /^---\nname: Simt-Agent\ndescription: /);
+  const qCheck = await capture(['check', '--root', root]);
+  assert.equal(qCheck.code, 0, `${qCheck.stdout}\n${qCheck.stderr}`);
+
+  for (const id of ['pi', 'vibe']) {
+    const sub = await scratch();
+    await exec('git', ['init', '-q'], { cwd: sub });
+    await writeFile(join(sub, 'package.json'), '{"name":"sub-proj"}\n');
+    const r = await capture(['init', '--root', sub, '--harness', id, '--yes']);
+    assert.equal(r.code, 0, `${id} init failed:\n${r.stdout}\n${r.stderr}`);
+    const c = await capture(['check', '--root', sub]);
+    assert.equal(c.code, 0, `${id} check failed:\n${c.stdout}\n${c.stderr}`);
+    const agentsMd = await readFile(join(sub, 'AGENTS.md'), 'utf8');
+    assert.match(agentsMd, /slice-commit/, `${id} folded process rules into AGENTS.md`);
+  }
+});

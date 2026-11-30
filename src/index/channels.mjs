@@ -6,9 +6,11 @@
 
 export const STAGE1_CAPS = Object.freeze({
   bm25f: 200,
+  ccae: 80,
   commit_ir: 80,
   commit_walk: 80,
   translation: 80,
+  code_lsa: 80,
   stem: 80,
   resolver: 80,
   pagerank: 80,
@@ -77,6 +79,12 @@ export const CORE_V4_CHANNELS = Object.freeze([
     produce: (ctx) => ctx.effectiveLexical,
   },
   {
+    id: 'ccae',
+    weight: 0.70,
+    maxPhi: 1.0,
+    produce: (ctx) => ctx.ccaeHits ?? [],
+  },
+  {
     id: 'stem',
     weight: (ctx) => (ctx.hasScope ? 1.6 : 0.70),
     produce: (ctx) => ctx.stems,
@@ -105,13 +113,20 @@ export const CORE_V4_CHANNELS = Object.freeze([
   },
   {
     id: 'commit_walk',
-    weight: 0.65,
+    weight: 0.60,
+    maxPhi: 1.0,
     produce: (ctx) => ctx.commitWalkHits ?? [],
   },
   {
     id: 'translation',
     weight: 0.85,
     produce: (ctx) => ctx.translationHits ?? [],
+  },
+  {
+    id: 'code_lsa',
+    weight: 0.75,
+    maxPhi: 1.25,
+    produce: (ctx) => ctx.codeLsaHits ?? [],
   },
   {
     id: 'coupling',

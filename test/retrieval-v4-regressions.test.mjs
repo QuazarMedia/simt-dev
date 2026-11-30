@@ -171,3 +171,47 @@ test('X01(b): preloaded v4 bundle never leaks history_terms or anchor_terms into
     assert.ok(!fields.includes('anchor_terms'), 'v3 must never report anchor_terms');
   }
 });
+
+test('X04(c): 30-commit churn hub with incidental commit words never hijacks direct code definition', async () => {
+  const root = await tempDir('x04-churn-hub-');
+  await mkdir(join(root, 'src'), { recursive: true });
+  await writeFile(join(root, 'src', 'billing.mjs'), 'export function reconcilePayoutBatch(items) {\n  return items.length;\n}\n');
+  await writeFile(join(root, 'src', 'hub.mjs'), 'export function sharedBootHelper() {\n  return true;\n}\n');
+  for (let i = 0; i < 16; i += 1) {
+    await writeFile(join(root, 'src', `worker${i}.mjs`), `export function work${i}() { return ${i}; }\n`);
+  }
+  await ensureGit(root);
+
+  for (let i = 0; i < 30; i += 1) {
+    await writeFile(join(root, 'src', 'hub.mjs'), `export function sharedBootHelper() {\n  return ${i};\n}\n`);
+    await git(['commit', '-am', `chore(hub): touch shared router near reconcilePayoutBatch rev ${i}`], { cwd: root });
+  }
+  await reindex(root, { fielded: true });
+
+  const bm25Bundle = await searchFtsBm25FBundle(root, 'reconcilePayoutBatch', { fields: BM25F_FIELDS });
+  assert.equal(bm25Bundle.hits[0].path, 'src/billing.mjs', 'BM25F must rank direct code definition #1 over 30-commit churn hub');
+
+  const graph = await loadLiveGraph(root, {
+    fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+  });
+  for (const opts of [
+    { retrieval: 'v4', calibration: null, ranker: null },
+    {
+      retrieval: 'v5',
+      calibration: null,
+      ranker: null,
+      v4Levers: ['two-stage', 'translation', 'hyper-walk', 'code-lsa', 'ccae', 'change-grammar', 'query-terms', 'doc-expansion', 'diversify'],
+    },
+  ]) {
+    const res = await rankMapV2(root, graph, 'reconcilePayoutBatch', {
+      ...opts,
+      commitIr: true,
+      conceptMap: true,
+      qppFusion: true,
+      sdm: true,
+      hitsWalk: true,
+      explain: true,
+    });
+    assert.equal(res.ranked[0].path, 'src/billing.mjs', `expected src/billing.mjs #1 under ${opts.retrieval}, got ${res.ranked[0]?.path}`);
+  }
+});

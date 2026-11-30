@@ -1,26 +1,36 @@
-// Typed-array CSR graph snapshot codec and reader (ADR-272).
+// Typed-array CSR graph snapshot codec and reader (ADR-272, Plan 0008 X15).
 //
 // Binary layout (little-endian, 8-byte aligned sections):
-//   [0..8)   "SIMTCSR1"
-//   [8..12)  uint32 version = 1
+//   [0..8)   "SIMTCSR2" (also reads legacy "SIMTCSR1")
+//   [8..12)  uint32 version = 2 (legacy = 1)
 //   [12..16) uint32 metaByteLen
 //   [16..20) uint32 fileCount (N)
 //   [20..24) uint32 symbolCount (S)
 //   [24..28) uint32 edgeCount (E)
 //   [28..32) uint32 symEdgeCount (SE)
-//   [32..)   JSON meta (padded to 8 bytes), followed by aligned typed arrays
-//            and UTF-8 string pools.
+//   [32..)   JSON meta (padded to 8 bytes), followed by aligned typed arrays,
+//            UTF-8 string pools, and (v2) Section A/B/C accelerator tables.
 
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { LOCAL_DIR } from '../state.mjs';
+import {
+  buildConceptNeighborsFromDb,
+  buildEntityHashTables,
+  buildReverseAndSymEdgeIndex,
+  hashTableByteLen,
+  readHashTable,
+  writeHashTable,
+} from './csr-v2-sections.mjs';
 import { createCsrView } from './csr-view.mjs';
 
 export const CSR_FILE = join(LOCAL_DIR, 'graph.csr');
-const MAGIC = 'SIMTCSR1';
-const FORMAT_VERSION = 1;
+const MAGIC_V1 = 'SIMTCSR1';
+const MAGIC = 'SIMTCSR2';
+const FORMAT_VERSION_V1 = 1;
+const FORMAT_VERSION = 2;
 const HEADER_BYTES = 32;
 const NULL_U32 = 0xffffffff;
 const decoder = new TextDecoder();
@@ -263,6 +273,18 @@ export function buildCsrBufferFromDb(db) {
   const symNamesBuf = encodeJoinedStrings(symNames);
   const symSigsBuf = encodeJoinedStrings(symSigs);
 
+  const { symNameHash, stemHash, suffixHash } = buildEntityHashTables(paths, symNames, symOffsets);
+  const {
+    inOffsets, inSources, symEdgeByFileOffsets, symEdgeByFileIds,
+  } = buildReverseAndSymEdgeIndex(
+    N, E, SE, edgeOffsets, edgeTargets, edgeKindIds, edgeKinds.list,
+    symEdgeSrcFile, symEdgeDstFile,
+  );
+  const {
+    hasConceptualNeighbors, conceptNbrOffsets, conceptNbrIds, conceptNbrWeights,
+  } = buildConceptNeighborsFromDb(db, N, pathToId);
+
+  const hashSpec = (ht) => ({ K: ht.K, cap: ht.cap, postCount: ht.postCount, strBytes: ht.strBytes });
   const meta = {
     build: metaMap.get('build') ?? '',
     tree: metaMap.get('tree') ?? '',
@@ -289,6 +311,15 @@ export function buildCsrBufferFromDb(db) {
       symNames: symNamesBuf.byteLength,
       symSigs: symSigsBuf.byteLength,
     },
+    v2: {
+      symNameHash: hashSpec(symNameHash),
+      stemHash: hashSpec(stemHash),
+      suffixHash: hashSpec(suffixHash),
+      inEdgeCount: inSources.length,
+      symEdgeFileRefCount: symEdgeByFileIds.length,
+      hasConceptualNeighbors,
+      conceptNbrCount: conceptNbrIds.length,
+    },
   };
   const metaBuf = Buffer.from(JSON.stringify(meta), 'utf8');
 
@@ -301,13 +332,19 @@ export function buildCsrBufferFromDb(db) {
     symEdgeSrcFile, symEdgeDstFile, symEdgeKindIds, symEdgeOwnerFile,
     coSrc, coDst, coConf, coLift, coSupp, coDecayed,
   ];
+  const v2Arrays = [
+    inOffsets, inSources, symEdgeByFileOffsets, symEdgeByFileIds,
+    conceptNbrOffsets, conceptNbrIds, conceptNbrWeights,
+  ];
 
   let total = HEADER_BYTES + align8(metaBuf.byteLength);
   for (const arr of arrays) total += align8(arr.byteLength);
   total += align8(pathsBuf.byteLength) + align8(blobsBuf.byteLength)
     + align8(symNamesBuf.byteLength) + align8(symSigsBuf.byteLength);
+  total += hashTableByteLen(symNameHash) + hashTableByteLen(stemHash) + hashTableByteLen(suffixHash);
+  for (const arr of v2Arrays) total += align8(arr.byteLength);
 
-  const out = Buffer.allocUnsafe(total);
+  const out = Buffer.alloc(total);
   out.fill(0, 0, HEADER_BYTES);
   out.write(MAGIC, 0, 'ascii');
   out.writeUInt32LE(FORMAT_VERSION, 8);
@@ -330,6 +367,14 @@ export function buildCsrBufferFromDb(db) {
     strBuf.copy(out, offset);
     offset += align8(strBuf.byteLength);
   }
+  offset = writeHashTable(out, offset, symNameHash);
+  offset = writeHashTable(out, offset, stemHash);
+  offset = writeHashTable(out, offset, suffixHash);
+  for (const arr of v2Arrays) {
+    const view = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+    out.set(view, offset);
+    offset += align8(arr.byteLength);
+  }
   return out;
 }
 
@@ -351,8 +396,11 @@ export async function readCsrSnapshot(root) {
     return null;
   }
   if (raw.byteLength < HEADER_BYTES) return null;
-  if (raw.toString('ascii', 0, 8) !== MAGIC) return null;
-  if (raw.readUInt32LE(8) !== FORMAT_VERSION) return null;
+  const magic = raw.toString('ascii', 0, 8);
+  const version = raw.readUInt32LE(8);
+  const isV2 = magic === MAGIC && version === FORMAT_VERSION;
+  const isV1 = magic === MAGIC_V1 && version === FORMAT_VERSION_V1;
+  if (!isV2 && !isV1) return null;
 
   const buf = (raw.byteOffset & 7) === 0 ? raw : Buffer.from(Uint8Array.from(raw).buffer);
   const metaLen = buf.readUInt32LE(12);
@@ -411,6 +459,37 @@ export async function readCsrSnapshot(root) {
   const symNames = takeStrings(meta.strLens.symNames, S);
   const symSigs = takeStrings(meta.strLens.symSigs, S);
 
+  let v2 = null;
+  if (isV2 && meta.v2) {
+    let r = readHashTable(buf, offset, meta.v2.symNameHash);
+    const symNameHash = r.table;
+    r = readHashTable(buf, r.nextOffset, meta.v2.stemHash);
+    const stemHash = r.table;
+    r = readHashTable(buf, r.nextOffset, meta.v2.suffixHash);
+    const suffixHash = r.table;
+    offset = r.nextOffset;
+    const inOffsets = take(Uint32Array, N + 1);
+    const inSources = take(Uint32Array, meta.v2.inEdgeCount ?? 0);
+    const symEdgeByFileOffsets = take(Uint32Array, N + 1);
+    const symEdgeByFileIds = take(Uint32Array, meta.v2.symEdgeFileRefCount ?? 0);
+    const conceptNbrOffsets = take(Uint32Array, N + 1);
+    const conceptNbrIds = take(Uint32Array, meta.v2.conceptNbrCount ?? 0);
+    const conceptNbrWeights = take(Float64Array, meta.v2.conceptNbrCount ?? 0);
+    v2 = {
+      symNameHash,
+      stemHash,
+      suffixHash,
+      inOffsets,
+      inSources,
+      symEdgeByFileOffsets,
+      symEdgeByFileIds,
+      hasConceptualNeighbors: Boolean(meta.v2.hasConceptualNeighbors),
+      conceptNbrOffsets,
+      conceptNbrIds,
+      conceptNbrWeights,
+    };
+  }
+
   const csrView = createCsrView({
     meta, N, S, E, SE, CC,
     fileBytes, fileLang, filePkg,
@@ -421,15 +500,14 @@ export async function readCsrSnapshot(root) {
     symEdgeSrcFile, symEdgeDstFile, symEdgeKindIds, symEdgeOwnerFile,
     coSrc, coDst, coConf, coLift, coSupp, coDecayed,
     paths, blobs, symNames, symSigs,
+    v2,
   });
 
   return {
     meta,
     csrView,
     materializeGraph({ includeHits = true } = {}) {
-      const files = csrView.filesArray();
       const graph = {
-        files,
         embeddings: [],
         stale: false,
         ranges: new Map(),
@@ -438,6 +516,7 @@ export async function readCsrSnapshot(root) {
         bindingCoverage: meta.bindingCoverage,
       };
       Object.defineProperties(graph, {
+        files: { enumerable: true, configurable: true, get: () => csrView.filesArray() },
         symbols: { enumerable: true, configurable: true, get: () => csrView.symbolsArray() },
         edges: { enumerable: true, configurable: true, get: () => csrView.edgesArray() },
         cochange: { enumerable: true, configurable: true, get: () => csrView.cochangeArray() },

@@ -13,7 +13,7 @@ export const V3_BM25F_WEIGHTS = Object.freeze([3, 10, 6, 3.5, 2.5, 1, 1.8, 2.2])
 export const BM25F_FIELDS = Object.freeze([
   ...V3_BM25F_FIELDS, 'history_terms', 'anchor_terms',
 ]);
-export const BM25F_WEIGHTS = Object.freeze([...V3_BM25F_WEIGHTS, 1.2, 1.5]);
+export const BM25F_WEIGHTS = Object.freeze([...V3_BM25F_WEIGHTS, 0.40, 0.55]);
 export const BM25F_B = Object.freeze({
   path_tokens: 0.35,
   symbol_names: 0.35,
@@ -23,8 +23,8 @@ export const BM25F_B = Object.freeze({
   body: 0.75,
   invocations: 0.45,
   string_literals: 0.40,
-  history_terms: 0.50,
-  anchor_terms: 0.50,
+  history_terms: 0.70,
+  anchor_terms: 0.65,
 });
 
 export function fieldTokens(text) {
@@ -260,7 +260,9 @@ export function scoreFieldRows(rows, terms, {
 
   const k1 = 1.2;
   const termMults = termWeights
-    ? terms.map((term, i) => (termWeights instanceof Map ? (termWeights.get(term) ?? 1) : (termWeights[i] ?? 1)))
+    ? terms.map((term, i) => (termWeights instanceof Map
+      ? (termWeights.pruned?.has(term) ? 0 : (termWeights.get(term) ?? 1))
+      : (termWeights[i] ?? 1)))
     : null;
   const upperBounds = maxScoreTermBounds(terms, {
     columns, weights, fields, bParams, roles, stats: effectiveStats, idf, k1, termWeights: termMults,

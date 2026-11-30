@@ -14,13 +14,22 @@ import { applySetCompletion, completeChangeSet, readChangeGrammar } from './chan
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
 import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-read.mjs';
 import { searchCommitWalk } from './commit-walk.mjs';
+import { searchHyperWalk } from './hyper-walk.mjs';
+import { searchCodeLsa } from './code-lsa.mjs';
+import { runCcaeExpansion } from './ccae.mjs';
+import {
+  explainRanks, hasExactAnchor, lexicalNqc, matchedFields, selectiveExpansionWeights,
+} from './explain.mjs';
 import { computeHitsScores } from './hits.mjs';
+
+export { selectiveExpansionWeights };
 import { conceptualPartners } from './lexical.mjs';
 import { rankByFileGraph } from './map.mjs';
 import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { resolveQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
+import { searchBmwBm25F } from './bmw-index.mjs';
 import { nativeConceptualPartners, searchFtsBm25FBundle } from './store.mjs';
 import { searchTranslationChannel } from './translation.mjs';
 import { embedTaskQuery, rankByCosine } from './vectors.mjs';
@@ -203,80 +212,6 @@ export function couplingHits(rows, changes, anchors, paths, precomputedPartners 
   const partners = precomputedPartners ?? conceptualPartners(rows, sources);
   for (const { path, source, score } of partners) record(path, 'conceptual', score, source);
   return [...best.values()].map((row) => ({ ...row, score: row.conceptual + row.evolutionary })).sort(byScore).slice(0, limit);
-}
-
-function matchedFields(rows, task, paths, fields = BM25F_FIELDS) {
-  const terms = new Set(fieldQueryTerms(task));
-  const result = new Map();
-  for (const row of rows) {
-    if (!paths.has(row.ref)) continue;
-    const found = result.get(row.ref) ?? new Set();
-    for (const field of fields) {
-      if (!found.has(field) && row[field]?.split(' ').some((term) => terms.has(term))) found.add(field);
-    }
-    result.set(row.ref, found);
-  }
-  return result;
-}
-
-function explainRanks(ranked, lists, fields, feedback = null, qpp = null, activeFields = BM25F_FIELDS) {
-  const evidence = new Map(ranked.map(({ path, rank }) => [path, { path, rank, channels: {} }]));
-  for (const { id, qppId, weight, items } of lists) {
-    const qppMeta = qpp ? (qpp[qppId ?? id] ?? qpp[id] ?? null) : null;
-    for (const [index, { path, ...row }] of items.entries()) {
-      const entry = evidence.get(path);
-      if (!entry) continue;
-      entry.channels[id] = {
-        rank: index + 1,
-        weight: qppMeta ? qppMeta.effectiveWeight : weight,
-        ...row,
-        ...(qppMeta ? { qpp: qppMeta } : {}),
-        ...(id === 'bm25f' ? {
-          matchedFields: activeFields.filter((field) => fields.get(path)?.has(field)),
-          ...(feedback?.conceptExpansions?.length ? { conceptExpansions: feedback.conceptExpansions } : {}),
-        } : {}),
-      };
-    }
-  }
-  return [...evidence.values()];
-}
-
-function lexicalNqc(rows) {
-  if (!Array.isArray(rows) || rows.length < 2) return 0;
-  const k = Math.min(10, rows.length);
-  const m = Math.min(30, rows.length);
-  const top = rows.slice(0, k).map(({ score }) => score);
-  const tail = rows.slice(0, m).map(({ score }) => score);
-  const tailMean = tail.reduce((sum, value) => sum + value, 0) / tail.length + 1e-9;
-  const topMean = top.reduce((sum, value) => sum + value, 0) / top.length;
-  const variance = top.reduce((sum, value) => sum + (value - topMean) ** 2, 0) / top.length;
-  return Math.sqrt(variance) / tailMean;
-}
-
-function hasExactAnchor(anchors) {
-  for (const hits of anchors?.values() ?? []) {
-    if (hits.some(({ kind, quoted }) => kind === 'path' || kind === 'suffix' || kind === 'qualified-symbol' || quoted === true)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function selectiveExpansionWeights(nqc, {
-  top1Probability = null,
-  prfMax = 0.3,
-  conceptMax = 0.35,
-} = {}) {
-  const pTop1 = Number.isFinite(top1Probability)
-    ? Math.min(1, Math.max(0, top1Probability))
-    : Math.min(1, Math.max(0, (Number.isFinite(nqc) ? nqc : 0) / 0.75));
-  const scale = 1 - pTop1;
-  const round = (v) => Math.round(v * 1e6) / 1e6;
-  return {
-    pTop1: round(pTop1),
-    prfWeight: round(prfMax * scale),
-    conceptWeight: round(conceptMax * scale),
-  };
 }
 
 function singularize(word) {
@@ -482,7 +417,8 @@ function dirOfPath(path) {
 
 function subsystemCohesionDirs(files, seeds) {
   const dirSizes = new Map();
-  for (const { path } of files) {
+  for (const entry of files) {
+    const path = typeof entry === 'string' ? entry : entry.path;
     const dir = dirOfPath(path);
     if (dir) dirSizes.set(dir, (dirSizes.get(dir) ?? 0) + 1);
   }
@@ -498,6 +434,11 @@ function subsystemCohesionDirs(files, seeds) {
   return dirs;
 }
 
+const V5_OPT_IN_LEVERS = new Set([
+  'hyper-walk', 'code-lsa', 'ccae', 'phase-fusion',
+  'res-lambda-gam', 'margin-calib', 'vrisker', 'anchor-pack',
+]);
+
 export async function rankMapV2(root, graph, task, {
   explain = false, queryVector = null, coupling = true, structure = null,
   exactOnly = false, feedbackEnabled = true, directional = true, includeTests = undefined,
@@ -507,13 +448,21 @@ export async function rankMapV2(root, graph, task, {
   grammarRows = null, calibration = undefined, ranker = undefined,
   embed = false, allowRemote = false, v4Levers = null,
 } = {}) {
-  const twoStage = retrieval === 'v4';
+  const twoStage = retrieval === 'v4' || retrieval === 'v5';
   const leverSet = twoStage && v4Levers ? new Set(v4Levers) : null;
-  const leverOn = (name) => twoStage && (leverSet === null || leverSet.has(name));
+  const leverOn = (name) => twoStage && (leverSet === null
+    ? (retrieval === 'v5' || !V5_OPT_IN_LEVERS.has(name))
+    : leverSet.has(name));
   const stage1Limit = (key) => (leverOn('two-stage') ? STAGE1_CAPS[key] : LIMIT);
-  const allPaths = new Set(graph.files.map(({ path }) => path));
+  const cleanCsr = graph.csrView && !graph._dirtyFiles ? graph.csrView : null;
+  const allPaths = cleanCsr
+    ? { has: (p) => cleanCsr.hasPath(p), get size() { return cleanCsr.fileCount; }, [Symbol.iterator]: () => cleanCsr.paths[Symbol.iterator]() }
+    : new Set(graph.files.map(({ path }) => path));
   const decisions = new Map();
-  for (const file of graph.files) {
+  const decisionSource = cleanCsr
+    ? cleanCsr.decisionEntries().map(([path, decision]) => ({ path, decision }))
+    : graph.files;
+  for (const file of decisionSource) {
     if (!file.decision) continue;
     try {
       const decision = typeof file.decision === 'string' ? JSON.parse(file.decision) : file.decision;
@@ -537,6 +486,8 @@ export async function rankMapV2(root, graph, task, {
     && preloadedBundle
     && Array.isArray(preloadedBundle.fields)
     && arraysEqual(preloadedBundle.fields, activeBm25Fields);
+  const expectedBuild = graph.meta?.build ?? graph.basis?.index?.build ?? null;
+  const expectedTree = graph.meta?.tree ?? graph.basis?.index?.tree ?? null;
   const bundle = preloadedMatches
     ? preloadedBundle
     : (graph.nativeLexical && preloadedBundle && Array.isArray(preloadedBundle.rows)
@@ -545,26 +496,46 @@ export async function rankMapV2(root, graph, task, {
         fields: activeBm25Fields,
         hits: scoreFtsBm25F(preloadedBundle.rows, task, { fields: activeBm25Fields, stats: preloadedBundle.stats }),
       }
-      : await searchFtsBm25FBundle(root, task, { fts, fields: activeBm25Fields }));
+      : await searchFtsBm25FBundle(root, task, {
+        fts,
+        fields: activeBm25Fields,
+        expectedBuild,
+        expectedTree,
+      }));
   const queryWeightInfo = leverOn('query-terms')
     ? await resolveQueryTermWeights(root, task, {
       stats: bundle.stats,
       symbols: graph.csrView && !graph._dirtySymbols ? null : graph.symbols,
+      csrView: graph.csrView && !graph._dirtySymbols ? graph.csrView : null,
       native: Boolean(graph.nativeLexical),
     })
     : null;
   const termWeights = queryWeightInfo?.weights?.size ? queryWeightInfo.weights : null;
-  const original = termWeights && Array.isArray(bundle.rows) && bundle.rows.length
-    ? scoreFtsBm25F(bundle.rows, task, { fields: activeBm25Fields, stats: bundle.stats, termWeights })
-    : bundle.hits;
+  let original = bundle.hits;
+  if (termWeights) {
+    if (bundle.fromBmw && root) {
+      const rescored = await searchBmwBm25F(root, task, {
+        fields: activeBm25Fields,
+        stats: bundle.stats,
+        termWeights,
+        limit: 160,
+        expectedBuild,
+        expectedTree,
+        hydrateRows: false,
+      });
+      if (rescored) original = rescored.hits;
+    } else if (Array.isArray(bundle.rows) && bundle.rows.length) {
+      original = scoreFtsBm25F(bundle.rows, task, { fields: activeBm25Fields, stats: bundle.stats, termWeights });
+    }
+  }
   const entityRows = graph.nativeLexical || fts === undefined
     ? (overlayRows.length ? [...bundle.rows, ...overlayRows] : bundle.rows)
     : fts;
   const entityCsr = graph.csrView && !graph._dirtySymbols ? graph.csrView : null;
   const entities = exactOnly
-    ? exactEntityCandidates(task, entityCsr ? { files: graph.files, csrView: entityCsr } : graph)
+    ? exactEntityCandidates(task, entityCsr ? { files: cleanCsr ? [] : graph.files, csrView: entityCsr } : graph)
     : await searchEntityCandidates(root, task, {
-      files: graph.files,
+      files: cleanCsr ? undefined : graph.files,
       symbols: entityCsr ? undefined : graph.symbols,
       csrView: entityCsr,
       fts: entityRows,
@@ -574,6 +545,8 @@ export async function rankMapV2(root, graph, task, {
       _dirtyPathSet: graph._dirtyPathSet,
       _overlayFiles: graph._overlayFiles,
       _overlaySymbols: graph._overlaySymbols,
+      expectedBuild,
+      expectedTree,
     });
   const explicitTestAnchor = entities.candidates.some(({ tier, path }) => tier === 1 && isTestPath(path, root));
   const intent = inferRetrievalIntent(task, { includeTests: includeTests === true || explicitTestAnchor });
@@ -593,7 +566,7 @@ export async function rankMapV2(root, graph, task, {
     : (path) => allowPath(path) && !isMeta(path);
   const useFileGraphCsr = Boolean(graph.csrView && !graph._dirtyEdges && !graph._dirtySymbols);
   const fileGraph = rankByFileGraph({
-    files: graph.files,
+    files: useFileGraphCsr ? [] : graph.files,
     edges: useFileGraphCsr ? [] : graph.edges,
     symbols: useFileGraphCsr ? [] : graph.symbols,
     task,
@@ -614,28 +587,31 @@ export async function rankMapV2(root, graph, task, {
   ));
   const exactAnchor = hasExactAnchor(entities.anchors);
   const bareSymbolQuery = entities.anchors.size > 0 && fieldQueryTerms(task).length <= 1;
-  const expansionSchedule = leverOn('selective-expansion')
+  const useCcae = leverOn('ccae');
+  const expansionSchedule = !useCcae && leverOn('selective-expansion')
     ? selectiveExpansionWeights(lexicalNqc(feedbackInput), { top1Probability })
     : null;
-  const feedback = leverOn('selective-expansion')
-    ? (feedbackEnabled && !exactOnly && !exactAnchor && expansionSchedule.prfWeight > 0
-      ? await searchWithFeedback(root, task, {
-        ranking: feedbackInput,
-        graph,
-        anchors: entities.anchors,
-        fts,
-        fields: activeBm25Fields,
-        expansionWeight: expansionSchedule.prfWeight,
-      })
-      : {
-        ranking,
-        reason: exactAnchor ? 'exact-anchor' : (!feedbackEnabled ? 'disabled' : 'confident-top1'),
-        expansion: [],
-      })
-    : (feedbackEnabled && !directLexMatch
-      ? await searchWithFeedback(root, task, { ranking: feedbackInput, graph, anchors: entities.anchors, fts })
-      : { ranking, reason: directLexMatch ? 'direct-lexical' : 'disabled', expansion: [] });
-  const conceptEligible = leverOn('selective-expansion')
+  const feedback = useCcae
+    ? { ranking, reason: 'ccae', expansion: [] }
+    : (leverOn('selective-expansion')
+      ? (feedbackEnabled && !exactOnly && !exactAnchor && expansionSchedule.prfWeight > 0
+        ? await searchWithFeedback(root, task, {
+          ranking: feedbackInput,
+          graph,
+          anchors: entities.anchors,
+          fts,
+          fields: activeBm25Fields,
+          expansionWeight: expansionSchedule.prfWeight,
+        })
+        : {
+          ranking,
+          reason: exactAnchor ? 'exact-anchor' : (!feedbackEnabled ? 'disabled' : 'confident-top1'),
+          expansion: [],
+        })
+      : (feedbackEnabled && !directLexMatch
+        ? await searchWithFeedback(root, task, { ranking: feedbackInput, graph, anchors: entities.anchors, fts })
+        : { ranking, reason: directLexMatch ? 'direct-lexical' : 'disabled', expansion: [] }));
+  const conceptEligible = !useCcae && (leverOn('selective-expansion')
     ? (conceptMap && !exactOnly && !bareSymbolQuery && !exactAnchor && expansionSchedule.conceptWeight > 0)
     : (conceptMap
       && !exactOnly
@@ -643,7 +619,7 @@ export async function rankMapV2(root, graph, task, {
       && !directLexMatch
       && !bareSymbolQuery
       && !exactAnchor
-      && (feedbackInput.length === 0 || lexicalNqc(feedbackInput) < 0.75));
+      && (feedbackInput.length === 0 || lexicalNqc(feedbackInput) < 0.75)));
   const conceptResult = conceptEligible
     ? await searchWithConceptMap(root, task, {
       ranking: feedback.ranking,
@@ -674,7 +650,7 @@ export async function rankMapV2(root, graph, task, {
     const phraseBonus = Math.min(0.20, (phrases.get(row.path)?.score ?? 0) * (0.20 / 0.75)) * prior;
     return {
       ...row,
-      score: (weighted / globalHigh) * prior + phraseBonus,
+      score: (twoStage ? weighted / globalHigh : (weighted / globalHigh) * prior) + phraseBonus,
       phrase: phrases.get(row.path)?.phrase ?? [],
     };
   }).sort(byScore).slice(0, stage1Limit('bm25f'));
@@ -694,23 +670,15 @@ export async function rankMapV2(root, graph, task, {
   const couplingAnchors = nonMeta(exact.length ? exact : lexical);
   const couplingSources = new Set(couplingAnchors.slice(0, 3).map(({ path }) => path));
   const nativePartnersPromise = coupling && graph.nativeLexical && couplingSources.size
-    ? nativeConceptualPartners(root, couplingSources)
+    ? (cleanCsr?.hasConceptualNeighbors
+      ? Promise.resolve(cleanCsr.conceptualPartners(couplingSources, { limit: 60 }))
+      : nativeConceptualPartners(root, couplingSources))
     : null;
-  const useCommitSeeds = leverOn('commit-walk') || leverOn('query-terms');
+  const useCommitSeeds = leverOn('commit-walk') || leverOn('hyper-walk') || leverOn('query-terms');
   const commitIrPromise = commitIr
     ? (useCommitSeeds
       ? searchCommitIrWithSeeds(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir'), termWeights })
       : searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') }))
-    : null;
-  const commitWalkPromise = leverOn('commit-walk') && commitIr
-    ? commitIrPromise.then(({ seeds }) => (seeds.length
-      ? searchCommitWalk(root, task, {
-        seeds,
-        expectedBuild: graph.csrView?.meta?.build ?? null,
-        allowPath,
-        limit: stage1Limit('commit_walk'),
-      })
-      : []))
     : null;
   const translationPromise = leverOn('translation')
     ? searchTranslationChannel(root, task, {
@@ -720,6 +688,43 @@ export async function rankMapV2(root, graph, task, {
       ...(graph.nativeLexical ? {} : { rows: entityRows ?? overlayRows }),
     })
     : null;
+  const codeLsaPromise = leverOn('code-lsa')
+    ? searchCodeLsa(root, task, {
+      expectedBuild: graph.csrView?.meta?.build ?? null,
+      queryWeights: termWeights,
+      allowPath,
+      limit: stage1Limit('code_lsa'),
+    })
+    : null;
+  const useHyperWalk = leverOn('hyper-walk');
+  const commitWalkPromise = useHyperWalk
+    ? Promise.all([
+      commitIrPromise ?? Promise.resolve({ seeds: [] }),
+      translationPromise ?? Promise.resolve([]),
+      codeLsaPromise ?? Promise.resolve([]),
+    ]).then(([{ seeds = [] }, transHits, lsaHits]) => {
+      const semanticSeeds = [...transHits, ...lsaHits];
+      return seeds.length || lexical.length || semanticSeeds.length
+        ? searchHyperWalk(root, task, {
+          seeds,
+          lexicalSeeds: lexical,
+          semanticSeeds,
+          expectedBuild: graph.csrView?.meta?.build ?? null,
+          allowPath,
+          limit: stage1Limit('commit_walk'),
+        })
+        : [];
+    })
+    : (leverOn('commit-walk') && commitIr
+      ? commitIrPromise.then(({ seeds }) => (seeds.length
+        ? searchCommitWalk(root, task, {
+          seeds,
+          expectedBuild: graph.csrView?.meta?.build ?? null,
+          allowPath,
+          limit: stage1Limit('commit_walk'),
+        })
+        : []))
+      : null);
   const grammarPromise = leverOn('change-grammar')
     ? (Array.isArray(grammarRows) ? Promise.resolve(grammarRows) : readChangeGrammar(root))
     : null;
@@ -733,11 +738,12 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitIrResult, commitWalkHits, translationHits, loadedGrammar, rawHits, loadedCalibration, loadedRanker] = await Promise.all([
+  const [nativePartners, commitIrResult, commitWalkHits, translationHits, codeLsaHits, loadedGrammar, rawHits, loadedCalibration, loadedRanker] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
     commitIrPromise ?? Promise.resolve(useCommitSeeds ? { hits: [], seeds: [] } : []),
     commitWalkPromise ?? Promise.resolve([]),
     translationPromise ?? Promise.resolve([]),
+    codeLsaPromise ?? Promise.resolve([]),
     grammarPromise ?? Promise.resolve([]),
     hitsPromise ?? Promise.resolve(null),
     leverOn('calibrated-fusion')
@@ -749,13 +755,13 @@ export async function rankMapV2(root, graph, task, {
   ]);
   const commitHits = Array.isArray(commitIrResult) ? commitIrResult : (commitIrResult?.hits ?? []);
   let hitsMap = rawHits;
-  if (hitsWalk && (!hitsMap || !hitsMap.size) && graph.files?.length) {
+  if (hitsWalk && (!hitsMap || !hitsMap.size) && (cleanCsr ? cleanCsr.fileCount : graph.files?.length)) {
     hitsMap = computeHitsScores(graph.files, graph.edges ?? [], { root });
   }
   const walkIntent = hitsWalk
     ? (/\b(?:wiring|wire|entrypoint|dispatch(?:er)?|command|registry|route)\b/i.test(task) ? 'wiring' : classifyTask(task).kind)
     : 'default';
-  const cohesionDirs = hitsWalk ? subsystemCohesionDirs(graph.files ?? [], exact.length ? exact : lexical) : null;
+  const cohesionDirs = hitsWalk ? subsystemCohesionDirs(cleanCsr ? cleanCsr.paths : (graph.files ?? []), exact.length ? exact : lexical) : null;
   const tier1Paths = new Set(tier1.map(({ path }) => path));
   const effectiveLexical = hitsWalk && hitsMap && walkIntent === 'bugfix'
     ? lexical.map((row) => (hitsMap.get(row.path)?.barrel && !tier1Paths.has(row.path)
@@ -776,10 +782,24 @@ export async function rankMapV2(root, graph, task, {
   const embeddingHits = effectiveQueryVector && graph.embeddings?.length
     ? rankByCosine(graph.embeddings, effectiveQueryVector).filter(({ path }) => paths.has(path)).slice(0, stage1Limit('embedding'))
     : [];
+  const ccaeResult = useCcae && feedbackEnabled && !exactOnly && !exactAnchor
+    ? await runCcaeExpansion(root, task, {
+      bm25fHits: effectiveLexical,
+      entityHits: exact,
+      commitIrHits: commitHits,
+      commitWalkHits,
+      translationHits,
+      codeLsaHits,
+      allFtsRows: graph.nativeLexical ? null : (entityRows ?? overlayRows),
+      stats: bundle.stats,
+      allowPath,
+      native: Boolean(graph.nativeLexical),
+    })
+    : null;
   const stemWeight = hasScope ? 1.6 : 0.70;
   let lists;
   let stage1Count = null;
-  if (leverOn('two-stage') || leverOn('translation') || leverOn('commit-walk')) {
+  if (leverOn('two-stage') || leverOn('translation') || leverOn('commit-walk') || leverOn('hyper-walk') || leverOn('code-lsa') || useCcae) {
     const registry = Array.isArray(channels) ? buildV4ChannelRegistry(channels) : (channels ?? buildV4ChannelRegistry());
     const evaluated = await registry.evaluate({
       root,
@@ -791,6 +811,7 @@ export async function rankMapV2(root, graph, task, {
       tier2,
       exact,
       effectiveLexical,
+      ccaeHits: ccaeResult?.hits ?? [],
       stems,
       fileGraph,
       directional,
@@ -798,6 +819,7 @@ export async function rankMapV2(root, graph, task, {
       commitHits,
       commitWalkHits,
       translationHits,
+      codeLsaHits,
       couplingHits: couplingList,
       embeddingHits,
       paths,
@@ -862,7 +884,9 @@ export async function rankMapV2(root, graph, task, {
     }
   }
   if (leverOn('gam-ranker') && loadedRanker?.adopted && loadedRanker?.model) {
-    const filesByPath = new Map((graph.files ?? []).map((f) => [f.path, f]));
+    const filesByPath = cleanCsr
+      ? { get: (p) => cleanCsr.fileInfo(p) }
+      : new Map((graph.files ?? []).map((f) => [f.path, f]));
     const preCompletions = loadedGrammar.length > 0
       ? completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3 })
       : [];
@@ -946,6 +970,8 @@ export async function rankMapV2(root, graph, task, {
       expansion: effectiveFeedback.expansion,
       conceptExpansions: effectiveFeedback.conceptExpansions,
       ...(expansionSchedule ? { selective: expansionSchedule } : {}),
+      ...(queryWeightInfo?.distillation ? { queryDistillation: queryWeightInfo.distillation } : {}),
+      ...(ccaeResult ? { ccaeAnchors: ccaeResult.ccaeAnchors, ccaeTerms: ccaeResult.ccaeTerms } : {}),
       ...(completionResult.applied.length ? { setCompletion: completionResult.applied } : {}),
     },
   };

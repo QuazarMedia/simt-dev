@@ -20,8 +20,8 @@ create index if not exists idx_doc_anchor_refs_source on doc_anchor_refs(source_
 create index if not exists idx_doc_anchor_refs_target on doc_anchor_refs(target);`;
 
 const HISTORY_COMMIT_CAP = 20;
-const HISTORY_TERM_CAP = 48;
-const ANCHOR_TERM_CAP = 64;
+const HISTORY_TERM_CAP = 40;
+const ANCHOR_TERM_CAP = 32;
 
 const COMMIT_NOISE = new Set([
   'add', 'added', 'adds', 'chore', 'clean', 'cleanup', 'commit', 'doc', 'docs',
@@ -73,9 +73,14 @@ export function computeHistoryTerms(commitRecords, {
   termDf = null,
   docCount = 0,
   baseScoresForCommit = null,
+  ownIdentTokensByPath = null,
 } = {}) {
   const untangled = [];
   const commitTokenFileCounts = new Map();
+  const commitTokenCount = new Map();
+  const fileCommitCount = new Map();
+  const fileTokenCounts = new Map();
+  const fileTotalTokens = new Map();
 
   for (const record of commitRecords ?? []) {
     const unique = [...new Set(record?.paths ?? [])].sort(cmp);
@@ -87,12 +92,25 @@ export function computeHistoryTerms(commitRecords, {
     if (!tokens.length) continue;
     untangled.push({ paths: live, tokens, subject: record?.subject ?? '' });
     for (const tok of new Set(tokens)) {
+      commitTokenCount.set(tok, (commitTokenCount.get(tok) ?? 0) + 1);
       let set = commitTokenFileCounts.get(tok);
       if (!set) {
         set = new Set();
         commitTokenFileCounts.set(tok, set);
       }
       for (const p of live) set.add(p);
+    }
+    for (const p of live) {
+      fileCommitCount.set(p, (fileCommitCount.get(p) ?? 0) + 1);
+      let ft = fileTokenCounts.get(p);
+      if (!ft) {
+        ft = new Map();
+        fileTokenCounts.set(p, ft);
+      }
+      for (const tok of tokens) {
+        ft.set(tok, (ft.get(tok) ?? 0) + 1);
+        fileTotalTokens.set(p, (fileTotalTokens.get(p) ?? 0) + 1);
+      }
     }
   }
 
@@ -121,6 +139,8 @@ export function computeHistoryTerms(commitRecords, {
       if (N >= 16 && corpusDf > Math.max(24, Math.floor(N * 0.15))) continue;
       const spread = commitTokenFileCounts.get(tok)?.size ?? 0;
       if (totalCommits >= 10 && spread > Math.max(12, Math.floor(N * 0.15))) continue;
+      const commitSpread = commitTokenCount.get(tok) ?? 0;
+      if (totalCommits >= 20 && commitSpread > Math.max(4, Math.floor(totalCommits * 0.10))) continue;
       const idf = Math.log(1 + (N - corpusDf + 0.5) / (corpusDf + 0.5));
       if (!(idf > 0)) continue;
 
@@ -129,17 +149,15 @@ export function computeHistoryTerms(commitRecords, {
         const candidateFiles = commitTokenFileCounts.get(tok) ?? new Set();
         let hurtsGold = false;
         let minGoldAfter = Infinity;
-        let maxGoldBefore = 0;
         for (const gPath of goldSet) {
           const b = baseScores.get(gPath) ?? 0;
-          if (b > maxGoldBefore) maxGoldBefore = b;
           const after = b + gain;
           if (after < minGoldAfter) minGoldAfter = after;
         }
         for (const nonGold of candidateFiles) {
           if (goldSet.has(nonGold)) continue;
           const bNon = baseScores.get(nonGold) ?? 0;
-          if (bNon + gain > minGoldAfter) {
+          if (bNon + gain > 0.85 * minGoldAfter) {
             hurtsGold = true;
             break;
           }
@@ -154,20 +172,31 @@ export function computeHistoryTerms(commitRecords, {
   const commitIdxByEntry = new Map(untangled.map((entry, idx) => [entry, idx]));
   const result = new Map();
   for (const [path, entries] of perFileCommits) {
-    const seen = new Set();
-    const out = [];
+    const churn = fileCommitCount.get(path) ?? entries.length;
+    const cap = Math.max(8, Math.floor(40 / Math.sqrt(1 + churn / 8)));
+    const ownIdents = ownIdentTokensByPath?.get(path);
+    const ft = fileTokenCounts.get(path);
+    const fTotal = Math.max(1, fileTotalTokens.get(path) ?? 1);
+    const candidates = new Map();
+
     for (const entry of entries) {
       const idx = commitIdxByEntry.get(entry);
       for (const tok of keptForCommit[idx] ?? []) {
-        if (!seen.has(tok)) {
-          seen.add(tok);
-          out.push(tok);
-          if (out.length >= HISTORY_TERM_CAP) break;
-        }
+        if (ownIdents?.has(tok) || candidates.has(tok)) continue;
+        const pTermGivenFile = (ft?.get(tok) ?? 1) / fTotal;
+        const pTerm = Math.max(1e-6, (commitTokenCount.get(tok) ?? 1) / totalCommits);
+        const pmi = Math.log(pTermGivenFile / pTerm);
+        if (N >= 16 && totalCommits >= 10 && churn >= 3 && (churn / totalCommits) <= 0.35 && pmi < 1.5) continue;
+        const corpusDf = termDf?.get(tok) ?? 0;
+        const idf = Math.log(1 + (N - corpusDf + 0.5) / (corpusDf + 0.5));
+        candidates.set(tok, pmi * idf);
       }
-      if (out.length >= HISTORY_TERM_CAP) break;
     }
-    if (out.length) result.set(path, out.join(' '));
+    const sorted = [...candidates.entries()]
+      .sort((a, b) => (Math.abs(b[1] - a[1]) > 1e-12 ? b[1] - a[1] : 0))
+      .slice(0, cap)
+      .map(([tok]) => tok);
+    if (sorted.length) result.set(path, sorted.join(' '));
   }
   return result;
 }
@@ -201,6 +230,8 @@ export function computeAnchorTerms({
   adrAffects = [],
   docLinks = [],
   eligible = null,
+  termDf = null,
+  docCount = 0,
 } = {}) {
   const byTarget = new Map();
 
@@ -229,9 +260,19 @@ export function computeAnchorTerms({
     addAnchorTokens(byTarget, target, text);
   }
 
+  const N = Math.max(docCount, eligible?.size ?? 0, 1);
   const out = new Map();
   for (const [path, set] of byTarget) {
-    if (set.size > 0) out.set(path, [...set].sort(cmp).slice(0, ANCHOR_TERM_CAP).join(' '));
+    const filtered = [...set].filter((tok) => {
+      if (!termDf || N < 16) return true;
+      return (termDf.get(tok) ?? 0) <= Math.max(24, Math.floor(N * 0.12));
+    });
+    if (termDf) {
+      filtered.sort((a, b) => (termDf.get(a) ?? 0) - (termDf.get(b) ?? 0) || cmp(a, b));
+    } else {
+      filtered.sort(cmp);
+    }
+    if (filtered.length > 0) out.set(path, filtered.slice(0, ANCHOR_TERM_CAP).join(' '));
   }
   return out;
 }
@@ -283,28 +324,47 @@ export function syncDocExpansionInDb(db, {
 
   const eligible = new Set(ids.keys());
 
+  const termDf = new Map();
+  const docCount = db.prepare('select count(*) as n from lexical_files').get()?.n ?? ids.size;
+  for (const row of db.prepare('select term, df from term_stats').all()) {
+    termDf.set(row.term, row.df);
+  }
+
   // 1. History terms: compute only if commitRecords supplied (cochange changed/rebuilt) or rebuildAll.
   let historyMap = null;
   if (Array.isArray(commitRecords)) {
-    const termDf = new Map();
-    const docCount = db.prepare('select count(*) as n from lexical_files').get()?.n ?? ids.size;
-    for (const row of db.prepare('select term, df from term_stats').all()) {
-      termDf.set(row.term, row.df);
+    const ownIdentTokensByPath = new Map();
+    for (const row of db.prepare(
+      `select s.path, f.path_tokens, f.symbol_names
+       from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id
+       where s.kind = 'blob' and f.rowid in (select first_fts_rowid from doc_expansion_state union all select min(rowid) from fts group by node_id)`,
+    ).all()) {
+      const set = ownIdentTokensByPath.get(row.path) ?? new Set();
+      for (const tok of `${row.path_tokens ?? ''} ${row.symbol_names ?? ''}`.split(/\s+/)) {
+        if (tok) set.add(tok);
+      }
+      ownIdentTokensByPath.set(row.path, set);
     }
     const baseScoreStmt = db.prepare(
-      `select s.path, count(*) as hits
+      `select s.path, ft.term
        from file_terms ft join sources s on s.id = ft.source_id
-       where ft.term in (select value from json_each(?))
-       group by ft.source_id`,
+       where ft.term in (select value from json_each(?))`,
     );
     historyMap = computeHistoryTerms(commitRecords, {
       root,
       eligible,
       termDf,
       docCount,
+      ownIdentTokensByPath,
       baseScoresForCommit: (entry) => {
+        const scores = new Map();
         const rows = baseScoreStmt.all(JSON.stringify(entry.tokens));
-        return new Map(rows.map((r) => [r.path, r.hits]));
+        for (const r of rows) {
+          const df = termDf.get(r.term) ?? 0;
+          const idf = Math.log(1 + (Math.max(docCount, 1) - df + 0.5) / (df + 0.5));
+          scores.set(r.path, (scores.get(r.path) ?? 0) + idf);
+        }
+        return scores;
       },
     });
   }
@@ -401,11 +461,14 @@ export function syncDocExpansionInDb(db, {
     adrAffects,
     docLinks,
     eligible,
+    termDf,
+    docCount,
   });
   void incrementalAnchor;
 
   // Update only rows whose expansion strings changed or whose first_fts_rowid changed.
   const changedSet = new Set(changedPaths);
+  const touchedPaths = new Set();
   for (const [path, { sourceId }] of ids) {
     const firstRowid = firstFtsRowidBySource.get(sourceId) ?? existingState.get(sourceId)?.first_fts_rowid;
     if (!firstRowid) continue;
@@ -420,7 +483,9 @@ export function syncDocExpansionInDb(db, {
     }
     if (nextHistory !== (prev?.history_terms ?? '') || nextAnchor !== (prev?.anchor_terms ?? '') || changedSet.has(path) || rebuildAll) {
       updateFtsCols.run(nextHistory, nextAnchor, firstRowid);
+      touchedPaths.add(path);
     }
     upsertState.run(sourceId, firstRowid, nextHistory, nextAnchor);
   }
+  return touchedPaths;
 }

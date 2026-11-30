@@ -156,7 +156,7 @@ test('reversed-order file, anchor, and training inputs produce identical v8 lear
   const forwardAnchors = computeAnchorTerms({ importEdges: manyEdges });
   const reverseAnchors = computeAnchorTerms({ importEdges: [...manyEdges].reverse() });
   assert.equal(forwardAnchors.get('src/target.mjs'), reverseAnchors.get('src/target.mjs'));
-  assert.equal(forwardAnchors.get('src/target.mjs').split(' ').length, 64);
+  assert.equal(forwardAnchors.get('src/target.mjs').split(' ').length, 32);
 });
 
 test('quantisation boundaries hold at 1e-6, 1e-4, and conformal rounding edges', () => {

@@ -1,5 +1,5 @@
 import { cmp } from '../util/sort.mjs';
-import { fieldQueryTokenRoles } from './bm25f.mjs';
+import { fieldQueryTokenRoles, fieldTokens } from './bm25f.mjs';
 import { readSqliteBatch } from './persist.mjs';
 
 export const DEFAULT_QUERY_TERM_BETA = Object.freeze({
@@ -9,7 +9,27 @@ export const DEFAULT_QUERY_TERM_BETA = Object.freeze({
   focus: 0.6,
   scope: 1.2,
   pos: 0.4,
+  locality: 1.1,
 });
+
+export const SHORT_REGIME_MAX_TERMS = 7;
+export const VERBOSE_PRUNE_THRESHOLD = 24;
+export const VERBOSE_TERM_CAP = 20;
+
+const SHORT_BOILERPLATE = new Set([
+  'add', 'fix', 'update', 'support', 'ensure', 'make', 'use', 'handle',
+  'allow', 'keep', 'move', 'change', 'clean', 'refactor', 'implement',
+  'improve', 'check', 'run', 'set', 'get', 'pass', 'return',
+]);
+
+const SCATTERED_PROSE = new Set([
+  ...SHORT_BOILERPLATE,
+  'please', 'carefully', 'properly', 'whether', 'inspect', 'verify',
+  'review', 'handles', 'behave', 'behaves', 'error', 'errors', 'value',
+  'values', 'file', 'files', 'option', 'options', 'config', 'data',
+  'issue', 'issues', 'problem', 'fails', 'failing', 'failed', 'broken',
+  'behavior', 'currently', 'expected', 'instead', 'always', 'never',
+]);
 
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
 const sigmoid = (x) => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, x))));
@@ -28,6 +48,46 @@ export function conventionalScopeTokens(task) {
       .split(/[,/.\s_-]+/)
       .filter((t) => t.length >= 2),
   );
+}
+
+/** Extract error codes, CLI flags, ADR IDs, and dotted/slashed path literals. */
+export function extractLiteralTokens(task) {
+  const literals = new Set();
+  const raw = String(task ?? '');
+  const matches = raw.match(/(?:--?[a-z0-9][a-z0-9-]*|\b[A-Z]{2,}-[A-Z0-9-]+\b|\bADR-\d+\b|[a-z0-9_]+(?:\/[a-z0-9_.-]+)+)/gi) ?? [];
+  for (const m of matches) {
+    for (const tok of fieldTokens(m).split(' ')) {
+      if (tok && tok.length >= 2) literals.add(tok);
+    }
+  }
+  return literals;
+}
+
+function titleClauseTermSet(task) {
+  const raw = String(task ?? '').trim();
+  if (!raw) return new Set();
+  const splitIdx = raw.search(/\n|\.\s|[!?]\s/);
+  const firstClause = splitIdx >= 0 ? raw.slice(0, splitIdx) : raw;
+  return new Set(fieldTokens(firstClause).split(' ').filter(Boolean));
+}
+
+/**
+ * Compute directory-locality concentration `1 - H_dir(t) / ln(max(2, D))`
+ * from a map `{ topDir -> count }`.
+ */
+export function computeCodeLocality(dirCounts) {
+  if (!dirCounts || !(dirCounts.size > 0)) return null;
+  let total = 0;
+  for (const count of dirCounts.values()) total += count;
+  if (!(total > 0)) return null;
+  if (dirCounts.size === 1) return 1;
+  let h = 0;
+  for (const count of dirCounts.values()) {
+    const p = count / total;
+    if (p > 0) h -= p * Math.log(p);
+  }
+  const denom = Math.log(Math.max(2, dirCounts.size));
+  return Math.max(0, Math.min(1, round4(1 - h / denom)));
 }
 
 /**
@@ -61,26 +121,33 @@ export function translationEntropyByTerm(modelRows) {
 }
 
 /**
- * Deterministic key-concept term weights `omega(w) = sigma(beta . f(w))`
- * quantised to `1e-4`.
+ * Query-length-conditioned deterministic key-concept term weights `omega(w)`
+ * quantised to `1e-4`, with short-query protection (`L_q <= 7`) and verbose
+ * directory-locality + title-clause distillation (`L_q >= 8`, capped at 20).
  */
 export function computeQueryTermWeights(task, {
   stats = null,
   identVocab = null,
+  pathStemVocab = null,
+  dirCountsByTerm = null,
   translationRows = null,
   beta = DEFAULT_QUERY_TERM_BETA,
 } = {}) {
   const tokenRoles = fieldQueryTokenRoles(task);
-  if (!tokenRoles.length) return { weights: new Map(), terms: [] };
+  if (!tokenRoles.length) {
+    return { weights: new Map(), terms: [], distillation: { regime: 'short', keptTerms: [], prunedCount: 0 } };
+  }
 
+  const regime = tokenRoles.length <= SHORT_REGIME_MAX_TERMS ? 'short' : 'verbose';
   const scopeSet = conventionalScopeTokens(task);
+  const literalSet = extractLiteralTokens(task);
+  const titleTerms = titleClauseTermSet(task);
   const entropyMap = translationEntropyByTerm(translationRows);
   const N = stats?.N ?? 0;
   const maxIdf = N > 0 ? Math.log(1 + N + 0.5) : 1;
   const denomPos = Math.max(1, tokenRoles.length - 1);
 
-  const weights = new Map();
-  const terms = [];
+  const scoredTerms = [];
   for (let i = 0; i < tokenRoles.length; i += 1) {
     const { token, role } = tokenRoles[i];
     const df = stats?.df?.[i];
@@ -88,24 +155,45 @@ export function computeQueryTermWeights(task, {
       ? Math.min(1, Math.max(0, bm25PlusIdf(N, df) / maxIdf))
       : 0.5;
     const rawIdent = identVocab
-      ? (identVocab.has(token) ? 1 : 0)
-      : (role === 'exact' ? 1 : 0);
+      ? (identVocab.has(token) || (pathStemVocab?.has(token) ?? false) || literalSet.has(token) ? 1 : 0)
+      : ((role === 'exact' || literalSet.has(token)) ? 1 : 0);
     const fIdent = rawIdent ? round4(0.25 + 0.75 * fIdf) : 0;
     const hNorm = entropyMap.get(token);
     const fFocus = hNorm !== undefined ? 1 - hNorm : 0.5;
     const fScope = scopeSet.has(token) ? 1 : 0;
     const fPos = 1 - i / denomPos;
+    const rawLocality = computeCodeLocality(dirCountsByTerm?.get(token));
+    const isBoiler = (regime === 'short' ? SHORT_BOILERPLATE : SCATTERED_PROSE).has(token);
+    const fLocality = rawLocality !== null
+      ? (isBoiler && !rawIdent && !fScope ? Math.min(0.25, rawLocality) : rawLocality)
+      : (isBoiler && !rawIdent && !fScope ? 0.1 : (rawIdent ? 0.85 : 0.55));
+    const inTitle = titleTerms.has(token);
 
-    const z = (beta.bias ?? DEFAULT_QUERY_TERM_BETA.bias)
-      + (beta.idf ?? DEFAULT_QUERY_TERM_BETA.idf) * fIdf
-      + (beta.ident ?? DEFAULT_QUERY_TERM_BETA.ident) * fIdent
-      + (beta.focus ?? DEFAULT_QUERY_TERM_BETA.focus) * fFocus
-      + (beta.scope ?? DEFAULT_QUERY_TERM_BETA.scope) * fScope
-      + (beta.pos ?? DEFAULT_QUERY_TERM_BETA.pos) * fPos;
+    let weight;
+    if (regime === 'short') {
+      if (SHORT_BOILERPLATE.has(token) && !fScope && !rawIdent) {
+        weight = 0.45;
+      } else {
+        const boost = 0.40 * fIdf + 0.35 * (rawIdent ? 1 : 0) + 0.25 * fScope;
+        weight = round4(0.85 + 0.15 * Math.min(1, Math.max(0, boost)));
+      }
+    } else {
+      const z = (beta.bias ?? DEFAULT_QUERY_TERM_BETA.bias)
+        + (beta.idf ?? DEFAULT_QUERY_TERM_BETA.idf) * fIdf
+        + (beta.ident ?? DEFAULT_QUERY_TERM_BETA.ident) * fIdent
+        + (beta.focus ?? DEFAULT_QUERY_TERM_BETA.focus) * fFocus
+        + (beta.scope ?? DEFAULT_QUERY_TERM_BETA.scope) * fScope
+        + (beta.pos ?? DEFAULT_QUERY_TERM_BETA.pos) * fPos
+        + (beta.locality ?? DEFAULT_QUERY_TERM_BETA.locality) * fLocality;
+      const base = isBoiler && !rawIdent && !fScope
+        ? Math.min(0.32, 0.15 + 0.25 * sigmoid(z))
+        : (0.20 + 0.70 * sigmoid(z));
+      const clauseMult = inTitle && (!isBoiler || rawIdent || fScope) ? 1.35 : 1.0;
+      weight = Math.min(1.0, Math.max(0.15, round4(base * clauseMult)));
+    }
 
-    const weight = Math.max(0.05, round4(0.4 + 0.6 * sigmoid(z)));
-    weights.set(token, weight);
-    terms.push({
+    scoredTerms.push({
+      index: i,
       token,
       role,
       weight,
@@ -115,49 +203,144 @@ export function computeQueryTermWeights(task, {
         focus: round4(fFocus),
         scope: fScope,
         pos: round4(fPos),
+        locality: round4(fLocality),
+        titleClause: inTitle ? 1 : 0,
       },
     });
   }
-  return { weights, terms };
+
+  let kept = scoredTerms;
+  const pruned = new Set();
+  if (regime === 'verbose' && scoredTerms.length > VERBOSE_PRUNE_THRESHOLD) {
+    const top = [...scoredTerms]
+      .sort((a, b) => b.weight - a.weight || a.index - b.index || cmp(a.token, b.token))
+      .slice(0, VERBOSE_TERM_CAP);
+    const keepSet = new Set(top.map((t) => t.token));
+    kept = scoredTerms.filter((t) => keepSet.has(t.token));
+    for (const t of scoredTerms) {
+      if (!keepSet.has(t.token)) pruned.add(t.token);
+    }
+  }
+
+  const weights = new Map();
+  for (const entry of kept) weights.set(entry.token, entry.weight);
+  if (pruned.size > 0) weights.pruned = pruned;
+
+  return {
+    weights,
+    terms: scoredTerms.map(({ index: _idx, ...rest }) => rest),
+    distillation: {
+      regime,
+      keptTerms: kept.map((t) => t.token),
+      prunedCount: pruned.size,
+    },
+  };
 }
 
 /**
- * Resolve `identVocab` (`nodes.lower_name`) and `translation_model` entropies in
- * one SQLite batch (or from in-memory `symbols` when offline), then compute weights.
+ * Resolve `identVocab` (`nodes.lower_name` + path stems), directory locality,
+ * and `translation_model` entropies in one SQLite batch, then compute weights.
  */
 export async function resolveQueryTermWeights(root, task, {
   stats = null,
   symbols = null,
+  csrView = null,
   translationRows = null,
   beta = DEFAULT_QUERY_TERM_BETA,
   native = true,
 } = {}) {
   const tokenRoles = fieldQueryTokenRoles(task);
-  if (!tokenRoles.length) return { weights: new Map(), terms: [] };
+  if (!tokenRoles.length) {
+    return { weights: new Map(), terms: [], distillation: { regime: 'short', keptTerms: [], prunedCount: 0 } };
+  }
   const queryTerms = tokenRoles.map(({ token }) => token).sort(cmp);
+  const isVerbose = tokenRoles.length > SHORT_REGIME_MAX_TERMS;
 
   let identVocab = null;
+  let pathStemVocab = null;
+  let dirCountsByTerm = null;
   let modelRows = translationRows;
 
+  if (csrView?.hasEntityHash) {
+    identVocab = new Set();
+    for (const term of queryTerms) {
+      if (csrView.hasSymbolName(term)) identVocab.add(term);
+    }
+    if (isVerbose) {
+      pathStemVocab = new Set();
+      for (const term of queryTerms) {
+        if (csrView.hasStem(term)) pathStemVocab.add(term);
+      }
+    }
+  }
+
   if (native && root) {
-    const queries = [
-      [
+    const queries = [];
+    let identIdx = -1;
+    let transIdx = -1;
+    let ftsIdx = -1;
+    if (!identVocab) {
+      identIdx = queries.length;
+      queries.push([
         `select distinct lower(name) as name from nodes
          where kind = 'symbol' and lower(name) in (select value from json_each(?))`,
         [JSON.stringify(queryTerms)],
-      ],
-    ];
+      ]);
+    }
     if (!modelRows) {
+      transIdx = queries.length;
       queries.push([
         `select prose_term as proseTerm, code_term as codeTerm, p
          from translation_model where prose_term in (select value from json_each(?))`,
         [JSON.stringify(queryTerms)],
       ]);
     }
-    const { results, error } = await readSqliteBatch(root, queries, { legacySql: null });
-    if (!error && Array.isArray(results)) {
-      identVocab = new Set((results[0] ?? []).map((r) => r.name).filter(Boolean));
-      if (!modelRows && results[1]) modelRows = results[1];
+    if (isVerbose) {
+      const ftsMatch = queryTerms
+        .map((t) => `"${String(t).replaceAll('"', '""')}"`)
+        .join(' OR ');
+      ftsIdx = queries.length;
+      queries.push([
+        `select s.path as path, f.path_tokens as pathTokens, f.symbol_names as symbolNames, f.body as body
+         from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id
+         where fts match ? limit 160`,
+        [ftsMatch],
+      ]);
+    }
+    if (queries.length > 0) {
+      const { results, error } = await readSqliteBatch(root, queries, { legacySql: null });
+      if (!error && Array.isArray(results)) {
+        if (identIdx >= 0) {
+          identVocab = new Set((results[identIdx] ?? []).map((r) => r.name).filter(Boolean));
+        }
+        if (transIdx >= 0 && results[transIdx]) modelRows = results[transIdx];
+        if (ftsIdx >= 0 && Array.isArray(results[ftsIdx])) {
+          pathStemVocab ??= new Set();
+          dirCountsByTerm = new Map();
+          const querySet = new Set(queryTerms);
+          for (const row of results[ftsIdx]) {
+            const path = String(row.path ?? '');
+            const slash = path.indexOf('/');
+            const topDir = slash > 0 ? path.slice(0, slash) : '.';
+            for (const pt of String(row.pathTokens ?? '').split(/\s+/)) {
+              if (pt && querySet.has(pt)) pathStemVocab.add(pt);
+            }
+            const seenInDoc = new Set();
+            const text = `${row.pathTokens ?? ''} ${row.symbolNames ?? ''} ${row.body ?? ''}`;
+            for (const tok of text.split(/\s+/)) {
+              if (tok && querySet.has(tok) && !seenInDoc.has(tok)) {
+                seenInDoc.add(tok);
+                let counts = dirCountsByTerm.get(tok);
+                if (!counts) {
+                  counts = new Map();
+                  dirCountsByTerm.set(tok, counts);
+                }
+                counts.set(topDir, (counts.get(topDir) ?? 0) + 1);
+              }
+            }
+          }
+        }
+      }
     }
   }
 
@@ -173,6 +356,8 @@ export async function resolveQueryTermWeights(root, task, {
   return computeQueryTermWeights(task, {
     stats,
     identVocab,
+    pathStemVocab,
+    dirCountsByTerm,
     translationRows: modelRows ?? [],
     beta,
   });

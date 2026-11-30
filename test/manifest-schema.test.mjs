@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KEYS, loadManifest, manifestProblems, registerNamespace, registeredNamespaces } from '../src/manifest/schema.mjs';
+import { KEYS, loadManifest, manifestProblems, registerNamespace, registeredNamespaces, unknownKeys } from '../src/manifest/schema.mjs';
 
 const scratch = () => mkdtemp(join(tmpdir(), 'simt-manifest-'));
 
@@ -125,4 +125,75 @@ test('a namespace cannot shadow a manifest key or register itself twice', () => 
   assert.throws(() => registerNamespace('Bad Name', [{ key: 'x', check: () => null }]), /lower-case/);
   assert.throws(() => registerNamespace('other', []), /at least one key/);
   assert.throws(() => registerNamespace('other2', [{ key: 'x' }]), /no check/);
+});
+
+test('extended gates, agentHooks, and watch keys validate cleanly and fail with clear remedies', () => {
+  const valid = {
+    gates: {
+      concurrency: 4,
+      failFast: true,
+      preCommitCache: true,
+      prePushBaseBranch: 'origin/main',
+      focusedMode: 'precise',
+      worktreeSymlinks: ['node_modules', '.venv'],
+      filters: {
+        lint: { extensions: ['.js', '.mjs'] },
+        typecheck: { paths: ['src/**', 'tsconfig*.json'] },
+      },
+      profiles: {
+        fast: { preCommit: ['secret-scan', 'format'], failFast: true, concurrency: 2 },
+      },
+      commands: {
+        test: 'pytest',
+        format: { cmd: 'ruff format {files}', staged: true, extensions: ['.py'], timeout: 5000, cwd: '.' },
+      },
+    },
+    agentHooks: {
+      socket: true,
+      timeoutMs: 5000,
+      protectedPaths: ['.env*', 'db/migrations/locked/**'],
+      blockedCommands: [
+        { id: 'no-npx', match: { bin: 'npx' }, action: 'warn', reason: 'Use the repo runner.', adr: 'ADR-010' },
+      ],
+      policies: { push: 'deny', custom: 'warn' },
+      prompt: { skipTrivial: true, sessionDedup: true, includeGateStatus: true, backgroundIndex: true },
+      postEdit: { secrets: true, fileLines: true, generatedRegions: true, watcherDiagnostics: true },
+    },
+    watch: {
+      debounceMs: 350,
+      gates: ['lint', 'typecheck'],
+      focusedTests: true,
+      prewarmLedger: true,
+      idleTimeoutMin: 30,
+    },
+  };
+  assert.deepEqual(manifestProblems(valid), []);
+  assert.deepEqual(unknownKeys(valid), []);
+
+  const invalidCases = [
+    [{ gates: { concurrency: 0 } }, /gates\.concurrency/],
+    [{ gates: { concurrency: 100 } }, /gates\.concurrency/],
+    [{ gates: { failFast: 'yes' } }, /gates\.failFast/],
+    [{ gates: { preCommitCache: 1 } }, /gates\.preCommitCache/],
+    [{ gates: { prePushBaseBranch: '' } }, /gates\.prePushBaseBranch/],
+    [{ gates: { focusedMode: 'hunk' } }, /gates\.focusedMode/],
+    [{ gates: { worktreeSymlinks: ['../outside'] } }, /gates\.worktreeSymlinks/],
+    [{ gates: { filters: { lint: {} } } }, /gates\.filters\["lint"\]/],
+    [{ gates: { profiles: { fast: { concurrency: 0 } } } }, /gates\.profiles\["fast"\]\.concurrency/],
+    [{ gates: { commands: { format: { cmd: '', staged: true } } } }, /gates\.commands must be an object/],
+    [{ agentHooks: { timeoutMs: 0 } }, /agentHooks\.timeoutMs/],
+    [{ agentHooks: { protectedPaths: ['../secret'] } }, /agentHooks\.protectedPaths/],
+    [{ agentHooks: { blockedCommands: [{ id: 'bad', match: { argPattern: '[' }, reason: 'nope' }] } }, /not a valid regular expression/],
+    [{ agentHooks: { policies: { push: 'allow' } } }, /agentHooks\.policies/],
+    [{ agentHooks: { prompt: { skipTrivial: 'yes' } } }, /agentHooks\.prompt\.skipTrivial/],
+    [{ agentHooks: { postEdit: { unknownFlag: true } } }, /agentHooks\.postEdit/],
+    [{ watch: { debounceMs: 0 } }, /watch\.debounceMs/],
+    [{ watch: { gates: [123] } }, /watch\.gates/],
+    [{ watch: { idleTimeoutMin: -1 } }, /watch\.idleTimeoutMin/],
+  ];
+  for (const [manifest, expected] of invalidCases) {
+    const problems = manifestProblems(manifest);
+    assert.equal(problems.length, 1, JSON.stringify(manifest));
+    assert.match(problems[0], expected);
+  }
 });

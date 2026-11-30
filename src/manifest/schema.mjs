@@ -29,6 +29,18 @@ import { planConfigProblems } from '../plan/config.mjs';
 import { SUPPORTED_WORK_VERSIONS, WORK_VERSION, validateWork } from '../work/config.mjs';
 import { runnerSpecProblem } from '../testing/contract.mjs';
 import { architectureProblem, graphLimitsProblem } from './architecture.mjs';
+import {
+  agentHookPoliciesProblem,
+  agentHooksPostEditProblem,
+  agentHooksPromptProblem,
+  blockedCommandsProblem,
+  gateCommandsProblem,
+  gateFiltersProblem,
+  gateProfilesProblem,
+  gateWorktreeSymlinksProblem,
+  protectedPathsProblem,
+  watchGatesProblem,
+} from './runtime.mjs';
 
 /** Absent means 1: the field arrived after the file did, and every file predates it. */
 const MANIFEST_VERSION = 1;
@@ -109,8 +121,16 @@ export const KEYS = [
   // named at the boundary rather than a crash inside a commit.
   { key: 'gates.preCommit', owner: 'repo', since: '0.7.0', check: (v) => (isNameList(v) ? null : 'gates.preCommit must be a list of gate names') },
   { key: 'gates.prePush', owner: 'repo', since: '0.7.0', check: (v) => (isNameList(v) ? null : 'gates.prePush must be a list of gate names') },
-  { key: 'gates.commands', owner: 'repo', since: '0.7.0', check: (v) => (isStringMap(v) ? null : 'gates.commands must be an object of gate name to a command string') },
+  { key: 'gates.commands', owner: 'repo', since: '0.7.0', check: gateCommandsProblem },
   { key: 'gates.cwd', owner: 'repo', since: '0.10.0', check: (v) => (isStringMap(v) ? null : 'gates.cwd must be an object of gate name to a directory') },
+  { key: 'gates.concurrency', owner: 'repo', since: '0.15.0', check: (v) => (isPositiveInt(v) && v <= 64 ? null : 'gates.concurrency must be a positive integer up to 64') },
+  { key: 'gates.failFast', owner: 'repo', since: '0.15.0', check: (v) => (typeof v === 'boolean' ? null : 'gates.failFast must be a boolean') },
+  { key: 'gates.preCommitCache', owner: 'repo', since: '0.15.0', check: (v) => (typeof v === 'boolean' ? null : 'gates.preCommitCache must be a boolean') },
+  { key: 'gates.prePushBaseBranch', owner: 'repo', since: '0.15.0', check: (v) => (typeof v === 'string' && v.trim() !== '' ? null : 'gates.prePushBaseBranch must be a non-empty ref string') },
+  { key: 'gates.focusedMode', owner: 'repo', since: '0.15.0', check: (v) => (v === 'file' || v === 'precise' ? null : 'gates.focusedMode must be "file" or "precise"') },
+  { key: 'gates.worktreeSymlinks', owner: 'repo', since: '0.15.0', check: gateWorktreeSymlinksProblem },
+  { key: 'gates.filters', owner: 'repo', since: '0.15.0', check: gateFiltersProblem },
+  { key: 'gates.profiles', owner: 'repo', since: '0.15.0', check: gateProfilesProblem },
   { key: 'gates.evidence', owner: 'repo', since: '0.10.0', check: (v) => (v === 'warn' || v === 'block' ? null : 'gates.evidence must be "warn" or "block"') },
   { key: 'gates.prePushSkipTest', owner: 'repo', since: '0.10.0', check: (v) => skipTestProblem(v) },
   // ADR-258: the commit count at or below which a pre-push runs only the tests that
@@ -155,6 +175,22 @@ export const KEYS = [
   // here rather than silently disabling a parser or, worse, enabling one.
   { key: 'trust', owner: 'repo', since: '0.13.0', check: (v) => (isObject(v) ? null : 'trust must be an object') },
   { key: 'trust.execute', owner: 'repo', since: '0.13.0', check: (v) => (isStringList(v) ? null : 'trust.execute must be a list of module specifiers') },
+  // ADR-282: typed policy rules and fast-path controls for agent hooks.
+  { key: 'agentHooks', owner: 'repo', since: '0.15.0', check: (v) => (isObject(v) ? null : 'agentHooks must be an object') },
+  { key: 'agentHooks.socket', owner: 'repo', since: '0.15.0', check: (v) => (typeof v === 'boolean' ? null : 'agentHooks.socket must be a boolean') },
+  { key: 'agentHooks.timeoutMs', owner: 'repo', since: '0.15.0', check: (v) => (isPositiveInt(v) ? null : 'agentHooks.timeoutMs must be a positive integer') },
+  { key: 'agentHooks.protectedPaths', owner: 'repo', since: '0.15.0', check: protectedPathsProblem },
+  { key: 'agentHooks.blockedCommands', owner: 'repo', since: '0.15.0', check: blockedCommandsProblem },
+  { key: 'agentHooks.policies', owner: 'repo', since: '0.15.0', check: agentHookPoliciesProblem },
+  { key: 'agentHooks.prompt', owner: 'repo', since: '0.15.0', check: agentHooksPromptProblem },
+  { key: 'agentHooks.postEdit', owner: 'repo', since: '0.15.0', check: agentHooksPostEditProblem },
+  // ADR-283: opt-in native file watcher and background pre-warming.
+  { key: 'watch', owner: 'repo', since: '0.15.0', check: (v) => (isObject(v) ? null : 'watch must be an object') },
+  { key: 'watch.debounceMs', owner: 'repo', since: '0.15.0', check: (v) => (isPositiveInt(v) ? null : 'watch.debounceMs must be a positive integer') },
+  { key: 'watch.gates', owner: 'repo', since: '0.15.0', check: watchGatesProblem },
+  { key: 'watch.focusedTests', owner: 'repo', since: '0.15.0', check: (v) => (typeof v === 'boolean' ? null : 'watch.focusedTests must be a boolean') },
+  { key: 'watch.prewarmLedger', owner: 'repo', since: '0.15.0', check: (v) => (typeof v === 'boolean' ? null : 'watch.prewarmLedger must be a boolean') },
+  { key: 'watch.idleTimeoutMin', owner: 'repo', since: '0.15.0', check: (v) => (Number.isInteger(v) && v >= 0 ? null : 'watch.idleTimeoutMin must be a non-negative integer') },
 ];
 
 const KNOWABLE = new Set(KEYS.map((entry) => entry.key));

@@ -4,12 +4,12 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import { sliceCommand } from '../src/commands/slice.mjs';
 import { reindex } from '../src/index/store.mjs';
-import { MANIFEST_FILE } from '../src/name.mjs';
+import { BIN_ENV, MANIFEST_FILE } from '../src/name.mjs';
 import { EXIT } from '../src/output/index.mjs';
 import { capture, git, tempDir } from './fixture.mjs';
 
@@ -235,4 +235,45 @@ test('PS09: supports squash, ff-only (including divergence refusal), branch stra
   );
   assert.equal(ffRefused.code, EXIT.FAIL);
   assert.match(ffRefused.stderr, /landing into .* \(ff-only\) failed/);
+});
+
+test('GH05: slice finish with installed pre-commit hook runs each gate once instead of twice', async () => {
+  const { hooksCommand } = await import('../src/commands/hooks.mjs');
+  const root = await setupPlanRepo({
+    manifestExtra: {
+      gates: {
+        preCommit: ['lint'],
+        prePush: [],
+        commands: { lint: 'node count.mjs' },
+      },
+    },
+  });
+  const outsideLog = join(root, '.simt', 'local', 'gh05-count.log');
+  await writeFile(
+    join(root, 'count.mjs'),
+    `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(outsideLog)}, process.cwd() + '\\n');\n`,
+  );
+  await git(['-C', root, 'add', 'count.mjs']);
+  await git(['-C', root, 'commit', '-qm', 'chore: add count helper']);
+  assert.equal(await hooksCommand('install', [], { root, yes: true }), 0);
+
+  const started = await capture(() => sliceCommand('start', ['S1'], { root, yes: true }));
+  assert.equal(started.code, 0, started.stderr);
+
+  const wt = join(root, '.simt', 'local', 'worktrees', 's1');
+  await writeFile(join(wt, 'a.mjs'), 'export const a = 42;\n');
+  await git(['-C', wt, 'add', 'a.mjs']);
+
+  const prevBin = process.env[BIN_ENV];
+  process.env[BIN_ENV] = resolve('bin/simt.mjs');
+  try {
+    const finished = await capture(() => sliceCommand('finish', ['S1'], { root, yes: true }));
+    assert.equal(finished.code, 0, finished.stderr);
+  } finally {
+    if (prevBin === undefined) delete process.env[BIN_ENV];
+    else process.env[BIN_ENV] = prevBin;
+  }
+  const lines = (await readFile(outsideLog, 'utf8')).trim().split('\n');
+  const worktreeRuns = lines.filter((l) => l.endsWith('/s1') || l.endsWith('\\s1'));
+  assert.equal(worktreeRuns.length, 1, `expected lint to run once in worktree across slice finish + git commit, got ${lines.join(', ')}`);
 });

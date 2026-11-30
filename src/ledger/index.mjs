@@ -426,21 +426,34 @@ function isTestKind(entry) {
   return typeof entry?.cmd === 'string' && /\btest\b/i.test(entry.cmd);
 }
 
+function sameToolchain(recorded, current) {
+  if (!current || typeof current !== 'object') return true;
+  if (!recorded || typeof recorded !== 'object') return true;
+  if (current.node !== undefined && recorded.node !== undefined && current.node !== recorded.node) return false;
+  if (current.runner !== undefined && recorded.runner !== undefined && current.runner !== recorded.runner) return false;
+  return true;
+}
+
 /**
  * The surviving passing entry for one gate on one staged tree, or null.
  *
- * A later failure for the same gate on the same tree cancels the pass, the
- * way `hasTestEvidence` cancels a test pass — a gate that passed, then
- * failed, proves nothing about the tree. Entries without an `indexTree`
- * predate the staged-tree record and never match: a pass on an unknown tree
- * is not evidence for this one.
+ * Matches `(gate, indexTree, toolchainIdentity, gateConfigDigest)` and ensures no
+ * timeout, cancellation, or later failure for the same gate on the same tree
+ * supersedes the pass. Entries without an `indexTree` predate the staged-tree
+ * record and never match: a pass on an unknown tree is not evidence for this one.
  */
-export function passEntryForGate(entries, gate, tree) {
+export function passEntryForGate(entries, gate, tree, { toolchain = null, gateConfigDigest: digest = null } = {}) {
   const scoped = (entries ?? []).filter((e) => e?.gate === gate && e?.indexTree === tree);
-  for (let i = 0; i < scoped.length; i += 1) {
-    if (scoped[i].exit !== 0) continue;
-    const laterFailure = scoped.slice(i + 1).some((later) => later.exit !== 0);
-    if (!laterFailure) return scoped[i];
+  for (let i = scoped.length - 1; i >= 0; i -= 1) {
+    const candidate = scoped[i];
+    if (candidate.exit !== 0 || candidate.outcome === 'timeout' || candidate.outcome === 'cancelled') {
+      return null;
+    }
+    if (!sameToolchain(candidate.toolchain, toolchain)) continue;
+    if (typeof digest === 'string' && typeof candidate.gateConfigDigest === 'string' && candidate.gateConfigDigest !== digest) {
+      continue;
+    }
+    return candidate;
   }
   return null;
 }

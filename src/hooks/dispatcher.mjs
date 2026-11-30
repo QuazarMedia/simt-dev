@@ -32,6 +32,7 @@ import { CLI } from '../name.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
 import { assertVersionPin } from '../package-version.mjs';
 import { createTreeSnapshotter, emitGateStarted, gateConfigDigest, recordRun } from '../ledger/index.mjs';
+import { isPreCommitCacheEnabled, maybePreCommitSkip, readPreCommitEntries } from './precommit-skip.mjs';
 import { renderFindings, scanStaged } from '../secrets.mjs';
 import { git, gitPaths, gitText } from '../sys/git.mjs';
 import { ZERO_SHA, parsePushedRefs, resolveAlreadyPassedSkip, resolveNonCodeSkip } from './push-skip.mjs';
@@ -542,6 +543,13 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
   // What the format gate rewrote, so restage touches those files and nothing else.
   let formatted = [];
   const treeSnapshotter = createTreeSnapshotter(root);
+  const canUsePreCommitCache =
+    event === 'pre-commit' && files === null && isPreCommitCacheEnabled(manifest) && !assertVersionPin(manifest);
+  let cachedPreCommitEntries = null;
+  const getPreCommitEntries = async () => {
+    if (cachedPreCommitEntries === null) cachedPreCommitEntries = await readPreCommitEntries(ledgerRoot);
+    return cachedPreCommitEntries;
+  };
 
   for (const name of declared) {
     const gate = getGate(name, commands);
@@ -626,6 +634,8 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
       const snapshot = await treeSnapshotter.get();
       const builtinOpts = { ...(manifest?.gates?.secretScan ?? {}), ...(diffRange ? { range: diffRange } : {}) };
       const configDigest = gateConfigDigest({ gate: name, builtin: resolution.builtin, options: builtinOpts });
+      const skipHit = await maybePreCommitSkip({ canCache: canUsePreCommitCache, gateName: name, gate, snapshot, getEntries: getPreCommitEntries, toolchain: toolchainIdentity(null), configDigest });
+      if (skipHit !== null) { results.push(skipHit); continue; }
       await emitGateStarted(ledgerRoot, { tree: snapshot?.worktreeTree ?? null, cmd: `builtin:${resolution.builtin}`, gate: name, kind: 'builtin', phase: event, gateConfigDigest: configDigest });
       // The manifest's per-builtin options, where a builtin has any.
       const outcome = await runBuiltinGate(resolution.builtin, { root, staged, options: builtinOpts });
@@ -699,6 +709,8 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
       name === 'test' || name === 'coverage' ? 'test' : name === 'lint' ? 'lint' : name === 'format' ? 'format' : (gate.kind ?? name);
     const snapshot = await treeSnapshotter.get();
     const configDigest = gateConfigDigest({ gate: name, kind, cmd, cwd: cwd !== root ? cwd : null, staged: gate.kind === 'staged' });
+    const skipHit = await maybePreCommitSkip({ canCache: canUsePreCommitCache, gateName: name, gate, snapshot, getEntries: getPreCommitEntries, toolchain: toolchainIdentity(runner), configDigest });
+    if (skipHit !== null) { results.push(skipHit); continue; }
     await emitGateStarted(ledgerRoot, { tree: snapshot?.worktreeTree ?? null, cmd, gate: name, kind, phase: event, gateConfigDigest: configDigest });
     const started = Date.now();
     const outcome = await runGate(resolution, cwd, timeoutMs);
@@ -756,37 +768,16 @@ async function runGatesAt(event, { root, ledgerRoot, manifest, declared, key, sk
       adr: gate.adr,
       exitCode: outcome.code,
     });
-  }
-
-  // A formatter that rewrote staged files must re-stage them, or the commit
-  // records the unformatted bytes while the working tree holds the formatted
-  // ones. This is the one case where the hook mutates the index on purpose.
-  //
-  // Only the files the formatter was actually given, and only when their staged
-  // bytes really moved. This used to `git add` every staged path from
-  // `--name-only` with no `--diff-filter`, so a commit containing a deletion made
-  // the add fail, the catch swallowed it, and the hook reported success while the
-  // commit recorded unformatted bytes. It also claimed to have re-staged files
-  // whenever anything was staged, formatted or not.
-  if (files === null && results.some((r) => r.name === 'format' && r.status === 'passed')) {
-    const outcome = await restage(root, formatted);
-    if (outcome.error) {
-      results.push({
-        name: 'restage',
-        status: 'failed',
-        detail: `the formatter passed but its output could not be staged: ${outcome.error}`,
-        remedy: 'stage the formatted files yourself and commit again',
-        adr: null,
-        exitCode: null,
-      });
-    } else if (outcome.restaged.length > 0) {
-      results.push({
-        name: 'restage',
-        status: 'passed',
-        detail: `re-staged ${outcome.restaged.length} file(s) the formatter rewrote: ${outcome.restaged.join(', ')}`,
-        adr: null,
-        exitCode: 0,
-      });
+    // A formatter that rewrote staged files must re-stage them immediately so later
+    // non-mutating gates (and the cached indexTree lookup) run against the formatted tree.
+    if (files === null && name === 'format' && passed) {
+      const restagedOutcome = await restage(root, formatted);
+      if (restagedOutcome.error) {
+        results.push({ name: 'restage', status: 'failed', detail: `the formatter passed but its output could not be staged: ${restagedOutcome.error}`, remedy: 'stage the formatted files yourself and commit again', adr: null, exitCode: null });
+      } else if (restagedOutcome.restaged.length > 0) {
+        treeSnapshotter.invalidate();
+        results.push({ name: 'restage', status: 'passed', detail: `re-staged ${restagedOutcome.restaged.length} file(s) the formatter rewrote: ${restagedOutcome.restaged.join(', ')}`, adr: null, exitCode: 0 });
+      }
     }
   }
 

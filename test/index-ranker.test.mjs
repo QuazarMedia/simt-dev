@@ -10,11 +10,13 @@ import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import {
+  DEFAULT_FAMILY_WEIGHTS,
   DEFAULT_RESIDUAL_L2,
   DEFAULT_RESIDUAL_LR,
   DEFAULT_RESIDUAL_ROUNDS,
   GAM_FEATURES,
   SHIPPED_GAM_PRIOR,
+  SHRINKAGE_ETA,
   computeDeltaMax,
   computeHistoricalPrecisionPriors,
   evaluateGamAdoption,
@@ -23,6 +25,7 @@ import {
   readRankerState,
   scoreGamCandidate,
   scoreResLambdaCandidate,
+  tuneFamilyWeights,
 } from '../src/index/ranker.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
@@ -284,4 +287,103 @@ test('fitAndPersistLearning persists and reuses models in SQLite and rankMapV2 e
   assert.equal(typeof ev.baseScore, 'number');
   assert.equal(typeof ev.residualDelta, 'number');
   assert.equal(ev.eta, 0.75);
+});
+
+test('X09 shrinkage guard selects eta = 0.5 when eta = 1.0 exceeds 1.5% severe drops and keeps eta = 0 on noise', () => {
+  assert.deepEqual(SHRINKAGE_ETA, [0.0, 0.25, 0.5, 0.75, 1.0]);
+  // Construct a synthetic fitted model that rewards codeLsaScore bin 7 by +0.9 and leaves others at 0
+  const tables = Object.fromEntries(GAM_FEATURES.map((f) => [f.name, new Array(f.bins).fill(0)]));
+  tables.codeLsaScore[7] = 0.9;
+  const model = { version: 2, tables, precisionPriors: {} };
+
+  const holdout = [];
+  for (let i = 0; i < 100; i += 1) {
+    const isDropCase = i >= 97; // 3% of holdout queries drop at eta=1.0 & 0.75, safe at eta=0.5
+    const goldScore = isDropCase ? 9.40 : 9.0;
+    const distScore = isDropCase ? 9.0 : 9.25;
+    const candidates = [
+      {
+        path: 'src/gold.mjs',
+        label: 1,
+        inStage1: true,
+        baseScore: goldScore,
+        channels: { code_lsa: { rank: isDropCase ? 5 : 1, score: isDropCase ? 0.0 : 0.99 } },
+        features: {},
+      },
+      {
+        path: 'src/dist.mjs',
+        label: 0,
+        inStage1: true,
+        baseScore: distScore,
+        channels: { code_lsa: { rank: isDropCase ? 1 : 5, score: isDropCase ? 0.99 : 0.0 } },
+        features: {},
+      },
+      { path: 'src/pad1.mjs', label: 0, inStage1: true, baseScore: 7.0, channels: {}, features: {} },
+    ];
+    holdout.push({
+      sha: `shrink-${i}`,
+      fold: 'holdout',
+      positives: ['src/gold.mjs'],
+      stage1Order: isDropCase ? ['src/gold.mjs', 'src/dist.mjs', 'src/pad1.mjs'] : ['src/dist.mjs', 'src/gold.mjs', 'src/pad1.mjs'],
+      v3Order: isDropCase ? ['src/gold.mjs', 'src/dist.mjs', 'src/pad1.mjs'] : ['src/dist.mjs', 'src/gold.mjs', 'src/pad1.mjs'],
+      candidates,
+    });
+  }
+
+  const adoption = evaluateGamAdoption(holdout, model);
+  assert.equal(adoption.adopted, 1);
+  assert.equal(adoption.eta, 0.5);
+  assert.ok(adoption.severeDropRate <= 0.015);
+  assert.ok(adoption.deltaMrrLower95 > 0);
+
+  // On shuffled noise, both eta and family weights fall back cleanly
+  const noise = makeShuffledNoiseExamples(80);
+  const noiseAdoption = evaluateGamAdoption(noise, fitMonotoneGam(noise));
+  assert.equal(noiseAdoption.adopted, 0);
+  assert.equal(noiseAdoption.eta, 0);
+  const noiseFam = tuneFamilyWeights(noise);
+  assert.equal(noiseFam.adopted, 0);
+  assert.deepEqual(noiseFam.familyWeights, DEFAULT_FAMILY_WEIGHTS);
+});
+
+test('X09 simplex family weight tuner boosts rich-history family without severe drops', () => {
+  const examples = [];
+  for (let i = 0; i < 60; i += 1) {
+    const fold = i < 40 ? 'train' : 'holdout';
+    const candidates = [
+      {
+        path: 'src/lex-trap.mjs',
+        label: 0,
+        inStage1: true,
+        baseScore: 5.05,
+        channels: { bm25f: { rank: 1, score: 9 }, commit_walk: { rank: 8, score: 0 } },
+      },
+      {
+        path: 'src/hist-gold.mjs',
+        label: 1,
+        inStage1: true,
+        baseScore: 5.0,
+        channels: { bm25f: { rank: 5, score: 1 }, commit_walk: { rank: 1, score: 9 } },
+      },
+      {
+        path: 'src/other.mjs',
+        label: 0,
+        inStage1: true,
+        baseScore: 3.0,
+        channels: { bm25f: { rank: 3, score: 2 } },
+      },
+    ];
+    examples.push({
+      sha: `fam-${i}`,
+      fold,
+      positives: ['src/hist-gold.mjs'],
+      stage1Order: ['src/lex-trap.mjs', 'src/hist-gold.mjs', 'src/other.mjs'],
+      v3Order: ['src/lex-trap.mjs', 'src/hist-gold.mjs', 'src/other.mjs'],
+      candidates,
+    });
+  }
+  const tuned = tuneFamilyWeights(examples);
+  assert.equal(tuned.adopted, 1);
+  assert.ok(tuned.alphaMix > 0);
+  assert.ok(tuned.familyWeights.F_hist > tuned.familyWeights.F_lex);
 });

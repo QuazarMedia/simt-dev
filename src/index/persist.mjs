@@ -38,6 +38,7 @@ import { BM25F_FIELDS } from './bm25f.mjs';
 import { lexicalWriter } from './lexical-store.mjs';
 import { persistSymbolGraph } from './symbol-persist.mjs';
 import { buildCsrBufferFromDb, writeCsrBuffer } from './csr-snapshot.mjs';
+import { flushBmwSync, prepareBmwSyncFromDb } from './bmw-index.mjs';
 
 export const SQLITE_FILE = join(LOCAL_DIR, 'index.sqlite');
 const SQLITE_FILE_LEGACY = '.simt/index.sqlite';
@@ -471,6 +472,9 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     }
   }
   const db = new DatabaseSync(target);
+  let priorBuild = '';
+  let invalidatedFielded = false;
+  let expansionTouched = new Set();
   try {
     db.exec('pragma journal_mode = WAL');
     db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT_MS}`);
@@ -499,8 +503,9 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     // do not name - the package directory, which the files read shape serves.
     // A plain rebuild retains the legacy ranking. After an experimental build
     // activates the fielded table, changed or removed rows must update both.
+    priorBuild = db.prepare("select value from meta where key = 'build'").get()?.value ?? '';
     const fieldedWasBuilt = db.prepare("select value from meta where key = 'fts_fields'").get()?.value === '1';
-    const invalidatedFielded = fieldedWasBuilt && !meta.fielded;
+    invalidatedFielded = fieldedWasBuilt && !meta.fielded;
     if (invalidatedFielded) db.exec('delete from fts');
     const lexical = lexicalWriter(db, {
       enabled: meta.fielded && (next.length > 0 || removed.length > 0),
@@ -657,7 +662,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       rebuildConceptMapTable(db);
     }
     if (meta.fielded) {
-      syncDocExpansionInDb(db, {
+      expansionTouched = syncDocExpansionInDb(db, {
         ids,
         commitRecords: meta.cochange?.commitRecords ?? null,
         changedPaths: next.map((r) => r.path),
@@ -666,7 +671,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
         root,
         firstFtsRowidBySource,
         rebuildAll: Boolean(meta.expansionRefresh || invalidatedFielded),
-      });
+      }) ?? new Set();
       upsertMeta.run('fts_expansion', '1');
     }
     upsertMeta.run('schema', SCHEMA_V);
@@ -713,6 +718,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   let commitCsrBuffer = null;
   let hyperCsrBuffer = null;
   let codeLsaBuffer = null;
+  let bmwPlan = null;
   try {
     if (meta.fielded && meta.trainLearning !== false) {
       learning = syncLearningFromDb(db, {
@@ -738,6 +744,17 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
         build: meta.build ?? '',
       }));
     }
+    const touchedPaths = new Set([...next.map((r) => r.path), ...removed, ...expansionTouched]);
+    bmwPlan = prepareBmwSyncFromDb(db, root, {
+      cold,
+      invalidatedFielded,
+      fielded: Boolean(meta.fielded),
+      expansionRefresh: Boolean(meta.expansionRefresh),
+      priorBuild,
+      build: meta.build ?? '',
+      tree,
+      touchedPaths,
+    });
   } finally {
     db.close();
   }
@@ -746,6 +763,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   if (commitCsrBuffer) await writeCommitCsr(root, commitCsrBuffer);
   if (hyperCsrBuffer) await writeHyperCsr(root, hyperCsrBuffer);
   if (codeLsaBuffer) await writeCodeLsa(root, codeLsaBuffer);
+  if (bmwPlan) await flushBmwSync(root, bmwPlan);
   return { learning };
 }
 

@@ -32,6 +32,7 @@ import {
   V3_BM25F_FIELDS, V3_BM25F_WEIGHTS, bestFieldHits,
   fieldCandidateStatement, fieldQueryTerms, fieldSearchStatement, fieldTokens, ftsQuote, scoreFtsBm25F,
 } from './bm25f.mjs';
+import { searchBmwBm25F } from './bmw-index.mjs';
 import { extractCodeConstructs } from './sdm.mjs';
 // the extension-to-language map is the records' `languages[]` (ADR-013). `canonical`
 // names the extensions that RESOLVE to a language (JavaScript claims `.ts` for extraction
@@ -610,11 +611,14 @@ export async function readFieldedFts(root) {
   return withReadError(rows, error);
 }
 
-export async function searchFtsBm25FBundle(root, task, { fts, fields = V3_BM25F_FIELDS, stats = null, limit = 160 } = {}) {
+export async function searchFtsBm25FBundle(root, task, {
+  fts, fields = V3_BM25F_FIELDS, stats = null, limit = 160, termWeights = null,
+  hydrateRows = true, expectedBuild = null, expectedTree = null,
+} = {}) {
   if (!fields.length || fields.some((name) => !BM25F_FIELDS.includes(name))) throw new Error('unknown BM25F field');
   if (fts !== undefined) {
     return {
-      hits: withReadError(scoreFtsBm25F(fts, task, { fields, stats }), fts.error),
+      hits: withReadError(scoreFtsBm25F(fts, task, { fields, stats, termWeights }), fts.error),
       rows: fts,
       stats,
       fields,
@@ -623,6 +627,12 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = V3_BM25F_
   }
   const terms = fieldQueryTerms(task);
   if (!terms.length) return { hits: [], rows: [], stats: null, fields, error: null };
+  if (root) {
+    const bmw = await searchBmwBm25F(root, task, {
+      fields, stats, limit, termWeights, hydrateRows, expectedBuild, expectedTree,
+    });
+    if (bmw) return bmw;
+  }
   let columns = BM25F_FIELDS;
   let weights = BM25F_WEIGHTS;
   let activeFields = fields;
@@ -694,8 +704,12 @@ export async function searchFtsBm25FBundle(root, task, { fts, fields = V3_BM25F_
   };
 }
 
-export async function searchFtsBm25F(root, task, { fts, fields = V3_BM25F_FIELDS, stats = null } = {}) {
-  const { hits } = await searchFtsBm25FBundle(root, task, { fts, fields, stats });
+export async function searchFtsBm25F(root, task, {
+  fts, fields = V3_BM25F_FIELDS, stats = null, hydrateRows = true, expectedBuild = null, expectedTree = null,
+} = {}) {
+  const { hits } = await searchFtsBm25FBundle(root, task, {
+    fts, fields, stats, hydrateRows, expectedBuild, expectedTree,
+  });
   return hits;
 }
 

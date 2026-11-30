@@ -29,6 +29,7 @@ import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { resolveQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
+import { searchBmwBm25F } from './bmw-index.mjs';
 import { nativeConceptualPartners, searchFtsBm25FBundle } from './store.mjs';
 import { searchTranslationChannel } from './translation.mjs';
 import { embedTaskQuery, rankByCosine } from './vectors.mjs';
@@ -478,6 +479,8 @@ export async function rankMapV2(root, graph, task, {
     && preloadedBundle
     && Array.isArray(preloadedBundle.fields)
     && arraysEqual(preloadedBundle.fields, activeBm25Fields);
+  const expectedBuild = graph.meta?.build ?? graph.basis?.index?.build ?? null;
+  const expectedTree = graph.meta?.tree ?? graph.basis?.index?.tree ?? null;
   const bundle = preloadedMatches
     ? preloadedBundle
     : (graph.nativeLexical && preloadedBundle && Array.isArray(preloadedBundle.rows)
@@ -486,7 +489,12 @@ export async function rankMapV2(root, graph, task, {
         fields: activeBm25Fields,
         hits: scoreFtsBm25F(preloadedBundle.rows, task, { fields: activeBm25Fields, stats: preloadedBundle.stats }),
       }
-      : await searchFtsBm25FBundle(root, task, { fts, fields: activeBm25Fields }));
+      : await searchFtsBm25FBundle(root, task, {
+        fts,
+        fields: activeBm25Fields,
+        expectedBuild,
+        expectedTree,
+      }));
   const queryWeightInfo = leverOn('query-terms')
     ? await resolveQueryTermWeights(root, task, {
       stats: bundle.stats,
@@ -495,9 +503,23 @@ export async function rankMapV2(root, graph, task, {
     })
     : null;
   const termWeights = queryWeightInfo?.weights?.size ? queryWeightInfo.weights : null;
-  const original = termWeights && Array.isArray(bundle.rows) && bundle.rows.length
-    ? scoreFtsBm25F(bundle.rows, task, { fields: activeBm25Fields, stats: bundle.stats, termWeights })
-    : bundle.hits;
+  let original = bundle.hits;
+  if (termWeights) {
+    if (bundle.fromBmw && root) {
+      const rescored = await searchBmwBm25F(root, task, {
+        fields: activeBm25Fields,
+        stats: bundle.stats,
+        termWeights,
+        limit: 160,
+        expectedBuild,
+        expectedTree,
+        hydrateRows: false,
+      });
+      if (rescored) original = rescored.hits;
+    } else if (Array.isArray(bundle.rows) && bundle.rows.length) {
+      original = scoreFtsBm25F(bundle.rows, task, { fields: activeBm25Fields, stats: bundle.stats, termWeights });
+    }
+  }
   const entityRows = graph.nativeLexical || fts === undefined
     ? (overlayRows.length ? [...bundle.rows, ...overlayRows] : bundle.rows)
     : fts;
@@ -515,6 +537,8 @@ export async function rankMapV2(root, graph, task, {
       _dirtyPathSet: graph._dirtyPathSet,
       _overlayFiles: graph._overlayFiles,
       _overlaySymbols: graph._overlaySymbols,
+      expectedBuild,
+      expectedTree,
     });
   const explicitTestAnchor = entities.candidates.some(({ tier, path }) => tier === 1 && isTestPath(path, root));
   const intent = inferRetrievalIntent(task, { includeTests: includeTests === true || explicitTestAnchor });

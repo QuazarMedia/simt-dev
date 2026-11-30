@@ -92,13 +92,29 @@ const CAPABILITY_ALIASES = {
  * spending one of the packet's few skill names on every task in the repository. The share
  * is the resolver's existing "labels every file" ceiling, not a new number.
  */
+const namesTreeCache = new WeakMap();
+
 export function namesTree(tree, glob) {
+  let byGlob = null;
+  if (tree && typeof tree === 'object') {
+    byGlob = namesTreeCache.get(tree);
+    if (byGlob?.has(glob)) return byGlob.get(glob);
+    if (!byGlob) {
+      byGlob = new Map();
+      namesTreeCache.set(tree, byGlob);
+    }
+  }
   const cap = Math.max(2, Math.floor(tree.length * 0.15));
   let hits = 0;
+  let result = false;
   for (const path of tree) {
-    if (matchesGlob(path, glob) && ++hits > cap) return true;
+    if (matchesGlob(path, glob) && ++hits > cap) {
+      result = true;
+      break;
+    }
   }
-  return false;
+  byGlob?.set(glob, result);
+  return result;
 }
 
 export function scoreSkill(skill, context) {

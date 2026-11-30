@@ -224,6 +224,9 @@ export async function loadLiveGraph(root, options = {}) {
           baseGraph._dirtyFiles = false;
           baseGraph._dirtyPathSet = null;
           baseGraph._sqliteSynced = true;
+          baseGraph._worktreeChanges = changes.map((c) => c.path);
+          baseGraph._gitIndexStat = csr.meta.gitIndexStat ?? fastStamp ?? null;
+          baseGraph.generatedRegions = Array.isArray(csr.meta.generatedRegions) ? csr.meta.generatedRegions : null;
           baseGraph.freshness = { state: 'current', base: 'current' };
           baseGraph.basis = {
             index: { build: csr.meta.build ?? null, tree: csr.meta.tree ?? null },
@@ -352,6 +355,9 @@ export async function loadLiveGraph(root, options = {}) {
           _overlayFiles: overlayFiles,
           _overlaySymbols: overlaySymbols,
           _sqliteSynced: true,
+          _worktreeChanges: changes.map((c) => c.path),
+          _gitIndexStat: csr.meta.gitIndexStat ?? fastStamp ?? null,
+          generatedRegions: Array.isArray(csr.meta.generatedRegions) ? csr.meta.generatedRegions : null,
           freshness: { state: 'current', base: 'current' },
           basis: {
             index: { build: csr.meta.build ?? null, tree: csr.meta.tree ?? null },
@@ -554,6 +560,9 @@ export async function loadLiveGraph(root, options = {}) {
         symbolGraph, stale: false, ranges: new Map(),
         cochange: changesets,
         nativeLexical: nativeLexical && snapshot.meta.fts_fields === '1',
+        _worktreeChanges: changes.map((c) => c.path),
+        _gitIndexStat: snapshot.meta.git_index_stat ?? fastStamp ?? null,
+        generatedRegions: snapshot.meta.generated_regions_json ? JSON.parse(snapshot.meta.generated_regions_json) : null,
         freshness: { state: 'current', base: 'current' },
         basis: {
           index: { build: snapshot.meta.build ?? null, tree: snapshot.meta.tree ?? null },
@@ -701,6 +710,9 @@ export async function loadLiveGraph(root, options = {}) {
     ...(!mismatched && !changedPathSet && !problems.size && overlay.nodes.length === 0 && tombstones.size === 0 ? { _sqliteSynced: true } : {}),
     cochange: changesets.filter(({ src, dst }) => paths.has(src) && paths.has(dst)),
     nativeLexical: nativeLexical && snapshot.meta.fts_fields === '1',
+    _worktreeChanges: changes.map((c) => c.path),
+    _gitIndexStat: snapshot.meta.git_index_stat ?? fastStamp ?? null,
+    generatedRegions: snapshot.meta.generated_regions_json ? JSON.parse(snapshot.meta.generated_regions_json) : null,
     freshness: { state: stale ? 'stale' : 'current', base: snapshot.meta.build ? mismatched ? 'stale' : 'current' : 'cold' },
     basis: {
       index: { build: snapshot.meta.build ?? null, tree: snapshot.meta.tree ?? null },

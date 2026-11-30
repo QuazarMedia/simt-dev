@@ -24,7 +24,8 @@ function uniqueSorted(values) {
  * but do not become anchors in clauses that never asked for those paths.
  */
 export function bindSubtaskAnchors(subtasks, graph, { paths = null, scopes = [] } = {}) {
-  const known = graph.files.map(pathOf);
+  let known = null;
+  const EMPTY_EXCLUDED = new Set();
   const allowed = paths === null ? null : new Set(paths);
   const scopeIds = new Set(scopes.map((scope) => typeof scope === 'string' ? scope : scope.id));
   const resolve = createEntityResolver(graph);
@@ -47,7 +48,9 @@ export function bindSubtaskAnchors(subtasks, graph, { paths = null, scopes = [] 
       const prior = context.map(inherited);
       const current = extractConstraints(text);
       const blocked = [...prior.flatMap((row) => row.constraints), ...current.constraints];
-      const excluded = excludedPaths(blocked, known);
+      const excluded = blocked.length > 0
+        ? excludedPaths(blocked, (known ??= graph.files.map(pathOf)))
+        : EMPTY_EXCLUDED;
       for (const row of blocked) constraints.push({ ...row, clauseId: id });
       for (const row of [...prior, current]) cautions.push(...row.cautions);
       for (const path of excluded) sourcePaths.add(path);

@@ -77,7 +77,16 @@ function selectByDirectory(paths, context, current) {
   return scored[0].score > scored[1].score ? scored[0].path : undefined;
 }
 
-export function createEntityResolver({ files = [], symbols = [] } = {}) {
+export function createEntityResolver({
+  files = [], symbols = [], csrView = null, _dirtyFiles = false, _dirtySymbols = false,
+} = {}) {
+  if (csrView?.hasEntityHash && !_dirtyFiles && !_dirtySymbols) {
+    return (task, { context = '' } = {}) => {
+      const terms = queryEntities(task);
+      const directory = terms.length ? csrView.lookupEntityDirectory(terms) : { paths: new Map(), names: new Map() };
+      return resolveAnchors(task, directory ?? { paths: new Map(), names: new Map() }, context, terms);
+    };
+  }
   const directory = entityDirectory(files, symbols);
   return (task, { context = '' } = {}) => resolveAnchors(task, directory, context);
 }

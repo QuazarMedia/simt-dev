@@ -196,7 +196,7 @@ function goTestFor(source, files) {
   return tests.length === 1 ? tests[0] : '';
 }
 
-function namedSource(test, files) {
+export function namedSource(test, files) {
   // Same directory, or the main tree mirrored from src/test. A stem that is
   // unique somewhere else in the repo is still a guess: test/hooks.test.mjs
   // is not the test for src/commands/hooks.mjs.

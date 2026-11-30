@@ -6,10 +6,10 @@ import { instantiateRule, readChangeGrammar } from '../index/change-grammar.mjs'
 import { scopeHits } from '../index/govern.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { rankMapV2 } from '../index/map-v2.mjs';
-import { testEdges, testsFor } from '../index/tests.mjs';
+import { namedSource, testEdges, testsFor } from '../index/tests.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { commandCard } from '../kernel/card.mjs';
-import { fingerprint } from '../resolve/fingerprint.mjs';
+import { readCachedFingerprint } from '../resolve/fingerprint-cache.mjs';
 import { rankSkills } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
@@ -101,24 +101,90 @@ function stemOf(path) {
   return base.replace(/(?:\.(?:test|spec))?\.[^.]+$/u, '').replace(/(?:_test|_spec)$/u, '');
 }
 
-function transitiveTestsFor(anchor, tests, edges, root, sortedFiles = null) {
-  const anchorStem = stemOf(anchor);
-  const direct = testsFor(anchor, tests);
-  const found = new Map(direct.map((path) => [path, 1]));
-  const reverse = new Map();
-  for (const { src, dst, kind } of edges) {
-    if (kind && kind !== 'import') continue;
-    if (src === dst) continue;
-    const list = reverse.get(dst) ?? [];
-    list.push(src);
-    reverse.set(dst, list);
+function buildTestLookup(graph, root, rawPaths, fileSet) {
+  const csrView = graph.csrView && !graph._dirtyFiles && !graph._dirtyBinding ? graph.csrView : null;
+  let edges;
+  let testPaths;
+  if (csrView) {
+    const byKey = new Map();
+    const addEdge = (src, dst) => {
+      const key = `${src}\0${dst}`;
+      if (!byKey.has(key)) byKey.set(key, { src, dst, kind: 'test', weight: 1 });
+    };
+    const isTest = (p) => isTestPath(p, root);
+    const res = csrView.testImportEdges(isTest);
+    testPaths = res.testPaths;
+    for (const { src, dst } of res.edges) addEdge(src, dst);
+    for (const p of testPaths) {
+      const src = namedSource(p, fileSet);
+      if (src) addEdge(p, src);
+    }
+    edges = [...byKey.values()].sort((a, b) => cmp(a.src, b.src) || cmp(a.dst, b.dst));
+  } else {
+    edges = testEdges({ files: rawPaths, imports: graph.edges }, { root });
+    testPaths = rawPaths.filter((p) => isTestPath(p, root));
   }
+  const directBySource = new Map();
+  for (const edge of edges) {
+    if (edge.kind !== 'test') continue;
+    let list = directBySource.get(edge.dst);
+    if (!list) { list = []; directBySource.set(edge.dst, list); }
+    list.push(edge.src);
+  }
+  for (const list of directBySource.values()) list.sort();
+
+  const testsByStem = new Map();
+  for (const p of testPaths) {
+    const stem = stemOf(p);
+    if (!stem) continue;
+    let list = testsByStem.get(stem);
+    if (!list) { list = []; testsByStem.set(stem, list); }
+    list.push(p);
+  }
+  for (const list of testsByStem.values()) list.sort(cmp);
+
+  let reverseCache = null;
+  const importersOf = csrView
+    ? (node) => csrView.importersOf(node)
+    : (node) => {
+      if (!reverseCache) {
+        reverseCache = new Map();
+        for (const { src, dst, kind } of graph.edges ?? []) {
+          if (kind && kind !== 'import') continue;
+          if (src === dst) continue;
+          let list = reverseCache.get(dst);
+          if (!list) { list = []; reverseCache.set(dst, list); }
+          list.push(src);
+        }
+      }
+      return reverseCache.get(node) ?? [];
+    };
+
+  return {
+    edges,
+    rawPaths,
+    testsByStem,
+    directFor: (node) => directBySource.get(node) ?? [],
+    importersOf,
+    hasEdge: csrView
+      ? (a, b) => (directBySource.get(a)?.includes(b) ?? false)
+        || csrView.importersOf(a).includes(b)
+        || csrView.importersOf(b).includes(a)
+      : (a, b) => testsFor(a, edges).includes(b)
+        || (graph.edges ?? []).some((e) => (e.src === a && e.dst === b) || (e.src === b && e.dst === a)),
+  };
+}
+
+function transitiveTestsFor(anchor, testCtx, root) {
+  const anchorStem = stemOf(anchor);
+  const direct = testCtx.directFor(anchor);
+  const found = new Map(direct.map((path) => [path, 1]));
   let frontier = [anchor];
   const visited = new Set(frontier);
   for (let hop = 1; hop <= 3; hop += 1) {
     const next = [];
     for (const node of frontier) {
-      for (const src of reverse.get(node) ?? []) {
+      for (const src of testCtx.importersOf(node)) {
         if (isTestPath(src, root)) {
           if (!found.has(src)) found.set(src, hop);
           continue;
@@ -126,7 +192,7 @@ function transitiveTestsFor(anchor, tests, edges, root, sortedFiles = null) {
         if (visited.has(src)) continue;
         visited.add(src);
         next.push(src);
-        for (const testPath of testsFor(src, tests)) {
+        for (const testPath of testCtx.directFor(src)) {
           if (!found.has(testPath)) found.set(testPath, hop + 1);
         }
       }
@@ -134,11 +200,9 @@ function transitiveTestsFor(anchor, tests, edges, root, sortedFiles = null) {
     frontier = next;
     if (!frontier.length) break;
   }
-  if (anchorStem && sortedFiles) {
-    for (const path of sortedFiles) {
-      if (isTestPath(path, root) && stemOf(path) === anchorStem && !found.has(path)) {
-        found.set(path, 2);
-      }
+  if (anchorStem) {
+    for (const path of testCtx.testsByStem.get(anchorStem) ?? []) {
+      if (!found.has(path)) found.set(path, 2);
     }
   }
   return [...found.entries()]
@@ -160,16 +224,19 @@ function projectByRole(role, anchors, rankedPaths, { graph, tests, include, root
     }
   };
   const anchorStems = new Set(anchors.map(stemOf).filter(Boolean));
-  const sortedFiles = graph.sortedPaths ?? (graph.sortedPaths = graph.files.map(({ path }) => path));
+  const sortedFiles = tests.rawPaths;
 
   if (role === 'tests') {
     for (const anchor of anchors) {
-      for (const testPath of transitiveTestsFor(anchor, tests, graph.edges, root, sortedFiles)) push(testPath);
+      for (const testPath of transitiveTestsFor(anchor, tests, root)) push(testPath);
     }
     for (const path of rankedPaths) if (isTestPath(path, root)) push(path);
   } else if (role === 'config') {
     const anchorSet = new Set(anchors);
-    const cochange = [...(graph.cochange ?? []), ...graph.edges.filter(({ kind }) => kind === 'cochange')]
+    const edgeCochange = graph.csrView && !graph._dirtyBinding && !graph.csrView.hasEdgeKind('cochange')
+      ? []
+      : graph.edges.filter(({ kind }) => kind === 'cochange');
+    const cochange = [...(graph.cochange ?? []), ...edgeCochange]
       .flatMap(({ src, dst, weight = 0 }) => {
         if (anchorSet.has(src)) return [{ path: dst, weight }];
         if (anchorSet.has(dst)) return [{ path: src, weight }];
@@ -215,10 +282,12 @@ function isExplicitArtifactOnlyQuery(query, role) {
 }
 
 function hasAnchorRelation(anchor, target, { tests, graph }) {
-  if (testsFor(anchor, tests).includes(target)) return true;
-  for (const edge of graph.edges ?? []) {
-    if ((edge.src === anchor && edge.dst === target) || (edge.src === target && edge.dst === anchor)) {
-      return true;
+  if (tests.hasEdge ? tests.hasEdge(anchor, target) : testsFor(anchor, tests).includes(target)) return true;
+  if (!tests.hasEdge || graph._dirtyBinding) {
+    for (const edge of graph.edges ?? []) {
+      if ((edge.src === anchor && edge.dst === target) || (edge.src === target && edge.dst === anchor)) {
+        return true;
+      }
     }
   }
   for (const edge of graph.cochange ?? []) {
@@ -413,7 +482,7 @@ function deduplicateSubtaskHubs(subtasks, metaByIndex, root) {
   }
 }
 
-async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, v4Levers = null } = {}) {
+async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, v4Levers = null, filePaths = null } = {}) {
   const queries = new Map();
   const isV4OrHigher = retrieval === 'v4' || retrieval === 'v5';
   const useRoleProjection = isV4OrHigher && (!v4Levers || v4Levers.includes('role-projection'));
@@ -449,12 +518,18 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
     }
     const role = classifyArtifactRole(task.query);
     const key = JSON.stringify([task.query, task.excludedPaths, role, v3, retrieval, v4Levers]);
-    const eligibleFiles = graph.files.filter(include);
-    const eligible = new Set(eligibleFiles.map(({ path }) => path));
+    let eligible;
+    let eligibleFiles = null;
+    if (allowed === null && excluded.size === 0 && filePaths) {
+      eligible = filePaths;
+    } else {
+      eligibleFiles = graph.files.filter(include);
+      eligible = new Set(eligibleFiles.map(({ path }) => path));
+    }
     const anchored = [...new Set(task.anchors.map(({ path }) => path))].filter((path) => eligible.has(path));
     const local = allowed === null ? graph : {
       ...graph,
-      files: eligibleFiles,
+      files: eligibleFiles ?? graph.files.filter(include),
       symbols: graph.symbols.filter(({ path }) => eligible.has(path)),
       fieldedRows: graph.fieldedRows.filter(({ ref }) => eligible.has(ref)),
     };
@@ -533,16 +608,21 @@ export async function assembleCompositeBrief({
   const effectiveV4Levers = v4Levers ?? flags?.v4Levers ?? null;
   const need = (facets) => section === null || facets.includes(section);
   const pre = flags?._preloaded;
-  const [graph, repo, registry, lessons] = await Promise.all([
+  const [graph, registry, lessons] = await Promise.all([
     pre?.graph ?? loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true, embed: flags?.embed === true }),
-    pre?.repo ?? fingerprint(root),
     pre?.registry !== undefined ? pre.registry : (need(['SKILLS', 'CAUTIONS']) ? loadRegistry(null, { ...flags, root }) : null),
     pre?.lessons !== undefined ? pre.lessons : (need(['LESSONS']) ? lessonScopes(root) : []),
   ]);
   if (graph.cold) return graph;
+  const repo = pre?.repo ?? await readCachedFingerprint(root, {
+    gitIndexStat: graph._gitIndexStat ?? null,
+    dirty: graph._worktreeChanges ?? null,
+  });
   const named = paths === null ? null : parsePathList(paths);
   const allowed = named === null ? null : new Set(named);
-  const tests = testEdges({ files: graph.files, imports: graph.edges }, { root });
+  const rawPaths = graph.csrView && !graph._dirtyFiles ? graph.csrView.paths : graph.files.map(({ path }) => path);
+  const filePaths = new Set(rawPaths);
+  const tests = buildTestLookup(graph, root, rawPaths, filePaths);
   const bound = bindSubtaskAnchors(parts, graph, { paths: named, scopes: repo.manifest?.work?.scopes });
   const ranked = await retrieveSubtasks(root, graph, bound, allowed, tests, {
     v3: isV3,
@@ -550,12 +630,12 @@ export async function assembleCompositeBrief({
     embed: flags?.embed === true,
     allowRemote: flags?.allowRemote === true,
     v4Levers: effectiveV4Levers,
+    filePaths,
   });
   const { kind, tasks, obligations } = classifySubtaskIntents(clusterSubtasks(ranked));
   const basis = tasks.length > 1 ? 'the widest kind across ' + tasks.length + ' subtasks' : tasks[0]?.intent?.basis ?? 'no positive action';
   const plan = orderSubtasks(tasks, graph);
   const { lanes, overlaps, lines } = subtaskLanes(tasks);
-  const filePaths = new Set(graph.files.map(({ path }) => path));
   const card = need(['COMMANDS', 'DECISIONS']) ? await commandCard({ root, manifest: repo.manifest, stack: repo.stack, facts: repo.facts }) : { lines: [] };
   const scope = named ?? [...new Set(tasks.flatMap(({ anchors }) => anchors.map(({ path }) => path)))].sort(cmp);
   const candidates = candidatePool(section, tasks.length > 1);
@@ -575,14 +655,18 @@ export async function assembleCompositeBrief({
     }
   }
 
+  const likelyPaths = new Set(tasks.flatMap(({ files }) => files.map(({ path }) => path)));
+  const useCsrSyms = Boolean(graph.csrView && !graph._dirtySymbols);
+  const scopedSymbols = useCsrSyms ? graph.csrView.symbolsForPaths(likelyPaths) : graph.symbols;
   const symbols = new Map();
-  for (const symbol of graph.symbols) {
+  for (const symbol of scopedSymbols) {
     const bucket = symbols.get(symbol.path) ?? [];
     bucket.push(symbol);
     symbols.set(symbol.path, bucket);
   }
-  const entrypoints = symbolEntrypoints(graph.symbolGraph?.edges ?? []);
-  const likelyPaths = new Set(tasks.flatMap(({ files }) => files.map(({ path }) => path)));
+  const entrypoints = graph.csrView && !graph._dirtyBinding
+    ? graph.csrView.symbolEntrypointsForPaths(likelyPaths)
+    : symbolEntrypoints(graph.symbolGraph?.edges ?? []);
   const liveScopes = scopeSpans ? await resolveLiveScopes(root, [...likelyPaths], graph) : new Map();
   const pathScopes = new Map();
   const selected = need(['DECISIONS', 'CAUTIONS'])
@@ -591,6 +675,9 @@ export async function assembleCompositeBrief({
       files: filePaths,
       commands: new Set([...card.lines.map((line) => line.command), ...commands]),
       task,
+      cachedSignals: repo.signals,
+      graphTree: graph.basis?.index?.tree ?? null,
+      dirtyPaths: Array.isArray(graph._worktreeChanges) ? graph._worktreeChanges : null,
     })
     : null;
   const recordById = new Map();
@@ -619,7 +706,7 @@ export async function assembleCompositeBrief({
   }
   const byId = new Map(tasks.map((row) => [row.id, row]));
 
-  const sortedFilePaths = [...filePaths].sort(cmp);
+  const skillTree = rawPaths;
   for (const subject of tasks) {
     const id = subject.id;
     const likely = subject.files.map(({ path }) => path);
@@ -650,7 +737,7 @@ export async function assembleCompositeBrief({
           return variants;
         },
       );
-      const reachable = isTestPath(path, root) ? [path] : transitiveTestsFor(path, tests, graph.edges, root, sortedFilePaths);
+      const reachable = isTestPath(path, root) ? [path] : transitiveTestsFor(path, tests, root);
       if (reachable.length) add('TESTS', path, (ids) => compactTestLine(path, reachable, { subtasks: ids }), id, weight);
       else if (index === 0) add('CAUTIONS', 'test:' + path, 'No direct test recorded for ' + path, id, 0.5);
 
@@ -669,7 +756,7 @@ export async function assembleCompositeBrief({
     const registrySkills = Array.isArray(registry?.registry?.skills) ? registry.registry.skills : [];
     if (registrySkills.length) {
       const evidence = rankSkills(registrySkills, {
-        repoStack: repo.signals, taskTokens: tokenize(subject.query), paths: likely, tree: [...filePaths],
+        repoStack: repo.signals, taskTokens: tokenize(subject.query), paths: likely, tree: skillTree,
       });
       for (const row of evidence.selected.filter(({ skill }) => !skill.deferred).slice(0, 2)) {
         add('SKILLS', row.skill.name, row.skill.name + ' — ' + row.skill.bytes + ' B', id, 1);

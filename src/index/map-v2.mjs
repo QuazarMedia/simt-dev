@@ -4,13 +4,14 @@ import { cmp } from '../util/sort.mjs';
 import { symbolKey, symbolNodePaths } from './bind.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from './bm25f.mjs';
 import {
-  formatChannelNatsExplain, fuseCalibratedChannels, readCalibrationState,
+  formatChannelNatsExplain, fuseCalibratedChannels,
 } from './calibrate.mjs';
-import { applyGamRanker, readRankerState } from './ranker.mjs';
+import { applyGamRanker } from './ranker.mjs';
+import { readRankerSupportBatch } from './ranker-guard.mjs';
 import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
 import { directionalGraph, expandDirectional } from './directional.mjs';
 import { diversifyRankedList } from './diversify.mjs';
-import { applySetCompletion, completeChangeSet, readChangeGrammar } from './change-grammar.mjs';
+import { applySetCompletion, completeChangeSet } from './change-grammar.mjs';
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
 import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-read.mjs';
 import { searchCommitWalk } from './commit-walk.mjs';
@@ -726,9 +727,12 @@ export async function rankMapV2(root, graph, task, {
         })
         : []))
       : null);
-  const grammarPromise = leverOn('change-grammar')
-    ? (Array.isArray(grammarRows) ? Promise.resolve(grammarRows) : readChangeGrammar(root))
-    : null;
+  const needGrammar = leverOn('change-grammar') && !Array.isArray(grammarRows);
+  const needCalibration = leverOn('calibrated-fusion') && calibration === undefined;
+  const needRanker = (leverOn('gam-ranker') || leverOn('res-lambda-gam') || leverOn('phase-fusion')) && ranker === undefined;
+  const supportBatchPromise = (needGrammar || needCalibration || needRanker)
+    ? readRankerSupportBatch(root, { needGrammar, needCalibration, needRanker })
+    : Promise.resolve({ grammar: [], calibration: null, ranker: null });
   const hitsPromise = hitsWalk
     ? (graph.hits ? Promise.resolve(graph.hits) : readFileHits(root))
     : null;
@@ -739,21 +743,18 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitIrResult, commitWalkHits, translationHits, codeLsaHits, loadedGrammar, rawHits, loadedCalibration, loadedRanker] = await Promise.all([
+  const [nativePartners, commitIrResult, commitWalkHits, translationHits, codeLsaHits, rawHits, supportBatch] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
     commitIrPromise ?? Promise.resolve(useCommitSeeds ? { hits: [], seeds: [] } : []),
     commitWalkPromise ?? Promise.resolve([]),
     translationPromise ?? Promise.resolve([]),
     codeLsaPromise ?? Promise.resolve([]),
-    grammarPromise ?? Promise.resolve([]),
     hitsPromise ?? Promise.resolve(null),
-    leverOn('calibrated-fusion')
-      ? (calibration !== undefined ? Promise.resolve(calibration) : readCalibrationState(root))
-      : Promise.resolve(null),
-    leverOn('gam-ranker') || leverOn('res-lambda-gam') || leverOn('phase-fusion')
-      ? (ranker !== undefined ? Promise.resolve(ranker) : readRankerState(root))
-      : Promise.resolve(null),
+    supportBatchPromise,
   ]);
+  const loadedGrammar = Array.isArray(grammarRows) ? grammarRows : supportBatch.grammar;
+  const loadedCalibration = calibration !== undefined ? calibration : supportBatch.calibration;
+  const loadedRanker = ranker !== undefined ? ranker : supportBatch.ranker;
   const commitHits = Array.isArray(commitIrResult) ? commitIrResult : (commitIrResult?.hits ?? []);
   let hitsMap = rawHits;
   if (hitsWalk && (!hitsMap || !hitsMap.size) && (cleanCsr ? cleanCsr.fileCount : graph.files?.length)) {

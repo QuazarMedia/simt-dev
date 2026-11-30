@@ -399,6 +399,48 @@ export function createCsrView({
       }
       return out;
     },
+    importersOf(targetPath) {
+      const importKindId = meta.edgeKinds.indexOf('import');
+      if (importKindId === -1) return [];
+      const dst = pathToId.get(targetPath);
+      if (dst === undefined) return [];
+      ensureIncoming();
+      const out = [];
+      for (let p = cachedInOffsets[dst]; p < cachedInOffsets[dst + 1]; p += 1) {
+        const src = cachedInSources[p];
+        if (src === dst) continue;
+        for (let idx = edgeOffsets[src]; idx < edgeOffsets[src + 1]; idx += 1) {
+          if (edgeKindIds[idx] === importKindId && edgeTargets[idx] === dst) {
+            out.push(paths[src]);
+            break;
+          }
+        }
+      }
+      return out;
+    },
+    testImportEdges(isTestFn) {
+      const importKindId = meta.edgeKinds.indexOf('import');
+      const testPaths = [];
+      const isTestById = new Uint8Array(N);
+      for (let i = 0; i < N; i += 1) {
+        if (isTestFn(paths[i])) {
+          isTestById[i] = 1;
+          testPaths.push(paths[i]);
+        }
+      }
+      if (importKindId === -1) return { edges: [], testPaths };
+      const edges = [];
+      for (let src = 0; src < N; src += 1) {
+        if (!isTestById[src]) continue;
+        const srcPath = paths[src];
+        for (let idx = edgeOffsets[src]; idx < edgeOffsets[src + 1]; idx += 1) {
+          if (edgeKindIds[idx] !== importKindId) continue;
+          const dst = edgeTargets[idx];
+          if (dst < N && !isTestById[dst]) edges.push({ src: srcPath, dst: paths[dst] });
+        }
+      }
+      return { edges, testPaths };
+    },
     filesArray() {
       if (!cachedFiles) {
         cachedFiles = new Array(N);

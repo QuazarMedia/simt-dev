@@ -294,17 +294,21 @@ export async function readRankerSupportBatch(root, {
     if (needCalibration || needRanker) {
       try {
         const rows = db.prepare(
-          "select key, value from learning_state where key in ('calibration_v4', 'ranker_adoption_v4', 'ranker_v4')",
+          "select key, value from learning_state where key in ('calibration_v4', 'cal_adoption_v4', 'ranker_adoption_v4', 'ranker_v4')",
         ).all();
         const byKey = new Map(rows.map((r) => [r.key, r.value]));
         const rawAdoption = byKey.get('ranker_adoption_v4');
         const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
         if (needCalibration) {
           const rawCal = byKey.get('calibration_v4');
+          const rawCalAdoption = byKey.get('cal_adoption_v4');
           if (rawCal) {
             const model = JSON.parse(rawCal);
-            const adopted = adoption ? adoption.adopted === 1 || adoption.adopted === true : Boolean(model.adopted);
-            calibration = { model, adopted };
+            const calAdoption = rawCalAdoption ? JSON.parse(rawCalAdoption) : null;
+            const adopted = calAdoption
+              ? (calAdoption.adopted === 1 || calAdoption.adopted === true)
+              : Boolean(model.adopted);
+            calibration = { model, adopted, adoption: calAdoption };
           }
         }
         if (needRanker) {

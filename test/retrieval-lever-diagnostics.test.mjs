@@ -21,7 +21,7 @@ import { assembleBrief } from '../src/brief/assemble.mjs';
 import { readConformalState } from '../src/brief/conformal.mjs';
 import { MAX_EXACT_ITEMS } from '../src/brief/exact-pack.mjs';
 import { packSubmodular } from '../src/brief/submodular.mjs';
-import { fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
+import { evaluateCalibrationAdoption, fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
 import { runCcaeExpansionSync } from '../src/index/ccae.mjs';
 import { completeChangeSet } from '../src/index/change-grammar.mjs';
 import { buildCodeLsa, queryCodeLsa } from '../src/index/code-lsa.mjs';
@@ -284,9 +284,9 @@ test('LF07(fix): change-grammar damps meta-docs & vrisker normalizes cvarGain in
   assert.ok(div.diversified.every((d) => d.cvarGain >= 0 && d.cvarGain <= 1));
 });
 
-test('LF08(diag): calibrated-fusion drops .score from output rows', () => {
-  const examples = Array.from({ length: 12 }, (_, idx) => {
-    const fold = idx < 8 ? 'train' : 'holdout';
+test('LF08(fix): calibrated-fusion preserves .score, continuous margins, damps duplicate families, and gates independently', () => {
+  const examples = Array.from({ length: 24 }, (_, idx) => {
+    const fold = idx < 16 ? 'train' : 'holdout';
     const oofFold = fold === 'train' ? idx % 4 : null;
     return {
       fold,
@@ -301,12 +301,14 @@ test('LF08(diag): calibrated-fusion drops .score from output rows', () => {
       ],
     };
   });
-  const cal = fitChannelCalibration(examples);
+  const cal = fitChannelCalibration(examples, { channels: ['bm25f'] });
   const fused = fuseCalibratedChannels([
     { id: 'bm25f', weight: 2.35, items: [{ path: 'src/a.mjs', score: 10 }, { path: 'src/b.mjs', score: 2 }] },
   ], cal, { adopted: true });
-  // Pre-LF08: calibrated-fusion drops .score from output rows.
-  assert.equal(fused.ranked[0].score, undefined);
+  assert.equal(fused.ranked[0].score, 10);
+  assert.equal(fused.ranked[1].score, 2);
+  const adopt = evaluateCalibrationAdoption(examples, cal, { channels: ['bm25f'] });
+  assert.equal(adopt.adopted, 1);
 });
 
 test('LF09(diag): phase-fusion caps bm25f maxPhi at 1.6 and lets weak multi-family consensus beat rank-1 lead', () => {

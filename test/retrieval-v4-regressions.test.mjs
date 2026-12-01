@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 import { assembleBrief } from '../src/brief/assemble.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS, scoreFtsBm25F } from '../src/index/bm25f.mjs';
-import { RANKER_ADOPTION_KEY } from '../src/index/calibrate.mjs';
+import { CALIBRATION_ADOPTION_KEY, CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY, fitChannelCalibration } from '../src/index/calibrate.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
@@ -323,4 +323,41 @@ test('LF02: +two-stage preserves v3 quadratic kindPrior suppression against meta
   const v3Doc = v3.evidence.find((e) => e.path === 'docs/plans/0001-session.md')?.channels?.bm25f?.score ?? 0;
   const tsDoc = twoStageOnly.evidence.find((e) => e.path === 'docs/plans/0001-session.md')?.channels?.bm25f?.score ?? 0;
   assert.ok(Math.abs(tsDoc - v3Doc) < 1e-6, `expected meta-doc score parity with v3 (${v3Doc}), got ${tsDoc}`);
+});
+
+test('LF08: v4 calibrated-fusion honors independent cal_adoption_v4 and preserves .score & top-1 margin', async () => {
+  const root = await stagePlan0008RegressionFixture('lf08-cal-v4-');
+  const examples = Array.from({ length: 24 }, (_, idx) => ({
+    fold: idx < 16 ? 'train' : 'holdout',
+    oofFold: idx < 16 ? idx % 4 : null,
+    positives: ['src/parser.mjs'],
+    channelQpp: { bm25f: { phi: 1.0 } },
+    candidates: [
+      { path: 'src/parser.mjs', label: 1, baseScore: 3, channels: { bm25f: { rank: 1, score: 10 } } },
+      { path: 'src/scheduler.mjs', label: 0, baseScore: 1, channels: { bm25f: { rank: 2, score: 2 } } },
+    ],
+  }));
+  const model = fitChannelCalibration(examples, { channels: ['bm25f'] });
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    db.exec(LEARNING_STATE_DDL);
+    writeLearningState(db, CALIBRATION_STATE_KEY, model);
+    writeLearningState(db, RANKER_ADOPTION_KEY, { adopted: 0 });
+    writeLearningState(db, CALIBRATION_ADOPTION_KEY, { adopted: 1 });
+  } finally {
+    db.close();
+  }
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true, cochange: true });
+  const res = await rankMapV2(root, graph, 'parseTokenStream', {
+    retrieval: 'v4',
+    commitIr: true,
+    conceptMap: true,
+    qppFusion: true,
+    sdm: true,
+    hitsWalk: true,
+    explain: true,
+  });
+  assert.equal(res.ranked[0].path, 'src/parser.mjs');
+  assert.ok(typeof res.ranked[0].score === 'number' && res.ranked[0].score > 0);
+  assert.ok(res.evidence[0].natsExplain.includes('nats'));
 });

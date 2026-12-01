@@ -3,7 +3,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { runCcaeExpansion, selectConsensusAnchors } from '../src/index/ccae.mjs';
+import { runCcaeExpansion, runCcaeExpansionSync, selectConsensusAnchors } from '../src/index/ccae.mjs';
+import { buildV4ChannelRegistry } from '../src/index/channels.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
@@ -110,4 +111,140 @@ test('CCAE zero-drift test leaves confident rank-1 untouched and emits explain m
   assert.equal(res.ranked[0].path, 'src/exact.mjs');
   assert.ok(Array.isArray(res.feedback.ccaeAnchors));
   assert.ok(Array.isArray(res.feedback.ccaeTerms));
+});
+
+test('CCAE enforces multi-anchor support>=2, meta-doc exclusion, monotonic 1-cLex channel weight, and directLex/scope suppression', async () => {
+  const rows = [
+    {
+      ref: 'docs/plans/0001-plan.md',
+      path_tokens: 'docs plans 0001 plan md',
+      symbol_names: 'planToken sharedToken',
+      qual_names: '',
+      headings: 'planToken sharedToken',
+      body: 'planToken sharedToken',
+      invocations: '',
+      string_literals: '',
+    },
+    {
+      ref: 'src/a.mjs',
+      path_tokens: 'src a mjs',
+      symbol_names: 'sharedQuota uniqueFromA',
+      qual_names: '',
+      headings: '',
+      body: 'sharedQuota uniqueFromA',
+      invocations: '',
+      string_literals: '',
+    },
+    {
+      ref: 'src/b.mjs',
+      path_tokens: 'src b mjs',
+      symbol_names: 'sharedQuota uniqueFromB',
+      qual_names: '',
+      headings: '',
+      body: 'sharedQuota uniqueFromB',
+      invocations: '',
+      string_literals: '',
+    },
+    {
+      ref: 'src/target.mjs',
+      path_tokens: 'src target mjs',
+      symbol_names: 'applySharedQuota',
+      qual_names: '',
+      headings: '',
+      body: 'sharedQuota handler',
+      invocations: '',
+      string_literals: '',
+    },
+  ];
+
+  // 1. Meta-doc anchors excluded for code intent, retained for docs intent
+  const metaCode = selectConsensusAnchors({
+    bm25fHits: [{ path: 'docs/plans/0001-plan.md', score: 1.0 }],
+    commitWalkHits: [{ path: 'docs/plans/0001-plan.md', score: 0.9 }],
+    intent: 'bugfix',
+  });
+  assert.equal(metaCode.anchors.includes('docs/plans/0001-plan.md'), false);
+  const metaDocs = selectConsensusAnchors({
+    bm25fHits: [{ path: 'docs/plans/0001-plan.md', score: 1.0 }],
+    commitWalkHits: [{ path: 'docs/plans/0001-plan.md', score: 0.9 }],
+    intent: 'docs',
+  });
+  assert.equal(metaDocs.anchors.includes('docs/plans/0001-plan.md'), true);
+
+  // 2. Multi-anchor requires support >= 2 (uniqueFromA/uniqueFromB filtered out, sharedQuota kept)
+  const lowMargin = runCcaeExpansionSync('prevent burst spike', {
+    bm25fHits: [{ path: 'src/a.mjs', score: 1.0 }, { path: 'src/b.mjs', score: 0.98 }],
+    commitWalkHits: [{ path: 'src/a.mjs', score: 0.8 }, { path: 'src/b.mjs', score: 0.7 }],
+    codeLsaHits: [{ path: 'src/a.mjs', score: 0.7 }, { path: 'src/b.mjs', score: 0.6 }],
+    allFtsRows: rows,
+  });
+  assert.ok(lowMargin.ccaeAnchors.length >= 2);
+  assert.ok(lowMargin.ccaeTerms.includes('sharedquota'));
+  assert.equal(lowMargin.ccaeTerms.includes('uniquefroma'), false);
+  assert.equal(lowMargin.ccaeTerms.includes('uniquefromb'), false);
+
+  // 3. Monotonic weight scaling with 1 - cLex and propagation into channels.mjs
+  const midMargin = runCcaeExpansionSync('prevent burst spike', {
+    bm25fHits: [{ path: 'src/a.mjs', score: 1.0 }, { path: 'src/b.mjs', score: 0.85 }],
+    commitWalkHits: [{ path: 'src/a.mjs', score: 0.8 }, { path: 'src/b.mjs', score: 0.7 }],
+    codeLsaHits: [{ path: 'src/a.mjs', score: 0.7 }, { path: 'src/b.mjs', score: 0.6 }],
+    allFtsRows: rows,
+  });
+  assert.ok(lowMargin.weight > midMargin.weight);
+  assert.ok(midMargin.weight > 0);
+  // Hit scores are unscaled raw BM25F scores; channels.mjs scales the channel weight instead
+  assert.equal(lowMargin.hits[0].score, midMargin.hits[0].score);
+
+  const registry = buildV4ChannelRegistry();
+  const evalBase = {
+    tier1: [],
+    tier2: [],
+    exact: [],
+    effectiveLexical: [],
+    stems: [],
+    fileGraph: { resolver: [], pagerank: [] },
+    directional: false,
+    directionalHits: [],
+    commitHits: [],
+    commitWalkHits: [],
+    translationHits: [],
+    codeLsaHits: [],
+    couplingHits: [],
+    embeddingHits: [],
+    paths: new Set(['src/a.mjs', 'src/b.mjs', 'src/target.mjs']),
+  };
+  const evalLow = await registry.evaluate({ ...evalBase, ccaeHits: lowMargin.hits, ccaeWeight: lowMargin.weight });
+  const evalMid = await registry.evaluate({ ...evalBase, ccaeHits: midMargin.hits, ccaeWeight: midMargin.weight });
+  const ccaeChanLow = evalLow.lists.find((l) => l.id === 'ccae');
+  const ccaeChanMid = evalMid.lists.find((l) => l.id === 'ccae');
+  assert.ok(ccaeChanLow && ccaeChanMid);
+  assert.ok(Math.abs(ccaeChanLow.weight - 0.70 * lowMargin.weight) < 1e-6);
+  assert.ok(ccaeChanLow.weight > ccaeChanMid.weight);
+
+  // 4. Suppression on directLexMatch, hasScope, or top1Margin >= 0.25
+  const suppressedLex = runCcaeExpansionSync('prevent burst spike', {
+    bm25fHits: [{ path: 'src/a.mjs', score: 1.0 }, { path: 'src/b.mjs', score: 0.98 }],
+    commitWalkHits: [{ path: 'src/a.mjs', score: 0.8 }, { path: 'src/b.mjs', score: 0.7 }],
+    allFtsRows: rows,
+    directLexMatch: true,
+  });
+  assert.equal(suppressedLex.hits.length, 0);
+  assert.equal(suppressedLex.weight, 0);
+
+  const suppressedScope = runCcaeExpansionSync('fix(rate): prevent burst spike', {
+    bm25fHits: [{ path: 'src/a.mjs', score: 1.0 }, { path: 'src/b.mjs', score: 0.98 }],
+    commitWalkHits: [{ path: 'src/a.mjs', score: 0.8 }, { path: 'src/b.mjs', score: 0.7 }],
+    allFtsRows: rows,
+    hasScope: true,
+  });
+  assert.equal(suppressedScope.hits.length, 0);
+  assert.equal(suppressedScope.weight, 0);
+
+  const suppressedMargin = runCcaeExpansionSync('prevent burst spike', {
+    bm25fHits: [{ path: 'src/a.mjs', score: 1.0 }, { path: 'src/b.mjs', score: 0.70 }],
+    commitWalkHits: [{ path: 'src/a.mjs', score: 0.8 }, { path: 'src/b.mjs', score: 0.7 }],
+    allFtsRows: rows,
+  });
+  assert.equal(suppressedMargin.hits.length, 0);
+  assert.equal(suppressedMargin.weight, 0);
 });

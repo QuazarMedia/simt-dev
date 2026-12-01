@@ -894,7 +894,15 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
 
     const exactAnchor = [...entities.anchors.values()].some((hits) =>
       hits.some(({ kind, quoted }) => kind === 'path' || kind === 'suffix' || kind === 'qualified-symbol' || quoted === true));
-    const ccaeResult = !exactAnchor
+    const hasScope = /^[a-z]+\([^)]+\):/i.test(String(query ?? '').trim());
+    const nonMetaLex = intent === 'docs' ? effectiveLexical : effectiveLexical.filter(({ path }) => !isMeta(path));
+    const lexCheck = nonMetaLex.length ? nonMetaLex : effectiveLexical;
+    const topLexPaths = new Set(lexCheck.slice(0, 5).map(({ path }) => path));
+    const directLexMatch = (hasScope && stems.length > 0) || (topLexPaths.size > 0 && (
+      stems.slice(0, 5).some(({ path }) => topLexPaths.has(path))
+      || fileGraph.resolver.slice(0, 5).some(({ path }) => topLexPaths.has(path))
+    ));
+    const ccaeResult = !exactAnchor && !hasScope && !directLexMatch
       ? runCcaeExpansionSync(query, {
         bm25fHits: effectiveLexical,
         entityHits: exact,
@@ -908,20 +916,26 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         stats: staticCtx.stats,
         allowPath,
         translationRows: checkpoint.translationModel,
+        exactAnchor,
+        hasScope,
+        directLexMatch,
+        intent,
+        isMeta,
         scoreExpandedQuery: (expandedQuery, termWeightMap) => staticCtx.scoreFieldSubset(
           fieldQueryTokenRoles(expandedQuery),
           V3_FIELD_INDICES,
           { allowedSet, termWeights: termWeightMap, limit: 200 },
         ),
       })
-      : { hits: [] };
+      : { hits: [], weight: 0 };
 
-    const hasScope = /^[a-z]+\([^)]+\):/i.test(String(query ?? '').trim());
     const lists = [
       ...(tier1.length ? [{ id: 'entity', qppId: 'entity', weight: 3, items: tier1 }] : []),
       ...(tier2.length ? [{ id: 'entity', qppId: tier1.length ? 'entity_tier2' : 'entity', weight: 0.35, items: tier2 }] : []),
       ...(effectiveLexical.length ? [{ id: 'bm25f', weight: 2.35, items: effectiveLexical }] : []),
-      ...(ccaeResult.hits.length ? [{ id: 'ccae', weight: 0.70, maxPhi: 1.0, items: ccaeResult.hits }] : []),
+      ...(ccaeResult.hits.length && (ccaeResult.weight ?? 0) > 0
+        ? [{ id: 'ccae', weight: 0.70 * ccaeResult.weight, maxPhi: 1.0, items: ccaeResult.hits }]
+        : []),
       ...(stems.length ? [{ id: 'stem', weight: hasScope ? 1.6 : 0.70, items: stems }] : []),
       ...(fileGraph.resolver.length ? [{ id: 'resolver', weight: 0.65, items: fileGraph.resolver }] : []),
       ...(fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),

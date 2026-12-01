@@ -26,9 +26,21 @@ test('selectiveExpansionWeights maps NQC and P_hat monotonically to [0, w_max]',
   assert.equal(calibrated.pTop1, 0.8);
   assert.ok(Math.abs(calibrated.prfWeight - 0.06) < 1e-6);
   assert.ok(Math.abs(calibrated.conceptWeight - 0.07) < 1e-6);
+
+  const marginBlocked = selectiveExpansionWeights(0.42, { top1Margin: 0.30 });
+  assert.equal(marginBlocked.prfWeight, 0);
+  assert.equal(marginBlocked.conceptWeight, 0);
+
+  const scopeBlocked = selectiveExpansionWeights(0.0, { hasScope: true });
+  assert.equal(scopeBlocked.prfWeight, 0);
+  assert.equal(scopeBlocked.conceptWeight, 0);
+
+  const lexAtten = selectiveExpansionWeights(0.0, { top1Probability: 0.1, directLexMatch: true });
+  assert.ok(Math.abs(lexAtten.prfWeight - (0.3 * 0.9 * 0.25)) < 1e-6);
+  assert.ok(Math.abs(lexAtten.conceptWeight - (0.35 * 0.9 * 0.25)) < 1e-6);
 });
 
-test('v4 graded expansion reaches PRF and concept map despite directLexMatch while exact anchors still block', async () => {
+test('v4 graded expansion reaches PRF and concept map on unscoped directLexMatch with 0.25x attenuation while hasScope and exact anchors block', async () => {
   const root = await tempDir('selective-exp-');
   const files = {
     'package.json': '{"name":"selective-fixture","type":"module"}\n',
@@ -59,9 +71,10 @@ test('v4 graded expansion reaches PRF and concept map despite directLexMatch whi
     { prose_term: 'login', code_term: 'jwt', ppmi: 2.1, support: 3 },
     { prose_term: 'timeout', code_term: 'ttl', ppmi: 1.9, support: 3 },
   ];
-  const task = 'fix(auth): login timeout renewal';
+  const scopedTask = 'fix(auth): login timeout renewal';
+  const task = 'login timeout renewal';
 
-  const v3Result = await rankMapV2(root, graph, task, {
+  const v3Result = await rankMapV2(root, graph, scopedTask, {
     commitIr: true,
     conceptMap: true,
     conceptRows,
@@ -71,6 +84,19 @@ test('v4 graded expansion reaches PRF and concept map despite directLexMatch whi
   });
   assert.equal(v3Result.feedback.reason, 'direct-lexical');
   assert.equal(v3Result.feedback.conceptExpansions.length, 0);
+
+  const v4Scoped = await rankMapV2(root, graph, scopedTask, {
+    commitIr: true,
+    conceptMap: true,
+    conceptRows,
+    qppFusion: true,
+    sdm: true,
+    hitsWalk: true,
+    retrieval: 'v4',
+    top1Probability: 0.1,
+  });
+  assert.equal(v4Scoped.feedback.expansion.length, 0);
+  assert.equal(v4Scoped.feedback.conceptExpansions.length, 0);
 
   const v4Uncertain = await rankMapV2(root, graph, task, {
     commitIr: true,
@@ -85,7 +111,7 @@ test('v4 graded expansion reaches PRF and concept map despite directLexMatch whi
   assert.ok(v4Uncertain.feedback.conceptExpansions.length > 0);
   assert.ok(v4Uncertain.feedback.expansion.length > 0);
   const weightSumUncertain = v4Uncertain.feedback.expansion.reduce((s, e) => s + e.weight, 0);
-  assert.ok(Math.abs(weightSumUncertain - 0.27) < 1e-4);
+  assert.ok(Math.abs(weightSumUncertain - 0.0675) < 1e-4);
 
   const v4Confident = await rankMapV2(root, graph, task, {
     commitIr: true,
@@ -99,7 +125,7 @@ test('v4 graded expansion reaches PRF and concept map despite directLexMatch whi
   });
   const weightSumConfident = v4Confident.feedback.expansion.reduce((s, e) => s + e.weight, 0);
   assert.ok(weightSumConfident < weightSumUncertain);
-  assert.ok(Math.abs(weightSumConfident - 0.06) < 1e-4);
+  assert.ok(Math.abs(weightSumConfident - 0.015) < 1e-4);
 
   // Exact anchors (path, quoted entity) still block expansion completely under v4.
   for (const anchored of ['update src/auth/renew.mjs for timeout', 'fix `checkLoginTimeout` renewal']) {

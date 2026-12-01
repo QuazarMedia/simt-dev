@@ -8,10 +8,11 @@ import { cmp } from '../util/sort.mjs';
 import { computeQppMetrics } from './qpp.mjs';
 
 const EPS = 1e-9;
-const DEFAULT_KAPPA = 15;
 const CONFIDENT_FAMILY_PHI = 0.70;
-const FAMILY_TOP_K = 25;
+const FAMILY_TOP_K = 10;
 const CONSENSUS_ALPHA = 0.14;
+const FAMILY_RESIDUAL_WEIGHT = 0.35;
+const LEX_MARGIN_ATTEN_THRESHOLD = 0.35;
 const DBSF_TOP_M = 30;
 
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
@@ -35,9 +36,9 @@ export const CHANNEL_FAMILY = Object.freeze({
 });
 
 export const PHASE_MAX_PHI = Object.freeze({
-  bm25f: 1.6,
-  entity: 1.5,
-  stem: 1.4,
+  bm25f: 2.0,
+  entity: 2.0,
+  stem: 2.0,
   commit_ir: 1.4,
   code_lsa: 1.25,
   translation: 1.15,
@@ -48,24 +49,24 @@ export const PHASE_MAX_PHI = Object.freeze({
   coupling: 1.0,
   pagerank: 1.0,
   resolver: 1.0,
-  ccae: 1.0,
+  ccae: 0.9,
 });
 
 export const PHASE_LAMBDA = Object.freeze({
-  bm25f: 0.55,
-  commit_ir: 0.55,
-  code_lsa: 0.55,
-  translation: 0.55,
-  embedding: 0.55,
-  hyper_walk: 0.35,
-  commit_walk: 0.35,
-  directional: 0.35,
-  pagerank: 0.35,
-  coupling: 0.35,
-  entity: 0.25,
-  stem: 0.25,
-  resolver: 0.25,
-  ccae: 0.25,
+  bm25f: 0.75,
+  commit_ir: 0.75,
+  code_lsa: 0.75,
+  translation: 0.75,
+  embedding: 0.75,
+  hyper_walk: 0.70,
+  commit_walk: 0.70,
+  directional: 0.55,
+  pagerank: 0.50,
+  coupling: 0.50,
+  entity: 0.55,
+  stem: 0.55,
+  resolver: 0.50,
+  ccae: 0.50,
 });
 
 export function channelFamilyOf(id) {
@@ -108,15 +109,14 @@ export function dbsfNormalizeScore(score, stats) {
 }
 
 export function fusePhaseChannels(lists, {
-  kappa = DEFAULT_KAPPA,
   consensusAlpha = CONSENSUS_ALPHA,
   familyTopK = FAMILY_TOP_K,
   confidentPhi = CONFIDENT_FAMILY_PHI,
   familyWeights = null,
 } = {}) {
-  const fused = new Map();
+  const docFamilyChannels = new Map();
   const bestScore = new Map();
-  const docFamilies = new Map();
+  const docFamilyWeights = new Map();
   const docChannelExplain = new Map();
   const channelStats = {};
 
@@ -132,7 +132,7 @@ export function fusePhaseChannels(lists, {
     if (!(effectiveBaseWeight > 0)) continue;
 
     const maxPhi = list.maxPhi ?? PHASE_MAX_PHI[id] ?? 1.25;
-    const lambda = list.lambda ?? PHASE_LAMBDA[id] ?? 0.40;
+    const lambda = list.lambda ?? PHASE_LAMBDA[id] ?? 0.50;
     const rawQpp = computeQppMetrics(items, effectiveBaseWeight);
     const phi = clamp(0.25, maxPhi, rawQpp.phi);
     const effectiveWeight = round6(effectiveBaseWeight * phi);
@@ -149,6 +149,7 @@ export function fusePhaseChannels(lists, {
 
     const rawScores = items.map((entry, idx) => extractItemScore(entry, idx));
     const stats = dbsfClipStats(rawScores);
+    const maxRawScore = rawScores.reduce((m, s) => (s > m ? s : m), 0);
 
     for (let i = 0; i < items.length; i += 1) {
       const entry = items[i];
@@ -156,20 +157,34 @@ export function fusePhaseChannels(lists, {
       if (!path) continue;
 
       const rawScore = rawScores[i];
-      const normScore = dbsfNormalizeScore(rawScore, stats);
-      const rankKernel = (kappa + 1) / (kappa + (i + 1));
+      const dbsfTop30 = dbsfNormalizeScore(rawScore, stats);
+      const rawRatio = maxRawScore > 0 ? clamp(0, 1, rawScore / maxRawScore) : 0;
+      const normScore = 0.65 * rawRatio + 0.35 * dbsfTop30;
+      const rankKernel = 1 / (1 + i / 4);
       const utility = lambda * normScore + (1 - lambda) * rankKernel;
       const contrib = effectiveBaseWeight * phi * utility;
 
-      fused.set(path, (fused.get(path) ?? 0) + contrib);
+      let famMap = docFamilyChannels.get(path);
+      if (!famMap) {
+        famMap = new Map();
+        docFamilyChannels.set(path, famMap);
+      }
+      let chMap = famMap.get(family);
+      if (!chMap) {
+        chMap = new Map();
+        famMap.set(family, chMap);
+      }
+      chMap.set(id, (chMap.get(id) ?? 0) + contrib);
 
       if (i < familyTopK && phi >= confidentPhi) {
-        let fams = docFamilies.get(path);
+        const rankWeight = 1 / (1 + i / 3);
+        let fams = docFamilyWeights.get(path);
         if (!fams) {
-          fams = new Set();
-          docFamilies.set(path, fams);
+          fams = new Map();
+          docFamilyWeights.set(path, fams);
         }
-        fams.add(family);
+        const prevW = fams.get(family) ?? 0;
+        if (rankWeight > prevW) fams.set(family, rankWeight);
       }
 
       if (typeof entry === 'object' && entry !== null && typeof entry.score === 'number' && Number.isFinite(entry.score)) {
@@ -200,16 +215,51 @@ export function fusePhaseChannels(lists, {
     }
   }
 
+  // Aggregate within each orthogonal family using max_contrib + 0.35 * sum(remaining_contribs)
+  // and measure F_lex top-1 margin to gate consensus amplification when lexical head is decisive.
+  const docAgg = new Map();
+  const lexEnergies = [];
+  for (const [path, famMap] of docFamilyChannels) {
+    let baseEnergy = 0;
+    let lexEnergy = 0;
+    for (const [family, chMap] of famMap) {
+      const contribs = [...chMap.values()].sort((a, b) => b - a);
+      let famEnergy = contribs[0] ?? 0;
+      for (let j = 1; j < contribs.length; j += 1) {
+        famEnergy += FAMILY_RESIDUAL_WEIGHT * contribs[j];
+      }
+      baseEnergy += famEnergy;
+      if (family === 'F_lex') lexEnergy += famEnergy;
+    }
+    docAgg.set(path, baseEnergy);
+    if (lexEnergy > 0) lexEnergies.push(lexEnergy);
+  }
+  lexEnergies.sort((a, b) => b - a);
+  const lexTop1Margin = lexEnergies.length > 0 && lexEnergies[0] > 0
+    ? (lexEnergies[0] - (lexEnergies[1] ?? 0)) / lexEnergies[0]
+    : 0;
+  const marginAtten = lexTop1Margin >= LEX_MARGIN_ATTEN_THRESHOLD
+    ? Math.max(0.15, 1 - (lexTop1Margin - LEX_MARGIN_ATTEN_THRESHOLD) / 0.45)
+    : 1.0;
+
   const phaseContribs = new Map();
-  const ranked = [...fused.entries()]
+  const ranked = [...docAgg.entries()]
     .map(([path, baseEnergy]) => {
-      const familyConsensusCount = docFamilies.get(path)?.size ?? 0;
-      const consensusMult = 1 + consensusAlpha * Math.max(0, familyConsensusCount - 1);
+      const famWeights = docFamilyWeights.get(path);
+      const familyConsensusCount = famWeights?.size ?? 0;
+      let cEff = 0;
+      if (famWeights) {
+        for (const w of famWeights.values()) cEff += w;
+      }
+      cEff = round6(Math.min(4, cEff));
+      const consensusMult = 1 + consensusAlpha * marginAtten * Math.max(0, cEff - 1);
       const rank = round6(baseEnergy * consensusMult);
       phaseContribs.set(path, {
         baseScore: round6(baseEnergy),
         familyConsensusCount,
+        cEff,
         consensusMult: round6(consensusMult),
+        lexTop1Margin: round6(lexTop1Margin),
         channels: docChannelExplain.get(path) ?? {},
       });
       return {

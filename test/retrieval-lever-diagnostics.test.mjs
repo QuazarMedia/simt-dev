@@ -311,21 +311,21 @@ test('LF08(fix): calibrated-fusion preserves .score, continuous margins, damps d
   assert.equal(adopt.adopted, 1);
 });
 
-test('LF09(diag): phase-fusion caps bm25f maxPhi at 1.6 and lets weak multi-family consensus beat rank-1 lead', () => {
-  assert.equal(PHASE_MAX_PHI.bm25f, 1.6);
+test('LF09(fix): phase-fusion restores bm25f maxPhi=2.0 and gates rank-15/19 consensus out of top-10', () => {
+  assert.equal(PHASE_MAX_PHI.bm25f, 2.0);
   const tailList = (prefix) => [
     { path: `src/${prefix}0.mjs`, score: 10.0 },
     ...Array.from({ length: 13 }, (_, i) => ({ path: `src/${prefix}${i + 1}.mjs`, score: 0.9 - i * 0.02 })),
     { path: 'src/noise.mjs', score: 0.4 },
   ];
   const res = fusePhaseChannels([
-    { id: 'bm25f', weight: 2.35, items: [{ path: 'src/gold.mjs', score: 20 }, ...Array.from({ length: 20 }, (_, i) => ({ path: i === 18 ? 'src/noise.mjs' : `src/pad${i}.mjs`, score: 0.5 }))] },
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'src/gold.mjs', score: 20 }, { path: 'src/second.mjs', score: 5 }, ...Array.from({ length: 20 }, (_, i) => ({ path: i === 18 ? 'src/noise.mjs' : `src/pad${i}.mjs`, score: 0.5 }))] },
     { id: 'commit_ir', weight: 0.70, items: tailList('c') },
     { id: 'code_lsa', weight: 0.75, items: tailList('l') },
     { id: 'directional', weight: 0.90, items: tailList('d') },
   ]);
-  // Pre-LF09: consensus boost counts rank 15/19 hits equally with rank 1 (no top-10 rank discounting).
-  assert.equal(res.phaseContribs.get('src/noise.mjs').familyConsensusCount, 4);
+  assert.equal(res.ranked[0].path, 'src/gold.mjs');
+  assert.equal(res.phaseContribs.get('src/noise.mjs').familyConsensusCount, 0);
 });
 
 test('LF10-12(diag): conformal-brief returns null on missing/high-ECE state and v4/v5 share single ranker_v4 key', async () => {

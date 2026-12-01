@@ -1,4 +1,5 @@
 import { cmp } from '../util/sort.mjs';
+import { fusePhaseChannels } from './phase-fusion.mjs';
 import { openResolvedRead } from './sqlite-read.mjs';
 
 export const SHRINKAGE_ETA = Object.freeze([0.0, 0.25, 0.5, 0.75, 1.0]);
@@ -80,9 +81,51 @@ function candidateFamilyVector(cand) {
   return vec;
 }
 
+const V5_DEFAULT_CHANNEL_WEIGHTS = Object.freeze({
+  entity: 3,
+  bm25f: 2.35,
+  ccae: 0.70,
+  stem: 0.70,
+  resolver: 0.65,
+  pagerank: 0.30,
+  directional: 0.90,
+  commit_ir: 0.70,
+  commit_walk: 0.65,
+  hyper_walk: 0.65,
+  translation: 0.45,
+  code_lsa: 0.75,
+  coupling: 0.15,
+  embedding: 1.5,
+});
+
+function buildExamplePhaseLists(ex) {
+  if (Array.isArray(ex.lists) && ex.lists.length) return ex.lists;
+  const useV5Weights = Boolean(ex.channelWeights || (ex.channelQpp && Object.keys(ex.channelQpp).length));
+  const ids = new Set();
+  for (const c of ex.candidates ?? []) {
+    for (const id of Object.keys(c.channels ?? {})) ids.add(id);
+  }
+  const lists = [];
+  for (const id of [...ids].sort(cmp)) {
+    const items = (ex.candidates ?? [])
+      .filter((c) => c.channels?.[id])
+      .sort((a, b) => (a.channels[id].rank ?? 999999) - (b.channels[id].rank ?? 999999) || cmp(a.path, b.path))
+      .map((c) => ({
+        path: c.path,
+        score: Number.isFinite(c.channels[id].score)
+          ? c.channels[id].score
+          : (1 / Math.max(1, c.channels[id].rank ?? 1)),
+      }));
+    if (!items.length) continue;
+    const weight = ex.channelWeights?.[id] ?? (useV5Weights ? (V5_DEFAULT_CHANNEL_WEIGHTS[id] ?? 1) : 1);
+    lists.push({ id, weight, items });
+  }
+  return lists;
+}
+
 /**
  * Tune the 4-family base weights `(F_lex, F_hist, F_sem, F_graph)` on a 5-point simplex
- * shrinkage grid (`alpha_mix in {0, 0.25, 0.5}`) under the same risk-budget guard.
+ * shrinkage grid (`alpha_mix in {0, 0.25, 0.5}`) by invoking `fusePhaseChannels()` directly.
  */
 export function tuneFamilyWeights(examples) {
   const train = examples.filter((ex) => ex.fold === 'train');
@@ -133,11 +176,13 @@ export function tuneFamilyWeights(examples) {
   }
 
   const evalPool = holdout.map((ex) => {
-    const pool = (ex.candidates ?? []).filter((c) => c.inStage1 !== false && c.inV3Pool !== false);
-    const baseOrder = ex.stage1Order ?? ex.v3Order ?? [];
+    const lists = buildExamplePhaseLists(ex);
+    const baseOrder = ex.stage1Order?.length
+      ? ex.stage1Order
+      : (lists.length ? fusePhaseChannels(lists, { familyWeights: DEFAULT_FAMILY_WEIGHTS }).ranked.map((r) => r.path) : (ex.v3Order ?? []));
     return {
       ex,
-      pool: pool.map((c) => ({ path: c.path, base: Number(c.baseScore ?? c.v3Score ?? 0), fv: candidateFamilyVector(c) })),
+      lists,
       baseRR: reciprocalRank(baseOrder, ex.positives),
       baseR10: recallAtK(baseOrder, ex.positives, 10),
     };
@@ -149,11 +194,9 @@ export function tuneFamilyWeights(examples) {
     const dR10 = [];
     let drops = 0;
     for (const item of evalPool) {
-      const ord = item.pool.map((c) => {
-        let s = c.base;
-        for (const f of FAMILIES) s += (cand.weights[f] - 1) * c.fv[f];
-        return { path: c.path, s };
-      }).sort((a, b) => b.s - a.s || cmp(a.path, b.path)).map((r) => r.path);
+      const ord = item.lists.length
+        ? fusePhaseChannels(item.lists, { familyWeights: cand.weights }).ranked.map((r) => r.path)
+        : [];
       const dm = reciprocalRank(ord, item.ex.positives) - item.baseRR;
       const dr = recallAtK(ord, item.ex.positives, 10) - item.baseR10;
       dMrr.push(dm);

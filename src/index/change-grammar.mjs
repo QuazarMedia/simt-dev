@@ -1,3 +1,4 @@
+import { isMetaDocPath } from '../brief/kind.mjs';
 import { cmp } from '../util/sort.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
 import { readSqliteRows } from './persist.mjs';
@@ -203,8 +204,11 @@ export function instantiateRule(rule, anchorPath) {
 export function completeChangeSet(topFiles, rules, existingPaths, {
   allowTarget = null,
   topN = 3,
+  intent = 'default',
+  isMeta = null,
 } = {}) {
   if (!Array.isArray(topFiles) || !topFiles.length || !Array.isArray(rules) || !rules.length) return [];
+  const metaCheck = isMeta ?? isMetaDocPath;
   const top3 = topFiles.slice(0, topN);
   const maxRank = top3[0]?.rank ?? 1;
   const bestByTarget = new Map();
@@ -220,13 +224,20 @@ export function completeChangeSet(topFiles, rules, existingPaths, {
       if (!target || target === anchor.path) continue;
       if (!existingPaths.has(target)) continue;
       if (allowTarget && !allowTarget(target)) continue;
-      const weight = round6(rule.confidence * pRelevant);
+      const sup = Math.max(0, Number(rule.support ?? 0));
+      const liftVal = Math.max(1, Number(rule.lift ?? 1));
+      const smoothedConf = Number(rule.confidence ?? 0)
+        * (sup > 0 ? sup / (sup + 2) : 0.5)
+        * Math.min(1, Math.log2(liftVal) / 2);
+      const metaDamp = (intent !== 'docs' && metaCheck(target)) ? 0.25 : 1;
+      const weight = round6(smoothedConf * pRelevant * metaDamp);
       if (!(weight > 0)) continue;
       const prev = bestByTarget.get(target);
       if (!prev || weight > prev.weight || (weight === prev.weight && cmp(anchor.path, prev.anchor) < 0)) {
         bestByTarget.set(target, {
           path: target,
           weight,
+          metaDamped: true,
           anchor: anchor.path,
           lhs: rule.lhs,
           rhs: rule.rhs,
@@ -244,10 +255,15 @@ export function completeChangeSet(topFiles, rules, existingPaths, {
  * Apply `setCompletion` strictly below rank 3 so top-3 order and MRR head are
  * never degraded while mined `{x}`/singleton partners enter ranks 4..N.
  */
-export function applySetCompletion(ranked, completions, { protectedHead = 3 } = {}) {
+export function applySetCompletion(ranked, completions, {
+  protectedHead = 3,
+  intent = 'default',
+  isMeta = null,
+} = {}) {
   if (!Array.isArray(ranked) || ranked.length === 0 || !Array.isArray(completions) || completions.length === 0) {
     return { ranked, applied: [] };
   }
+  const metaCheck = isMeta ?? isMetaDocPath;
   const head = ranked.slice(0, protectedHead);
   const headPaths = new Set(head.map((r) => r.path));
   const byPath = new Map();
@@ -260,9 +276,10 @@ export function applySetCompletion(ranked, completions, { protectedHead = 3 } = 
 
   for (const item of completions) {
     if (headPaths.has(item.path)) continue;
+    const damp = (intent !== 'docs' && metaCheck(item.path) && item.metaDamped !== true) ? 0.25 : 1;
     applied.push(item);
     const existing = byPath.get(item.path);
-    const bonus = tailScale * Math.min(1, item.weight);
+    const bonus = tailScale * Math.min(1, item.weight * damp);
     if (existing) {
       existing.rank = Math.min(tailScale, existing.rank + bonus * 0.5);
       existing.completion = item;

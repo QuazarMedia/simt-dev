@@ -93,7 +93,7 @@ Every root cause below was verified directly in the current codebase and cross-c
 | LF04 | Complete | Fix `selective-expansion` (`v4`) direct-match guards and `ccae` (`v5`) true weight scaling & native parity | expansion | M | S | LF01 | d3bec427cf8c072ed8443e3a6e029e61c793efca |
 | LF05 | Complete | Fix `translation` cross-vocab shrinkage, `code-lsa` intent damping, and `dense-calibrated` 10-bin fallback | semantic | M | S | LF01 | 569dd92c7d0f5fb73fe4d3eadf4b6a309e68d187 |
 | LF06 | Complete | Fix `commit-walk` (`v4`) hub damping + head guard and `hyper-walk` (`v5`) `p1` residual & directed `doc_link` | graph | L | S | LF01 | 8ae8def1e45a05c9a1b704c05c39c85342912739 |
-| LF07 | Queued | Fix `change-grammar` intent/lift smoothing, restore `v4` `xQuAD` `diversify`, and normalize `v5` `vrisker` | postrank | M | S | LF01 | |
+| LF07 | Complete | Fix `change-grammar` intent/lift smoothing, restore `v4` `xQuAD` `diversify`, and normalize `v5` `vrisker` | postrank | M | S | LF01 | 395d7d781dd0a313776b3006bbd6813a3122a719 |
 | LF08 | Queued | Fix `calibrated-fusion` (`v4`): score-margin log-odds, family correlation damping, independent adoption guard | fusion-v4 | L | S | LF02, LF04, LF05, LF06 | |
 | LF09 | Queued | Fix `phase-fusion` (`v5`): margin-preserving kernel, `maxPhi=2.0`, family max+residual pooling, exact weight tuning | fusion-v5 | L | S | LF02, LF04, LF05, LF06 | |
 | LF10 | Queued | Mode-isolated `v4` and `v5` serve-parity training pipelines and `learning_state` persistence | learn | L | S | LF03, LF07, LF08, LF09 | |

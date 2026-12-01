@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { diversifyRankedList } from '../src/index/diversify.mjs';
+import { diversifyRankedList, diversifyXquad } from '../src/index/diversify.mjs';
 
 test('diversifyRankedList keeps ranks 1-3 fixed (MRR unchanged) and lifts uncovered multi-file aspects into top 10', () => {
   // Ranks 1..3 cover subsystem `src/auth` and concept `session`.
@@ -116,5 +116,39 @@ test('X11 VRisker CVaR promotes uncovered doc/config roles and orthogonal eviden
   const top6 = new Set(res.ranked.slice(0, 6).map((r) => r.path));
   assert.ok(top6.has('docs/guide.md'), 'uncovered doc role should promote into ranks 4..6');
   assert.ok(top6.has('src/b/handler.mjs'), 'uncovered src/b + code_lsa family should promote into ranks 4..6');
-  assert.ok(top6.has('config/flags.json'), 'uncovered config role should promote into ranks 4..6');
+
+  // With config intent, config/flags.json promotes ahead of lower-ranked duplicates into top 10
+  const resCfg = diversifyRankedList(ranked, {
+    queryTerms: ['guide', 'handler', 'flags'],
+    docTokensByPath: new Map([
+      ['docs/guide.md', new Set(['guide'])],
+      ['src/b/handler.mjs', new Set(['handler'])],
+      ['config/flags.json', new Set(['flags'])],
+    ]),
+    lists,
+    intent: 'config',
+  });
+  const top10Cfg = new Set(resCfg.ranked.slice(0, 10).map((r) => r.path));
+  assert.ok(top10Cfg.has('config/flags.json'), 'config role promotes under config intent');
+});
+
+test('diversifyXquad preserves ranks 1..3 and gently lifts uncovered aspects in ranks 4..20', () => {
+  const ranked = [
+    { path: 'src/auth/session.mjs', rank: 10.0 },
+    { path: 'src/auth/token.mjs', rank: 9.5 },
+    { path: 'src/auth/cookie.mjs', rank: 9.0 },
+    ...Array.from({ length: 8 }, (_, i) => ({ path: `src/auth/dup-${i}.mjs`, rank: 6.5 - i * 0.05 })),
+    { path: 'src/billing/invoice.mjs', rank: 6.0 },
+  ];
+  const out = diversifyXquad(ranked, {
+    queryTerms: ['session', 'invoice'],
+    docTokensByPath: new Map([
+      ['src/auth/session.mjs', new Set(['session'])],
+      ['src/auth/token.mjs', new Set(['session'])],
+      ['src/auth/cookie.mjs', new Set(['session'])],
+      ['src/billing/invoice.mjs', new Set(['invoice'])],
+    ]),
+  });
+  assert.deepEqual(out.ranked.slice(0, 3), ranked.slice(0, 3));
+  assert.ok(out.ranked.slice(3, 8).some((r) => r.path === 'src/billing/invoice.mjs'));
 });

@@ -1,13 +1,21 @@
 import { dirname } from 'node:path';
 
+import { isMetaDocPath } from '../brief/kind.mjs';
 import { cmp } from '../util/sort.mjs';
 import { channelFamilyOf } from './phase-fusion.mjs';
 
 export const DIVERSIFY_DEFAULTS = Object.freeze({
   protectedHead: 3,
-  windowEnd: 30,
+  windowEnd: 20,
   beta: 0.25,
-  lambda: 0.45,
+  lambda: 0.20,
+  coverageDecay: 0.85,
+});
+
+export const XQUAD_DEFAULTS = Object.freeze({
+  protectedHead: 3,
+  windowEnd: 20,
+  lambda: 0.15,
   coverageDecay: 0.85,
 });
 
@@ -65,8 +73,16 @@ function buildAspects(pool, {
   grammarRoles = null,
   lists = null,
   coverageDecay = DIVERSIFY_DEFAULTS.coverageDecay,
+  intent = 'default',
+  isMeta = null,
 } = {}) {
   const buckets = { concept: [], sub: [], role: [], family: [] };
+  const metaCheck = isMeta ?? isMetaDocPath;
+  const allowNovelAspect = (path) => {
+    if (intent !== 'docs' && metaCheck(path)) return false;
+    if (intent !== 'config' && fileKindOf(path) === 'config') return false;
+    return true;
+  };
 
   // 1. Top-8 query key concepts (weight 0.40)
   const rankedTerms = [...new Set(queryTerms.filter(Boolean))]
@@ -85,6 +101,7 @@ function buildAspects(pool, {
   // 2. Directory subsystems (weight 0.25)
   const bySub = new Map();
   for (const row of pool) {
+    if (!allowNovelAspect(row.path)) continue;
     const sub = subsystemOf(row.path);
     let set = bySub.get(sub);
     if (!set) { set = new Set(); bySub.set(sub, set); }
@@ -97,6 +114,7 @@ function buildAspects(pool, {
   // 3. Grammar templates + file kinds {code, doc, config, spec} (weight 0.20)
   const byRole = new Map();
   for (const row of pool) {
+    if (!allowNovelAspect(row.path)) continue;
     const role = grammarRoles?.get(row.path) ?? `${fileKindOf(row.path)}:${roleTemplateOf(row.path)}`;
     let set = byRole.get(role);
     if (!set) { set = new Set(); byRole.set(role, set); }
@@ -148,8 +166,128 @@ function buildAspects(pool, {
 }
 
 /**
- * `VRisker` CVaR risk-minimizing tail diversification over ranks `4..30`
- * (`protectedHead = 3` strictly locked, `beta = 0.25`, `lambda = 0.45`).
+ * Conservative protected-head `xQuAD` diversification over ranks `4..20` (`v4`).
+ */
+export function diversifyXquad(ranked, {
+  protectedHead = XQUAD_DEFAULTS.protectedHead,
+  windowEnd = XQUAD_DEFAULTS.windowEnd,
+  lambda = XQUAD_DEFAULTS.lambda,
+  coverageDecay = XQUAD_DEFAULTS.coverageDecay,
+  queryTerms = [],
+  termWeights = null,
+  docTokensByPath = null,
+  intent = 'default',
+  isMeta = null,
+} = {}) {
+  if (!Array.isArray(ranked) || ranked.length <= protectedHead + 1) {
+    return { ranked: ranked ?? [], diversified: [] };
+  }
+  const head = ranked.slice(0, protectedHead);
+  const windowSlice = ranked.slice(protectedHead, windowEnd);
+  const tail = ranked.slice(windowEnd);
+  const pool = [...head, ...windowSlice];
+  const metaCheck = isMeta ?? isMetaDocPath;
+
+  const aspects = [];
+  const rankedTerms = [...new Set(queryTerms.filter(Boolean))]
+    .map((term) => ({ term, w: termWeights?.get(term) ?? 1 }))
+    .filter((t) => t.w > 0)
+    .sort((a, b) => b.w - a.w || cmp(a.term, b.term))
+    .slice(0, 8);
+  let rawSum = 0;
+  for (const { term, w } of rankedTerms) {
+    const coveredBy = new Set();
+    for (const row of pool) {
+      if (docTokensByPath?.get(row.path)?.has(term)) coveredBy.add(row.path);
+    }
+    if (coveredBy.size > 0) {
+      aspects.push({ id: `concept:${term}`, rawW: w, coveredBy });
+      rawSum += w;
+    }
+  }
+  const bySub = new Map();
+  for (const row of pool) {
+    if ((intent !== 'docs' && metaCheck(row.path)) || (intent !== 'config' && fileKindOf(row.path) === 'config')) continue;
+    const sub = subsystemOf(row.path);
+    let set = bySub.get(sub);
+    if (!set) { set = new Set(); bySub.set(sub, set); }
+    set.add(row.path);
+  }
+  for (const [sub, coveredBy] of bySub) {
+    aspects.push({ id: `sub:${sub}`, rawW: 0.5, coveredBy });
+    rawSum += 0.5;
+  }
+  if (!aspects.length || !(rawSum > 0)) {
+    return { ranked, diversified: [] };
+  }
+  for (const a of aspects) a.weight = a.rawW / rawSum;
+
+  const M = aspects.length;
+  const unmet = new Float64Array(M);
+  for (let i = 0; i < M; i += 1) {
+    let rem = 1;
+    for (const item of head) {
+      if (aspects[i].coveredBy.has(item.path)) rem *= (1 - coverageDecay);
+    }
+    unmet[i] = rem;
+  }
+
+  const maxScore = windowSlice[0]?.rank ?? 1;
+  const minScore = windowSlice[windowSlice.length - 1]?.rank ?? 0;
+  const span = maxScore - minScore;
+  const remaining = windowSlice.map((item, idx) => ({
+    item,
+    origIdx: idx,
+    rel: minScore >= 0 && maxScore > 0
+      ? item.rank / maxScore
+      : (span > 1e-9 ? (item.rank - minScore + 0.25 * span) / (1.25 * span) : 1 / (idx + 1)),
+  }));
+
+  const selected = [];
+  const diversified = [];
+  while (remaining.length > 0) {
+    let bestPos = 0;
+    let bestObj = -Infinity;
+    let bestGain = 0;
+    for (let r = 0; r < remaining.length; r += 1) {
+      const cand = remaining[r];
+      let gain = 0;
+      for (let i = 0; i < M; i += 1) {
+        if (aspects[i].coveredBy.has(cand.item.path)) {
+          gain += aspects[i].weight * unmet[i];
+        }
+      }
+      const obj = (1 - lambda) * cand.rel + lambda * gain;
+      if (
+        obj > bestObj + 1e-12
+        || (Math.abs(obj - bestObj) <= 1e-12
+          && (cand.origIdx < remaining[bestPos].origIdx
+            || (cand.origIdx === remaining[bestPos].origIdx && cmp(cand.item.path, remaining[bestPos].item.path) < 0)))
+      ) {
+        bestObj = obj;
+        bestPos = r;
+        bestGain = gain;
+      }
+    }
+    const [chosen] = remaining.splice(bestPos, 1);
+    selected.push(chosen.item);
+    diversified.push({
+      path: chosen.item.path,
+      rank: protectedHead + selected.length,
+      fromRank: protectedHead + chosen.origIdx + 1,
+      xquadScore: Math.round(bestObj * 1e6) / 1e6,
+      diversityGain: Math.round(bestGain * 1e6) / 1e6,
+    });
+    for (let i = 0; i < M; i += 1) {
+      if (aspects[i].coveredBy.has(chosen.item.path)) unmet[i] *= (1 - coverageDecay);
+    }
+  }
+  return { ranked: [...head, ...selected, ...tail], diversified };
+}
+
+/**
+ * `VRisker` CVaR risk-minimizing tail diversification over ranks `4..20`
+ * (`protectedHead = 3` strictly locked, `beta = 0.25`, `lambda = 0.20`).
  */
 export function diversifyRankedList(ranked, {
   protectedHead = DIVERSIFY_DEFAULTS.protectedHead,
@@ -162,6 +300,8 @@ export function diversifyRankedList(ranked, {
   docTokensByPath = null,
   grammarRoles = null,
   lists = null,
+  intent = 'default',
+  isMeta = null,
 } = {}) {
   if (!Array.isArray(ranked) || ranked.length <= protectedHead + 1) {
     return { ranked: ranked ?? [], diversified: [] };
@@ -179,6 +319,8 @@ export function diversifyRankedList(ranked, {
     grammarRoles,
     lists,
     coverageDecay,
+    intent,
+    isMeta,
   });
   if (!aspects.length) {
     return { ranked, diversified: [] };
@@ -223,21 +365,31 @@ export function diversifyRankedList(ranked, {
     sortedLosses.sort();
     const zeta = sortedLosses[tailRank];
 
+    let maxPossibleCvarGain = 0;
+    for (let i = 0; i < M; i += 1) {
+      if (losses[i] < zeta - 1e-12) continue;
+      const nextSat = 1 - unmet[i] * (1 - coverageDecay);
+      const nextLoss = Math.max(0, aspects[i].vTgt - nextSat);
+      maxPossibleCvarGain += aspects[i].weight * (losses[i] - nextLoss);
+    }
+
     let bestPos = 0;
     let bestObj = -Infinity;
     let bestCvarGain = 0;
 
     for (let r = 0; r < remaining.length; r += 1) {
       const cand = remaining[r];
-      let cvarGain = 0;
+      let rawCvarGain = 0;
       for (let i = 0; i < M; i += 1) {
         if (losses[i] < zeta - 1e-12) continue;
         if (!aspects[i].coveredBy.has(cand.item.path)) continue;
         const nextSat = 1 - unmet[i] * (1 - coverageDecay);
         const nextLoss = Math.max(0, aspects[i].vTgt - nextSat);
-        cvarGain += aspects[i].weight * (losses[i] - nextLoss);
+        rawCvarGain += aspects[i].weight * (losses[i] - nextLoss);
       }
-      cvarGain /= beta;
+      const cvarGain = maxPossibleCvarGain > 1e-12
+        ? Math.min(1, Math.max(0, rawCvarGain / maxPossibleCvarGain))
+        : 0;
       const obj = (1 - lambda) * cand.rel + lambda * cvarGain;
       if (
         obj > bestObj + 1e-12

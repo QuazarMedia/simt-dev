@@ -247,22 +247,28 @@ test('LF06(fix): hyper-walk retains 1-hop commit match >= lex seed & commit-walk
   assert.equal(cwHits[0].path, 'src/commit-hit.mjs');
 });
 
-test('LF07(diag): change-grammar returns meta-docs & vrisker amplifies cvarGain by 1/beta=4x', () => {
+test('LF07(fix): change-grammar damps meta-docs & vrisker normalizes cvarGain in [0, 1] with lambda=0.20', () => {
   const ranked = [
     { path: 'src/auth.mjs', rank: 10 },
     { path: 'src/b.mjs', rank: 9 },
     { path: 'src/c.mjs', rank: 8 },
     { path: 'src/d.mjs', rank: 7 },
   ];
-  const completions = completeChangeSet(
+  const codeHits = completeChangeSet(
     ranked,
     [{ lhs: 'src/auth.mjs', rhs: 'docs/plans/0015-plan.md', support: 2, confidence: 0.9, lift: 5 }],
     new Set(['src/auth.mjs', 'docs/plans/0015-plan.md']),
+    { intent: 'bugfix' },
   );
-  // Pre-LF07: meta-doc RHS completions are emitted at full weight without intent damping.
-  assert.equal(completions[0]?.path, 'docs/plans/0015-plan.md');
+  const docsHits = completeChangeSet(
+    ranked,
+    [{ lhs: 'src/auth.mjs', rhs: 'docs/plans/0015-plan.md', support: 2, confidence: 0.9, lift: 5 }],
+    new Set(['src/auth.mjs', 'docs/plans/0015-plan.md']),
+    { intent: 'docs' },
+  );
+  assert.ok(codeHits[0].weight < docsHits[0].weight * 0.5);
 
-  // VRisker unnormalized cvarGain /= beta (0.25 -> 4x)
+  // VRisker normalizes cvarGain into [0, 1] with lambda=0.20 and windowEnd=20
   const div = diversifyRankedList([
     { path: 'src/a.mjs', rank: 10 },
     { path: 'src/b.mjs', rank: 9 },
@@ -273,8 +279,9 @@ test('LF07(diag): change-grammar returns meta-docs & vrisker amplifies cvarGain 
     queryTerms: ['auth'],
     docTokensByPath: new Map([['docs/rare.md', new Set(['auth'])]]),
   });
-  assert.equal(DIVERSIFY_DEFAULTS.lambda, 0.45);
-  assert.ok(div.diversified.some((d) => d.cvarGain > 1), 'pre-LF07 cvarGain exceeds 1.0 due to 1/beta scaling');
+  assert.equal(DIVERSIFY_DEFAULTS.lambda, 0.20);
+  assert.equal(DIVERSIFY_DEFAULTS.windowEnd, 20);
+  assert.ok(div.diversified.every((d) => d.cvarGain >= 0 && d.cvarGain <= 1));
 });
 
 test('LF08(diag): calibrated-fusion drops .score from output rows', () => {

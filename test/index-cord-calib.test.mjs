@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  evaluateConformalCoverage,
+  fitConformalThreshold,
+} from '../src/brief/conformal.mjs';
+import {
+  cordScaleProbabilities,
+  extractTop1Features,
+  fitChannelCalibration,
+  predictTop1Cord,
+} from '../src/index/calibrate.mjs';
+
+function makeRegimeShiftExamples(count = 600, seed = 29) {
+  let rng = seed >>> 0;
+  const rand = () => {
+    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+    return rng / 0xffffffff;
+  };
+  const examples = [];
+  const trainCount = Math.floor(count * 0.6);
+  for (let chronoIdx = 0; chronoIdx < count; chronoIdx += 1) {
+    const fold = chronoIdx < trainCount ? 'train' : 'holdout';
+    const oofFold = fold === 'train' ? Math.min(4, Math.floor((chronoIdx * 5) / trainCount)) : null;
+    const isOldRegime = chronoIdx < Math.floor(trainCount * 0.72);
+    const poolSize = isOldRegime ? 8 : 36;
+    const topBoost = rand() * 0.6;
+    const tier1 = rand() < 0.3 ? 1 : 0;
+    const bmTop = 9 + rand() * 5;
+    const pTrue = 1 / (1 + Math.exp(-(
+      (isOldRegime ? 1.5 : -1.1) + 1.8 * topBoost + 0.8 * tier1 + 0.1 * (bmTop - 10)
+    )));
+    const goldAt1 = rand() < pTrue;
+    const u = rand();
+    const goldIdx = goldAt1 ? 0 : (u < 0.70 ? 1 : u < 0.88 ? 2 : 3 + Math.floor(rand() * 3));
+    const candidates = Array.from({ length: poolSize }, (_, c) => {
+      const isGold = c === goldIdx;
+      const bmRank = c + 1;
+      const bmScore = Math.max(0.2, c === 0 ? bmTop : 8 - c * 0.35);
+      return {
+        path: `src/f-${c}.mjs`,
+        label: isGold ? 1 : 0,
+        baseScore: 12 - c * 0.25 + (c === 0 ? topBoost : 0),
+        channels: {
+          bm25f: { rank: bmRank, score: bmScore },
+          commit_ir: { rank: isGold ? 1 : ((c % 6) + 2), score: isGold ? 4 : 1 },
+        },
+        features: { tier1Anchor: c === 0 ? tier1 : 0 },
+      };
+    });
+    examples.push({
+      sha: `shift-${chronoIdx}`,
+      chronoIdx,
+      fold,
+      oofFold,
+      positives: [`src/f-${goldIdx}.mjs`],
+      channelQpp: {
+        bm25f: { phi: 0.8 + rand() * 0.6 },
+        commit_ir: { phi: 0.7 },
+      },
+      candidates,
+    });
+  }
+  return examples;
+}
+
+test('LF12 CORD extracts 6 covariates including bm25fTop1Margin and logPoolSizeNorm, and preserves legacy 5-weight compat', () => {
+  const smallPool = [
+    { score: 10, familyCount: 3, tier1Anchor: true, channels: { bm25f: { score: 20 } } },
+    { score: 6, familyCount: 1, tier1Anchor: false, channels: { bm25f: { score: 5 } } },
+  ];
+  const largePool = [
+    ...smallPool,
+    ...Array.from({ length: 198 }, (_, i) => ({ score: 5 - i * 0.01, familyCount: 1, tier1Anchor: false })),
+  ];
+  const fSmall = extractTop1Features(smallPool);
+  const fLarge = extractTop1Features(largePool);
+  assert.equal(fSmall.length, 6);
+  assert.equal(fLarge.length, 6);
+  assert.ok(fSmall[4] > 0.7, `expected bm25fTop1Margin > 0.7, got ${fSmall[4]}`);
+  assert.ok(fLarge[5] > fSmall[5], 'logPoolSizeNorm increases with candidate pool size');
+  assert.ok(fLarge[5] >= 0.99 && fLarge[5] <= 1.0);
+
+  const legacyProb = predictTop1Cord([-1, 0.5, 0.2, 0.3, 0.4], fSmall);
+  assert.ok(legacyProb > 0 && legacyProb < 1);
+});
+
+test('LF12 recency-weighted 7x7 IRLS + post-OOF recalibration achieves holdoutTop1Ece <= 0.040, holdoutEce <= 0.025, TPCR === 0, and coverage in [0.88, 0.94] under regime shift', () => {
+  const examples = makeRegimeShiftExamples(600, 29);
+  const cal = fitChannelCalibration(examples, { channels: ['bm25f', 'commit_ir'] });
+  assert.equal(cal.cord.weights.length, 7);
+  assert.ok(cal.cord.recalibration, 'expected post-OOF recent-block recalibration metadata');
+  assert.equal(cal.metrics.tpcr, 0);
+  assert.ok(
+    cal.metrics.holdoutTop1Ece <= 0.040,
+    `expected holdoutTop1Ece <= 0.040 under regime shift, got ${cal.metrics.holdoutTop1Ece}`,
+  );
+  assert.ok(
+    cal.metrics.holdoutEce <= 0.025,
+    `expected holdoutEce <= 0.025 under regime shift, got ${cal.metrics.holdoutEce}`,
+  );
+
+  // Split-conformal calibration over first half of holdout -> evaluate on second half
+  const holdout = examples.filter((e) => e.fold === 'holdout');
+  const probFor = (ex) => {
+    const sorted = [...ex.candidates]
+      .map((c) => ({ ...c, score: Number(c.baseScore ?? 0) }))
+      .sort((a, b) => b.score - a.score);
+    const p1 = predictTop1Cord(cal.cord.weights, extractTop1Features(sorted));
+    const probs = cordScaleProbabilities(sorted.map((c) => c.score), p1, cal.cord.alphaT);
+    return new Map(sorted.map((c, idx) => [c.path, probs[idx]]));
+  };
+  const mid = Math.floor(holdout.length / 2);
+  const calibSlice = holdout.slice(0, mid);
+  const evalSlice = holdout.slice(mid);
+  const cache = new WeakMap();
+  const getP = (cand, ex) => {
+    let m = cache.get(ex);
+    if (!m) {
+      m = probFor(ex);
+      cache.set(ex, m);
+    }
+    return m.get(cand.path) ?? 0;
+  };
+  const fitted = fitConformalThreshold(calibSlice, { alpha: 0.1, getCandidateProb: getP });
+  const evalCov = evaluateConformalCoverage(evalSlice, fitted.tau, getP);
+  assert.ok(
+    evalCov.coverage >= 0.88 && evalCov.coverage <= 0.94,
+    `expected split-conformal coverage in [0.88, 0.94], got ${evalCov.coverage}`,
+  );
+});

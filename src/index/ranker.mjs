@@ -609,6 +609,7 @@ function fitModeLearning(examples, { mode = 'v4' } = {}) {
           score: Number(c.baseScore ?? c.v3Score ?? 0),
           familyCount: c.familyConsensusCount ?? inferFamilyCount(c.channels),
           tier1Anchor: Boolean(c.features?.tier1Anchor || (c.channels?.entity?.rank === 1 && (c.channels?.entity?.score ?? 0) >= 1)),
+          channels: c.channels,
         })).sort((a, b) => b.score - a.score || cmp(a.path, b.path));
         const p1 = predictTop1Cord(calibration.cord?.weights, extractTop1Features(sorted));
         const probs = cordScaleProbabilities(sorted.map((s) => s.score), p1, calibration.cord?.alphaT ?? 1);

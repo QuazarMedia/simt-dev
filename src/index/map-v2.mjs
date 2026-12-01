@@ -772,7 +772,7 @@ export async function rankMapV2(root, graph, task, {
     ? couplingHits(fts ?? overlayRows, changes, couplingAnchors, paths, nativePartners, stage1Limit('coupling'))
     : [];
   const effectiveQueryVector = queryVector ?? (
-    leverOn('dense-calibrated') && embed && graph.embeddings?.length > 0
+    (explicitLevers === null ? twoStage : leverOn('dense-calibrated')) && embed && graph.embeddings?.length > 0
       ? await embedTaskQuery(root, task, { embed: true, allowRemote })
       : null
   );

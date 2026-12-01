@@ -266,6 +266,7 @@ export const LEGACY_DEEP_IMPORTS = [
   'index/map-v2.mjs',
   'index/map.mjs',
   'index/prf.mjs',
+  'index/retrieval-mode.mjs',
   'index/store.mjs',
   'knowledge/observations.mjs',
   'measure/ablation.mjs',

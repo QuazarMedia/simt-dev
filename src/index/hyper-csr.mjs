@@ -180,7 +180,6 @@ export function buildHyperGraph({
     .slice(0, MAX_ACTIVE_SYMBOLS)
     .map(([key, val], idx) => ({ ...val, key, idx }));
   const S = activeSyms.length;
-  const symKeyToId = new Map(activeSyms.map((s) => [s.key, s.idx]));
   const symFileIds = new Uint32Array(S);
   const symNames = new Array(S);
   for (let s = 0; s < S; s += 1) {
@@ -191,9 +190,9 @@ export function buildHyperGraph({
   const cSymLists = Array.from({ length: C }, () => []);
   const symCommitLists = Array.from({ length: S }, () => []);
   let ES = 0;
-  for (const [key, cSet] of symCommitLinks) {
-    const sid = symKeyToId.get(key);
-    if (sid === undefined) continue;
+  for (let sid = 0; sid < S; sid += 1) {
+    const cSet = symCommitLinks.get(activeSyms[sid].key);
+    if (!cSet) continue;
     for (const c of [...cSet].sort((a, b) => a - b)) {
       cSymLists[c].push(sid);
       symCommitLists[sid].push(c);

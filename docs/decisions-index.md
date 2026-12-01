@@ -292,3 +292,8 @@ in [architecture/history.md](architecture/history.md).
 | [282](decisions/ADR-282-configurable-agent-hook-policy-engine-and-fast-path-evaluation.md) | Configurable agent-hook policy engine and fast-path evaluation | accepted · 2026-11-30 |
 | [283](decisions/ADR-283-opt-in-local-file-watcher-and-owner-only-unix-socket-daemon.md) | Opt-in local file watcher and owner-only Unix-socket daemon | accepted · 2026-11-30 |
 | [284](decisions/ADR-284-agent-capability-catalog-and-generated-command-skill.md) | Declarative capability taxonomy and generated agent command reference | accepted · 2026-11-30 |
+| [285](decisions/ADR-285-retrieval-v5-zero-copy-binary-sidecars-and-sqlite-fallback.md) | Retrieval v5 zero-copy binary sidecars, incremental overlays, and SQLite fallback | accepted · 2026-12-01 |
+| [286](decisions/ADR-286-retrieval-v5-phasegraph-energy-fusion-and-cord-top1-calibration.md) | Retrieval v5 PhaseGraph energy fusion and CORD/ZAEC top-1 calibration | accepted · 2026-12-01 |
+| [287](decisions/ADR-287-retrieval-v5-bounded-residual-monotone-gam-and-tiered-shrinkage.md) | Bounded residual monotone GAM (ResLambdaGAM) and tiered shrinkage adoption | accepted · 2026-12-01 |
+| [288](decisions/ADR-288-retrieval-v5-anchor-first-leximin-packing-and-precision-gated-role-projection.md) | Anchor-first two-tier leximin brief packing and precision-gated role projection | accepted · 2026-12-01 |
+| [289](decisions/ADR-289-retrieval-v5-opt-in-verdict-and-default-v3-retention.md) | Retrieval v5 opt-in verdict, default v3 retention, and zero-rebuild rollback | accepted · 2026-12-01 |

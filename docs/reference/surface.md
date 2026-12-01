@@ -265,6 +265,7 @@ next major, and removing one is a deprecation with a window like any other name.
 | `./src/index/map-v2.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/map.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/prf.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
+| `./src/index/retrieval-mode.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/store.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/knowledge/observations.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/measure/ablation.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |

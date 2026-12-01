@@ -646,7 +646,7 @@ export async function rankMapV2(root, graph, task, {
     const phraseBonus = Math.min(0.20, (phrases.get(row.path)?.score ?? 0) * (0.20 / 0.75)) * prior;
     return {
       ...row,
-      score: (twoStage ? weighted / globalHigh : (weighted / globalHigh) * prior) + phraseBonus,
+      score: ((weighted / globalHigh) * prior) + phraseBonus,
       phrase: phrases.get(row.path)?.phrase ?? [],
     };
   }).sort(byScore).slice(0, stage1Limit('bm25f'));

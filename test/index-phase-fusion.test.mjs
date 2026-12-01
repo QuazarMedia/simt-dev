@@ -5,7 +5,8 @@ import test from 'node:test';
 
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
-import { fusePhaseChannels } from '../src/index/phase-fusion.mjs';
+import { PHASE_MAX_PHI, fusePhaseChannels } from '../src/index/phase-fusion.mjs';
+import { tuneFamilyWeights } from '../src/index/ranker-guard.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
 
@@ -162,4 +163,86 @@ test('rankMapV2 with phase-fusion lever populates PhaseGraph explain metadata', 
   assert.equal(typeof bm25f.rankKernel, 'number');
   assert.equal(typeof bm25f.phi, 'number');
   assert.equal(typeof bm25f.contrib, 'number');
+});
+
+test('LF09: strong bm25f lead beats three rank-15/rank-24 secondary hits and keeps >= 15:1 head-to-tail discrimination', () => {
+  assert.equal(PHASE_MAX_PHI.bm25f, 2.0);
+  assert.equal(PHASE_MAX_PHI.entity, 2.0);
+  assert.equal(PHASE_MAX_PHI.stem, 2.0);
+  assert.equal(PHASE_MAX_PHI.ccae, 0.9);
+
+  const makeTail = (prefix, count, targetRank) => {
+    const items = [];
+    for (let i = 0; i < count; i += 1) {
+      if (i + 1 === targetRank) items.push({ path: 'src/distractor.mjs', score: 0.4 });
+      else items.push({ path: `src/${prefix}-${i}.mjs`, score: Math.max(0.1, 10 - i * 0.45) });
+    }
+    return items;
+  };
+
+  const bmItems = [
+    { path: 'src/gold.mjs', score: 20 },
+    { path: 'src/second.mjs', score: 5 },
+    ...Array.from({ length: 22 }, (_, i) => ({
+      path: i === 20 ? 'src/distractor.mjs' : `src/bm-pad-${i}.mjs`,
+      score: Math.max(0.2, 2.0 - i * 0.08),
+    })),
+  ];
+
+  const res = fusePhaseChannels([
+    { id: 'bm25f', weight: 2.35, items: bmItems },
+    { id: 'commit_ir', weight: 0.70, items: makeTail('cir', 20, 15) },
+    { id: 'code_lsa', weight: 0.75, items: makeTail('lsa', 26, 24) },
+    { id: 'directional', weight: 0.90, items: makeTail('dir', 26, 24) },
+  ]);
+
+  assert.equal(res.ranked[0].path, 'src/gold.mjs');
+  const goldContrib = res.phaseContribs.get('src/gold.mjs').channels.bm25f.contrib;
+  const tailContrib = res.phaseContribs.get('src/distractor.mjs').channels.bm25f.contrib;
+  assert.ok(goldContrib / tailContrib >= 15, `expected >= 15:1 head-to-tail ratio, got ${(goldContrib / tailContrib).toFixed(2)}`);
+  assert.equal(res.phaseContribs.get('src/distractor.mjs').familyConsensusCount, 0);
+});
+
+test('LF09: tuneFamilyWeights evaluates candidate weights identically to fusePhaseChannels', () => {
+  const examples = [];
+  for (let i = 0; i < 40; i += 1) {
+    const fold = i < 24 ? 'train' : 'holdout';
+    const lists = [
+      {
+        id: 'bm25f',
+        weight: 1.0,
+        items: [
+          { path: 'src/lex-trap.mjs', score: 9 },
+          { path: 'src/other.mjs', score: 2 },
+          { path: 'src/hist-gold.mjs', score: 1 },
+        ],
+      },
+      {
+        id: 'commit_walk',
+        weight: 1.0,
+        items: [
+          { path: 'src/hist-gold.mjs', score: 9 },
+          { path: 'src/lex-trap.mjs', score: 0.1 },
+        ],
+      },
+    ];
+    examples.push({
+      sha: `tw-${i}`,
+      fold,
+      positives: ['src/hist-gold.mjs'],
+      lists,
+      candidates: [
+        { path: 'src/lex-trap.mjs', label: 0, channels: { bm25f: { rank: 1, score: 9 }, commit_walk: { rank: 2, score: 0.1 } } },
+        { path: 'src/hist-gold.mjs', label: 1, channels: { bm25f: { rank: 3, score: 1 }, commit_walk: { rank: 1, score: 9 } } },
+        { path: 'src/other.mjs', label: 0, channels: { bm25f: { rank: 2, score: 2 } } },
+      ],
+    });
+  }
+  const tuned = tuneFamilyWeights(examples);
+  assert.equal(tuned.adopted, 1);
+  const holdout = examples.filter((e) => e.fold === 'holdout');
+  for (const ex of holdout) {
+    const direct = fusePhaseChannels(ex.lists, { familyWeights: tuned.familyWeights }).ranked;
+    assert.equal(direct[0].path, 'src/hist-gold.mjs');
+  }
 });

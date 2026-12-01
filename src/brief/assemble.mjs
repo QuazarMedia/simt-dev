@@ -463,7 +463,7 @@ export async function assembleBrief({
     focused = spelledMatched.length > 0
       ? spelledMatched
       : matched > 0 ? ranked.filter((row) => row.resolver > 0) : ranked;
-    if (confSet?.mode === 'deep' && confSet.set.length > 0 && spelledMatched.length === 0) {
+    if (confSet?.mode === 'deep' && confSet.set.length > 0 && spelledMatched.length === 0 && matched <= confSet.set.length) {
       const confPaths = new Set(confSet.set.map((r) => r.path));
       const narrowed = focused.filter((r) => confPaths.has(r.path));
       if (narrowed.length > 0) focused = narrowed;

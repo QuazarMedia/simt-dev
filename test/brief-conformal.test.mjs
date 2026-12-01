@@ -8,6 +8,7 @@ import { describe, it } from 'node:test';
 import { assembleBrief } from '../src/brief/assemble.mjs';
 import {
   CONFORMAL_STATE_KEY,
+  CONFORMAL_V5_STATE_KEY,
   conformalPredictionSet,
   evaluateConformalCoverage,
   fitConformalThreshold,
@@ -167,11 +168,34 @@ describe('brief/conformal (R14)', () => {
     const db3 = new DatabaseSync(dbPath);
     writeLearningState(db3, 'ranker_adoption_v4', { adopted: 0, eta: 0, holdoutTop1Ece: 0.028 });
     writeLearningState(db3, CONFORMAL_STATE_KEY, { version: 2, alpha: 0.1, tau: 0.25, threshold: 0.75, sampleCount: 50, coverage: 0.9, top1Ece: 0.028 });
+    writeLearningState(db3, 'ranker_adoption_v5', { adopted: 0, eta: 0, holdoutTop1Ece: 0.024 });
+    writeLearningState(db3, CONFORMAL_V5_STATE_KEY, { version: 2, alpha: 0.1, tau: 0.30, threshold: 0.70, sampleCount: 55, coverage: 0.91, top1Ece: 0.024 });
     db3.close();
-    const decoupledState = await readConformalState(tmp);
+    const decoupledState = await readConformalState(tmp, { mode: 'v4' });
     assert.ok(decoupledState);
     assert.equal(decoupledState.version, 2);
+    const decoupledV5 = await readConformalState(tmp, { mode: 'v5' });
+    assert.ok(decoupledV5);
+    assert.equal(decoupledV5.tau, 0.30);
+
     const decoupledBrief = await assembleBrief({ root: tmp, task: 'renderWidget0', retrieval: 'v4', build: false, recordSeen: false });
     assert.ok(decoupledBrief.confidence);
+    const v5JsonOut = execFileSync(
+      process.execPath,
+      [BIN, 'brief', 'renderWidget0', '--retrieval', 'v5', '--json'],
+      { cwd: tmp, encoding: 'utf8' },
+    );
+    const parsedV5 = JSON.parse(v5JsonOut);
+    assert.ok(parsedV5.confidence);
+    assert.equal(parsedV5.confidence.alpha, 0.1);
+    assert.ok(typeof parsedV5.confidence.topProbability === 'number');
+
+    // LF12: deep mode (setSize=1) never drops a secondary resolver-matched anchor in assembleBrief
+    const db4 = new DatabaseSync(dbPath);
+    writeLearningState(db4, CONFORMAL_V5_STATE_KEY, { version: 2, alpha: 0.1, tau: 0.01, threshold: 0.99, sampleCount: 55, coverage: 0.91, top1Ece: 0.024 });
+    db4.close();
+    const multiAnchorBrief = await assembleBrief({ root: tmp, task: 'renderWidget0 renderWidget1', retrieval: 'v5', build: false, recordSeen: false });
+    const keptPaths = new Set(multiAnchorBrief.items.filter((i) => i.section === 'FILES').map((i) => i.path));
+    assert.ok(keptPaths.has('src/widget-0.mjs') && keptPaths.has('src/widget-1.mjs'), 'deep mode preserves secondary resolver anchor');
   });
 });

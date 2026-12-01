@@ -122,6 +122,7 @@ export function conformalPredictionSet(ranked, conformalState) {
       score: rawScores[i],
       familyCount: r?.familyConsensusCount ?? 0,
       tier1Anchor: Boolean(r?.resolver),
+      bm25fScore: r?.bm25fScore ?? r?.channels?.bm25f?.score ?? 0,
     })));
     const p1 = predictTop1Cord(conformalState.cord.weights, feat);
     const scaled = cordScaleProbabilities(rawScores, p1, conformalState.cord.alphaT);

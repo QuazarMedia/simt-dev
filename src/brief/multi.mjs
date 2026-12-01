@@ -791,14 +791,29 @@ export async function assembleCompositeBrief({
   if (useConformal) {
     const confState = await readConformalState(root, { mode: retrieval === 'v5' ? 'v5' : 'v4' });
     if (confState) {
+      const rowScore = (row) => (typeof row?.rank === 'number' && Number.isFinite(row.rank) ? row.rank : (row?.score ?? 0));
+      const cmpConformal = (a, b) => {
+        if (typeof a?.prob === 'number' && typeof b?.prob === 'number' && b.prob !== a.prob) return b.prob - a.prob;
+        return rowScore(b) - rowScore(a) || cmp(a.path, b.path);
+      };
+      const evByPath = new Map();
+      for (const t of tasks) {
+        for (const ev of t.evidence ?? []) {
+          if (ev?.path && !evByPath.has(ev.path)) evByPath.set(ev.path, ev);
+        }
+      }
       const merged = new Map();
       for (const t of tasks) {
         for (const f of t.files) {
           const prev = merged.get(f.path);
-          if (!prev || (f.score ?? 0) > (prev.score ?? 0)) merged.set(f.path, f);
+          if (!prev || cmpConformal(f, prev) < 0) {
+            const ev = evByPath.get(f.path);
+            const bm25fScore = ev?.channels?.bm25f?.score ?? f.bm25fScore ?? 0;
+            merged.set(f.path, bm25fScore > 0 ? { ...f, bm25fScore } : f);
+          }
         }
       }
-      const rankedRows = [...merged.values()].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.path, b.path));
+      const rankedRows = [...merged.values()].sort(cmpConformal);
       if (rankedRows.length > 0) {
         const cs = conformalPredictionSet(rankedRows, confState);
         confidence = { setSize: cs.setSize, alpha: cs.alpha, topProbability: cs.topProbability };

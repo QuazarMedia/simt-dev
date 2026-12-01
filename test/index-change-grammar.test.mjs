@@ -68,7 +68,7 @@ test('setCompletion completes never-co-changed {x} pairs and never inserts above
   assert.ok(ranked.slice(3, 10).some((r) => r.path === 'docs/commands/delta.md'));
 });
 
-test('reindex persists change_grammar and v4 completes never-co-changed docs while v3 stays frozen', async () => {
+test('reindex persists change_grammar and v4 damps meta-doc completion on code intent while lifting on docs intent', async () => {
   const root = await tempDir('index-change-grammar-');
   await mkdir(join(root, 'src', 'commands'), { recursive: true });
   await mkdir(join(root, 'docs', 'plans'), { recursive: true });
@@ -78,7 +78,9 @@ test('reindex persists change_grammar and v4 completes never-co-changed docs whi
   for (let i = 0; i < 12; i += 1) {
     await writeFile(
       join(root, 'src', 'misc', `m${i}.mjs`),
-      `// uses computeZirconiumToken helper ${i}\nexport function m${i}() { return ${i}; }\n`,
+      i < 2
+        ? `export function computeZirconiumToken${i}() { return ${i}; }\nexport function computeZirconiumToken() { return ${i}; }\n`
+        : `// uses computeZirconiumToken helper ${i}\nexport function m${i}() { return ${i}; }\n`,
     );
   }
   await ensureGit(root);
@@ -131,7 +133,39 @@ test('reindex persists change_grammar and v4 completes never-co-changed docs whi
 
   assert.equal(v3.ranked.slice(0, 10).some((r) => r.path === 'docs/plans/delta.md'), false);
   assert.equal(v4.ranked[0].path, 'src/commands/delta.mjs');
-  assert.ok(v4.ranked.slice(3, 10).some((r) => r.path === 'docs/plans/delta.md'));
   const explainDoc = v4.evidence.find((e) => e.path === 'docs/plans/delta.md');
   assert.equal(explainDoc?.channels?.change_grammar?.lhs, 'src/commands/{x}.mjs');
+
+  const docsQuery = 'adr computeZirconiumToken';
+  const docsBundle = await searchFtsBm25FBundle(root, docsQuery);
+  const v4Docs = await rankMapV2(root, loaded, docsQuery, {
+    preloadedBundle: docsBundle, commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v4', explain: true,
+  });
+  assert.ok(v4Docs.ranked.slice(3, 10).some((r) => r.path === 'docs/plans/delta.md'));
+  const codeRank = v4.ranked.findIndex((r) => r.path === 'docs/plans/delta.md');
+  const docsRank = v4Docs.ranked.findIndex((r) => r.path === 'docs/plans/delta.md');
+  assert.ok(docsRank !== -1 && (codeRank === -1 || docsRank <= codeRank));
+});
+
+test('completeChangeSet damps meta-doc RHS on code intent and smooths low-support/low-lift rules', () => {
+  const fused = [{ path: 'src/auth/login.mjs', rank: 10 }];
+  const rules = [
+    { lhs: 'src/auth/{x}.mjs', rhs: 'docs/plans/{x}.md', support: 6, confidence: 0.9, lift: 4.0 },
+    { lhs: 'src/auth/{x}.mjs', rhs: 'src/auth/{x}.test.mjs', support: 6, confidence: 0.85, lift: 4.0 },
+    { lhs: 'src/auth/login.mjs', rhs: 'src/auth/noisy.mjs', support: 2, confidence: 0.9, lift: 2.2 },
+  ];
+  const existing = new Set(['src/auth/login.mjs', 'docs/plans/login.md', 'src/auth/login.test.mjs', 'src/auth/noisy.mjs']);
+  const codeHits = completeChangeSet(fused, rules, existing, { intent: 'bugfix' });
+  const docsHits = completeChangeSet(fused, rules, existing, { intent: 'docs' });
+
+  // High-support {x} template outranks low-support/low-lift singleton
+  assert.equal(codeHits[0].path, 'src/auth/login.test.mjs');
+  const noisy = codeHits.find((h) => h.path === 'src/auth/noisy.mjs');
+  assert.ok(codeHits[0].weight > noisy.weight);
+
+  // Meta-doc damped 0.25x on code intent, full strength on docs intent
+  const metaCode = codeHits.find((h) => h.path === 'docs/plans/login.md');
+  const metaDocs = docsHits.find((h) => h.path === 'docs/plans/login.md');
+  assert.ok(metaCode && metaDocs);
+  assert.ok(Math.abs(metaCode.weight - metaDocs.weight * 0.25) < 1e-5);
 });

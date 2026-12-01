@@ -10,7 +10,7 @@ import { applyGamRanker } from './ranker.mjs';
 import { readRankerSupportBatch } from './ranker-guard.mjs';
 import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
 import { directionalGraph, expandDirectional } from './directional.mjs';
-import { diversifyRankedList } from './diversify.mjs';
+import { diversifyRankedList, diversifyXquad } from './diversify.mjs';
 import { applySetCompletion, completeChangeSet } from './change-grammar.mjs';
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
 import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-read.mjs';
@@ -915,7 +915,7 @@ export async function rankMapV2(root, graph, task, {
   }
   if (useGam && loadedRanker?.adopted && loadedRanker?.model) {
     const preCompletions = loadedGrammar.length > 0
-      ? completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3 })
+      ? completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3, intent, isMeta })
       : [];
     const grammarConfMap = preCompletions.length
       ? new Map(preCompletions.map((c) => [c.path, c.confidence]))
@@ -938,18 +938,31 @@ export async function rankMapV2(root, graph, task, {
   const completionResult = leverOn('change-grammar') && loadedGrammar.length > 0
     ? applySetCompletion(
       sorted,
-      completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3 }),
-      { protectedHead: 3 },
+      completeChangeSet(sorted, loadedGrammar, allPaths, { allowTarget: allowPath, topN: 3, intent, isMeta }),
+      { protectedHead: 3, intent, isMeta },
     )
     : { ranked: sorted, applied: [] };
-  const diversifyResult = useDiversify
+  const useVrisker = leverOn('vrisker');
+  const useXquad = !useVrisker && leverOn('diversify');
+  const diversifyResult = useVrisker
     ? diversifyRankedList(completionResult.ranked, {
       queryTerms: [...(qTerms ?? [])],
       termWeights,
       docTokensByPath,
       lists,
+      intent,
+      isMeta,
     })
-    : { ranked: completionResult.ranked, diversified: [] };
+    : (useXquad
+      ? diversifyXquad(completionResult.ranked, {
+        queryTerms: [...(qTerms ?? [])],
+        termWeights,
+        docTokensByPath,
+        lists,
+        intent,
+        isMeta,
+      })
+      : { ranked: completionResult.ranked, diversified: [] });
   const ranked = (leverOn('two-stage')
     ? diversifyResult.ranked.slice(0, outputLimit ?? STAGE1_CAPS.output)
     : diversifyResult.ranked).map((row) => {

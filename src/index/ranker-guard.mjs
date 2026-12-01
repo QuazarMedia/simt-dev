@@ -2,9 +2,28 @@ import { cmp } from '../util/sort.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
 import { openResolvedRead } from './sqlite-read.mjs';
 
-export const SHRINKAGE_ETA = Object.freeze([0.0, 0.25, 0.5, 0.75, 1.0]);
+export const SHRINKAGE_ETA = Object.freeze([0.0, 0.125, 0.25, 0.5, 0.75, 1.0]);
 export const SIMPLEX_ALPHA = Object.freeze([0, 0.25, 0.5]);
 export const DEFAULT_FAMILY_WEIGHTS = Object.freeze({ F_lex: 1, F_hist: 1, F_sem: 1, F_graph: 1 });
+export const FILE_RECENCY_KEY = 'file_recency';
+
+export function parseFileRecencySummary(rawValue) {
+  const recencyMap = new Map();
+  const commitCountMap = new Map();
+  if (!rawValue) return { recencyMap, commitCountMap };
+  try {
+    const obj = typeof rawValue === 'string' ? JSON.parse(rawValue) : rawValue;
+    if (obj && typeof obj === 'object') {
+      for (const [path, entry] of Object.entries(obj)) {
+        if (Array.isArray(entry)) {
+          recencyMap.set(path, Number(entry[0] ?? 0));
+          commitCountMap.set(path, Number(entry[1] ?? 0));
+        }
+      }
+    }
+  } catch { /* ignore malformed recency summary */ }
+  return { recencyMap, commitCountMap };
+}
 
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
@@ -342,8 +361,12 @@ export async function readRankerSupportBatch(root, {
           ? [
             'calibration_v5', 'cal_adoption_v5', 'ranker_adoption_v5', 'ranker_v5',
             'calibration_v4', 'cal_adoption_v4', 'ranker_adoption_v4', 'ranker_v4',
+            ...(needRanker ? [FILE_RECENCY_KEY] : []),
           ]
-          : ['calibration_v4', 'cal_adoption_v4', 'ranker_adoption_v4', 'ranker_v4'];
+          : [
+            'calibration_v4', 'cal_adoption_v4', 'ranker_adoption_v4', 'ranker_v4',
+            ...(needRanker ? [FILE_RECENCY_KEY] : []),
+          ];
         const placeholders = keys.map(() => '?').join(', ');
         const rows = db.prepare(
           `select key, value from learning_state where key in (${placeholders})`,
@@ -369,11 +392,14 @@ export async function readRankerSupportBatch(root, {
           const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
           const model = rawModel ? JSON.parse(rawModel) : null;
           if (adoption || model) {
+            const { recencyMap, commitCountMap } = parseFileRecencySummary(byKey.get(FILE_RECENCY_KEY));
             ranker = {
               adopted: adoption ? (adoption.adopted === 1 || adoption.adopted === true) : false,
               adoption,
               model,
               familyWeights: adoption?.familyWeights ?? model?.familyWeights ?? null,
+              recencyMap,
+              commitCountMap,
             };
           }
         }

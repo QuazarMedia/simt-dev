@@ -895,10 +895,12 @@ export async function rankMapV2(root, graph, task, {
     .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
   let docTokensByPath = null;
   let qTerms = null;
+  let qTokenList = null;
   const useGam = leverOn('gam-ranker') || leverOn('res-lambda-gam');
   const useDiversify = leverOn('diversify') || leverOn('vrisker');
   if (useGam || useDiversify) {
-    qTerms = new Set(fieldQueryTerms(task));
+    qTokenList = fieldQueryTerms(task);
+    qTerms = new Set(qTokenList);
     docTokensByPath = new Map();
     for (const r of entityRows ?? overlayRows ?? []) {
       const p = r.ref ?? r.path;
@@ -928,9 +930,13 @@ export async function rankMapV2(root, graph, task, {
       phaseContribs: fusion.phaseContribs ?? null,
       entities,
       grammarConfMap,
-      qTermsCount: qTerms.size,
+      recencyMap: loadedRanker.recencyMap ?? null,
+      commitCountMap: loadedRanker.commitCountMap ?? null,
+      qTermsCount: qTokenList.length,
       docTokensByPath,
-      queryTerms: qTerms,
+      queryTerms: qTokenList,
+      termWeights: queryWeightInfo?.weights ?? null,
+      decisions,
       intent,
       root,
       kindPriorFn: kindPriorFor,

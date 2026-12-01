@@ -290,7 +290,7 @@ test('fitAndPersistLearning persists and reuses models in SQLite and rankMapV2 e
 });
 
 test('X09 shrinkage guard selects eta = 0.5 when eta = 1.0 exceeds 1.5% severe drops and keeps eta = 0 on noise', () => {
-  assert.deepEqual(SHRINKAGE_ETA, [0.0, 0.25, 0.5, 0.75, 1.0]);
+  assert.deepEqual(SHRINKAGE_ETA, [0.0, 0.125, 0.25, 0.5, 0.75, 1.0]);
   // Construct a synthetic fitted model that rewards codeLsaScore bin 7 by +0.9 and leaves others at 0
   const tables = Object.fromEntries(GAM_FEATURES.map((f) => [f.name, new Array(f.bins).fill(0)]));
   tables.codeLsaScore[7] = 0.9;

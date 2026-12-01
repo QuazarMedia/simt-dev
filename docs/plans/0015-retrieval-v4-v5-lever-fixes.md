@@ -97,7 +97,7 @@ Every root cause below was verified directly in the current codebase and cross-c
 | LF08 | Complete | Fix `calibrated-fusion` (`v4`): score-margin log-odds, family correlation damping, independent adoption guard | fusion-v4 | L | S | LF02, LF04, LF05, LF06 | 2b53c9d3eea8e683e068b36aa3f66b93a94d8906 |
 | LF09 | Complete | Fix `phase-fusion` (`v5`): margin-preserving kernel, `maxPhi=2.0`, family max+residual pooling, exact weight tuning | fusion-v5 | L | S | LF02, LF04, LF05, LF06 | 1a83b99a6347b1cd9653b157574f1e422aa037f8 |
 | LF10 | Complete | Mode-isolated `v4` and `v5` serve-parity training pipelines and `learning_state` persistence | learn | L | S | LF03, LF07, LF08, LF09 | 48f3cb31d361a04b8ac41b792284be3c4b81718d |
-| LF11 | Queued | Fix `gam-ranker` (`v4`) & `res-lambda-gam` (`v5`): live recency/decisions/weighted coverage & `0.125` shrinkage tier | learn | L | S | LF10 | |
+| LF11 | Complete | Fix `gam-ranker` (`v4`) & `res-lambda-gam` (`v5`): live recency/decisions/weighted coverage & `0.125` shrinkage tier | learn | L | S | LF10 | 49d8570a6fdd348ec7875a10e9aa0d33087f7fd2 |
 | LF12 | Queued | Fix `margin-calib` (`CORD`) recency-recalibrated top-1 ECE `<= 0.040` and re-activate `conformal-brief` | calib | L | S | LF10 | |
 | LF13 | Queued | Fix `role-projection` regexes + `v4`/`v5` `precisionGate` and `exact-pack`/`anchor-pack` `>64`-item anchor pruning | pack | M | S | LF01 | |
 | LF14 | Queued | Full paired qualification (`v4` & `v5` vs `v3`, `simt-dev` + `../simt-app` + `10k`/`50k` scale + noise trials) | qualify | L | S | LF11, LF12, LF13 | |

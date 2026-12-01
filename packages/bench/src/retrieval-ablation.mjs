@@ -233,11 +233,43 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
   }
   const severeCount = rows.filter((r) => r.severe).length;
   const lostRank1Saturated = rows.filter((r) => r.lostRank1 && SATURATED_SET.has(r.stratum));
+  const byStratumRaw = {};
+  const byDisplacingChannelRaw = {};
+  for (const r of rows) {
+    const entry = (byStratumRaw[r.stratum] ??= {
+      total: 0,
+      severeCount: 0,
+      severeShare: 0,
+      lostRank1Count: 0,
+      displacingChannels: {},
+    });
+    entry.total += 1;
+    if (r.lostRank1) entry.lostRank1Count += 1;
+    if (r.severe) {
+      entry.severeCount += 1;
+      const ch = r.maxLogOddsChannel ?? (r.top1Path && r.top1Path !== r.v3Top1Path ? 'displaced-unknown' : 'same-top1');
+      entry.displacingChannels[ch] = (entry.displacingChannels[ch] ?? 0) + 1;
+      byDisplacingChannelRaw[ch] = (byDisplacingChannelRaw[ch] ?? 0) + 1;
+    }
+  }
+  const sortObj = (obj) => Object.fromEntries(Object.entries(obj).sort(([a], [b]) => cmp(a, b)));
+  const byStratum = sortObj(Object.fromEntries(
+    Object.entries(byStratumRaw).map(([stratum, s]) => [stratum, {
+      total: s.total,
+      severeCount: s.severeCount,
+      severeShare: s.total > 0 ? s.severeCount / s.total : 0,
+      lostRank1Count: s.lostRank1Count,
+      displacingChannels: sortObj(s.displacingChannels),
+    }]),
+  ));
+  const byDisplacingChannel = sortObj(byDisplacingChannelRaw);
   return {
     total: rows.length,
     severeCount,
     severeShare: rows.length > 0 ? severeCount / rows.length : 0,
     lostRank1SaturatedCount: lostRank1Saturated.length,
+    byStratum,
+    byDisplacingChannel,
     rows,
   };
 }
@@ -489,11 +521,29 @@ export async function runRetrievalAblation({
       } : {}),
     };
   });
+  const headToHead = suite === 'v5' && chosen.includes('full-v4') && chosen.includes('full-v5')
+    && (rowsByArm.get('full-v4')?.length ?? 0) > 0 && (rowsByArm.get('full-v5')?.length ?? 0) > 0
+    ? {
+      baselineArm: 'full-v4',
+      candidateArm: 'full-v5',
+      comparisons: compareRetrieval(
+        summarizeRetrieval(rowsByArm.get('full-v5')),
+        rowsByArm.get('full-v4'),
+        rowsByArm.get('full-v5'),
+        { samples, seed, taskCount: taskOrder.length, suite, margin, bhQ },
+      ),
+      ledger: buildRegressionLedger(rowsByArm.get('full-v4'), rowsByArm.get('full-v5'), {
+        baselineObs: obsByArm.get('full-v4'),
+        candidateObs: obsByArm.get('full-v5'),
+      }),
+    }
+    : null;
   return {
     tasks: taskOrder.length,
     samples,
     seed,
     ...(isV4Suite ? { suite, baselineArm, nonInferiorityMargin: margin, bhQ } : {}),
+    ...(headToHead ? { headToHead } : {}),
     arms: results,
   };
 }

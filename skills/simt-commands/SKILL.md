@@ -97,6 +97,10 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt hooks install --yes`: install the shared dispatcher; --agent writes each harness hooks file
 - `simt hooks run --yes`: run one git event's gates now, as git would
 - `simt hooks status`: what each git event routes to; --agent reports each harness instead
+- `simt hooks timing` [mcp: `gate_timing`]: summarise gate timings, skip hits, parallel speedup, and optimization tips
+- `simt watch start`: watch repository edits and pre-warm index, checks, and focused gates
+- `simt watch status` [mcp: `watch_status`]: report background watcher state, PID, and cached diagnostics
+- `simt watch stop`: stop a running background watcher daemon
 
 ### Adoption, Projection & Drift
 
@@ -165,6 +169,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt mcp install --yes`: write the registry servers into the selected harnesses project configs
 - `simt mcp status`: which servers the selected harnesses have configured, entry-level
 - mcp `federation_query` _(MCP only)_: Ask a declared code-graph server one structural question; the answer names the server. Starts only servers simt.json names; none declared is an error.
+- mcp `gate_diagnostics` _(MCP only)_: Read-only cached per-file diagnostics and gate outcomes from the background watcher (.simt/local/diagnostics.json).
 
 ### Studio, Reviews, Benchmarks & Packs
 

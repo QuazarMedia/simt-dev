@@ -47,6 +47,7 @@ export function isTrivialPrompt(text) {
   if (norm.length === 0) return true;
   if (norm.length > 20) return false;
   if (/[\\/.:_`$=\-]/.test(norm)) return false;
+  if (/[a-z][A-Z]/.test(norm)) return false;
   const stripped = norm.toLowerCase().replace(/[.!?]+$/, '').trim();
   if (TRIVIAL_PHRASES.has(stripped)) return true;
   const words = stripped.split(' ').filter(Boolean);

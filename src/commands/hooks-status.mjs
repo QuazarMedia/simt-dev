@@ -83,7 +83,7 @@ async function hooksStatus(root, flags, ctx = repoContext(root)) {
     `hooks    ${current ?? '(unset)'}  ${current === HOOKS_DIR ? '(simt-dev)' : current === null ? `(git default: ${state.liveDir})` : '(another routing)'}`,
     `manifest ${exists ? `${MANIFEST_FILE} present` : `${MANIFEST_FILE} MISSING - run: ${CLI} init`}`,
     `watch    ${watch.running ? `running (pid ${watch.pid})` : 'stopped'}  socket=${watch.socket ? 'active' : 'inactive'}  failing=${watch.failingGates.length}`,
-    `policies protected=${agentHooksSummary.protectedPaths.length} customRules=${agentHooksSummary.blockedCommands.length} overrides=${Object.keys(agentHooksSummary.policyOverrides).length}`,
+    `policies protected=${agentHooksSummary.protectedPaths.length} customRules=${agentHooksSummary.blockedCommands.length} overrides=${Object.keys(agentHooksSummary.policies ?? {}).length}`,
     `cache    preCommitCache=${cacheSummary.preCommitCache ? 'on' : 'off'}  recent=${cacheSummary.recentEntries}  watchPrewarms=${cacheSummary.watchPrewarms}`,
     '',
   ];

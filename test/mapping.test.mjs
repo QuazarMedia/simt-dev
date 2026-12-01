@@ -128,7 +128,7 @@ test('simt tests lists the importing test and refuses a path the index does not 
 // shared fixture are labelled the same way: a fixture that imports a source is
 // exercised by every test that uses it.
 const GOLD = {
-  'src/agenthooks/decide.mjs': ['test/agenthooks.test.mjs', 'test/agenthooks-audit.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/work-agenthooks.test.mjs'],
+  'src/agenthooks/decide.mjs': ['test/agenthooks.test.mjs', 'test/agenthooks-audit.test.mjs', 'test/agenthooks-custom.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/work-agenthooks.test.mjs'],
   'src/agenthooks/policy.mjs': ['test/agenthooks.test.mjs', 'test/lease.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/agenthooks-fixture.mjs'],
   'src/agenthooks/render.mjs': ['test/agenthooks.test.mjs', 'test/lessons.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/agenthooks-fixture.mjs'],
   'src/argv.mjs': ['test/help.test.mjs', 'test/unit.test.mjs', 'test/completions.test.mjs', 'test/argv-repeat.test.mjs', 'test/spec.test.mjs'],
@@ -157,7 +157,7 @@ const GOLD = {
   'src/graph/spec.mjs': ['test/graphspec.test.mjs', 'test/compile.test.mjs', 'test/graph.test.mjs'],
   'src/graph/speccheck.mjs': ['test/graphspec.test.mjs'],
   'src/hooks/capability.mjs': ['test/hooks.test.mjs', 'test/init.test.mjs', 'test/install.test.mjs', 'test/hooks-install.test.mjs', 'test/hooks2-fixture.mjs', 'test/hooks2.test.mjs', 'test/hooks3.test.mjs', 'test/init2.test.mjs'],
-  'src/hooks/dispatcher.mjs': ['test/hooks.test.mjs', 'test/ledger.test.mjs', 'test/lessons.test.mjs', 'test/secrets.test.mjs', 'test/hooks-install.test.mjs', 'test/hooks-push.test.mjs', 'test/hooks2-fixture.mjs', 'test/hooks2.test.mjs', 'test/hooks3.test.mjs'],
+  'src/hooks/dispatcher.mjs': ['test/follows-source.test.mjs', 'test/gate-cwd.test.mjs', 'test/hooks.test.mjs', 'test/ledger.test.mjs', 'test/ledger-evidence.test.mjs', 'test/ledger-failures.test.mjs', 'test/lessons.test.mjs', 'test/secrets.test.mjs', 'test/hooks-dispatcher.test.mjs', 'test/hooks-focused-dispatch.test.mjs', 'test/hooks-install.test.mjs', 'test/hooks-push.test.mjs', 'test/hooks-push-targets.test.mjs', 'test/hooks-rerun-failures.test.mjs', 'test/hooks2-fixture.mjs', 'test/hooks2.test.mjs', 'test/hooks3.test.mjs'],
   'src/bench/adapters.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],
   'src/bench/arms.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],
   'src/bench/workspace.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],

@@ -7,5 +7,6 @@ Rendered from the command spec by `simt docs commands --yes`; do not edit by han
 | `simt hooks install --yes` | `--yes`, `--agent`, `--diff`, `--dry-run` | install the shared dispatcher; --agent writes each harness hooks file |
 | `simt hooks run <event>` | `--yes`, `--diff`, `--dry-run`, `--agent`, `--profile`, `--fail-fast` | run one git event's gates now, as git would |
 | `simt hooks status` | `--agent`, `--diff`, `--dry-run` | what each git event routes to; --agent reports each harness instead |
+| `simt hooks timing [--run]` | `--run` | summarise gate timings, skip hits, parallel speedup, and optimization tips |
 
 Writes to the repository: `simt hooks install`, `simt hooks run`. Each prints its plan and writes nothing without `--yes`.

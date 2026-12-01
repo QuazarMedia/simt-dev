@@ -221,7 +221,7 @@ test('LF05(fix): translation shrinks 1-commit pairs & rejects identity-only BoW;
   assert.ok(docCode.score < docDocs.score);
 });
 
-test('LF06(diag): hyper-walk penalizes 1-hop commit match with p1 while leaving lex-seeded neighbor unpenalized', () => {
+test('LF06(fix): hyper-walk retains 1-hop commit match >= lex seed & commit-walk damps hubs', () => {
   const hg = buildHyperGraph({
     filePaths: ['src/commit-hit.mjs', 'src/commit-partner.mjs', 'src/lex-hit.mjs', 'src/neighbor.mjs'],
     commitRecords: [
@@ -233,14 +233,12 @@ test('LF06(diag): hyper-walk penalizes 1-hop commit match with p1 while leaving 
     commitSeeds: [{ sha: 's1', score: 1.0 }],
     lexicalSeeds: [{ path: 'src/lex-hit.mjs', score: 1.0 }],
   });
-  // Pre-LF06: p1 is recorded only on commitSeeds, so commit-hit gets residual = p3 - 0.55*p1 + 0.25*p1 = p3 - 0.30*p1,
-  // while lex-hit has p1 = 0 and keeps full p3!
   const cHit = hits.find((h) => h.path === 'src/commit-hit.mjs');
   const lHit = hits.find((h) => h.path === 'src/lex-hit.mjs');
   assert.ok(cHit && lHit);
-  assert.ok(cHit.score < lHit.score, `pre-LF06 penalizes commit seed (${cHit.score}) below equal lex seed (${lHit.score})`);
+  assert.ok(cHit.score >= lHit.score, `expected commit seed (${cHit.score}) >= lex seed (${lHit.score})`);
 
-  // Also verify commit-walk runs cleanly on commit CSR
+  // Also verify commit-walk runs cleanly on commit CSR and damps hubs
   const csr = buildCommitCsr(buildCommitGraphRows([
     { sha: '1'.repeat(40), paths: ['src/commit-hit.mjs'] },
     { sha: '2'.repeat(40), paths: ['src/lex-hit.mjs'] },

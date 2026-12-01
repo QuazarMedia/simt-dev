@@ -194,3 +194,53 @@ test('hyper.csr is byte-deterministic and runs <= 3 ms warm p50 at 10k files', a
   const p50 = times[Math.floor(times.length / 2)];
   assert.ok(p50 <= 3.0, `expected 10k HyperCodeWalk p50 <= 3.0 ms, got ${p50.toFixed(2)} ms`);
 });
+
+test('HyperCodeWalk never penalizes 1-hop commit match below lexical seed and excludes/damps meta-doc hubs on code queries', () => {
+  const hg = buildHyperGraph({
+    filePaths: ['src/commit-hit.mjs', 'src/commit-partner.mjs', 'src/lex-hit.mjs', 'src/neighbor.mjs'],
+    commitRecords: [
+      { sha: 's1', paths: ['src/commit-hit.mjs', 'src/commit-partner.mjs'], hunks: [] },
+      { sha: 's2', paths: ['src/lex-hit.mjs', 'src/neighbor.mjs'], hunks: [] },
+    ],
+  });
+  const hits = runHyperCodeWalk(hg, {
+    commitSeeds: [{ sha: 's1', score: 1.0 }],
+    lexicalSeeds: [{ path: 'src/lex-hit.mjs', score: 1.0 }],
+  });
+  const cHit = hits.find((h) => h.path === 'src/commit-hit.mjs');
+  const lHit = hits.find((h) => h.path === 'src/lex-hit.mjs');
+  assert.ok(cHit && lHit);
+  assert.ok(cHit.score >= lHit.score, `expected commit seed (${cHit.score}) >= lex seed (${lHit.score})`);
+
+  // docs/plans, docs/reviews, docs/research are excluded from auto-linked doc hubs, and ADR doc_link is 0.05x damped on code intent
+  const docHg = buildHyperGraph({
+    filePaths: [
+      'src/payments/settlement.mjs',
+      'src/payments/ledger.mjs',
+      'docs/plans/0001-settlement.md',
+      'docs/decisions/ADR-001-settlement.md',
+    ],
+    commitRecords: [
+      { sha: 'c1', paths: ['src/payments/settlement.mjs', 'src/payments/ledger.mjs'], hunks: [] },
+    ],
+    docAnchorRefs: [
+      { src: 'docs/plans/0001-settlement.md', target: 'src/payments/settlement.mjs' },
+      { src: 'docs/decisions/ADR-001-settlement.md', target: 'src/payments/settlement.mjs' },
+    ],
+  });
+  const codeWalk = runHyperCodeWalk(docHg, {
+    commitSeeds: [{ sha: 'c1', score: 1.0 }],
+    lexicalSeeds: [{ path: 'src/payments/settlement.mjs', score: 1.0 }],
+  }, { intent: 'bugfix' });
+  assert.equal(codeWalk.some((h) => h.path === 'docs/plans/0001-settlement.md'), false);
+  const ledgerCode = codeWalk.find((h) => h.path === 'src/payments/ledger.mjs');
+  const adrCode = codeWalk.find((h) => h.path === 'docs/decisions/ADR-001-settlement.md');
+  assert.ok(ledgerCode && adrCode);
+  assert.ok(ledgerCode.score > adrCode.score * 5);
+
+  const docsWalk = runHyperCodeWalk(docHg, {
+    lexicalSeeds: [{ path: 'src/payments/settlement.mjs', score: 1.0 }],
+  }, { intent: 'docs' });
+  const adrDocs = docsWalk.find((h) => h.path === 'docs/decisions/ADR-001-settlement.md');
+  assert.ok(adrDocs && adrDocs.score > adrCode.score);
+});

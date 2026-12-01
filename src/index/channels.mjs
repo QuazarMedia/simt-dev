@@ -113,7 +113,7 @@ export const CORE_V4_CHANNELS = Object.freeze([
   },
   {
     id: 'commit_walk',
-    weight: 0.60,
+    weight: (ctx) => (ctx.exactAnchor || (ctx.directLexMatch && (ctx.top1Margin ?? 0) >= 0.30) ? 0.25 : 0.65),
     maxPhi: 1.0,
     produce: (ctx) => ctx.commitWalkHits ?? [],
   },

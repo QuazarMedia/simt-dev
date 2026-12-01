@@ -1,3 +1,4 @@
+import { isMetaDocPath } from '../brief/kind.mjs';
 import { cmp } from '../util/sort.mjs';
 import { commitIrQuery } from './commit-ir.mjs';
 import { loadHyperCsr } from './hyper-csr.mjs';
@@ -82,9 +83,12 @@ function normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx, minCommitIdx) {
     }
   }
 
-  const wC = (commitMass.length || singletonCommitSeeds.length) ? 0.55 : 0;
-  const wL = lexMass.length ? 0.30 : 0;
-  const wS = semMass.length ? 0.15 : 0;
+  const hasCommit = commitMass.length > 0 || singletonCommitSeeds.length > 0;
+  const commitSeedCount = commitMass.length + singletonCommitSeeds.length;
+  const sparseCommits = commitSeedCount < 5;
+  const wC = hasCommit ? 0.80 : 0;
+  const wL = lexMass.length ? (hasCommit && !sparseCommits ? 0.08 : 0.15) : 0;
+  const wS = semMass.length ? (hasCommit && !sparseCommits ? 0.02 : 0.05) : 0;
   const wTot = wC + wL + wS;
   if (!(wTot > 0)) return null;
 
@@ -113,11 +117,16 @@ export function runHyperCodeWalk(hcg, seedsInput, {
   limit = 80,
   maxCommitIdx = null,
   minCommitIdx = null,
+  intent = 'default',
+  isMeta = null,
 } = {}) {
   const F = hcg?.fileCount ?? 0;
   const C = hcg?.commitCount ?? 0;
   const S = hcg?.symbolCount ?? 0;
   if (F === 0) return [];
+  const metaCheck = isMeta ?? isMetaDocPath;
+  const isDocFile = (p) => /\.mdx?$/i.test(p ?? '');
+  const docShareWeight = intent === 'docs' ? 0.15 : 0.04;
 
   const normSeeds = normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx, minCommitIdx);
   if (!normSeeds) return [];
@@ -175,7 +184,7 @@ export function runHyperCodeWalk(hcg, seedsInput, {
         if (causalSymActive[fSymTargets[e]]) activeS += 1;
       }
       causalFSymCount[f] = activeS;
-      let dDeg = (docOffsets[f + 1] - docOffsets[f]) * 0.55;
+      let dDeg = (docOffsets[f + 1] - docOffsets[f]) * 0.15;
       let gDeg = 0;
       for (let e = gramOffsets[f]; e < gramOffsets[f + 1]; e += 1) gDeg += gramWeights[e];
       const rd = cDeg + dDeg + gDeg + activeS * 0.60;
@@ -209,6 +218,7 @@ export function runHyperCodeWalk(hcg, seedsInput, {
   };
 
   const p1 = new Float64Array(F);
+  const p1LexSem = new Float64Array(F);
   const v0 = new Float64Array(F);
   const fProb = new Float64Array(F);
   const fNext = new Float64Array(F);
@@ -295,6 +305,8 @@ export function runHyperCodeWalk(hcg, seedsInput, {
     }
   }
   for (const [fid, mass] of normSeeds.files) {
+    p1[fid] += mass;
+    p1LexSem[fid] += mass;
     v0[fid] += mass;
     fProb[fid] += mass;
     markFile(fid, activeFiles);
@@ -332,7 +344,7 @@ export function runHyperCodeWalk(hcg, seedsInput, {
       const hasS = fsCount > 0;
       const hasD = dEnd > dStart;
       const hasG = gEnd > gStart;
-      const relSum = (hasC ? 0.55 : 0) + (hasS ? 0.20 : 0) + (hasD ? 0.15 : 0) + (hasG ? 0.10 : 0);
+      const relSum = (hasC ? 0.55 : 0) + (hasS ? 0.20 : 0) + (hasD ? docShareWeight : 0) + (hasG ? 0.10 : 0);
       if (!(relSum > 0)) continue;
 
       const originSeedSha = witnessSeedSha[f];
@@ -366,10 +378,15 @@ export function runHyperCodeWalk(hcg, seedsInput, {
         }
       }
       if (hasD) {
-        const wRel = keep * p * (0.15 / relSum);
+        const wRel = keep * p * (docShareWeight / relSum);
+        const srcIsDoc = isDocFile(filePaths[f]) || metaCheck(filePaths[f]);
         for (let e = dStart; e < dEnd; e += 1) {
           const dst = docTargets[e];
-          const step = wRel * docWeights[e];
+          const dstPath = filePaths[dst];
+          const dstIsMetaOrDoc = metaCheck(dstPath) || isDocFile(dstPath);
+          const docDamp = (intent !== 'docs' && !srcIsDoc && dstIsMetaOrDoc) ? 0.05 : 1;
+          const step = wRel * docWeights[e] * docDamp;
+          if (!(step > 0)) continue;
           fNext[dst] += step;
           markFile(dst, nextActive);
           if (step > witnessBestMass[dst]) {
@@ -524,8 +541,7 @@ export function runHyperCodeWalk(hcg, seedsInput, {
     const path = filePaths[f];
     if (allowPath && !allowPath(path)) continue;
     const p3 = fProb[f];
-    const p1f = p1[f];
-    const residual = Math.max(0, p3 - 0.55 * p1f) + 0.25 * p1f;
+    const residual = Math.max(0, p3 - 0.25 * p1LexSem[f]);
     const score = round6(residual * causalDegPowOut[f]);
     if (!(score > 0)) continue;
 
@@ -582,6 +598,8 @@ export async function searchHyperWalk(root, task, {
   expectedBuild = null,
   allowPath = null,
   limit = 80,
+  intent = 'default',
+  isMeta = null,
 } = {}) {
   let seedRows = seeds;
   let loaded = hcg;
@@ -616,6 +634,6 @@ export async function searchHyperWalk(root, task, {
     commitSeeds: seedRows ?? [],
     lexicalSeeds: lexicalSeeds ?? [],
     semanticSeeds: semanticSeeds ?? [],
-  }, { allowPath, limit });
+  }, { allowPath, limit, intent, isMeta });
   return applyHyperMultiFileDamp(hits, loaded.multiFileCommits);
 }

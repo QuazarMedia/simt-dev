@@ -22,10 +22,11 @@ const MAX_GRAMMAR_EDGES_PER_FILE = 4;
 const GRAMMAR_MIN_SUPPORT = 3;
 const GRAMMAR_MIN_CONF = 0.45;
 const GRAMMAR_MIN_LIFT = 2.5;
-const DOC_LINK_WEIGHT = 0.55;
+const DOC_LINK_WEIGHT = 0.15;
 const SYM_EDGE_WEIGHT = 0.60;
 const ALPHA_DEG = 0.65;
 const OUT_DEG_EXP = 0.35;
+const EXCLUDED_DOC_HUB_RE = /(?:^|\/)docs\/(?:plans|reviews|research)\//i;
 
 const GENERIC_DOC_STEMS = new Set([
   'index', 'main', 'mod', 'init', 'lib', 'app', 'util', 'utils',
@@ -215,13 +216,17 @@ export function buildHyperGraph({
     docAdj[a].add(b);
     docAdj[b].add(a);
   };
-  for (const ref of docAnchorRefs ?? []) addDocPair(pathToId.get(ref.src), pathToId.get(ref.target));
+  for (const ref of docAnchorRefs ?? []) {
+    if (EXCLUDED_DOC_HUB_RE.test(ref?.src ?? '') || EXCLUDED_DOC_HUB_RE.test(ref?.target ?? '')) continue;
+    addDocPair(pathToId.get(ref.src), pathToId.get(ref.target));
+  }
   for (const link of governanceLinks ?? []) addDocPair(pathToId.get(link.src), pathToId.get(link.dst));
 
   const codeByStem = new Map();
   const docByStem = new Map();
   for (let f = 0; f < F; f += 1) {
     const path = uniquePaths[f];
+    if (EXCLUDED_DOC_HUB_RE.test(path)) continue;
     const stem = fileStem(path);
     if (stem.length < 3 || GENERIC_DOC_STEMS.has(stem)) continue;
     const map = isDocMarkdown(path) ? docByStem : codeByStem;

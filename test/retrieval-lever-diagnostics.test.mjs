@@ -121,27 +121,30 @@ test('LF02(fix): two-stage 200-row QPP minScore uses rank-30 tail and preserves 
   assert.ok(fused200.ranked.length === 200, 'deep tail recall pool remains preserved');
 });
 
-test('LF03(diag): short-query pathStemVocab skipped & doc-expansion anchor_terms lacks hub damping', async () => {
-  // Query terms short regime skips pathStemVocab when csrView is present
+test('LF03(fix): short-query pathStemVocab protects check/init & doc-expansion damps hubs and ignores plan links', async () => {
   const fakeCsr = {
     hasEntityHash: true,
     hasSymbolName: () => false,
     hasStem: (t) => t === 'check' || t === 'init',
   };
   const qt = await resolveQueryTermWeights(null, 'fix check init', { csrView: fakeCsr, native: false });
-  // Pre-LF03: pathStemVocab is skipped when <= 7 terms, so generic words like check/init get boilerplate weight 0.45.
-  assert.ok(qt.weights.get('check') < 0.8);
+  assert.ok(qt.weights.get('check') >= 0.85, `expected check >= 0.85, got ${qt.weights.get('check')}`);
+  assert.ok(qt.weights.get('init') >= 0.85, `expected init >= 0.85, got ${qt.weights.get('init')}`);
 
-  // Doc expansion lacks hub damping when a helper has 10 importers and plan docs link to it
   const importEdges = Array.from({ length: 10 }, (_, i) => ({ src: `src/caller${i}.mjs`, dst: 'src/hub.mjs' }));
   const anchors = computeAnchorTerms({
     importEdges,
-    docLinks: [{ src: 'docs/plans/0015-plan.md', target: 'src/hub.mjs', text: 'plan link noise' }],
+    docLinks: [
+      { src: 'docs/plans/0015-plan.md', target: 'src/hub.mjs', text: 'plan link noise' },
+      { src: 'docs/guides/hub.md', target: 'src/hub.mjs', text: 'hub registry guide' },
+    ],
     eligible: new Set(['src/hub.mjs']),
   });
   const tokens = (anchors.get('src/hub.mjs') ?? '').split(' ').filter(Boolean);
-  assert.ok(tokens.includes('caller0'), 'pre-LF03 absorbs caller stems on high-inDegree hub');
-  assert.ok(tokens.includes('plan'), 'pre-LF03 absorbs docs/plans link text');
+  assert.equal(tokens.includes('caller0'), false, 'hub with >= 8 importers must skip caller stems');
+  assert.equal(tokens.includes('plan'), false, 'docs/plans link text must be ignored for code targets');
+  assert.equal(tokens.includes('hub'), false, 'own path stem must be excluded from anchor_terms');
+  assert.ok(tokens.includes('registry'), 'legitimate guide link token retained');
 });
 
 test('LF04(diag): selective-expansion fires on high-margin query & CCAE scales hits instead of weight', () => {

@@ -164,18 +164,19 @@ export function computeQueryTermWeights(task, {
     const fPos = 1 - i / denomPos;
     const rawLocality = computeCodeLocality(dirCountsByTerm?.get(token));
     const isBoiler = (regime === 'short' ? SHORT_BOILERPLATE : SCATTERED_PROSE).has(token);
+    const isBoilerProtected = rawIdent > 0 || fScope > 0 || (regime === 'short' && fIdf >= 0.45);
     const fLocality = rawLocality !== null
-      ? (isBoiler && !rawIdent && !fScope ? Math.min(0.25, rawLocality) : rawLocality)
-      : (isBoiler && !rawIdent && !fScope ? 0.1 : (rawIdent ? 0.85 : 0.55));
+      ? (isBoiler && !isBoilerProtected ? Math.min(0.25, rawLocality) : rawLocality)
+      : (isBoiler && !isBoilerProtected ? 0.1 : (rawIdent ? 0.85 : 0.55));
     const inTitle = titleTerms.has(token);
 
     let weight;
     if (regime === 'short') {
-      if (SHORT_BOILERPLATE.has(token) && !fScope && !rawIdent) {
-        weight = 0.45;
+      if (SHORT_BOILERPLATE.has(token) && !isBoilerProtected) {
+        weight = 0.80;
       } else {
         const boost = 0.40 * fIdf + 0.35 * (rawIdent ? 1 : 0) + 0.25 * fScope;
-        weight = round4(0.85 + 0.15 * Math.min(1, Math.max(0, boost)));
+        weight = Math.min(1.0, Math.max(0.80, round4(0.85 + 0.15 * Math.min(1, Math.max(0, boost)))));
       }
     } else {
       const z = (beta.bias ?? DEFAULT_QUERY_TERM_BETA.bias)
@@ -185,11 +186,12 @@ export function computeQueryTermWeights(task, {
         + (beta.scope ?? DEFAULT_QUERY_TERM_BETA.scope) * fScope
         + (beta.pos ?? DEFAULT_QUERY_TERM_BETA.pos) * fPos
         + (beta.locality ?? DEFAULT_QUERY_TERM_BETA.locality) * fLocality;
-      const base = isBoiler && !rawIdent && !fScope
+      const base = isBoiler && !isBoilerProtected
         ? Math.min(0.32, 0.15 + 0.25 * sigmoid(z))
         : (0.20 + 0.70 * sigmoid(z));
-      const clauseMult = inTitle && (!isBoiler || rawIdent || fScope) ? 1.35 : 1.0;
-      weight = Math.min(1.0, Math.max(0.15, round4(base * clauseMult)));
+      const clauseMult = inTitle && (!isBoiler || isBoilerProtected) ? 1.35 : 1.0;
+      const floor = isBoiler && !isBoilerProtected ? 0.15 : 0.35;
+      weight = Math.min(1.0, Math.max(floor, round4(base * clauseMult)));
     }
 
     scoredTerms.push({
@@ -197,6 +199,8 @@ export function computeQueryTermWeights(task, {
       token,
       role,
       weight,
+      df,
+      isBoilerProtected,
       features: {
         idf: round4(fIdf),
         ident: fIdent,
@@ -216,10 +220,23 @@ export function computeQueryTermWeights(task, {
       .sort((a, b) => b.weight - a.weight || a.index - b.index || cmp(a.token, b.token))
       .slice(0, VERBOSE_TERM_CAP);
     const keepSet = new Set(top.map((t) => t.token));
-    kept = scoredTerms.filter((t) => keepSet.has(t.token));
+    const retained = [];
     for (const t of scoredTerms) {
-      if (!keepSet.has(t.token)) pruned.add(t.token);
+      if (keepSet.has(t.token)) {
+        retained.push(t);
+      } else if (
+        SCATTERED_PROSE.has(t.token)
+        && !t.isBoilerProtected
+        && N > 0
+        && t.df !== undefined
+        && t.df > 0.25 * N
+      ) {
+        pruned.add(t.token);
+      } else {
+        retained.push({ ...t, weight: round4(Math.min(t.weight, 0.15)) });
+      }
     }
+    kept = retained;
   }
 
   const weights = new Map();
@@ -228,7 +245,7 @@ export function computeQueryTermWeights(task, {
 
   return {
     weights,
-    terms: scoredTerms.map(({ index: _idx, ...rest }) => rest),
+    terms: scoredTerms.map(({ index: _idx, df: _df, isBoilerProtected: _prot, ...rest }) => rest),
     distillation: {
       regime,
       keptTerms: kept.map((t) => t.token),
@@ -263,14 +280,10 @@ export async function resolveQueryTermWeights(root, task, {
 
   if (csrView?.hasEntityHash) {
     identVocab = new Set();
+    pathStemVocab = new Set();
     for (const term of queryTerms) {
       if (csrView.hasSymbolName(term)) identVocab.add(term);
-    }
-    if (isVerbose) {
-      pathStemVocab = new Set();
-      for (const term of queryTerms) {
-        if (csrView.hasStem(term)) pathStemVocab.add(term);
-      }
+      if (csrView.hasStem(term)) pathStemVocab.add(term);
     }
   }
 
@@ -279,6 +292,7 @@ export async function resolveQueryTermWeights(root, task, {
     let identIdx = -1;
     let transIdx = -1;
     let ftsIdx = -1;
+    let stemFtsIdx = -1;
     if (!identVocab) {
       identIdx = queries.length;
       queries.push([
@@ -304,7 +318,18 @@ export async function resolveQueryTermWeights(root, task, {
       queries.push([
         `select s.path as path, f.path_tokens as pathTokens, f.symbol_names as symbolNames, f.body as body
          from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id
-         where fts match ? limit 160`,
+         where fts match ? order by bm25(fts) limit 160`,
+        [ftsMatch],
+      ]);
+    } else if (!pathStemVocab) {
+      const ftsMatch = queryTerms
+        .map((t) => `"${String(t).replaceAll('"', '""')}"`)
+        .join(' OR ');
+      stemFtsIdx = queries.length;
+      queries.push([
+        `select f.path_tokens as pathTokens
+         from fts f
+         where fts match ? order by bm25(fts) limit 60`,
         [ftsMatch],
       ]);
     }
@@ -315,6 +340,15 @@ export async function resolveQueryTermWeights(root, task, {
           identVocab = new Set((results[identIdx] ?? []).map((r) => r.name).filter(Boolean));
         }
         if (transIdx >= 0 && results[transIdx]) modelRows = results[transIdx];
+        if (stemFtsIdx >= 0 && Array.isArray(results[stemFtsIdx])) {
+          pathStemVocab ??= new Set();
+          const querySet = new Set(queryTerms);
+          for (const row of results[stemFtsIdx]) {
+            for (const pt of String(row.pathTokens ?? '').split(/\s+/)) {
+              if (pt && querySet.has(pt)) pathStemVocab.add(pt);
+            }
+          }
+        }
         if (ftsIdx >= 0 && Array.isArray(results[ftsIdx])) {
           pathStemVocab ??= new Set();
           dirCountsByTerm = new Map();

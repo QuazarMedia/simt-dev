@@ -150,20 +150,28 @@ test('resolveQueryTermWeights reads SQLite symbol vocab and v4 verbose queries k
   assert.equal(v4.ranked[0].path, 'src/net/backoff.mjs');
 });
 
-test('short <= 7 term queries preserve >= 0.85 weight on all non-boilerplate domain words', () => {
+test('short <= 7 term queries preserve >= 0.80 weight on boilerplate and >= 0.85 on domain/path-stem words', () => {
   const shortRes = computeQueryTermWeights('fix invoice ledger tax rounding', {
     identVocab: new Set(['invoice']),
     stats: { N: 100, df: [40, 2, 3, 2, 4] },
   });
   assert.equal(shortRes.distillation.regime, 'short');
   assert.equal(shortRes.distillation.prunedCount, 0);
-  assert.equal(shortRes.weights.get('fix'), 0.45);
+  assert.equal(shortRes.weights.get('fix'), 0.80);
   for (const domainWord of ['invoice', 'ledger', 'tax', 'rounding']) {
     assert.ok(shortRes.weights.get(domainWord) >= 0.85, `expected ${domainWord} >= 0.85, got ${shortRes.weights.get(domainWord)}`);
   }
+
+  const stemProtected = computeQueryTermWeights('fix check init', {
+    identVocab: new Set(),
+    pathStemVocab: new Set(['check', 'init']),
+    stats: { N: 100, df: [40, 20, 20] },
+  });
+  assert.ok(stemProtected.weights.get('check') >= 0.85);
+  assert.ok(stemProtected.weights.get('init') >= 0.85);
 });
 
-test('60-word verbose issue boosts subsystem-localized title identifiers >= 2.5x and caps at 20 terms', () => {
+test('60-word verbose issue boosts subsystem-localized title identifiers >= 2.5x, retains domain terms >24 at soft weight, and prunes only high-df scattered prose', () => {
   const verbosePrompt = [
     'SIMT-E401 treasury reconciliation ledger drift in payoutBatchSettlement.',
     'Please carefully review and inspect whether the config file option value data currently fails',
@@ -181,15 +189,31 @@ test('60-word verbose issue boosts subsystem-localized title identifiers >= 2.5x
     identVocab: new Set(['payoutbatchsettlement']),
     pathStemVocab: new Set(['treasury']),
     dirCountsByTerm,
-    stats: { N: 200, df: new Array(60).fill(50).map((d, i) => (i < 6 ? 2 : d)) },
+    stats: { N: 200, df: new Array(60).fill(60).map((d, i) => (i < 6 ? 2 : d)) },
   });
   assert.equal(res.distillation.regime, 'verbose');
-  assert.equal(res.weights.size, 20);
-  assert.equal(res.distillation.keptTerms.length, 20);
+  assert.ok(res.weights.has('timeout'), 'non-scattered domain term beyond token 24 must be soft-retained');
+  assert.ok(res.weights.get('timeout') <= 0.15);
   assert.ok(res.distillation.prunedCount > 0);
   assert.ok(res.weights.pruned.size === res.distillation.prunedCount);
+  for (const prunedTok of res.weights.pruned) {
+    assert.notEqual(prunedTok, 'timeout');
+  }
 
   const idWeight = res.weights.get('payoutbatchsettlement');
   const proseTerm = res.terms.find((t) => t.token === 'carefully' || t.token === 'please');
   assert.ok(idWeight >= proseTerm.weight * 2.5, `expected ${idWeight} >= 2.5 * ${proseTerm.weight}`);
+});
+
+test('resolveQueryTermWeights protects check/init path stems on short queries when src/commands/check.mjs exists', async () => {
+  const root = await tempDir('index-qt-short-stems-');
+  await mkdir(join(root, 'src', 'commands'), { recursive: true });
+  await writeFile(join(root, 'src', 'commands', 'check.mjs'), 'export function runCheck() { return true; }\n');
+  await writeFile(join(root, 'src', 'commands', 'init.mjs'), 'export function runInit() { return true; }\n');
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  const loaded = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true, cochange: true });
+  const res = await resolveQueryTermWeights(root, 'fix check init', { csrView: loaded.csrView });
+  assert.ok(res.weights.get('check') >= 0.85, `expected check >= 0.85, got ${res.weights.get('check')}`);
+  assert.ok(res.weights.get('init') >= 0.85, `expected init >= 0.85, got ${res.weights.get('init')}`);
 });

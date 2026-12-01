@@ -17,6 +17,8 @@ import { testConventions } from '../ecosystem/records.mjs';
  * matches both `.java` and `.kt`); a duplicate RegExp is the same check run twice.
  */
 const patternsByRoot = new Map();
+const resultsByRoot = new Map();
+const RESULT_CACHE_LIMIT = 65_536;
 
 /**
  * The record-declared patterns for one repository.
@@ -48,18 +50,36 @@ const TEST_FILE_SUFFIX = /(?:\.|_)(?:test|spec)\.[A-Za-z0-9]+$/;
  * @returns {boolean}
  */
 export function isTestPath(relPath, root = null) {
-  let norm = String(relPath);
+  const raw = String(relPath);
+  const rootKey = root ?? '';
+  let cache = resultsByRoot.get(rootKey);
+  if (cache) {
+    const cached = cache.get(raw);
+    if (cached !== undefined) return cached;
+  } else {
+    cache = new Map();
+    resultsByRoot.set(rootKey, cache);
+  }
+
+  let norm = raw;
   if (norm.includes('\\')) norm = norm.replaceAll('\\', '/');
   if (norm.startsWith('./')) norm = norm.slice(2);
-  if (!norm) return false;
-
-  if (TEST_DIR_SEGMENT.test(norm)) return true;
-
-  const slash = norm.lastIndexOf('/');
-  const base = slash < 0 ? norm : norm.slice(slash + 1);
-  if (TEST_FILE_SUFFIX.test(base)) return true;
-  const langRe = langTestPatterns(root);
-  if (langRe && langRe.test(base)) return true;
-
-  return false;
+  let result = false;
+  if (norm) {
+    if (TEST_DIR_SEGMENT.test(norm)) {
+      result = true;
+    } else {
+      const slash = norm.lastIndexOf('/');
+      const base = slash < 0 ? norm : norm.slice(slash + 1);
+      if (TEST_FILE_SUFFIX.test(base)) {
+        result = true;
+      } else {
+        const langRe = langTestPatterns(root);
+        result = Boolean(langRe && langRe.test(base));
+      }
+    }
+  }
+  if (cache.size >= RESULT_CACHE_LIMIT) cache.clear();
+  cache.set(raw, result);
+  return result;
 }

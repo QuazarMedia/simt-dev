@@ -80,7 +80,7 @@ function selectByDirectory(paths, context, current) {
 export function createEntityResolver({
   files = [], symbols = [], csrView = null, _dirtyFiles = false, _dirtySymbols = false,
 } = {}) {
-  if (csrView?.hasEntityHash && !_dirtyFiles && !_dirtySymbols) {
+  if (csrView?.hasEntityHash && (csrView.overlayAware || (!_dirtyFiles && !_dirtySymbols))) {
     return (task, { context = '' } = {}) => {
       const terms = queryEntities(task);
       const directory = terms.length ? csrView.lookupEntityDirectory(terms) : { paths: new Map(), names: new Map() };
@@ -368,14 +368,18 @@ export async function searchEntityCandidates(root, task, {
   const proximity = fts === undefined ? sqliteRes.proximity : { hits: fieldProximity(fts, pairs, { fields }), error: fts.error };
   let dir = sqliteRes.directory;
   if (canUseCsrDir) {
-    dir = terms.length === 0 ? { paths: new Map(), names: new Map(), ok: true } : csrView.lookupEntityDirectory(terms, _dirtyPathSet);
-    if (dir?.ok && _dirtyPathSet?.size && (_overlayFiles?.length || _overlaySymbols?.length)) {
-      const over = filteredDirectory(_overlayFiles ?? [], _overlaySymbols ?? [], terms);
-      for (const [k, vals] of over.paths) {
-        for (const v of vals) add(dir.paths, k, v);
-      }
-      for (const [k, vals] of over.names) {
-        for (const v of vals) add(dir.names, k, v);
+    if (csrView.overlayAware) {
+      dir = terms.length === 0 ? { paths: new Map(), names: new Map(), ok: true } : csrView.lookupEntityDirectory(terms);
+    } else {
+      dir = terms.length === 0 ? { paths: new Map(), names: new Map(), ok: true } : csrView.lookupEntityDirectory(terms, _dirtyPathSet);
+      if (dir?.ok && _dirtyPathSet?.size && (_overlayFiles?.length || _overlaySymbols?.length)) {
+        const over = filteredDirectory(_overlayFiles ?? [], _overlaySymbols ?? [], terms);
+        for (const [k, vals] of over.paths) {
+          for (const v of vals) add(dir.paths, k, v);
+        }
+        for (const [k, vals] of over.names) {
+          for (const v of vals) add(dir.names, k, v);
+        }
       }
     }
   }

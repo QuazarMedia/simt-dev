@@ -525,18 +525,10 @@ export async function searchBmwBm25F(root, task, {
 
   const dfArr = new Array(terms.length).fill(0);
   const cfArr = new Array(terms.length).fill(0);
-  const cursors = [];
-
   for (let i = 0; i < terms.length; i += 1) {
     const term = terms[i];
     const entry = termEntries[i];
     const pBuf = postingsBufs[i];
-    const mult = termWeights
-      ? (termWeights instanceof Map
-        ? (termWeights.pruned?.has(term) ? 0 : (termWeights.get(term) ?? 1))
-        : (termWeights[i] ?? 1))
-      : 1;
-
     let df = 0;
     let cf = 0;
     if (entry && pBuf) {
@@ -553,79 +545,94 @@ export async function searchBmwBm25F(root, task, {
     if (stats?.cf?.[i] !== undefined) cf = stats.cf[i];
     dfArr[i] = df;
     cfArr[i] = cf;
-
-    if (!entry || !pBuf || !(mult > 0)) continue;
-    const idf = bm25PlusIdf(N, df);
-    if (!(idf > 0)) continue;
-    const roleMult = roles[i] === 'exact' ? 1.4 : 1.0;
-    const termUpper = upperForTfNorm(entry.maxTfNorm, idf, roleMult, mult, slack);
-    if (!(termUpper > 0)) continue;
-
-    const cursor = {
-      termIdx: i,
-      term: entry,
-      postingsBuf: pBuf,
-      blockMaxDocId: reader.blockMaxDocId,
-      blockMaxTfNorm: reader.blockMaxTfNorm,
-      blockPostingEnd: reader.blockPostingEnd,
-      idf,
-      roleMult,
-      termMult: mult,
-      termUpper,
-      curBlockLocal: 0,
-      blockLen: 0,
-      blockPos: 0,
-      curDoc: 0xffffffff,
-      curScore: 0,
-      curBlockEndDoc: 0,
-      blockDocs: new Uint32Array(BLOCK_SIZE),
-      blockScores: new Float64Array(BLOCK_SIZE),
-    };
-    decodeBlock(cursor, 0, reader.docFieldLens, avgdlArr, activeMask, roleMult);
-    if (cursor.curDoc < 0xffffffff) cursors.push(cursor);
   }
-
-  const tracker = createFileTopKTracker(limit);
-  if (cursors.length > 0) {
-    if (cursors.length <= 4) {
-      runBlockMaxWand(cursors, reader, avgdlArr, activeMask, tombstonedIds, tracker, slack, terms.length);
-    } else {
-      runDoubleWindowedBmms(cursors, reader, avgdlArr, activeMask, tombstonedIds, tracker, slack, terms.length);
-    }
-  }
-
-  const kindList = Array.isArray(reader.meta?.kinds) ? reader.meta.kinds : KIND_ENUM;
-  const rawHits = tracker.entries().map(({ fileId, docId, score }) => ({
-    kind: kindList[reader.sectionKind[docId]] ?? 'code',
-    path: reader.pathList[fileId],
-    score,
-    rowid: reader.sectionRowId[docId],
-  }));
 
   const fullStats = { N, avgdl, df: dfArr, cf: cfArr };
-  if (activeDelta?.deltaSections?.length) {
-    const { scoreFieldRows } = await import('./bm25f.mjs');
-    const deltaScores = scoreFieldRows(activeDelta.deltaSections, terms, {
-      fields,
-      roles,
-      stats: fullStats,
-      termWeights,
-    });
-    for (let i = 0; i < activeDelta.deltaSections.length; i += 1) {
-      if (deltaScores[i] > 0) {
-        const sec = activeDelta.deltaSections[i];
-        rawHits.push({
-          kind: sec.kind ?? 'code',
-          path: sec.ref,
-          score: deltaScores[i],
-          rowid: sec.rowid,
-          _row: sec,
-        });
+  const kindList = Array.isArray(reader.meta?.kinds) ? reader.meta.kinds : KIND_ENUM;
+
+  async function scoreWithWeights(activeWeights, activeLimit) {
+    const cursors = [];
+    for (let i = 0; i < terms.length; i += 1) {
+      const term = terms[i];
+      const entry = termEntries[i];
+      const pBuf = postingsBufs[i];
+      const mult = activeWeights
+        ? (activeWeights instanceof Map
+          ? (activeWeights.pruned?.has(term) ? 0 : (activeWeights.get(term) ?? 1))
+          : (activeWeights[i] ?? 1))
+        : 1;
+      if (!entry || !pBuf || !(mult > 0)) continue;
+      const idf = bm25PlusIdf(N, dfArr[i]);
+      if (!(idf > 0)) continue;
+      const roleMult = roles[i] === 'exact' ? 1.4 : 1.0;
+      const termUpper = upperForTfNorm(entry.maxTfNorm, idf, roleMult, mult, slack);
+      if (!(termUpper > 0)) continue;
+
+      const cursor = {
+        termIdx: i,
+        term: entry,
+        postingsBuf: pBuf,
+        blockMaxDocId: reader.blockMaxDocId,
+        blockMaxTfNorm: reader.blockMaxTfNorm,
+        blockPostingEnd: reader.blockPostingEnd,
+        idf,
+        roleMult,
+        termMult: mult,
+        termUpper,
+        curBlockLocal: 0,
+        blockLen: 0,
+        blockPos: 0,
+        curDoc: 0xffffffff,
+        curScore: 0,
+        curBlockEndDoc: 0,
+        blockDocs: new Uint32Array(BLOCK_SIZE),
+        blockScores: new Float64Array(BLOCK_SIZE),
+      };
+      decodeBlock(cursor, 0, reader.docFieldLens, avgdlArr, activeMask, roleMult);
+      if (cursor.curDoc < 0xffffffff) cursors.push(cursor);
+    }
+
+    const tracker = createFileTopKTracker(activeLimit);
+    if (cursors.length > 0) {
+      if (cursors.length <= 4) {
+        runBlockMaxWand(cursors, reader, avgdlArr, activeMask, tombstonedIds, tracker, slack, terms.length);
+      } else {
+        runDoubleWindowedBmms(cursors, reader, avgdlArr, activeMask, tombstonedIds, tracker, slack, terms.length);
       }
     }
+
+    const rawHits = tracker.entries().map(({ fileId, docId, score }) => ({
+      kind: kindList[reader.sectionKind[docId]] ?? 'code',
+      path: reader.pathList[fileId],
+      score,
+      rowid: reader.sectionRowId[docId],
+    }));
+
+    if (activeDelta?.deltaSections?.length) {
+      const { scoreFieldRows } = await import('./bm25f.mjs');
+      const deltaScores = scoreFieldRows(activeDelta.deltaSections, terms, {
+        fields,
+        roles,
+        stats: fullStats,
+        termWeights: activeWeights,
+      });
+      for (let i = 0; i < activeDelta.deltaSections.length; i += 1) {
+        if (deltaScores[i] > 0) {
+          const sec = activeDelta.deltaSections[i];
+          rawHits.push({
+            kind: sec.kind ?? 'code',
+            path: sec.ref,
+            score: deltaScores[i],
+            rowid: sec.rowid,
+            _row: sec,
+          });
+        }
+      }
+    }
+    return bestFieldHits(rawHits, activeLimit);
   }
 
-  const hits = bestFieldHits(rawHits, limit);
+  const hits = await scoreWithWeights(termWeights, limit);
   let rows = [];
   if (hydrateRows && hits.length > 0) {
     const deltaRowByRowid = new Map();
@@ -658,5 +665,8 @@ export async function searchBmwBm25F(root, task, {
     fields,
     error: null,
     fromBmw: true,
+    rescore: async (nextWeights, nextLimit = limit) => ({
+      hits: (await scoreWithWeights(nextWeights, nextLimit)).map(({ kind, path, score }) => ({ kind, path, score })),
+    }),
   };
 }

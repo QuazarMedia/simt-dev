@@ -309,7 +309,7 @@ export function createCsrView({
         }
       }
     },
-    symbolEntrypointsForPaths(targetPaths) {
+    symbolEntrypointsForPaths(targetPaths, skipOwnerPaths = null) {
       const targetIds = new Set();
       for (const path of targetPaths) {
         const fid = pathToId.get(path);
@@ -319,6 +319,7 @@ export function createCsrView({
       const importsId = meta.symEdgeKinds.indexOf('imports_symbol');
       if (targetIds.size === 0 || (callsId === -1 && importsId === -1)) return new Map();
       const callers = new Map();
+      const skip = skipOwnerPaths?.size ? skipOwnerPaths : null;
       if (symEdgeByFileOffsets && symEdgeByFileIds) {
         const seen = new Set();
         for (const fid of targetIds) {
@@ -329,6 +330,7 @@ export function createCsrView({
             const k = symEdgeKindIds[i];
             if (k !== callsId && k !== importsId) continue;
             if (!targetIds.has(symEdgeDstFile[i])) continue;
+            if (skip && skip.has(paths[symEdgeOwnerFile[i]])) continue;
             const dst = decodeSymRef(symEdgeDstType[i], symEdgeDstVal[i]);
             const src = decodeSymRef(symEdgeSrcType[i], symEdgeSrcVal[i]);
             let set = callers.get(dst);
@@ -342,6 +344,7 @@ export function createCsrView({
         const k = symEdgeKindIds[i];
         if (k !== callsId && k !== importsId) continue;
         if (!targetIds.has(symEdgeDstFile[i])) continue;
+        if (skip && skip.has(paths[symEdgeOwnerFile[i]])) continue;
         const dst = decodeSymRef(symEdgeDstType[i], symEdgeDstVal[i]);
         const src = decodeSymRef(symEdgeSrcType[i], symEdgeSrcVal[i]);
         let set = callers.get(dst);
@@ -417,6 +420,32 @@ export function createCsrView({
         }
       }
       return out;
+    },
+    outImportsOf(srcPath) {
+      const importKindId = meta.edgeKinds.indexOf('import');
+      if (importKindId === -1) return [];
+      const src = pathToId.get(srcPath);
+      if (src === undefined) return [];
+      const out = [];
+      for (let idx = edgeOffsets[src]; idx < edgeOffsets[src + 1]; idx += 1) {
+        if (edgeKindIds[idx] === importKindId && edgeTargets[idx] < N) {
+          out.push(paths[edgeTargets[idx]]);
+        }
+      }
+      return out;
+    },
+    _raw: {
+      meta, N, S, E, SE, CC, paths, pathToId,
+      edgeOffsets, edgeTargets, edgeWeights, edgeKindIds,
+      symOffsets, symNames, symMeta,
+      symEdgeByFileOffsets, symEdgeByFileIds,
+      symEdgeSrcType, symEdgeSrcVal, symEdgeDstType, symEdgeDstVal,
+      symEdgeSrcFile, symEdgeDstFile, symEdgeKindIds, symEdgeOwnerFile,
+      coSrc, coDst, coConf,
+      symNameHash, stemHash, suffixHash,
+      decodeSymRef, hydrateSymEdge, fileIdOfSym,
+      ensureIncoming, getIncoming: () => ({ offsets: cachedInOffsets, sources: cachedInSources }),
+      ensureCoByFile, getCoByFile: () => ({ offsets: cachedCoByFileOffsets, ids: cachedCoByFileIds }),
     },
     testImportEdges(isTestFn) {
       const importKindId = meta.edgeKinds.indexOf('import');

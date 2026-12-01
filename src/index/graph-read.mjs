@@ -1,5 +1,7 @@
 import { cmp } from '../util/sort.mjs';
-import { BM25F_FIELDS, LEGACY_BM25F_FIELDS, ftsQuote } from './bm25f.mjs';
+import {
+  BM25F_FIELDS, LEGACY_BM25F_FIELDS, fieldQueryTerms, ftsQuote, scoreFieldRows,
+} from './bm25f.mjs';
 import { BINDING_VERSION } from './bind.mjs';
 import {
   COMMIT_FTS_LIMIT, commitIrQuery, scoreCommitMatches, scoreCommitRows,
@@ -260,8 +262,7 @@ export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPa
   const match = commitIrQuery(activeTask);
   if (!match) return { hits: [], seeds: [] };
   if (termWeights) {
-    const { fieldQueryTerms: getTerms, scoreFieldRows } = await import('./bm25f.mjs');
-    const terms = getTerms(activeTask);
+    const terms = fieldQueryTerms(activeTask);
     const { results, error } = await readSqliteBatch(root, [
       [
         `select sha, age, file_count, files_json, subject, body, -bm25(commit_fts, 0, 0, 0, 0, 2.0, 1.0) as score

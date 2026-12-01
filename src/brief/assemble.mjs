@@ -320,7 +320,7 @@ export async function assembleBrief({
   const dirty = rawDirty.filter((path) => !path.startsWith(`${STATE_DIR}/`));
   const graphStale = graph.stale === true;
   const { fts = [], embeddings = [] } = graph;
-  const rawPaths = graph.csrView && !graph._dirtyFiles ? graph.csrView.paths : null;
+  const rawPaths = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyFiles) ? graph.csrView.paths : null;
   const files = rawPaths ? null : graph.files;
   const filePaths = new Set(rawPaths ?? files.map((file) => file.path));
   // A path the task spells is its scope, and the strongest evidence any section has: it
@@ -474,7 +474,7 @@ export async function assembleBrief({
         why: ['a body hit or a graph neighbour is not path or symbol evidence about this task'],
       });
     }
-    const useCsrSyms = Boolean(graph.csrView && !graph._dirtySymbols);
+    const useCsrSyms = Boolean(graph.csrView && (graph.csrView.overlayAware || !graph._dirtySymbols));
     const rendered = renderMap(focused, useCsrSyms ? graph.csrView : graph.symbols, { level: 'names', budget: budget > 0 ? budget * MAP_FACTOR : 0 });
     if (effectiveScopeSpans && rendered.files.length) {
       const [{ resolveLiveScopes, selectFileScopes }, { compactScopedFileLine, symbolEntrypoints }] = await Promise.all([
@@ -483,7 +483,7 @@ export async function assembleBrief({
       ]);
       const renderedPaths = rendered.files.map(({ path }) => path);
       const liveScopes = await resolveLiveScopes(root, renderedPaths.slice(0, likelyLimit), graph);
-      const entrypoints = graph.csrView && !graph._dirtyBinding
+      const entrypoints = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyBinding)
         ? graph.csrView.symbolEntrypointsForPaths(renderedPaths)
         : symbolEntrypoints(graph.symbolGraph?.edges ?? []);
       const scopedSymbols = useCsrSyms ? graph.csrView.symbolsForPaths(renderedPaths) : graph.symbols;
@@ -561,7 +561,7 @@ export async function assembleBrief({
     packet.add('TESTS', `the index knows direct importers; \`${CLI} tests <path>\` is the authority for multi-line and dynamic imports`, {
       why: ['a cheap packet and an exact answer are different questions'],
     });
-    const importEdges = graph.csrView && !graph._dirtyBinding
+    const importEdges = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyBinding)
       ? graph.csrView.importEdgesToTargets(likely)
       : graph.edges.filter((edge) => edge.kind === 'import');
     const coverageFiles = rawPaths ?? files;

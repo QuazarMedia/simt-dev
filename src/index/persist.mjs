@@ -775,6 +775,11 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
           N: stats?.n ?? 0,
           avgdl: Object.fromEntries(BM25F_FIELDS.map((field) => [field, stats?.[field] || 1])),
         }));
+        const termTotals = db.prepare('select coalesce(sum(cf), 0) as total, count(*) as vocab from term_stats').get();
+        upsertMeta.run('term_stats_totals', JSON.stringify({
+          total: termTotals?.total ?? 0,
+          vocab: termTotals?.vocab ?? 0,
+        }));
       } else {
         upsertMeta.run('fts_expansion', '0');
       }

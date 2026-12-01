@@ -159,10 +159,19 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases) {
   const missing = unique.filter((sha) => !existsSync(join(simtCacheDir, sha, '.done')));
   if (!missing.length) return new Set(unique);
   await mkdir(simtCacheDir, { recursive: true });
-  const workerCount = Math.min(Math.max(1, cpus().length - 2), 8, missing.length);
-  process.stderr.write(`preindex ${missing.length} unique bases across ${workerCount} processes\n`);
-  const buckets = Array.from({ length: workerCount }, () => []);
-  missing.forEach((sha, idx) => buckets[idx % workerCount].push(sha));
+  // Order commits chronologically and assign contiguous slices so each worker
+  // walks small 1-to-few-file incremental diffs instead of jumping across history.
+  let ordered = missing;
+  try {
+    const revList = (await gitText(baselinePath, ['rev-list', '--reverse', '--all'])).split('\n').filter(Boolean);
+    const pos = new Map(revList.map((sha, i) => [sha, i]));
+    ordered = [...missing].sort((a, b) => (pos.get(a) ?? Infinity) - (pos.get(b) ?? Infinity));
+  } catch { /* fall back to input order */ }
+  const workerCount = Math.min(Math.max(1, cpus().length - 2), 8, ordered.length);
+  process.stderr.write(`preindex ${ordered.length} unique bases across ${workerCount} processes\n`);
+  const chunkSize = Math.ceil(ordered.length / workerCount);
+  const buckets = Array.from({ length: workerCount }, (_, idx) => ordered.slice(idx * chunkSize, (idx + 1) * chunkSize))
+    .filter((b) => b.length > 0);
   const storeUrl = pathToFileURL(resolve(dirname(new URL(import.meta.url).pathname), '../src/index/store.mjs')).href;
   const gitUrl = pathToFileURL(resolve(dirname(new URL(import.meta.url).pathname), '../src/sys/git.mjs')).href;
   const workerScript = `
@@ -170,8 +179,9 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases) {
     import { join } from 'node:path';
     import { reindex } from ${JSON.stringify(storeUrl)};
     import { git } from ${JSON.stringify(gitUrl)};
-    const [workerDir, cacheDir, ...shas] = process.argv.slice(1);
-    for (const sha of shas) {
+    const [workerDir, cacheDir, workerIdx, ...shas] = process.argv.slice(1);
+    for (let i = 0; i < shas.length; i += 1) {
+      const sha = shas[i];
       await git(workerDir, ['checkout', '-q', '--detach', sha]);
       await reindex(workerDir, { fielded: true });
       const dest = join(cacheDir, sha);
@@ -179,17 +189,24 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases) {
       await mkdir(dest, { recursive: true });
       await cp(join(workerDir, '.simt'), dest, { recursive: true });
       await writeFile(join(dest, '.done'), '1\\n');
+      if ((i + 1) % 5 === 0 || i + 1 === shas.length) {
+        process.stderr.write(\`preindex w\${workerIdx}: \${i + 1}/\${shas.length} (\${sha.slice(0, 8)})\\n\`);
+      }
     }
   `;
-  const workers = Array.from({ length: workerCount }, (_, idx) => join(directory, `preindex-worker-${idx}`));
+  const workers = Array.from({ length: buckets.length }, (_, idx) => join(directory, `preindex-worker-${idx}`));
   await Promise.all(workers.map((w) => rm(w, { recursive: true, force: true })
     .then(() => git(directory, ['clone', '-q', '--shared', '--no-checkout', baselinePath, w]))));
   try {
-    await Promise.all(workers.map((worker, idx) => execFileAsync(
-      process.execPath,
-      ['--input-type=module', '-e', workerScript, worker, simtCacheDir, ...buckets[idx]],
-      { maxBuffer: 16 * 1024 * 1024 },
-    )));
+    await Promise.all(workers.map((worker, idx) => new Promise((resolveDone, rejectDone) => {
+      const child = execFile(
+        process.execPath,
+        ['--input-type=module', '-e', workerScript, worker, simtCacheDir, String(idx), ...buckets[idx]],
+        { maxBuffer: 16 * 1024 * 1024 },
+        (err) => (err ? rejectDone(err) : resolveDone()),
+      );
+      child.stderr?.pipe(process.stderr);
+    })));
   } finally {
     await Promise.all(workers.map((w) => rm(w, { recursive: true, force: true })));
   }
@@ -667,8 +684,12 @@ async function scaleEvaluation(baseline, directory, count, { v3 = false, v4 = fa
     const v3Brief = [];
     for (let index = -1; index < LATENCY_SAMPLES; index += 1) {
       let start = performance.now();
-      const loaded = await loadLiveGraph(next, { fielded: true, nativeLexical: true, binding: true, cochange: true });
+      const [loaded, preloadedBundle] = await Promise.all([
+        loadLiveGraph(next, { fielded: true, nativeLexical: true, binding: true, cochange: true }),
+        searchFtsBm25FBundle(next, prompt, { fields: V3_BM25F_FIELDS }).catch(() => null),
+      ]);
       await rankMapV2(next, loaded, prompt, {
+        preloadedBundle: loaded.nativeLexical && preloadedBundle && !preloadedBundle.error ? preloadedBundle : null,
         commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v3',
       });
       if (index >= 0) v3Map.push(performance.now() - start);
@@ -698,8 +719,12 @@ async function scaleEvaluation(baseline, directory, count, { v3 = false, v4 = fa
     const v4Brief = [];
     for (let index = -1; index < LATENCY_SAMPLES; index += 1) {
       let start = performance.now();
-      const loaded = await loadLiveGraph(next, { fielded: true, nativeLexical: true, binding: true, cochange: true });
+      const [loaded, preloadedBundle] = await Promise.all([
+        loadLiveGraph(next, { fielded: true, nativeLexical: true, binding: true, cochange: true }),
+        searchFtsBm25FBundle(next, prompt, { fields: BM25F_FIELDS }).catch(() => null),
+      ]);
       await rankMapV2(next, loaded, prompt, {
+        preloadedBundle: loaded.nativeLexical && preloadedBundle && !preloadedBundle.error ? preloadedBundle : null,
         commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v4',
       });
       if (index >= 0) v4Map.push(performance.now() - start);
@@ -723,7 +748,42 @@ async function scaleEvaluation(baseline, directory, count, { v3 = false, v4 = fa
       candidate: summarizeLatency(v4Brief),
     });
   }
-  const graph = await loadLiveGraph(next, { fielded: true, binding: true, cochange: true });
+  if (suite === 'v5') {
+    process.stderr.write(`qualify ${count} files map-v5 / brief-v5\n`);
+    const v5Map = [];
+    const v5Brief = [];
+    for (let index = -1; index < LATENCY_SAMPLES; index += 1) {
+      let start = performance.now();
+      const [loaded, preloadedBundle] = await Promise.all([
+        loadLiveGraph(next, { fielded: true, nativeLexical: true, binding: true, cochange: true }),
+        searchFtsBm25FBundle(next, prompt, { fields: BM25F_FIELDS }).catch(() => null),
+      ]);
+      await rankMapV2(next, loaded, prompt, {
+        preloadedBundle: loaded.nativeLexical && preloadedBundle && !preloadedBundle.error ? preloadedBundle : null,
+        commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v5',
+      });
+      if (index >= 0) v5Map.push(performance.now() - start);
+      start = performance.now();
+      await assembleBrief({
+        root: next, task: prompt, budget: 2048, build: false, federate: false,
+        retrieval: 'v5', nash: true, scopeSpans: true,
+      });
+      if (index >= 0) v5Brief.push(performance.now() - start);
+    }
+    rows.push({
+      count,
+      command: 'map-v5',
+      baseline: rows.find(({ command }) => command === 'map-v3').candidate,
+      candidate: summarizeLatency(v5Map),
+    });
+    rows.push({
+      count,
+      command: 'brief-v5',
+      baseline: rows.find(({ command }) => command === 'brief-v3').candidate,
+      candidate: summarizeLatency(v5Brief),
+    });
+  }
+  const graph = await loadLiveGraph(next, { fielded: true, nativeLexical: true, binding: true, cochange: true });
   const phaseSamples = { ftsMs: [], entityMs: [], graphMs: [], couplingMs: [], packMs: [] };
   for (let index = 0; index < LATENCY_SAMPLES; index += 1) {
     const phases = await measureMapPhases({ root: next, graph, task: prompt });
@@ -737,8 +797,9 @@ async function scaleEvaluation(baseline, directory, count, { v3 = false, v4 = fa
 async function hookEvaluation(count, prior, next, baseline, prompt, { suite = 'v2' } = {}) {
   const roots = prior ? [prior, next] : [next];
   for (const root of roots) {
-    const candidateConfig = suite === 'v5' ? { brief: { retrieval: 'v4' } } : { brief: { retrieval: 'v2' } };
-    await writeFile(join(root, 'simt.json'), JSON.stringify(root === next ? candidateConfig : {}));
+    const candidateConfig = suite === 'v5' ? { brief: { retrieval: 'v5' } } : { brief: { retrieval: 'v2' } };
+    const baselineConfig = suite === 'v5' || suite === 'v4' ? { brief: { retrieval: 'v3' } } : { brief: {} };
+    await writeFile(join(root, 'simt.json'), JSON.stringify(root === next ? candidateConfig : baselineConfig));
   }
   const calls = prior ? [baseline, deliverPrompt] : [deliverPrompt];
   const row = adapter('claude');

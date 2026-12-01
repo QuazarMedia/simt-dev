@@ -172,7 +172,7 @@ export async function searchWithFeedback(root, task, {
   }
 
   const index = graph ?? await readGraph(root);
-  const cleanCsr = index.csrView && !index._dirtyFiles && !index._dirtyEdges ? index.csrView : null;
+  const cleanCsr = index.csrView && (index.csrView.overlayAware || (!index._dirtyFiles && !index._dirtyEdges)) ? index.csrView : null;
   if (!cleanCsr) {
     const graphError = index.files.error ?? index.symbols.error ?? index.edges.error;
     if (graphError) return unchanged('index-unavailable', graphError);

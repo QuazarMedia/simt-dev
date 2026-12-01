@@ -89,7 +89,7 @@ export function prepareMapStructure(graph) {
 }
 
 export function prepareSeededStructure(graph, seedPaths) {
-  if (graph.csrView && !graph._dirtyBinding) {
+  if (graph.csrView && (graph.csrView.overlayAware || !graph._dirtyBinding)) {
     return graph.csrView.seededSymbolStructure(seedPaths);
   }
   const edges = graph.symbolGraph?.edges ?? [];
@@ -456,7 +456,7 @@ export async function rankMapV2(root, graph, task, {
     ? (retrieval === 'v5' || !V5_OPT_IN_LEVERS.has(name))
     : leverSet.has(name));
   const stage1Limit = (key) => (leverOn('two-stage') ? STAGE1_CAPS[key] : LIMIT);
-  const cleanCsr = graph.csrView && !graph._dirtyFiles ? graph.csrView : null;
+  const cleanCsr = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyFiles) ? graph.csrView : null;
   const allPaths = cleanCsr
     ? { has: (p) => cleanCsr.hasPath(p), get size() { return cleanCsr.fileCount; }, [Symbol.iterator]: () => cleanCsr.paths[Symbol.iterator]() }
     : new Set(graph.files.map(({ path }) => path));
@@ -507,23 +507,22 @@ export async function rankMapV2(root, graph, task, {
   const queryWeightInfo = leverOn('query-terms')
     ? await resolveQueryTermWeights(root, task, {
       stats: bundle.stats,
-      symbols: graph.csrView && !graph._dirtySymbols ? null : graph.symbols,
-      csrView: graph.csrView && !graph._dirtySymbols ? graph.csrView : null,
+      symbols: graph.csrView && (graph.csrView.overlayAware || !graph._dirtySymbols) ? null : graph.symbols,
+      csrView: graph.csrView && (graph.csrView.overlayAware || !graph._dirtySymbols) ? graph.csrView : null,
       native: Boolean(graph.nativeLexical),
     })
     : null;
-  const termWeights = queryWeightInfo?.weights?.size ? queryWeightInfo.weights : null;
+  const termWeights = queryWeightInfo?.weights?.size && (queryWeightInfo.weights.pruned?.size > 0 || [...queryWeightInfo.weights.values()].some((w) => w !== 1))
+    ? queryWeightInfo.weights
+    : null;
   let original = bundle.hits;
   if (termWeights) {
-    if (bundle.fromBmw && root) {
+    if (typeof bundle.rescore === 'function') {
+      original = (await bundle.rescore(termWeights, 160)).hits;
+    } else if (bundle.fromBmw && root) {
       const rescored = await searchBmwBm25F(root, task, {
-        fields: activeBm25Fields,
-        stats: bundle.stats,
-        termWeights,
-        limit: 160,
-        expectedBuild,
-        expectedTree,
-        hydrateRows: false,
+        fields: activeBm25Fields, stats: bundle.stats, termWeights, limit: 160,
+        expectedBuild, expectedTree, hydrateRows: false,
       });
       if (rescored) original = rescored.hits;
     } else if (Array.isArray(bundle.rows) && bundle.rows.length) {
@@ -533,7 +532,7 @@ export async function rankMapV2(root, graph, task, {
   const entityRows = graph.nativeLexical || fts === undefined
     ? (overlayRows.length ? [...bundle.rows, ...overlayRows] : bundle.rows)
     : fts;
-  const entityCsr = graph.csrView && !graph._dirtySymbols ? graph.csrView : null;
+  const entityCsr = graph.csrView && (graph.csrView.overlayAware || !graph._dirtySymbols) ? graph.csrView : null;
   const entities = exactOnly
     ? exactEntityCandidates(task, entityCsr ? { files: cleanCsr ? [] : graph.files, csrView: entityCsr } : graph)
     : await searchEntityCandidates(root, task, {
@@ -566,7 +565,7 @@ export async function rankMapV2(root, graph, task, {
   const fileGraphAllow = intent === 'docs'
     ? allowPath
     : (path) => allowPath(path) && !isMeta(path);
-  const useFileGraphCsr = Boolean(graph.csrView && !graph._dirtyEdges && !graph._dirtySymbols);
+  const useFileGraphCsr = Boolean(graph.csrView && (graph.csrView.overlayAware || (!graph._dirtyEdges && !graph._dirtySymbols)));
   const fileGraph = rankByFileGraph({
     files: useFileGraphCsr ? [] : graph.files,
     edges: useFileGraphCsr ? [] : graph.edges,
@@ -659,7 +658,7 @@ export async function rankMapV2(root, graph, task, {
   const lexical = sdm
     ? rerankWithSdm(baseLexical, entityRows ?? overlayRows, task, { topK: 32, ...(termWeights ? { termWeights } : {}) })
     : baseLexical;
-  const edgeCochange = graph.csrView && !graph._dirtyEdges && !graph.csrView.hasEdgeKind('cochange')
+  const edgeCochange = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyEdges) && !graph.csrView.hasEdgeKind('cochange')
     ? []
     : graph.edges.filter(({ kind }) => kind === 'cochange');
   const changes = [...(graph.cochange ?? []), ...edgeCochange].sort((a, b) => cmp(a.src, b.src) || cmp(a.dst, b.dst));
@@ -687,6 +686,7 @@ export async function rankMapV2(root, graph, task, {
       bm25fCandidates: lexical,
       allowPath,
       limit: stage1Limit('translation'),
+      ...(queryWeightInfo?.translationRows ? { modelRows: queryWeightInfo.translationRows } : {}),
       ...(graph.nativeLexical ? {} : { rows: entityRows ?? overlayRows }),
     })
     : null;

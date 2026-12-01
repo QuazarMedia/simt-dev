@@ -1,5 +1,6 @@
 import { stronglyConnected } from '../coordination/workgraph.mjs';
 import { symbolNodePaths } from '../index/bind.mjs';
+import { symbolDepEdgesBetweenCsr } from '../index/csr-overlay.mjs';
 import { createEntityResolver } from '../index/entities.mjs';
 import { tokenizeIdentifiers } from '../text/identifiers.mjs';
 import { STOPWORDS } from '../text/tokens.mjs';
@@ -104,15 +105,28 @@ export function orderSubtasks(tasks, graph) {
       for (const consumer of owners.get(caller) ?? []) add(producer, consumer, witness);
     }
   }
-  for (const { kind, src, dst } of graph.edges ?? []) {
-    if (kind === 'import' && src !== dst) connect(src, dst, { kind, src, dst });
-  }
-  const symbolEdges = graph.symbolGraph?.edges ?? [];
-  const paths = (graph.files ?? []).map((file) => typeof file === 'string' ? file : file.path);
-  const nodes = symbolNodePaths(paths, symbolEdges);
-  for (const { kind, src, dst } of symbolEdges) {
-    if (SYMBOL_DEPENDENCY.has(kind) && nodes.get(src) !== nodes.get(dst)) {
-      connect(nodes.get(src), nodes.get(dst), { kind, src, dst });
+  const csr = graph.csrView && (graph.csrView.overlayAware || (!graph._dirtyEdges && !graph._dirtyBinding)) ? graph.csrView : null;
+  if (csr) {
+    const ownerSet = new Set(owners.keys());
+    if (ownerSet.size >= 2) {
+      for (const { kind, src, dst } of csr.importEdgesToTargets(ownerSet)) {
+        if (src !== dst && ownerSet.has(src)) connect(src, dst, { kind, src, dst });
+      }
+      for (const { kind, srcFile, dstFile, src, dst } of symbolDepEdgesBetweenCsr(csr, ownerSet, SYMBOL_DEPENDENCY)) {
+        connect(srcFile, dstFile, { kind, src, dst });
+      }
+    }
+  } else {
+    for (const { kind, src, dst } of graph.edges ?? []) {
+      if (kind === 'import' && src !== dst) connect(src, dst, { kind, src, dst });
+    }
+    const symbolEdges = graph.symbolGraph?.edges ?? [];
+    const paths = (graph.files ?? []).map((file) => typeof file === 'string' ? file : file.path);
+    const nodes = symbolNodePaths(paths, symbolEdges);
+    for (const { kind, src, dst } of symbolEdges) {
+      if (SYMBOL_DEPENDENCY.has(kind) && nodes.get(src) !== nodes.get(dst)) {
+        connect(nodes.get(src), nodes.get(dst), { kind, src, dst });
+      }
     }
   }
   const dependencies = [...edges.values()].sort((a, b) => byId(a.before, b.before) || byId(a.after, b.after))

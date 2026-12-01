@@ -271,3 +271,27 @@ test('X13(f): inter-subtask hub deduplication preserves disjoint gold anchors ac
   assert.ok(filesText.includes('src/scheduler.mjs'), filesText);
   assert.ok(filesText.includes('src/billing.mjs'), filesText);
 });
+
+test('X18(g): verbose query with distilled pruned terms scores commit_ir without throwing', async () => {
+  const root = await stagePlan0008RegressionFixture('x18-pruned-commit-ir-');
+  const graph = await loadLiveGraph(root, {
+    fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+  });
+  const verboseTask = [
+    'Please investigate and refactor the parser delimiter handling for tokenizeEdgeCase',
+    'when multiple whitespace tokens appear across paragraphs in real user requests.',
+    'Also verify scheduler batching, billing ledger totals, documentation guides, and',
+    'regression coverage without breaking unrelated modules or introducing regressions',
+    'in downstream consumers across packages, tools, hooks, and CI checks.',
+  ].join(' ');
+  const res = await rankMapV2(root, graph, verboseTask, {
+    retrieval: 'v5',
+    commitIr: true,
+    conceptMap: true,
+    qppFusion: true,
+    sdm: true,
+    hitsWalk: true,
+  });
+  assert.ok(res.ranked.length > 0, 'verbose query with pruned terms must return ranked hits');
+  assert.equal(res.ranked[0].path, 'src/parser.mjs');
+});

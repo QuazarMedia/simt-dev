@@ -77,7 +77,7 @@ export function resolveImports(filePath, imports, files, lang, resolve = createI
 }
 
 export function createImportResolver(files) {
-  const have = files instanceof Set ? files : new Set(files);
+  const have = typeof files?.has === 'function' ? files : new Set(files);
   let stems;
   const directories = new Map();
   return (filePath, spec, lang) => {

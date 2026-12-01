@@ -7,7 +7,7 @@ import { STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
 import { fieldQueryTerms } from './bm25f.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
-import { matchMorphVocabulary } from './morph.mjs';
+import { buildMorphIndex, matchMorphVocabulary } from './morph.mjs';
 import { LOCAL_DIR } from '../state.mjs';
 import { jacobiSymmetricEigen, mgsQr, quantizeRows } from './svd.mjs';
 
@@ -73,27 +73,15 @@ function selectLandmarks(F, filePaths, churnCounts, isTestFn) {
   return [...picked].sort((a, b) => a - b);
 }
 
-/**
- * Build deterministic rank-k SPPMI-SVD (`CodeLSA`) from file text rows and
- * untangled commit records. Zero RNG, order-invariant, and Int8-quantized.
- */
-export function buildCodeLsa({
-  files = [],
-  commitRecords = [],
-  root = null,
-  build = '',
-} = {}) {
+export function prepareCodeLsaBase(files = []) {
   const sortedFiles = [...files]
     .filter((f) => f && f.path)
     .sort((a, b) => cmp(a.path, b.path));
   const F = sortedFiles.length;
   const filePaths = sortedFiles.map((f) => f.path);
   const pathToId = new Map(filePaths.map((p, i) => [p, i]));
-
   const codeTermMaps = new Array(F);
   const symbolPathTerms = new Set();
-  const commitTermMaps = Array.from({ length: F }, () => new Map());
-  const churnCounts = new Uint32Array(F);
 
   for (let f = 0; f < F; f += 1) {
     const row = sortedFiles[f];
@@ -110,6 +98,30 @@ export function buildCodeLsa({
     ].join(' ');
     codeTermMaps[f] = extractTokens(combined, 300);
   }
+  const baseFileDf = new Map();
+  for (let f = 0; f < F; f += 1) {
+    for (const tok of codeTermMaps[f].keys()) {
+      baseFileDf.set(tok, (baseFileDf.get(tok) ?? 0) + 1);
+    }
+  }
+  return { F, filePaths, pathToId, codeTermMaps, symbolPathTerms, baseFileDf };
+}
+
+/**
+ * Build deterministic rank-k SPPMI-SVD (`CodeLSA`) from file text rows and
+ * untangled commit records. Zero RNG, order-invariant, and Int8-quantized.
+ */
+export function buildCodeLsa({
+  files = [],
+  commitRecords = [],
+  root = null,
+  build = '',
+  precomputedBase = null,
+} = {}) {
+  const base = precomputedBase ?? prepareCodeLsaBase(files);
+  const { F, filePaths, pathToId, codeTermMaps, symbolPathTerms, baseFileDf } = base;
+  const commitTermMaps = Array.from({ length: F }, () => new Map());
+  const churnCounts = new Uint32Array(F);
 
   const commitDf = new Map();
   for (const rec of commitRecords ?? []) {
@@ -142,16 +154,16 @@ export function buildCodeLsa({
     }
   }
 
-  const fileDf = new Map();
+  const fileDf = new Map(baseFileDf);
   const commitPriority = new Set();
   for (let f = 0; f < F; f += 1) {
-    const seen = new Set();
-    for (const tok of codeTermMaps[f].keys()) seen.add(tok);
-    for (const tok of commitTermMaps[f].keys()) {
-      seen.add(tok);
+    const commM = commitTermMaps[f];
+    if (commM.size === 0) continue;
+    const codeM = codeTermMaps[f];
+    for (const tok of commM.keys()) {
       commitPriority.add(tok);
+      if (!codeM.has(tok)) fileDf.set(tok, (fileDf.get(tok) ?? 0) + 1);
     }
-    for (const tok of seen) fileDf.set(tok, (fileDf.get(tok) ?? 0) + 1);
   }
 
   const maxDf = Math.max(32, Math.floor(0.35 * F));
@@ -290,19 +302,42 @@ export function buildCodeLsa({
 
   const Z = Array.from({ length: qDim }, () => new Float64Array(L));
   const Y = Array.from({ length: qDim }, () => new Float64Array(V));
+  const landLens = new Int32Array(L);
+  let totalLandNnz = 0;
+  for (let li = 0; li < L; li += 1) {
+    const cLen = sppmiCols[landmarkIds[li]].length;
+    landLens[li] = cLen;
+    totalLandNnz += cLen;
+  }
+  const landOffsets = new Int32Array(L + 1);
+  const landIds = new Int32Array(totalLandNnz);
+  const landVals = new Float64Array(totalLandNnz);
+  let cursor = 0;
+  for (let li = 0; li < L; li += 1) {
+    landOffsets[li] = cursor;
+    const col = sppmiCols[landmarkIds[li]];
+    for (let e = 0; e < col.length; e += 1) {
+      landIds[cursor] = col[e][0];
+      landVals[cursor] = col[e][1];
+      cursor += 1;
+    }
+  }
+  landOffsets[L] = cursor;
 
   for (let iter = 0; iter < POWER_ITERS; iter += 1) {
     for (let j = 0; j < qDim; j += 1) Y[j].fill(0);
     for (let li = 0; li < L; li += 1) {
-      const col = sppmiCols[landmarkIds[li]];
+      const start = landOffsets[li];
+      const end = landOffsets[li + 1];
+      if (start === end) continue;
       for (let j = 0; j < qDim; j += 1) {
         const qj = Q[j];
         let dot = 0;
-        for (let e = 0; e < col.length; e += 1) dot += col[e][1] * qj[col[e][0]];
+        for (let e = start; e < end; e += 1) dot += landVals[e] * qj[landIds[e]];
         Z[j][li] = dot;
         if (dot !== 0) {
           const yj = Y[j];
-          for (let e = 0; e < col.length; e += 1) yj[col[e][0]] += col[e][1] * dot;
+          for (let e = start; e < end; e += 1) yj[landIds[e]] += landVals[e] * dot;
         }
       }
     }
@@ -311,11 +346,13 @@ export function buildCodeLsa({
 
   // Final Z = M_land^T Q for symmetric B = Z^T Z
   for (let li = 0; li < L; li += 1) {
-    const col = sppmiCols[landmarkIds[li]];
+    const start = landOffsets[li];
+    const end = landOffsets[li + 1];
+    if (start === end) continue;
     for (let j = 0; j < qDim; j += 1) {
       const qj = Q[j];
       let dot = 0;
-      for (let e = 0; e < col.length; e += 1) dot += col[e][1] * qj[col[e][0]];
+      for (let e = start; e < end; e += 1) dot += landVals[e] * qj[landIds[e]];
       Z[j][li] = dot;
     }
   }
@@ -543,12 +580,9 @@ export function decodeCodeLsaBuffer(buf) {
 
   const termsStr = termsLen > 0 ? decoder.decode(buf.subarray(off, off + termsLen)) : '';
   off += align8(termsLen);
-  const pathsStr = pathsLen > 0 ? decoder.decode(buf.subarray(off, off + pathsLen)) : '';
+  const pathsBuf = pathsLen > 0 ? buf.subarray(off, off + pathsLen) : null;
 
   const terms = termsLen > 0 ? termsStr.split('\0') : [];
-  const filePaths = pathsLen > 0 ? pathsStr.split('\0') : [];
-  const termToId = new Map(terms.map((t, i) => [t, i]));
-  const pathToId = new Map(filePaths.map((p, i) => [p, i]));
 
   let rowSums = null;
   if (typeof meta.rowSumsB64 === 'string' && meta.rowSumsB64) {
@@ -558,7 +592,32 @@ export function decodeCodeLsaBuffer(buf) {
     }
   }
 
-  return {
+  let cachedFilePaths = null;
+  let cachedTermToId = null;
+  let cachedPathToId = null;
+  const extractPaths = (fids) => {
+    if (cachedFilePaths) return new Map(fids.map((f) => [f, cachedFilePaths[f]]));
+    const wanted = [...new Set(fids)].sort((a, b) => a - b);
+    const out = new Map();
+    if (!pathsBuf || !wanted.length) return out;
+    let wi = 0;
+    let cur = 0;
+    let pos = 0;
+    const len = pathsBuf.length;
+    while (wi < wanted.length && pos <= len) {
+      const next = pathsBuf.indexOf(0, pos);
+      const end = next < 0 ? len : next;
+      if (cur === wanted[wi]) {
+        out.set(cur, pathsBuf.toString('utf8', pos, end));
+        wi += 1;
+      }
+      if (next < 0) break;
+      pos = next + 1;
+      cur += 1;
+    }
+    return out;
+  };
+  const decoded = {
     build: meta.build ?? '',
     totalWeight: Number(meta.totalWeight ?? 0),
     rowSums,
@@ -567,9 +626,7 @@ export function decodeCodeLsaBuffer(buf) {
     rank: k,
     ftCount: FT,
     terms,
-    filePaths,
-    termToId,
-    pathToId,
+    extractPaths,
     sigmas,
     termIdfs,
     uScales,
@@ -579,6 +636,39 @@ export function decodeCodeLsaBuffer(buf) {
     fTermOffsets,
     fTermIds,
   };
+  Object.defineProperties(decoded, {
+    filePaths: {
+      enumerable: true, configurable: true,
+      get() {
+        if (!cachedFilePaths) {
+          cachedFilePaths = pathsBuf ? decoder.decode(pathsBuf).split('\0') : [];
+        }
+        return cachedFilePaths;
+      },
+    },
+    termToId: {
+      enumerable: true, configurable: true,
+      get() {
+        if (!cachedTermToId) {
+          cachedTermToId = new Map();
+          for (let i = 0; i < terms.length; i += 1) cachedTermToId.set(terms[i], i);
+        }
+        return cachedTermToId;
+      },
+    },
+    pathToId: {
+      enumerable: true, configurable: true,
+      get() {
+        if (!cachedPathToId) {
+          const fps = decoded.filePaths;
+          cachedPathToId = new Map();
+          for (let i = 0; i < fps.length; i += 1) cachedPathToId.set(fps[i], i);
+        }
+        return cachedPathToId;
+      },
+    },
+  });
+  return decoded;
 }
 
 export async function writeCodeLsa(root, buf) {
@@ -630,6 +720,19 @@ export function buildCodeLsaFromDb(db, { commitRecords = null, root = null, buil
  * Query-time folding against quantized SPPMI-SVD (`CodeLSA`) plus morphological
  * 4-gram bridges for OOV query tokens and `--explain` bridge concepts.
  */
+function sortedTermIndex(terms, target) {
+  let lo = 0;
+  let hi = terms.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const v = terms[mid];
+    if (v === target) return mid;
+    if (cmp(v, target) < 0) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return undefined;
+}
+
 export function queryCodeLsa(lsa, task, {
   queryWeights = null,
   allowPath = null,
@@ -641,16 +744,17 @@ export function queryCodeLsa(lsa, task, {
   if (!rawTerms.length) return [];
 
   const {
-    vocabCount: V, fileCount: F, rank: k,
-    terms, filePaths, termToId, termIdfs,
+    fileCount: F, rank: k,
+    terms, termIdfs,
     uScales, uQuant, vScales, vQuant,
     fTermOffsets, fTermIds,
   } = lsa;
 
+  const lookupTid = (term) => (lsa._cachedTermMap ? lsa._cachedTermMap.get(term) : sortedTermIndex(terms, term));
   const queryTermIds = new Map();
   const oovTerms = [];
   for (const term of rawTerms) {
-    const tid = termToId.get(term);
+    const tid = lookupTid(term);
     if (tid !== undefined) {
       const w = (queryWeights?.get(term) ?? 1.0) * termIdfs[tid];
       if (w > 0) queryTermIds.set(tid, w);
@@ -661,9 +765,11 @@ export function queryCodeLsa(lsa, task, {
 
   let morphUsed = [];
   if (oovTerms.length) {
-    morphUsed = matchMorphVocabulary(oovTerms, terms, { minSim: 0.45, topPerTerm: 3, maxTotal: 9 });
+    lsa._oovCalls = (lsa._oovCalls ?? 0) + 1;
+    const morphIndex = lsa._oovCalls >= 2 ? (lsa._morphIndex ??= buildMorphIndex(terms)) : null;
+    morphUsed = matchMorphVocabulary(oovTerms, terms, { minSim: 0.45, topPerTerm: 3, maxTotal: 9, morphIndex });
     for (const m of morphUsed) {
-      const tid = termToId.get(m.term);
+      const tid = lookupTid(m.term);
       if (tid !== undefined && !queryTermIds.has(tid)) {
         queryTermIds.set(tid, 0.75 * m.score * termIdfs[tid]);
       }
@@ -699,8 +805,11 @@ export function queryCodeLsa(lsa, task, {
     zqI8[j] = Math.max(-127, Math.min(127, Math.round(val * qInvScale)));
   }
 
-  const topFids = new Int32Array(limit);
-  const topScores = new Float64Array(limit);
+  const useOversample = Boolean(lsa.extractPaths && (!allowPath || F > 2048));
+  const cap = useOversample && allowPath ? Math.min(F, Math.max(limit * 4, 256)) : limit;
+  const eagerPaths = useOversample ? null : lsa.filePaths;
+  const topFids = new Int32Array(cap);
+  const topScores = new Float64Array(cap);
   let topLen = 0;
   let minIdx = 0;
   let minKept = minScore;
@@ -723,30 +832,48 @@ export function queryCodeLsa(lsa, task, {
     for (; j < k; j += 1) dot += zqI8[j] * vQuant[base + j];
     const cos = dot * scale * qScale;
     if (cos <= minKept) continue;
-    if (allowPath && !allowPath(filePaths[f])) continue;
-    if (topLen < limit) {
+    if (eagerPaths && allowPath && !allowPath(eagerPaths[f])) continue;
+    if (topLen < cap) {
       topFids[topLen] = f;
       topScores[topLen] = cos;
       if (topLen === 0 || cos < topScores[minIdx]) minIdx = topLen;
       topLen += 1;
-      if (topLen === limit) minKept = topScores[minIdx];
+      if (topLen === cap) minKept = topScores[minIdx];
     } else {
       topFids[minIdx] = f;
       topScores[minIdx] = cos;
       let nextMin = 0;
-      for (let i = 1; i < limit; i += 1) {
+      for (let i = 1; i < cap; i += 1) {
         if (topScores[i] < topScores[nextMin]) nextMin = i;
       }
       minIdx = nextMin;
       minKept = topScores[minIdx];
     }
   }
-  const top = [];
+  const pathMap = eagerPaths ? null : lsa.extractPaths(topFids.subarray(0, topLen));
+  let top = [];
   for (let i = 0; i < topLen; i += 1) {
     const f = topFids[i];
-    top.push({ fid: f, path: filePaths[f], score: round6(topScores[i]) });
+    const p = eagerPaths ? eagerPaths[f] : pathMap.get(f);
+    if (!p || (allowPath && !eagerPaths && !allowPath(p))) continue;
+    top.push({ fid: f, path: p, score: round6(topScores[i]) });
+  }
+  if (!eagerPaths && allowPath && top.length < limit && topLen === cap) {
+    // Rare: allowPath excluded more than cap - limit of the top shortlist; rescan exact.
+    const fullPaths = lsa.filePaths;
+    top = [];
+    for (let f = 0; f < F; f += 1) {
+      const scale = vScales[f];
+      if (!(scale > 0) || !allowPath(fullPaths[f])) continue;
+      const base = f * k;
+      let dot = 0;
+      for (let j = 0; j < k; j += 1) dot += zqI8[j] * vQuant[base + j];
+      const cos = dot * scale * qScale;
+      if (cos > minScore) top.push({ fid: f, path: fullPaths[f], score: round6(cos) });
+    }
   }
   top.sort((a, b) => b.score - a.score || cmp(a.path, b.path));
+  if (top.length > limit) top.length = limit;
 
   const queryTermSet = new Set(rawTerms);
   for (let i = 0; i < Math.min(10, top.length); i += 1) {

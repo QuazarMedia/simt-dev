@@ -605,10 +605,22 @@ export function decodeHyperCsrBuffer(buf) {
   for (let c = 0; c < commitShas.length; c += 1) {
     if (commitShas[c]) shaToCommit.set(commitShas[c], c);
   }
-  const pathToId = new Map();
-  for (let f = 0; f < filePaths.length; f += 1) pathToId.set(filePaths[f], f);
+  let cachedPathToId = null;
+  const fileId = (path) => {
+    if (cachedPathToId) return cachedPathToId.get(path);
+    let lo = 0;
+    let hi = filePaths.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const v = filePaths[mid];
+      if (v === path) return mid;
+      if (cmp(v, path) < 0) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return undefined;
+  };
 
-  return {
+  const out = {
     build: meta.build ?? '',
     headSha: meta.headSha ?? '',
     multiFileCommits: meta.multiFileCommits ?? C,
@@ -623,7 +635,7 @@ export function decodeHyperCsrBuffer(buf) {
     filePaths,
     commitShas,
     symNames,
-    pathToId,
+    fileId,
     shaToCommit,
     fDegPowAlpha,
     fDegPowOut,
@@ -651,6 +663,17 @@ export function decodeHyperCsrBuffer(buf) {
     gramTargets,
     gramWeights,
   };
+  Object.defineProperty(out, 'pathToId', {
+    enumerable: true, configurable: true,
+    get() {
+      if (!cachedPathToId) {
+        cachedPathToId = new Map();
+        for (let f = 0; f < filePaths.length; f += 1) cachedPathToId.set(filePaths[f], f);
+      }
+      return cachedPathToId;
+    },
+  });
+  return out;
 }
 
 export async function writeHyperCsr(root, buf) {

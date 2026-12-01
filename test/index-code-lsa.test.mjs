@@ -145,3 +145,31 @@ test('CodeLSA warm query completes within <= 4 ms on 50,000-file quantized index
   const p50 = times[Math.floor(times.length / 2)];
   assert.ok(p50 <= 4.0, `expected 50k CodeLSA p50 <= 4.0 ms, got ${p50.toFixed(2)} ms`);
 });
+
+test('CodeLSA damps meta-docs on code queries, keeps them strong on docs intent, and filters noise from bridgeTerms', () => {
+  const lsa = buildCodeLsa({
+    files: [
+      { path: 'docs/plans/0001.md', path_tokens: 'docs plans', symbol_names: '', headings: 'rate limit burst', body: 'rate limit burst throttle queue update fix' },
+      { path: 'src/limiter.mjs', path_tokens: 'src limiter', symbol_names: 'tokenBucket throttle', body: 'tokenBucket cap throttle cap' },
+      { path: 'src/queue.mjs', path_tokens: 'src queue', symbol_names: 'enqueueWork', body: 'enqueueWork throttle burst queue update' },
+      { path: 'src/billing.mjs', path_tokens: 'src billing', symbol_names: 'computeInvoice', body: 'computeInvoice total invoice rounding' },
+      { path: 'src/metrics.mjs', path_tokens: 'src metrics', symbol_names: 'recordGauge', body: 'recordGauge val gauge metrics' },
+    ],
+    commitRecords: [
+      { sha: '1'.repeat(40), subject: 'rate limit burst traffic', body: '', paths: ['docs/plans/0001.md', 'src/limiter.mjs'], hunks: [] },
+      { sha: '2'.repeat(40), subject: 'throttle burst queue', body: '', paths: ['src/queue.mjs', 'docs/plans/0001.md'], hunks: [] },
+      { sha: '3'.repeat(40), subject: 'invoice rounding adjustment', body: '', paths: ['src/billing.mjs'], hunks: [] },
+    ],
+  });
+  const codeHits = queryCodeLsa(lsa, 'rate limit queue', { intent: 'bugfix', minScore: 0 });
+  const docsHits = queryCodeLsa(lsa, 'rate limit queue', { intent: 'docs', minScore: 0 });
+  const metaOnCode = codeHits.find((h) => h.path === 'docs/plans/0001.md');
+  const metaOnDocs = docsHits.find((h) => h.path === 'docs/plans/0001.md');
+  assert.ok(metaOnCode && metaOnDocs);
+  assert.ok(metaOnCode.score < metaOnDocs.score);
+  for (const h of codeHits) {
+    for (const b of h.bridgeTerms ?? []) {
+      assert.equal(['update', 'fix', 'return', 'const'].includes(b.term), false);
+    }
+  }
+});

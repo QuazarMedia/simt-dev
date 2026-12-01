@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { kindPriorFor, isMetaDocPath } from '../brief/kind.mjs';
 import { tokenizeIdentifiers } from '../text/identifiers.mjs';
 import { STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
@@ -31,6 +32,14 @@ export const CODE_LSA_NOISE = new Set([
   'super', 'switch', 'this', 'throw', 'true', 'type', 'typeof', 'undefined', 'void', 'while',
 ]);
 const CODE_NOISE = CODE_LSA_NOISE;
+
+const COMMIT_NOISE = new Set([
+  'add', 'added', 'adds', 'chore', 'clean', 'cleanup', 'commit', 'doc', 'docs',
+  'feat', 'fix', 'fixed', 'fixes', 'implement', 'implemented', 'init', 'initial',
+  'lint', 'merge', 'minor', 'misc', 'move', 'moved', 'perf', 'refactor', 'remove',
+  'removed', 'rename', 'renamed', 'revert', 'style', 'test', 'tests', 'todo',
+  'update', 'updated', 'updates', 'use', 'using', 'wip',
+]);
 
 const align8 = (n) => (n + 7) & ~7;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
@@ -738,10 +747,22 @@ export function queryCodeLsa(lsa, task, {
   allowPath = null,
   limit = 80,
   minScore = MIN_COS,
+  intent = 'default',
+  kindPriorFn = null,
+  isMeta = null,
+  isTestFn = null,
+  decisions = null,
 } = {}) {
   if (!lsa || !(lsa.rank > 0) || !(lsa.fileCount > 0)) return [];
   const rawTerms = fieldQueryTerms(task);
   if (!rawTerms.length) return [];
+
+  const metaCheck = isMeta ?? isMetaDocPath;
+  const priorFor = kindPriorFn ?? kindPriorFor;
+  const priorForPath = (p) => {
+    const base = priorFor(p, intent, isTestFn ? isTestFn(p) : false, decisions?.get?.(p) ?? null);
+    return intent !== 'docs' && metaCheck(p) ? base * 0.5 : base;
+  };
 
   const {
     fileCount: F, rank: k,
@@ -831,17 +852,19 @@ export function queryCodeLsa(lsa, task, {
     }
     for (; j < k; j += 1) dot += zqI8[j] * vQuant[base + j];
     const cos = dot * scale * qScale;
-    if (cos <= minKept) continue;
+    if (cos <= minScore) continue;
     if (eagerPaths && allowPath && !allowPath(eagerPaths[f])) continue;
+    const weighted = eagerPaths ? cos * priorForPath(eagerPaths[f]) : cos;
+    if (!(weighted > 0) || weighted <= minKept) continue;
     if (topLen < cap) {
       topFids[topLen] = f;
-      topScores[topLen] = cos;
-      if (topLen === 0 || cos < topScores[minIdx]) minIdx = topLen;
+      topScores[topLen] = weighted;
+      if (topLen === 0 || weighted < topScores[minIdx]) minIdx = topLen;
       topLen += 1;
       if (topLen === cap) minKept = topScores[minIdx];
     } else {
       topFids[minIdx] = f;
-      topScores[minIdx] = cos;
+      topScores[minIdx] = weighted;
       let nextMin = 0;
       for (let i = 1; i < cap; i += 1) {
         if (topScores[i] < topScores[nextMin]) nextMin = i;
@@ -856,7 +879,8 @@ export function queryCodeLsa(lsa, task, {
     const f = topFids[i];
     const p = eagerPaths ? eagerPaths[f] : pathMap.get(f);
     if (!p || (allowPath && !eagerPaths && !allowPath(p))) continue;
-    top.push({ fid: f, path: p, score: round6(topScores[i]) });
+    const score = eagerPaths ? topScores[i] : topScores[i] * priorForPath(p);
+    if (score > 0) top.push({ fid: f, path: p, score: round6(score) });
   }
   if (!eagerPaths && allowPath && top.length < limit && topLen === cap) {
     // Rare: allowPath excluded more than cap - limit of the top shortlist; rescan exact.
@@ -869,7 +893,10 @@ export function queryCodeLsa(lsa, task, {
       let dot = 0;
       for (let j = 0; j < k; j += 1) dot += zqI8[j] * vQuant[base + j];
       const cos = dot * scale * qScale;
-      if (cos > minScore) top.push({ fid: f, path: fullPaths[f], score: round6(cos) });
+      if (cos > minScore) {
+        const score = cos * priorForPath(fullPaths[f]);
+        if (score > 0) top.push({ fid: f, path: fullPaths[f], score: round6(score) });
+      }
     }
   }
   top.sort((a, b) => b.score - a.score || cmp(a.path, b.path));
@@ -885,7 +912,7 @@ export function queryCodeLsa(lsa, task, {
     for (let e = start; e < end; e += 1) {
       const tid = fTermIds[e];
       const term = terms[tid];
-      if (!term || queryTermSet.has(term)) continue;
+      if (!term || queryTermSet.has(term) || STOPWORDS.has(term) || CODE_NOISE.has(term) || COMMIT_NOISE.has(term)) continue;
       const uScale = uScales[tid];
       if (!(uScale > 0)) continue;
       const base = tid * k;
@@ -908,8 +935,22 @@ export async function searchCodeLsa(root, task, {
   queryWeights = null,
   allowPath = null,
   limit = 80,
+  intent = 'default',
+  kindPriorFn = null,
+  isMeta = null,
+  isTestFn = null,
+  decisions = null,
 } = {}) {
   const loaded = await readCodeLsa(root);
   if (!loaded || (expectedBuild && loaded.build && loaded.build !== expectedBuild)) return [];
-  return queryCodeLsa(loaded, task, { queryWeights, allowPath, limit });
+  return queryCodeLsa(loaded, task, {
+    queryWeights,
+    allowPath,
+    limit,
+    intent,
+    kindPriorFn,
+    isMeta,
+    isTestFn,
+    decisions,
+  });
 }

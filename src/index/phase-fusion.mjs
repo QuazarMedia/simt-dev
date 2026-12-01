@@ -40,7 +40,7 @@ export const PHASE_MAX_PHI = Object.freeze({
   stem: 1.4,
   commit_ir: 1.4,
   code_lsa: 1.25,
-  translation: 1.25,
+  translation: 1.15,
   embedding: 1.25,
   hyper_walk: 1.0,
   commit_walk: 1.0,

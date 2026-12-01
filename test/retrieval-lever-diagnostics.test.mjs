@@ -183,21 +183,22 @@ test('LF04(fix): selective-expansion guards on top1Margin/hasScope/directLexMatc
   assert.equal(ccaeSuppressed.hits.length, 0);
 });
 
-test('LF05(diag): translation selfP=0.5 duplicates BoW & code-lsa returns meta-docs unattenuated', () => {
-  assert.equal(TRANSLATION_SELF_P, 0.5);
-  const model = fitTranslationModel([
-    { proseTerms: ['cookie'], codeTerms: ['session'] },
-  ]);
-  // Pre-LF05: support=1 pair is kept when no minSupport filter is enforced at small counts.
-  assert.ok(model.some((r) => r.proseTerm === 'cookie' && r.codeTerm === 'session'));
+test('LF05(fix): translation shrinks 1-commit pairs & rejects identity-only BoW; code-lsa damps meta-docs', () => {
+  assert.equal(TRANSLATION_SELF_P, 0.20);
+  const obs30 = Array.from({ length: 30 }, (_, i) => ({
+    proseTerms: i === 0 ? ['cookie', 'shared'] : ['shared'],
+    codeTerms: i === 0 ? ['session', 'token'] : ['token'],
+  }));
+  const model = fitTranslationModel(obs30);
+  assert.equal(model.some((r) => r.proseTerm === 'cookie' && r.codeTerm === 'session'), false);
+
   const docs = [
     { path: 'src/auth.mjs', tf: new Map([['cookie', 2]]), dl: 10 },
   ];
-  const hits = scoreTranslationModel(docs, 'cookie', model);
-  assert.equal(hits[0].pairs[0].from, 'cookie');
-  assert.equal(hits[0].pairs[0].to, 'cookie');
+  const hits = scoreTranslationModel(docs, 'cookie', [{ proseTerm: 'cookie', codeTerm: 'session', p: 0.9, support: 3 }]);
+  assert.equal(hits.length, 0);
 
-  // CodeLSA lacks intent damping on meta-doc
+  // CodeLSA damps meta-docs on code queries while preserving docs intent
   const lsa = buildCodeLsa({
     files: [
       { path: 'docs/plans/0001.md', path_tokens: 'docs plans', symbol_names: '', qual_names: '', headings: 'rate limit burst', body: 'rate limit burst throttle queue tokenBucket' },
@@ -217,8 +218,7 @@ test('LF05(diag): translation selfP=0.5 duplicates BoW & code-lsa returns meta-d
   const docCode = lsaHitsCode.find((h) => h.path === 'docs/plans/0001.md');
   const docDocs = lsaHitsDocs.find((h) => h.path === 'docs/plans/0001.md');
   assert.ok(docCode && docDocs);
-  // Pre-LF05: queryCodeLsa applies no intent/kindPrior damping, so meta-docs score identically on code vs docs queries.
-  assert.equal(docCode.score, docDocs.score);
+  assert.ok(docCode.score < docDocs.score);
 });
 
 test('LF06(diag): hyper-walk penalizes 1-hop commit match with p1 while leaving lex-seeded neighbor unpenalized', () => {

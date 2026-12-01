@@ -4,9 +4,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
-import { fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
+import { RANK_BIN_EDGES, fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
+import { fusePhaseChannels } from '../src/index/phase-fusion.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { ensureGit, tempDir } from './fixture.mjs';
 
@@ -166,8 +167,64 @@ describe('index/dense-calibrated (R19)', () => {
       const ev = denseRes.evidence.find((e) => e.path === 'src/beta.mjs');
       assert.ok(ev?.channels?.embedding);
       assert.ok(ev.channels.embedding.nats > 0);
+
+      // v5 offline zero-socket invariant and adapter-present parity
+      await rankMapV2(root, graphWithVectors, 'abstract symptom with zero lexical overlap', {
+        retrieval: 'v5',
+        embed: false,
+      });
+      assert.equal(requests, 1);
+
+      const v5Dense = await rankMapV2(root, graphWithVectors, 'abstract symptom with zero lexical overlap', {
+        retrieval: 'v5',
+        explain: true,
+        embed: true,
+      });
+      assert.equal(requests, 2);
+      assert.equal(v5Dense.ranked[0].path, 'src/beta.mjs');
+      assert.ok(v5Dense.evidence.find((e) => e.path === 'src/beta.mjs')?.channels?.embedding);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  it('aligns fallbackDenseCurve monotonically across all 11 rank bins and preserves cosine margins in phase-fusion', () => {
+    const noEmbedExamples = makeDenseTrainingExamples(120).map((ex) => ({
+      ...ex,
+      candidates: ex.candidates.map((c) => ({ ...c, channels: { bm25f: c.channels.bm25f } })),
+    }));
+    const calWithoutEmbedding = fitChannelCalibration(noEmbedExamples, { channels: ['bm25f'] });
+    assert.equal(calWithoutEmbedding.channels.includes('embedding'), false);
+
+    const items = Array.from({ length: 120 }, (_, i) => ({
+      path: `src/e-${i}.mjs`,
+      score: Math.max(0.01, 0.99 - i * 0.008),
+    }));
+    const fused = fuseCalibratedChannels(
+      [{ id: 'embedding', weight: 1.5, items }],
+      calWithoutEmbedding,
+      { adopted: true },
+    );
+    const binIndices = [0, 1, 2, 4, 7, 11, 19, 34, 79, 119];
+    assert.equal(RANK_BIN_EDGES.length + 1, 11);
+    const probs = binIndices.map((idx) => fused.contributions.get(`src/e-${idx}.mjs`).channels.embedding.p);
+    for (let i = 1; i < probs.length; i += 1) {
+      assert.ok(probs[i] <= probs[i - 1], `expected monotone fallbackDenseCurve at idx ${binIndices[i]}: ${probs[i]} <= ${probs[i - 1]}`);
+    }
+
+    // Cosine margin preservation under phase-fusion
+    const phase = fusePhaseChannels([
+      {
+        id: 'embedding',
+        weight: 1.5,
+        items: [
+          { path: 'src/strong.mjs', score: 0.98 },
+          { path: 'src/weak.mjs', score: 0.25 },
+          { path: 'src/tail.mjs', score: 0.10 },
+        ],
+      },
+    ]);
+    assert.equal(phase.ranked[0].path, 'src/strong.mjs');
+    assert.ok(phase.ranked[0].rank > phase.ranked[1].rank * 1.2);
   });
 });

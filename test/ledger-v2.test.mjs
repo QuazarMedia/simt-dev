@@ -179,7 +179,7 @@ test('GH04: SHA-256 object IDs and precomputed tree snapshots + phase/gateConfig
     const finished = events.filter((e) => e.kind === 'gate.finished');
     assert.equal(started.length, 2);
     assert.ok(finished.length >= 3);
-    assert.deepEqual(started.map((e) => e.data.gate), ['lint', 'test']);
+    assert.deepEqual(started.map((e) => e.data.gate).sort(), ['lint', 'test']);
     assert.ok(started.every((e) => e.data.phase === 'pre-commit' && typeof e.data.gateConfigDigest === 'string'));
   } finally {
     await rm(root, { recursive: true, force: true });

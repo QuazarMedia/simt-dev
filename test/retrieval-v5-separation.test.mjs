@@ -1,0 +1,338 @@
+import './isolate.mjs';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+
+import {
+  V4_RETRIEVAL_ARMS,
+  V5_RETRIEVAL_ARMS,
+  runRetrievalAblation,
+} from '../packages/bench/src/retrieval-ablation.mjs';
+import { assembleScopedBrief } from '../src/brief/local-work.mjs';
+import { loadLiveGraph } from '../src/index/live.mjs';
+import { rankMapV2 } from '../src/index/map-v2.mjs';
+import {
+  ALL_LEVERS,
+  RETRIEVAL_MODES,
+  V4_DEFAULT_LEVERS,
+  V4_LEVERS,
+  V5_BASE_LEVERS,
+  V5_DEFAULT_LEVERS,
+  V5_ONLY_LEVERS,
+  isModernRetrieval,
+  isV3OrHigher,
+  isV4OrHigher,
+  isV5,
+  resolveRetrievalLevers,
+  retrievalMode,
+} from '../src/index/retrieval-mode.mjs';
+import { reindex } from '../src/index/store.mjs';
+import { rankCorpus } from '../src/knowledge/query.mjs';
+import { rank } from '../src/knowledge/rank.mjs';
+import { assertValid } from '../src/mcp/schema.mjs';
+import { handle } from '../src/mcp/server.mjs';
+import { TOOLS } from '../src/mcp/tools.mjs';
+import { git } from './fixture.mjs';
+import { req } from './mcp-fixture.mjs';
+
+const SUPERSEDED_V4_LEVERS = [
+  'selective-expansion',
+  'commit-walk',
+  'calibrated-fusion',
+  'gam-ranker',
+  'diversify',
+  'exact-pack',
+];
+
+async function withTempRepo(prefix, files, commits, fn) {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  try {
+    for (const [rel, body] of Object.entries(files)) {
+      const abs = join(root, rel);
+      await mkdir(dirname(abs), { recursive: true });
+      await writeFile(abs, body, 'utf8');
+    }
+    await git(['init', '-q'], { cwd: root });
+    await git(['add', '-A'], { cwd: root });
+    await git(['commit', '-qm', 'chore: initial fixture'], { cwd: root });
+    for (const { message, edits } of commits) {
+      for (const [rel, body] of Object.entries(edits)) {
+        const abs = join(root, rel);
+        await mkdir(dirname(abs), { recursive: true });
+        await writeFile(abs, body, 'utf8');
+      }
+      await git(['add', '-A'], { cwd: root });
+      await git(['commit', '-qm', message], { cwd: root });
+    }
+    return await fn(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test('(a) retrieval-mode.mjs contract enforces v1..v5 predicates and clean v4/v5 lever sets', () => {
+  assert.deepEqual(RETRIEVAL_MODES, ['v1', 'v2', 'v3', 'v4', 'v5']);
+  assert.equal(retrievalMode(undefined), 'v3');
+  for (const mode of RETRIEVAL_MODES) {
+    assert.equal(retrievalMode(mode), mode);
+  }
+  for (const bad of ['v6', 'v0', '', null, 42]) {
+    assert.equal(retrievalMode(bad), null);
+  }
+
+  for (const mode of RETRIEVAL_MODES) {
+    assert.equal(isModernRetrieval(mode), mode !== 'v1');
+    assert.equal(isV3OrHigher(mode), mode === 'v3' || mode === 'v4' || mode === 'v5');
+    assert.equal(isV4OrHigher(mode), mode === 'v4' || mode === 'v5');
+    assert.equal(isV5(mode), mode === 'v5');
+  }
+  assert.equal(isModernRetrieval(undefined), false);
+  assert.equal(isV3OrHigher(undefined), false);
+  assert.equal(isV4OrHigher(undefined), false);
+  assert.equal(isV5(undefined), false);
+
+  const v4Resolved = resolveRetrievalLevers('v4');
+  assert.equal(v4Resolved.size, V4_DEFAULT_LEVERS.length);
+  for (const lever of V4_DEFAULT_LEVERS) assert.equal(v4Resolved.has(lever), true);
+  for (const lever of V5_ONLY_LEVERS) assert.equal(v4Resolved.has(lever), false, `v4 leaked ${lever}`);
+
+  const v5Resolved = resolveRetrievalLevers('v5');
+  assert.equal(v5Resolved.size, V5_DEFAULT_LEVERS.length);
+  for (const lever of V5_DEFAULT_LEVERS) assert.equal(v5Resolved.has(lever), true);
+  for (const lever of V5_BASE_LEVERS) assert.equal(v5Resolved.has(lever), true);
+  for (const lever of SUPERSEDED_V4_LEVERS) assert.equal(v5Resolved.has(lever), false, `v5 kept superseded ${lever}`);
+
+  assert.equal(resolveRetrievalLevers('v3').size, 0);
+  assert.equal(resolveRetrievalLevers('v2').size, 0);
+  assert.equal(resolveRetrievalLevers('v1').size, 0);
+
+  assert.deepEqual([...resolveRetrievalLevers('v4', ['two-stage', 'exact-pack'])], ['two-stage', 'exact-pack']);
+  assert.deepEqual([...resolveRetrievalLevers('v5', ['ccae', 'phase-fusion'])], ['ccae', 'phase-fusion']);
+  assert.equal(ALL_LEVERS.length, V4_LEVERS.length + V5_ONLY_LEVERS.length);
+});
+
+test('(b) rankMapV2 isolates v4 from v5 CCAE/phase-fusion/code-lsa/hyper-walk and runs v5 without selective-expansion', async () => {
+  const files = {
+    'package.json': '{"name":"v5-sep-map","type":"module","scripts":{"test":"node --test"}}\n',
+    '.gitignore': '.simt/\n',
+    'src/auth/session.mjs': [
+      '// Keep short-lived browser cookies valid across tab reloads.',
+      'import { signCredential } from "./token.mjs";',
+      'export function renewCookieLease(state, key) {',
+      '  return { ...state, token: signCredential(state.accountId, key) };',
+      '}',
+    ].join('\n') + '\n',
+    'src/auth/token.mjs': [
+      '// Verify bearer signature suffix.',
+      'export function signCredential(accountId, key) {',
+      '  return `${accountId}:${key.length}`;',
+      '}',
+    ].join('\n') + '\n',
+    'src/billing/invoice.mjs': [
+      '// Settle quarterly ledger balance and tax rounding.',
+      'export function settleStatement(lines) {',
+      '  return lines.reduce((sum, line) => sum + line.cents, 0);',
+      '}',
+    ].join('\n') + '\n',
+    'test/session.test.mjs': [
+      'import assert from "node:assert/strict";',
+      'import { test } from "node:test";',
+      'import { renewCookieLease } from "../src/auth/session.mjs";',
+      'test("renewCookieLease", () => {',
+      '  assert.equal(renewCookieLease({ accountId: "a1" }, "k").token, "a1:1");',
+      '});',
+    ].join('\n') + '\n',
+  };
+  const commits = [
+    {
+      message: 'fix(auth): prevent early logout when refreshing browser cookies across tabs',
+      edits: {
+        'src/auth/session.mjs': `${files['src/auth/session.mjs']}// tab cookie guard\n`,
+        'src/auth/token.mjs': `${files['src/auth/token.mjs']}// signature check\n`,
+      },
+    },
+    {
+      message: 'fix(billing): reconcile quarterly statement rounding pennies',
+      edits: {
+        'src/billing/invoice.mjs': `${files['src/billing/invoice.mjs']}// penny guard\n`,
+      },
+    },
+  ];
+
+  await withTempRepo('v5-sep-map-', files, commits, async (root) => {
+    await reindex(root, { fielded: true });
+    const graph = await loadLiveGraph(root, {
+      fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+    });
+    const query = 'users get logged out unexpectedly while browsing across tabs';
+    const baseOpts = {
+      explain: true, commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true,
+    };
+
+    const v4 = await rankMapV2(root, graph, query, { ...baseOpts, retrieval: 'v4' });
+    assert.notEqual(v4.feedback.reason, 'ccae');
+    assert.equal(v4.feedback.ccaeAnchors, undefined);
+    assert.equal('ccaeTerms' in v4.feedback, false);
+    for (const entry of v4.evidence) {
+      assert.equal(entry.familyConsensusCount, undefined, 'v4 must not activate phase-fusion');
+      assert.equal(entry.channels.code_lsa, undefined, 'v4 must not activate code_lsa');
+      assert.equal(entry.channels.ccae, undefined, 'v4 must not activate ccae channel');
+    }
+
+    const v5 = await rankMapV2(root, graph, query, { ...baseOpts, retrieval: 'v5' });
+    assert.equal(v5.feedback.reason, 'ccae');
+    assert.equal(v5.feedback.selective, undefined, 'v5 must not invoke selective-expansion');
+    assert.ok(v5.ranked.length > 0);
+    assert.ok(v5.evidence.length > 0);
+    for (const entry of v5.evidence) {
+      assert.equal(typeof entry.familyConsensusCount, 'number', 'v5 phase-fusion must populate familyConsensusCount');
+    }
+  });
+});
+
+test('(c) assembleScopedBrief preserves multi-question splitting and retrieval=v5', async () => {
+  const work = { version: 2, scopes: [{ id: 'handbook', paths: ['handbook'], kind: 'document' }] };
+  const files = {
+    'simt.json': `${JSON.stringify({ work }, null, 2)}\n`,
+    'handbook/retention.md': '# Device Retention\n\nDevice checkout retention is 30 days.\n',
+    'handbook/backups.md': '# Backup Policy\n\nEncrypted database backups are kept for 90 days.\n',
+  };
+
+  await withTempRepo('v5-sep-brief-', files, [], async (root) => {
+    const result = await assembleScopedBrief({
+      root,
+      task: 'What is device checkout retention? How long are database backups kept?',
+      budget: 2048,
+      workScope: 'handbook',
+      retrieval: 'v5',
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.retrieval, 'v5');
+    assert.ok(Array.isArray(result.proof?.questions));
+    assert.equal(result.proof.questions.length, 2);
+  });
+});
+
+test('(d) rank and rankCorpus with retrieval=v5 run fielded + SDM + QPP ranking and return retrieval=v5', () => {
+  const units = [
+    {
+      id: 'retention.current',
+      path: 'handbook/retention.md',
+      label: 'retention',
+      headings: ['Device Checkout Retention'],
+      text: 'Device checkout retention is 30 days for all enrolled devices.',
+      scope: { jurisdiction: 'DE' },
+      language: 'en',
+      kind: 'document',
+      authority: 3,
+      evidence: 1,
+    },
+    {
+      id: 'backups.current',
+      path: 'handbook/backups.md',
+      label: 'backups',
+      headings: ['Backup Schedule'],
+      text: 'Nightly snapshots rotate every 14 days.',
+      scope: { jurisdiction: 'DE' },
+      language: 'en',
+      kind: 'document',
+      authority: 2,
+      evidence: 0,
+    },
+  ];
+  const ranked = rank(units, { query: 'device checkout retention', scope: { jurisdiction: 'DE' }, retrieval: 'v5' });
+  assert.equal(ranked.retrieval, 'v5');
+  assert.ok(ranked.qpp, 'rank retrieval=v5 should run QPP fusion');
+  assert.equal(ranked.ranked[0]?.id, 'retention.current');
+
+  const corpus = {
+    scope: 'handbook',
+    artifacts: [
+      { id: 'art-ret', path: 'handbook/retention.md', type: 'document', language: 'en', declared: true, authority: 'reviewed', scope: { jurisdiction: 'DE' }, claims: [{ id: 'c1' }] },
+      { id: 'art-bak', path: 'handbook/backups.md', type: 'document', language: 'en', declared: true, authority: 'declared', scope: { jurisdiction: 'DE' }, claims: [] },
+    ],
+    units: [
+      { id: 'retention.current', artifact: 'art-ret', path: 'handbook/retention.md', anchor: 'device-checkout-retention', title: 'Retention', headings: ['Device Checkout Retention'], text: 'Device checkout retention is 30 days.', lineStart: 1, lineEnd: 3, byteStart: 0, byteEnd: 60, revision: 'committed:abc', provenance: 'committed' },
+      { id: 'backups.current', artifact: 'art-bak', path: 'handbook/backups.md', anchor: 'backup-schedule', title: 'Backups', headings: ['Backup Schedule'], text: 'Nightly snapshots rotate every 14 days.', lineStart: 1, lineEnd: 3, byteStart: 0, byteEnd: 50, revision: 'committed:abc', provenance: 'committed' },
+    ],
+  };
+  const corpusRanked = rankCorpus(corpus, { query: 'device checkout retention', scope: { jurisdiction: 'DE' }, retrieval: 'v5' });
+  assert.equal(corpusRanked.retrieval, 'v5');
+  assert.ok(corpusRanked.qpp, 'rankCorpus retrieval=v5 should run QPP fusion');
+  assert.equal(corpusRanked.ranked[0]?.id, 'retention.current');
+});
+
+test('(e) MCP brief, skills_brief, and impact tools accept retrieval=v5 and pass schema validation', async () => {
+  for (const name of ['brief', 'skills_brief', 'impact']) {
+    const tool = TOOLS.find((entry) => entry.name === name);
+    assert.ok(tool, `expected MCP tool ${name}`);
+    const retrievalEnum = tool.inputSchema?.properties?.retrieval?.enum;
+    assert.ok(Array.isArray(retrievalEnum) && retrievalEnum.includes('v5'), `${name} inputSchema must allow retrieval=v5`);
+  }
+
+  const files = {
+    'package.json': '{"name":"v5-sep-mcp","type":"module","scripts":{"test":"node --test"}}\n',
+    '.gitignore': '.simt/\n',
+    'src/rate.mjs': 'export function computeRate() { return 1; }\n',
+    'test/rate.test.mjs': 'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { computeRate } from "../src/rate.mjs";\ntest("rate", () => assert.equal(computeRate(), 1));\n',
+  };
+
+  await withTempRepo('v5-sep-mcp-', files, [], async (root) => {
+    await reindex(root, { fielded: true });
+
+    const calls = [
+      ['brief', { root, task: 'update computeRate', retrieval: 'v5' }],
+      ['skills_brief', { root, task: 'update computeRate', retrieval: 'v5' }],
+      ['impact', { root, targets: ['src/rate.mjs'], retrieval: 'v5' }],
+    ];
+    for (const [name, args] of calls) {
+      const tool = TOOLS.find((entry) => entry.name === name);
+      assertValid(args, tool.inputSchema, `${name}.input`);
+      const reply = await handle(req('tools/call', { name, arguments: args }), TOOLS);
+      assert.equal(reply.error, undefined, `${name} returned RPC error: ${JSON.stringify(reply.error)}`);
+      assert.equal(reply.result?.isError, false, `${name} failed: ${JSON.stringify(reply.result)}`);
+    }
+  });
+});
+
+test('(f) V4_RETRIEVAL_ARMS and V5_RETRIEVAL_ARMS include clean arms without broken lever names', async () => {
+  assert.equal(V4_RETRIEVAL_ARMS.includes('full-v3'), true);
+  assert.equal(V4_RETRIEVAL_ARMS.includes('full-v4'), true);
+  assert.equal(V4_RETRIEVAL_ARMS.includes('full-v5'), false);
+  for (const arm of V4_RETRIEVAL_ARMS) {
+    if (arm.startsWith('+')) assert.equal(V4_LEVERS.includes(arm.slice(1)), true, `bad v4 +arm ${arm}`);
+    if (arm.startsWith('full-v4-no-')) assert.equal(V4_DEFAULT_LEVERS.includes(arm.slice('full-v4-no-'.length)), true, `bad v4 -arm ${arm}`);
+  }
+
+  assert.equal(V5_RETRIEVAL_ARMS.includes('full-v3'), true);
+  assert.equal(V5_RETRIEVAL_ARMS.includes('full-v4'), true);
+  assert.equal(V5_RETRIEVAL_ARMS.includes('full-v5'), true);
+  for (const arm of V5_RETRIEVAL_ARMS) {
+    if (arm.startsWith('+')) assert.equal(V5_ONLY_LEVERS.includes(arm.slice(1)), true, `bad v5 +arm ${arm}`);
+    if (arm.startsWith('full-v5-no-')) assert.equal(V5_DEFAULT_LEVERS.includes(arm.slice('full-v5-no-'.length)), true, `bad v5 -arm ${arm}`);
+  }
+
+  const seenFeatures = new Map();
+  const report = await runRetrievalAblation({
+    tasks: [{ id: 't1', stratum: 'lexical', prompt: 'update rate' }],
+    gold: { t1: { files: ['src/rate.mjs'] } },
+    files: { 'src/rate.mjs': 'export const rate = 1;\n' },
+    suite: 'v5',
+    selected: ['full-v3', 'full-v4', 'full-v5'],
+    samples: 10,
+    evaluate({ arm, features }) {
+      seenFeatures.set(arm, [...features]);
+      return { ranking: ['src/rate.mjs'] };
+    },
+  });
+  assert.deepEqual(report.arms.map((a) => a.name), ['full-v3', 'full-v4', 'full-v5']);
+  for (const lever of V5_ONLY_LEVERS) {
+    assert.equal(seenFeatures.get('full-v4').includes(lever), false);
+    assert.equal(seenFeatures.get('full-v5').includes(lever), true);
+  }
+  for (const lever of SUPERSEDED_V4_LEVERS) {
+    assert.equal(seenFeatures.get('full-v5').includes(lever), false);
+  }
+});

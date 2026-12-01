@@ -30,6 +30,7 @@ import { fusePhaseChannels } from './phase-fusion.mjs';
 import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { resolveQueryTermWeights } from './query-terms.mjs';
+import { isV4OrHigher, resolveRetrievalLevers } from './retrieval-mode.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import { searchBmwBm25F } from './bmw-index.mjs';
 import { nativeConceptualPartners, searchFtsBm25FBundle } from './store.mjs';
@@ -436,11 +437,6 @@ export function subsystemCohesionDirs(files, seeds) {
   return dirs;
 }
 
-const V5_OPT_IN_LEVERS = new Set([
-  'hyper-walk', 'code-lsa', 'ccae', 'phase-fusion',
-  'res-lambda-gam', 'margin-calib', 'vrisker', 'anchor-pack',
-]);
-
 export async function rankMapV2(root, graph, task, {
   explain = false, queryVector = null, coupling = true, structure = null,
   exactOnly = false, feedbackEnabled = true, directional = true, includeTests = undefined,
@@ -448,13 +444,12 @@ export async function rankMapV2(root, graph, task, {
   qppFusion = false, sdm = false, hitsWalk = false,
   retrieval = null, channels = null, outputLimit = null, top1Probability = null,
   grammarRows = null, calibration = undefined, ranker = undefined,
-  embed = false, allowRemote = false, v4Levers = null,
+  embed = false, allowRemote = false, levers = null, v4Levers = null,
 } = {}) {
-  const twoStage = retrieval === 'v4' || retrieval === 'v5';
-  const leverSet = twoStage && v4Levers ? new Set(v4Levers) : null;
-  const leverOn = (name) => twoStage && (leverSet === null
-    ? (retrieval === 'v5' || !V5_OPT_IN_LEVERS.has(name))
-    : leverSet.has(name));
+  const twoStage = isV4OrHigher(retrieval);
+  const explicitLevers = levers ?? v4Levers;
+  const activeLevers = resolveRetrievalLevers(retrieval, explicitLevers);
+  const leverOn = (name) => activeLevers.has(name);
   const stage1Limit = (key) => (leverOn('two-stage') ? STAGE1_CAPS[key] : LIMIT);
   const cleanCsr = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyFiles) ? graph.csrView : null;
   const allPaths = cleanCsr
@@ -956,7 +951,7 @@ export async function rankMapV2(root, graph, task, {
       }
     }
   }
-  if (explain && loadedRanker?.adopted) {
+  if (explain && useGam && loadedRanker?.adopted) {
     const byPath = new Map(sorted.map((item) => [item.path, item]));
     for (const entry of evidence) {
       const row = byPath.get(entry.path);

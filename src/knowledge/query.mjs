@@ -18,6 +18,7 @@
 //     where it came from, and from which revision, is not an answer a maintainer can open.
 
 import { cmp } from '../util/sort.mjs';
+import { isModernRetrieval } from '../index/retrieval-mode.mjs';
 import { EDGE_KINDS } from './claims.mjs';
 import { rank, rankEligibility } from './rank.mjs';
 
@@ -124,7 +125,7 @@ export function rankCorpus(
         exact.push({ id: unit.id, citation: citationOf(unit, artifact) });
       }
     }
-    exact.sort((a, b) => (retrieval === 'v2' || retrieval === 'v3' || retrieval === 'v4')
+    exact.sort((a, b) => isModernRetrieval(retrieval)
       ? cmp(String(a.id), String(b.id)) || cmp(a.citation.path, b.citation.path)
       : String(a.id).localeCompare(String(b.id)));
   }

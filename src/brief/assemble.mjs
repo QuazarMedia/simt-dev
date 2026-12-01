@@ -51,7 +51,7 @@ import { scopeHits } from '../index/govern.mjs';
 import { selectDecisions } from '../decisions/select.mjs';
 import { rankFiles, renderMap, spelledPaths } from '../index/map.mjs';
 import { embedTaskQuery } from '../index/vectors.mjs';
-import { isModernRetrieval, isV3OrHigher } from '../index/retrieval-mode.mjs';
+import { isModernRetrieval, isV3OrHigher, resolveRetrievalLevers } from '../index/retrieval-mode.mjs';
 import { searchFtsBm25, searchFtsBm25FBundle } from '../index/store.mjs';
 import { coverage } from '../index/coverage.mjs';
 import { loadRegistry } from '../graph/load.mjs';
@@ -248,11 +248,13 @@ export async function assembleBrief({
   scopeSpans = false,
   seen = null,
   recordSeen = true,
+  levers = null,
   v4Levers = null,
 } = {}) {
-  const effectiveV4Levers = v4Levers ?? flags?.v4Levers ?? null;
-  const isV4OrHigher = retrieval === 'v4' || retrieval === 'v5';
-  const useConformal = isV4OrHigher && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
+  const explicitLevers = levers ?? v4Levers ?? flags?.levers ?? flags?.v4Levers ?? null;
+  const activeLevers = resolveRetrievalLevers(retrieval, explicitLevers);
+  const useConformal = activeLevers.has('conformal-brief');
+  const useDocExpansion = activeLevers.has('doc-expansion');
   if (workScope !== null) return assembleScopedBrief({ root, task, budget, workScope, retrieval });
   const effectiveSeen = seen ?? flags?.seen ?? null;
   const isV3 = isV3OrHigher(retrieval);
@@ -276,7 +278,7 @@ export async function assembleBrief({
     if (selected || parts.length > 1 || constrained) {
       const { assembleCompositeBrief } = await import('./multi.mjs');
       const result = await assembleCompositeBrief({ root, task, parts: selected ? [selected] : parts,
-        paths, budget, flags, build, commands, section, subtask, retrieval, nash, scopeSpans: effectiveScopeSpans, seen: effectiveSeen, recordSeen, v4Levers: effectiveV4Levers });
+        paths, budget, flags, build, commands, section, subtask, retrieval, nash, scopeSpans: effectiveScopeSpans, seen: effectiveSeen, recordSeen, levers: explicitLevers });
       if (proof && !result.cold) result.proof = await summarizeProof(root, result.items, result.packed, budget, true);
       return result;
     }
@@ -307,11 +309,9 @@ export async function assembleBrief({
       embed: flags?.embed === true,
     }),
     isV3 && searching ? searchFtsBm25FBundle(root, task, {
-      fields: isV4OrHigher && (!effectiveV4Levers || effectiveV4Levers.includes('doc-expansion'))
-        ? BM25F_FIELDS
-        : V3_BM25F_FIELDS,
+      fields: useDocExpansion ? BM25F_FIELDS : V3_BM25F_FIELDS,
     }).catch(() => null) : null,
-    isV4OrHigher && searching ? readConformalState(root) : null,
+    useConformal && searching ? readConformalState(root) : null,
   ]);
   if (graph.cold) {
     return { cold: true, broken: graph.broken === true, indexError: graph.indexError ?? null };
@@ -429,7 +429,7 @@ export async function assembleBrief({
         sdm: true,
         hitsWalk: true,
         retrieval,
-        v4Levers: effectiveV4Levers,
+        levers: explicitLevers,
       })
       : null;
     const ranked = v3Result?.ranked ?? rankFiles({ files: files ?? graph.files, symbols: graph.symbols, edges: graph.edges, fts, bm25, embeddings, queryVector, task });

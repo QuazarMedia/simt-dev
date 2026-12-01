@@ -435,7 +435,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --search <task>         index: BM25 rows for a task, from the open cache
 --rank <task>           index: files ranked for a task, from the open cache
 --query <text>          knowledge rank: the question the units are ranked against
---retrieval <v1|v2|v3|v4>  select the retrieval policy for brief, map, index, impact, why or knowledge rank
+--retrieval <v1|v2|v3|v4|v5>  select the retrieval policy for brief, map, index, impact, why or knowledge rank
 --nash                  brief: enable Nash Social Welfare fair packing across subtasks and facets
 --scopes                brief: emit symbol-scope line spans (path:L1-L2 sym) for large files
 --seen <paths|ledger>   brief: down-weight unchanged paths, ids or session ledger items already in context

@@ -1,6 +1,6 @@
-# Plan 0008 — Retrieval v4.5 / v5: Hypergraph Diffusion, Spectral Latent Bridging, Risk-Sensitive Residual Ranking & Zero-Copy Block-Max Scale
+# Plan 0008 — Retrieval v5: Hypergraph Diffusion, Spectral Latent Bridging, Risk-Sensitive Residual Ranking & Zero-Copy Block-Max Scale
 
-Status: **in progress — 1 of 20 rows Complete (X01)** · created 2026-11-29 · baseline `e01cace4`
+Status: **in progress — 18 of 20 rows Complete (X01–X18)** · created 2026-11-29 · baseline `e01cace4`
 Depends on: [plan 0007](0007-retrieval-v4-self-supervised-calibrated-set-aware-plan.md) (26/26 Complete · [benchmark report](evidence/0007-benchmark-report.md)), `ADR-252`, `ADR-268`, `ADR-272`, `ADR-273`, `ADR-274`, `ADR-275`, `ADR-276`, `ADR-277`, `ADR-278`.
 Owner: **simt-dev**. Grounded in the full 29-arm paired Plan 0007 qualification report (`876` internal + `510` external `simt-app` tasks + 10k/50k scale), line-by-line source audit of `src/index/*.mjs` and `src/brief/*.mjs`, and primary 2024–2026 IR / SE localization literature.
 Smallest independently valuable implementation slice: **X01**, which decouples the all-or-nothing GAM fallback cliff from the deterministic v4 evidence channels, fixes the `R09` field-leakage bug in preloaded fallback bundles, and pins every Plan 0007 regression in an automated diagnostic suite. Authoring this plan does not complete any slice.
@@ -17,7 +17,7 @@ Smallest independently valuable implementation slice: **X01**, which decouples t
 5. **Anchor-First Two-Tier Exact Leximin Submodular Packer + Precision-Gated Multi-Subtask Allocation** — protecting every subtask's primary gold `FILES` anchor in tight `1,024 B` budgets before optimizing 4-term submodular coverage + Nash welfare, and preventing grammar role-projection from overriding rank-1 code hits.
 6. **Zero-Copy Binary Block-Max WAND/MaxScore Lexical Sidecar (`lexical.bmw`) + CSR v2 Entity Hash & Precomputed Conceptual Neighbors (`graph.csr` v2)** — eliminating SQLite FTS5 per-term scans and 4M-row `file_terms` CTE joins so 50,000-file warm `map` drops from `241.5 ms` to **`<= 90 ms`** (`2×` faster than the `180 ms` bar!) and `brief` drops from `416.4 ms` to **`<= 160 ms`**.
 
-Every slice is concrete, directly implementable from this specification without open research spikes, preserves `--retrieval v3|v2|v1` byte-for-byte on the same cache (`SCHEMA_V = '8'`), and **upgrades `--retrieval v4` in place** (keeping `retrievalMode()` at `v1|v2|v3|v4` without creating an orphaned dead `v4` mode beside `v5`, storing upgraded learned JSON models under `learning_state` with `"version": 2`, and storing new binary sidecars alongside `index.sqlite` / `graph.csr` under `LOCAL_DIR` = `.simt/local/`; default promotion happens strictly through the paired `ADR-273` gate in `X19`).
+Every slice is concrete, directly implementable from this specification without open research spikes, preserves `--retrieval v3|v2|v1` byte-for-byte on the same cache (`SCHEMA_V = '8'`), and **introduces `--retrieval v5` as a distinct, first-class retrieval version** (`retrievalMode()` = `'v1'|'v2'|'v3'|'v4'|'v5'`). Rather than merging Plan 0008 into `--retrieval v4` (which created ambiguous `v4`/`v5` branching and lever leakage), `--retrieval v4` stays strictly bound to Plan 0007's lever set (with `X01`'s decoupled GAM fallback cliff and field-safe bundle fix), while `--retrieval v5` owns the Plan 0008 lever set (`V5_DEFAULT_LEVERS`) declared from one single source of truth in `src/index/retrieval-mode.mjs`. Learned JSON models store `"version": 2` under `learning_state`, new binary sidecars live alongside `index.sqlite` / `graph.csr` under `LOCAL_DIR` = `.simt/local/`, and default promotion happens strictly through the paired `ADR-273` gate in `X19`.
 
 ### Engineering Guardrails for Every Slice (Read Before Coding)
 
@@ -87,7 +87,7 @@ All quality metrics are paired against **frozen `full-v3`** on the exact same ca
 
 ---
 
-## 4. Target Architecture (v4.5 / v5 Pipeline)
+## 4. Target Architecture (v5 Pipeline)
 
 ```mermaid
 flowchart LR
@@ -113,10 +113,10 @@ flowchart LR
 ```
 
 ### Fallback & Zero-Regression Cascade (No All-or-Nothing Cliff!)
-1. **Tier 0 (Full v4.5/v5):** Core channels (`BMW BM25F`, `HyperCodeWalk`, `CodeLSA`, `Translation`, `Change-Grammar`, `CCAE`, `VRisker`) + `PhaseGraph` base fusion + `ResLambdaGAM` at adopted shrinkage $\eta \in \{0.25, 0.5, 0.75, 1.0\}$ + `CORD` calibration.
-2. **Tier 1 (No-Residual Core — when `ResLambdaGAM` finds $\eta = 0$, e.g. tiny `< 40` commit repo or noise history):** Identical core channels + shipped `PhaseGraph` base fusion + `Change-Grammar` + `VRisker`. **Never falls back to v3 and never discards `HyperCodeWalk`/`CodeLSA`/`CCAE`!**
+1. **Tier 0 (Full v5):** Core channels (`BMW BM25F`, `HyperCodeWalk`, `CodeLSA`, `Translation`, `Change-Grammar`, `CCAE`, `VRisker`) + `PhaseGraph` base fusion + `ResLambdaGAM` at adopted shrinkage $\eta \in \{0.25, 0.5, 0.75, 1.0\}$ + `CORD` calibration.
+2. **Tier 1 (No-Residual Core v5 — when `ResLambdaGAM` finds $\eta = 0$, e.g. tiny `< 40` commit repo or noise history):** Identical v5 core channels + shipped `PhaseGraph` base fusion + `Change-Grammar` + `VRisker`. **Never falls back to v3 and never discards `HyperCodeWalk`/`CodeLSA`/`CCAE`!**
 3. **Tier 2 (Missing Binary Sidecars / Schema v7):** Transparently falls back to SQLite tables (`fts`, `sources`, `nodes`, `commit_graph`) producing bit-for-bit equivalent rankings (slower only on 50k cold sidecar).
-4. **Tier 3 (Explicit Rollback):** `--retrieval v3|v2|v1` remains **byte-identical** to `test/fixtures/retrieval-v3/freeze.json` on the same index (`ADR-274`).
+4. **Tier 3 (Explicit Rollback):** `--retrieval v4` (clean Plan 0007 lever set without v5-only levers) and `--retrieval v3|v2|v1` (`v3` **byte-identical** to `test/fixtures/retrieval-v3/freeze.json`) run on the exact same index (`ADR-274`).
 
 ---
 
@@ -138,8 +138,9 @@ Every slice below specifies exact **files to create/edit**, **exact data structu
    - Instead, keep `twoStage` active for all deterministic v4 channels (`two-stage`, `selective-expansion`, `translation`, `commit-walk`, `change-grammar`, `query-terms`, `doc-expansion`, `diversify`), and gate **ONLY** `calibrated-fusion` on `loadedCalibration?.adopted` and `gam-ranker` on `loadedRanker?.adopted` (as lines `828` and `856` already do!).
    - Fix `preloadedBundle` field safety in ALL callers: tag bundles returned by `searchFtsBm25FBundle` (`src/index/store.mjs:687`) with `fields: activeFields`. In `map-v2.mjs:538`, only reuse `preloadedBundle` if `arraysEqual(preloadedBundle.fields, activeBm25Fields)`; otherwise re-score `preloadedBundle.rows` with `scoreFtsBm25F(preloadedBundle.rows, task, { fields: activeBm25Fields, stats: preloadedBundle.stats })` so v3 NEVER reads `history_terms`/`anchor_terms` from a v4 preloaded bundle. Also gate `assemble.mjs:293` on `(!effectiveV4Levers || effectiveV4Levers.includes('doc-expansion'))`.
 2. **`packages/bench/src/retrieval-ablation.mjs` & `scripts/qualify-retrieval.mjs`**:
-   - Add `V5_RETRIEVAL_ARMS` in `packages/bench/src/retrieval-ablation.mjs` (re-exported via `packages/bench/src/ablate.mjs`) and wire `--suite v5` in `scripts/qualify-retrieval.mjs` (extending `V4_LEVER_NAMES` and `rankingOptionsForArm` with Plan 0008 levers `+hyper-walk`, `+code-lsa`, `+ccae`, `+phase-fusion`, `+res-lambda-gam`, `+margin-calib`, `+vrisker`, `+anchor-pack`, `full-v5`, and leave-one-out `full-v5-no-{lever}` — all executing against `retrieval: 'v4'` with explicit `v4Levers`).
-   - Ensure `preloadedBundle` for `full-v3` strictly uses `V3_BM25F_FIELDS`, and in `hookEvaluation` (`scripts/qualify-retrieval.mjs:731`) set `{ brief: { retrieval: 'v4' } }` when `--suite v5` is active so `prompt-submit` measures the candidate engine rather than `v2`.
+   - Define canonical version lever profiles (`V4_LEVERS`, `V4_DEFAULT_LEVERS`, `V5_ONLY_LEVERS`, `V5_DEFAULT_LEVERS`, `resolveRetrievalLevers`) in `src/index/retrieval-mode.mjs` as the single source of truth shared across `src/index/`, `src/brief/`, `packages/bench/`, and `scripts/qualify-retrieval.mjs`.
+   - Add `V5_RETRIEVAL_ARMS` in `packages/bench/src/retrieval-ablation.mjs` (re-exported via `packages/bench/src/ablate.mjs`) and wire `--suite v5` in `scripts/qualify-retrieval.mjs` so `full-v5`, `full-v5-no-{lever}`, and `+<v5-lever>` execute explicitly with `retrieval: 'v5'` while `full-v4`, `full-v4-no-{lever}`, and `+<v4-lever>` execute cleanly with `retrieval: 'v4'`.
+   - Ensure `preloadedBundle` for `full-v3` strictly uses `V3_BM25F_FIELDS`, and in `hookEvaluation` (`scripts/qualify-retrieval.mjs:731`) set `{ brief: { retrieval: 'v5' } }` when `--suite v5` is active so `prompt-submit` measures the candidate v5 engine rather than `v2`.
 3. **`test/retrieval-v4-regressions.test.mjs`** (new):
    - Construct an isolated staged fixture (using `test/fixture.mjs`, `ADR-031`) pinning all 5 failure patterns from Plan 0007:
      (a) Refused GAM adoption must NOT disable `commit-walk` / `change-grammar` / `two-stage`;
@@ -191,7 +192,7 @@ Every slice below specifies exact **files to create/edit**, **exact data structu
 2. **Channel registration (`src/index/channels.mjs`)**:
    - Set `commit_walk` (backed by `HyperCodeWalk` when `hyper-walk` lever is on) `maxPhi: 1.0` (matching `directional` and `coupling`, fixing the uncapped `2.0` QPP explosion!) and default weight `0.60`.
    - **Synthetic/tiny-history guard:** When total untangled multi-file commits `< 15`, damp `hyper_walk` weight linearly by `min(1, multiFileCommits / 15)` (eliminates the synthetic `composite` fixture noise where 2-commit fixtures over-jumped across subtasks!).
-   - **Meta-doc reachability (`0007-v3-failure-analysis.md` Finding #5):** `HyperCodeWalk` filters strictly by `allowPath` (NOT `!isMeta`), so linked `.md` guides/plans/ADRs are never dropped before fusion. In `src/index/map-v2.mjs:665-670` (ONLY under `retrieval === 'v4'`, preserving frozen `v3`!), remove the accidental double-application of `kindPrior` (`weighted = row.score * prior` followed by `(weighted / globalHigh) * prior` -> `prior^2`, which crushed meta-docs to `0.35^2 = 0.1225`!) and apply single-power `prior` cleanly.
+   - **Meta-doc reachability (`0007-v3-failure-analysis.md` Finding #5):** `HyperCodeWalk` filters strictly by `allowPath` (NOT `!isMeta`), so linked `.md` guides/plans/ADRs are never dropped before fusion. In `src/index/map-v2.mjs:665-670` (under `isV4OrHigher(retrieval)`, preserving frozen `v3`!), remove the accidental double-application of `kindPrior` (`weighted = row.score * prior` followed by `(weighted / globalHigh) * prior` -> `prior^2`, which crushed meta-docs to `0.35^2 = 0.1225`!) and apply single-power `prior` cleanly.
 3. **Persistence (`src/index/store.mjs`, `src/index/persist.mjs`)**:
    - Build and atomically write `HYPER_CSR_FILE` (`join(LOCAL_DIR, 'hyper.csr')`) during `reindex()` reusing the already-loaded `commitRecords`, `symbols`, `edges`, `doc_anchor_refs`, `governance_edges`, `change_grammar` (zero extra git spawns!).
 
@@ -519,7 +520,7 @@ Every slice below specifies exact **files to create/edit**, **exact data structu
 2. **Inter-Subtask Hub Deduplication (`Decompose, Estimate, Select` `arXiv:2610.40314`):**
    - After running per-subtask `rankMapV2` across subtasks $T_1, \dots, T_K$, build the `K × |U|` normalized relevance matrix $R_{k, f}$.
    - If the same generic hub file $h$ appears at rank 1–2 for multiple subtasks $T_a, T_b$ whose lexical queries are disjoint, apply **subtask-specificity discounting** (`score(k, f) *= 1 / (1 + 0.35 * otherSubtaskOverlap)`) ONLY to lower-confidence non-anchor copies, preventing a single hub file from stealing primary `FILES` slots from 2–3 distinct subtasks!
-   - Wire `retrieveSubtasks` to pass the full Plan 0008 v4.5/v5 channels (`HyperCodeWalk`, `CodeLSA`, `CCAE`, `PhaseGraph` fusion, `ResLambdaGAM`) per subtask so `real-composite@2048` captures the full `+0.0741+` multi-hop recall lift PLUS clean packing!
+   - Wire `retrieveSubtasks` to pass the full Plan 0008 `v5` channels (`HyperCodeWalk`, `CodeLSA`, `CCAE`, `PhaseGraph` fusion, `ResLambdaGAM`) under `retrieval: 'v5'` while keeping `retrieval: 'v4'` strictly isolated to Plan 0007 levers so `real-composite@2048` captures the full `+0.0741+` multi-hop recall lift PLUS clean packing without leaking `v5` behavior into `v4`!
 
 **Acceptance checks (`test/brief-multitask.test.mjs`, `test/brief-intent-projection.test.mjs`, `test/retrieval-v4-regressions.test.mjs`):**
 - Regression (e) passes: a real-composite subtask `"fix parser edge case and update tests"` keeps `src/parser.mjs` at slot 1 and places `test/parser.test.mjs` at slot 2 instead of displacing `src/parser.mjs`.
@@ -607,7 +608,7 @@ Every slice below specifies exact **files to create/edit**, **exact data structu
 
 **Acceptance checks (`test/scale-latency-regression.test.mjs`, `test/agenthooks.test.mjs`, `test/brief-multitask.test.mjs`):**
 - Stale cache invalidation tests: (a) touching `package.json`, `simt.json`, or dirtying a file invalidates `fingerprint.json`; (b) adding or removing `<!-- simt:begin -->` in an uncommitted worktree edit immediately updates `CAUTIONS` without running `simt index`.
-- 50k scale benchmarks: warm p50 `brief-v4 <= 190 ms` (target `<= 260 ms`), `prompt-submit` p95 `<= 240 ms` (target `<= 300 ms`).
+- 50k scale benchmarks: warm p50 `brief-v5 <= 190 ms` (target `<= 260 ms`), `prompt-submit` p95 `<= 240 ms` (target `<= 300 ms`).
 
 ---
 
@@ -650,7 +651,7 @@ Every slice below specifies exact **files to create/edit**, **exact data structu
 
 **Exact implementation:**
 1. **Byte-determinism audit (`test/retrieval-v5-determinism.test.mjs`):** Verify `lexical.bmw`, `graph.csr` v2, `hyper.csr`, `latent.svd`, `calibration`, `ranker`, and `conformal` tables are **100% byte-identical** across repeated builds and shuffled git/file input orders (zero RNG, canonical Jacobi signs, quantized floats).
-2. **Isolated consumer compatibility (`ADR-031`):** Copy checkout to a temp path with zero sibling directories; verify full test suite passes 100%, cold v7/v8 -> v9/sidecar upgrade works in place (`ADR-115`), `--retrieval v3|v2|v1` stays byte-identical to `freeze.json`, and CLI/MCP parity holds for `map`, `brief`, `knowledge rank`.
+2. **Isolated consumer compatibility (`ADR-031`):** Copy checkout to a temp path with zero sibling directories; verify full test suite passes 100%, cold v7/v8 -> v8+sidecar upgrade works in place (`ADR-115`), `--retrieval v3|v2|v1` stays byte-identical to `freeze.json`, `--retrieval v4` stays strictly isolated from `v5`-only levers, and CLI/MCP/knowledge/scoped-brief parity holds across `v1|v2|v3|v4|v5` for `map`, `brief`, `impact`, and `knowledge rank`.
 3. **Ratify ADRs (`P1`–`P5` in §8) and promote default ONLY through the gate (`ADR-252`, `ADR-273`):**
    - If `X18` clears **every §2 promotion gate** (all internal superiority/non-inferiority bars, `<= 2.0%` severe ledger, `0` saturated drops, top-1 ECE `<= 0.04`, conformal coverage in `[0.88, 0.94]`, and all 50k scale bars), promote the new engine to the default retrieval mode and ratify the superseding ADR (preserving `--retrieval v3|v2|v1` zero-rebuild rollback on the same cache!).
    - Otherwise, ship the passing levers opt-in and record the exact verdict honestly.
@@ -695,7 +696,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 | X16 | Fast warm `brief` & `prompt-submit` (single-open SQLite + cached `generatedRegions`/fingerprint) | 4 | perf | M | X15 | M | — | 50k warm `brief <= 190 ms`, `prompt-submit` p95 `<= 240 ms` | Complete | 1d8ecf72bb98ab4be573ad883cdecb63d03644ab · test: node --test test/scale-latency-regression.test.mjs test/agenthooks.test.mjs test/brief-multitask.test.mjs test/brief-intent-projection.test.mjs test/check-incremental.test.mjs test/index-csr-snapshot.test.mjs test/index-decisions.test.mjs test/decision-brief-impact.test.mjs test/retrieval-v4-regressions.test.mjs test/retrieval-v3-freeze.test.mjs test/unused-imports.test.mjs test/shipped-decisions.test.mjs |
 | X17 | Amortized incremental sidecar updates at 50k (delta BMW + SVD fold-in) | 4 | perf | S | X02, X03, X15 | S | — | 50k 1-file incremental reindex `<= 1.20 s`; fold-in parity verified | Complete | efde04802ab77d60941b5f29d97aa769b0283a50 · test: node --test test/index-incremental-sidecars.test.mjs test/index-csr-v2.test.mjs test/index-hyper-walk.test.mjs test/index-code-lsa.test.mjs test/index-bmw.test.mjs test/retrieval-v3-freeze.test.mjs test/unused-imports.test.mjs test/shipped-decisions.test.mjs |
 | X18 | Full paired qualification, ablation matrix, external repo & 10k/50k report | 5 | rollout | M | X09, X10, X11, X13, X16, X17 | M | — | 0 missing obs; every §2 bar & regression ledger published in `0008` report | Complete | c345cd66d704bfdeaa26063bef3e5b42525fdd7f · test: node --test test/brief-exact-pack.test.mjs test/retrieval-v4-regressions.test.mjs test/retrieval-v3-freeze.test.mjs test/scale-latency-regression.test.mjs |
-| X19 | Isolated compat, byte-determinism audit, ADRs & gated default promotion | 5 | rollout | M | X18 | M | P5 | 100% byte-identical sidecars; `ADR-031` isolated 100%; gated default | Queued | — |
+| X19 | Isolated compat, byte-determinism audit, ADRs & gated default promotion | 5 | rollout | M | X18 | M | P5 | 100% byte-identical sidecars; `ADR-031` isolated 100%; gated default | In progress | — |
 | X20 | Receiver-clean docs, `--explain` telemetry reference & retrieval guide | 5 | rollout | S | X19 | S | — | `docs`/`shipped`/`decisions-index`/`freeze` tests 100%; receiver-clean | Queued | — |
 
 ---
@@ -723,7 +724,7 @@ Assign the next free ADR numbers when landing `X19` (avoiding collision with any
 | **P2** | Base fusion uses distribution-normalized rank-score energy with 4-family orthogonal consensus (`PhaseGraph`); top-1 and candidate probabilities use out-of-fold prediction-preserving margin-entropy calibration (`CORD`/`ZAEC`) | Refines `ADR-264`, `ADR-276` |
 | **P3** | Per-repository learning fits a bounded, zero-initialized residual monotone GAM under MRR `LambdaLoss` + asymmetric `RiskLoss` with tiered shrinkage adoption `η ∈ {0, 0.25, 0.5, 0.75, 1.0}`; refusing the residual (`η = 0`) never disables deterministic core channels | Refines `ADR-275` |
 | **P4** | Exact brief packing enforces two-tier leximin priority (primary `FILES` anchors first, then all-facet coverage, then 4-term submodular Nash utility); role projection protects rank-1 direct hits unless explicit artifact-only intent holds | Refines `ADR-266`, `ADR-277` |
-| **P5** | Promote the qualified Plan 0008 retrieval engine to the default ONLY when `X18` clears every §2 bar (`ADR-273`); retain `--retrieval v3|v2|v1` byte-stable zero-rebuild rollback on the same cache | Supersedes `ADR-268` ruling 1 and `ADR-274` ruling 1 only on full gate pass |
+| **P5** | Promote the qualified Plan 0008 `--retrieval v5` engine to the default ONLY when `X18` clears every §2 bar (`ADR-273`); retain `--retrieval v4` (Plan 0007) and `--retrieval v3|v2|v1` byte-stable zero-rebuild rollback on the same cache | Supersedes `ADR-268` ruling 1 and `ADR-274` ruling 1 only on full gate pass |
 
 ---
 

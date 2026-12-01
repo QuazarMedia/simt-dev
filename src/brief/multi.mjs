@@ -7,6 +7,7 @@ import { scopeHits } from '../index/govern.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { rankMapV2 } from '../index/map-v2.mjs';
 import { namedSource, testEdges, testsFor } from '../index/tests.mjs';
+import { isV3OrHigher, isV4OrHigher, isV5, resolveRetrievalLevers } from '../index/retrieval-mode.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { commandCard } from '../kernel/card.mjs';
 import { readCachedFingerprint } from '../resolve/fingerprint-cache.mjs';
@@ -482,10 +483,12 @@ function deduplicateSubtaskHubs(subtasks, metaByIndex, root) {
   }
 }
 
-async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, v4Levers = null, filePaths = null } = {}) {
+async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, levers = null, v4Levers = null, filePaths = null } = {}) {
   const queries = new Map();
-  const isV4OrHigher = retrieval === 'v4' || retrieval === 'v5';
-  const useRoleProjection = isV4OrHigher && (!v4Levers || v4Levers.includes('role-projection'));
+  const explicitLevers = levers ?? v4Levers ?? null;
+  const activeLevers = resolveRetrievalLevers(retrieval, explicitLevers);
+  const useRoleProjection = activeLevers.has('role-projection');
+  const precisionGate = isV5(retrieval) || activeLevers.has('anchor-pack') || activeLevers.has('phase-fusion');
   const grammarRules = useRoleProjection ? await readChangeGrammar(root) : [];
   const v3Options = v3
     ? {
@@ -495,8 +498,8 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       sdm: true,
       hitsWalk: true,
       ...(retrieval ? { retrieval } : {}),
-      ...(v4Levers ? { v4Levers } : {}),
-      ...(isV4OrHigher && embed ? { embed: true, allowRemote } : {}),
+      ...(explicitLevers ? { levers: explicitLevers } : {}),
+      ...(isV4OrHigher(retrieval) && embed ? { embed: true, allowRemote } : {}),
     }
     : {};
   const metaByIndex = [];
@@ -517,7 +520,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       };
     }
     const role = classifyArtifactRole(task.query);
-    const key = JSON.stringify([task.query, task.excludedPaths, role, v3, retrieval, v4Levers]);
+    const key = JSON.stringify([task.query, task.excludedPaths, role, v3, retrieval, explicitLevers]);
     let eligible;
     let eligibleFiles = null;
     if (allowed === null && excluded.size === 0 && filePaths) {
@@ -547,7 +550,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
     const seedAnchors = rankedPaths.slice(0, TOP_FILES);
     let { projected, grammarMatches, explicitArtifactOnly, companionPaths } = projectWithGrammar(
       role, seedAnchors, rankedPaths, grammarRules, eligible, byPath,
-      { graph, tests, include, root, taskQuery: task.query, precisionGate: isV4OrHigher, useGrammar: useRoleProjection },
+      { graph, tests, include, root, taskQuery: task.query, precisionGate, useGrammar: useRoleProjection },
     );
     if (role === 'tests' && !projected.some((path) => isTestPath(path, root))) {
       const withTests = await rankMapV2(root, local, task.query, {
@@ -563,11 +566,11 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
         grammarRules,
         eligible,
         byPath,
-        { graph, tests, include, root, taskQuery: task.query, precisionGate: isV4OrHigher, useGrammar: useRoleProjection },
+        { graph, tests, include, root, taskQuery: task.query, precisionGate, useGrammar: useRoleProjection },
       ));
     }
     metaByIndex[taskIdx] = { role, explicitArtifactOnly, companionPaths };
-    const poolLimit = isV4OrHigher ? POOL_FILES : TOP_FILES;
+    const poolLimit = precisionGate ? POOL_FILES : TOP_FILES;
     const candidates = projected.slice(0, poolLimit).map((path) =>
       byPath.get(path) ?? { path, rank: grammarMatches.get(path)?.weight ?? 0, resolver: Number(anchored.includes(path)) });
     const selected = new Set(candidates.map(({ path }) => path));
@@ -587,7 +590,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
     }
     return { ...task, files: candidates, feedback: rank.feedback, evidence };
   }));
-  if (isV4OrHigher && results.length >= 2) {
+  if (precisionGate && results.length >= 2) {
     deduplicateSubtaskHubs(results, metaByIndex, root);
   }
   for (const task of results) {
@@ -601,11 +604,11 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
 }
 
 export async function assembleCompositeBrief({
-  root, task, parts, paths, budget, flags, build, commands, section, subtask = null, retrieval = 'v3', nash = false, scopeSpans = false, seen = null, recordSeen = true, v4Levers = null,
+  root, task, parts, paths, budget, flags, build, commands, section, subtask = null, retrieval = 'v3', nash = false, scopeSpans = false, seen = null, recordSeen = true, levers = null, v4Levers = null,
 }) {
-  const isV4OrHigher = retrieval === 'v4' || retrieval === 'v5';
-  const isV3 = retrieval === 'v3' || isV4OrHigher;
-  const effectiveV4Levers = v4Levers ?? flags?.v4Levers ?? null;
+  const isV3 = isV3OrHigher(retrieval);
+  const explicitLevers = levers ?? v4Levers ?? flags?.levers ?? flags?.v4Levers ?? null;
+  const activeLevers = resolveRetrievalLevers(retrieval, explicitLevers);
   const need = (facets) => section === null || facets.includes(section);
   const pre = flags?._preloaded;
   const [graph, registry, lessons] = await Promise.all([
@@ -629,7 +632,7 @@ export async function assembleCompositeBrief({
     retrieval,
     embed: flags?.embed === true,
     allowRemote: flags?.allowRemote === true,
-    v4Levers: effectiveV4Levers,
+    levers: explicitLevers,
     filePaths,
   });
   const { kind, tasks, obligations } = classifySubtaskIntents(clusterSubtasks(ranked));
@@ -775,8 +778,8 @@ export async function assembleCompositeBrief({
   const { items, summary: seenSummary } = await applySeenWeights(rawItems, seenState);
   const drillDown = detailCommands(task, tasks, { paths: named, selected: subtask, retrieval: isV3 ? retrieval : 'v2' });
   const footerBytes = Math.min(350, Math.floor(budget / 4));
-  const useExactPack = isV4OrHigher && (!effectiveV4Levers || effectiveV4Levers.includes('exact-pack') || effectiveV4Levers.includes('anchor-pack'));
-  const useConformal = isV4OrHigher && (!effectiveV4Levers || effectiveV4Levers.includes('conformal-brief'));
+  const useExactPack = activeLevers.has('exact-pack') || activeLevers.has('anchor-pack');
+  const useConformal = activeLevers.has('conformal-brief');
   const packed = buildCompactPacket(items, {
     budget,
     footer: drillFooter(tasks, drillDown, footerBytes),

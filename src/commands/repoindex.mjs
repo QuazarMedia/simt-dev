@@ -84,7 +84,7 @@ export async function indexCommand(args, flags) {
     }
   }
   const retrieval = retrievalMode(flags.retrieval);
-  if (retrieval === null) return fail('unknown retrieval mode', EXIT.USAGE, 'pass --retrieval v1, v2, v3 or v4');
+  if (retrieval === null) return fail('unknown retrieval mode', EXIT.USAGE, 'pass --retrieval v1, v2, v3, v4 or v5');
   let result;
   try {
     result = await reindex(root, {

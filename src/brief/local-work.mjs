@@ -9,9 +9,10 @@ import { readWork } from '../work/effective.mjs';
 import { buildPacket, collect, keptSections, DEFAULT_BRIEF_BYTES, PROMPT_CAP_BYTES } from './packet.mjs';
 import { buildProofPacket } from './proof.mjs';
 import { decomposePrompt, maskPrompt, MAX_SUBTASKS } from './decompose.mjs';
+import { isModernRetrieval, isV3OrHigher } from '../index/retrieval-mode.mjs';
 
 function questionList(task, retrieval) {
-  if (retrieval !== 'v2' && retrieval !== 'v3' && retrieval !== 'v4') return [task];
+  if (!isModernRetrieval(retrieval)) return [task];
   const clauses = decomposePrompt(task);
   if (clauses.length > 1) return clauses.map(({ text }) => text);
   const { masked } = maskPrompt(task);
@@ -66,13 +67,13 @@ export async function assembleScopedBrief({ root, task, budget, workScope, retri
     { ...collected.corpus, units: committed },
     questions,
     retrieval,
-    { sdm: sdm || retrieval === 'v3' || retrieval === 'v4', qppFusion: qppFusion || retrieval === 'v3' || retrieval === 'v4' },
+    { sdm: sdm || isV3OrHigher(retrieval), qppFusion: qppFusion || isV3OrHigher(retrieval) },
   );
   const proof = buildProofPacket([...matches.values()], {
     budget: ceiling,
     required,
     diverse: multi,
-    nash: nash || (multi && (retrieval === 'v3' || retrieval === 'v4')),
+    nash: nash || (multi && isV3OrHigher(retrieval)),
   });
   const selection = await selectLocalVerification(root, { scopeId: workScope });
   const status = selection.error ? null : await localVerificationStatus(selection);
@@ -110,7 +111,7 @@ export async function assembleScopedBrief({ root, task, budget, workScope, retri
   return {
     root, kind: 'work', basis: 'declared local scope', task, scope: scope.paths, workScope, budget: ceiling,
     items: packet.items, packed, sections,
-    ...(retrieval === 'v2' || retrieval === 'v3' || retrieval === 'v4' ? { retrieval } : {}),
+    ...(isModernRetrieval(retrieval) ? { retrieval } : {}),
     proof: { complete: matches.size > 0 && omittedObligations.length === 0 && !proof.overBudget,
       citations, omittedObligations,
       ...(multi ? { questions: questions.map((text, index) => ({ id: index + 1, text,

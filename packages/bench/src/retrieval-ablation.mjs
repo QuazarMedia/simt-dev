@@ -1,6 +1,9 @@
 import {
   DEFAULT_BOOTSTRAP_SAMPLES, DEFAULT_BOOTSTRAP_SEED, MIN_PAIRD_TASKS, mean, pairedMeanCi,
 } from '../../../src/measure/stats.mjs';
+import {
+  V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS,
+} from '../../../src/index/retrieval-mode.mjs';
 import { cmp } from '../../../src/util/sort.mjs';
 import { publicRetrievalTask } from './multitask-corpus.mjs';
 import {
@@ -38,38 +41,24 @@ export const V4_TARGETED_STRATA = Object.freeze([
 ]);
 const V4_TARGETED_SET = new Set(V4_TARGETED_STRATA);
 
-const V4_LEVERS = Object.freeze([
-  'two-stage', 'selective-expansion', 'translation', 'commit-walk', 'change-grammar',
-  'query-terms', 'doc-expansion', 'calibrated-fusion', 'gam-ranker', 'diversify',
-  'conformal-brief', 'exact-pack', 'role-projection', 'dense-calibrated',
-]);
-const V5_BASE_LEVERS = Object.freeze([
-  'two-stage', 'translation', 'change-grammar', 'query-terms', 'doc-expansion',
-  'conformal-brief', 'role-projection',
-]);
-const V5_NEW_LEVERS = Object.freeze([
-  'hyper-walk', 'code-lsa', 'ccae', 'phase-fusion',
-  'res-lambda-gam', 'margin-calib', 'vrisker', 'anchor-pack',
-]);
-const V5_LEVERS = Object.freeze([...V5_BASE_LEVERS, ...V5_NEW_LEVERS]);
 const v4Arms = new Map([
   ['full-v3', [...FEATURES, ...TRACK_A, ...TRACK_B]],
   ...V4_LEVERS.map((lever) => [`+${lever}`, [...FEATURES, ...TRACK_A, ...TRACK_B, lever]]),
-  ['full-v4', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_LEVERS.filter((l) => l !== 'dense-calibrated')]],
-  ['full-v4-unconditional', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_LEVERS.filter((l) => l !== 'dense-calibrated')]],
-  ...V4_LEVERS.filter((l) => l !== 'dense-calibrated').map((lever) => [
+  ['full-v4', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_DEFAULT_LEVERS]],
+  ['full-v4-unconditional', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_DEFAULT_LEVERS]],
+  ...V4_DEFAULT_LEVERS.map((lever) => [
     `full-v4-no-${lever}`,
-    [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_LEVERS.filter((l) => l !== 'dense-calibrated' && l !== lever)],
+    [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_DEFAULT_LEVERS.filter((l) => l !== lever)],
   ]),
 ]);
 const v5Arms = new Map([
   ['full-v3', [...FEATURES, ...TRACK_A, ...TRACK_B]],
-  ['full-v4', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_LEVERS.filter((l) => l !== 'dense-calibrated')]],
-  ...V5_NEW_LEVERS.map((lever) => [`+${lever}`, [...FEATURES, ...TRACK_A, ...TRACK_B, lever]]),
-  ['full-v5', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_LEVERS]],
-  ...V5_LEVERS.map((lever) => [
+  ['full-v4', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_DEFAULT_LEVERS]],
+  ...V5_ONLY_LEVERS.map((lever) => [`+${lever}`, [...FEATURES, ...TRACK_A, ...TRACK_B, lever]]),
+  ['full-v5', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_DEFAULT_LEVERS]],
+  ...V5_DEFAULT_LEVERS.map((lever) => [
     `full-v5-no-${lever}`,
-    [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_LEVERS.filter((l) => l !== lever)],
+    [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_DEFAULT_LEVERS.filter((l) => l !== lever)],
   ]),
 ]);
 export const V4_RETRIEVAL_ARMS = Object.freeze([...v4Arms.keys()].filter((name) => name !== 'full-v4-unconditional'));

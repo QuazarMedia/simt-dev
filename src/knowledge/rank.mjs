@@ -22,6 +22,7 @@
 import { fieldProximity, fieldQueryTerms, fieldTokens, queryPairs, scoreFieldRows } from '../index/bm25f.mjs';
 import { smoothedIdf } from '../index/lexical.mjs';
 import { fuseQppChannels } from '../index/qpp.mjs';
+import { isModernRetrieval, isV3OrHigher } from '../index/retrieval-mode.mjs';
 import { tokenizeIdentifiers } from '../text/identifiers.mjs';
 import { STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
@@ -335,10 +336,10 @@ export function rank(
   units = [],
   { query = '', scope = {}, permissions = null, limit = 10, retrieval = 'v1', sdm = false, qppFusion = false } = {},
 ) {
-  const isV3 = retrieval === 'v3' || retrieval === 'v4';
+  const isV3 = isV3OrHigher(retrieval);
   const useSdm = sdm === true || isV3;
   const useQpp = qppFusion === true || isV3;
-  const fielded = retrieval === 'v2' || isV3 || useSdm || useQpp;
+  const fielded = isModernRetrieval(retrieval) || useSdm || useQpp;
   const terms = fielded ? fieldQueryTerms(query) : queryTerms(query);
   const compareText = fielded ? cmp : (a, b) => a.localeCompare(b);
   const classify = rankEligibility({ scope, permissions });
@@ -383,7 +384,7 @@ export function rank(
     ranked: ranked.slice(0, cap).map(publicHit),
     unknownScope: unknownScope.sort((a, b) => compareText(String(a.path), String(b.path)) || (fielded ? cmp(String(a.id), String(b.id)) : 0)),
     excluded: fielded ? excluded.sort((a, b) => cmp(a.reason, b.reason)) : excluded,
-    ...(fielded ? { retrieval: isV3 ? (retrieval === 'v4' ? 'v4' : 'v3') : 'v2' } : {}),
+    ...(fielded ? { retrieval: isV3 ? retrieval : 'v2' } : {}),
     ...(fieldedResult?.qpp ? { qpp: fieldedResult.qpp } : {}),
     embeddings: 'off',
     weights: RANK_WEIGHTS,

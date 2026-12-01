@@ -5,7 +5,7 @@ import { EXIT, emit, emitJson, fail, isJson, present } from '../output/index.mjs
 import { CLI } from '../name.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS } from '../index/bm25f.mjs';
-import { isModernRetrieval, isV3OrHigher, retrievalMode } from '../index/retrieval-mode.mjs';
+import { isModernRetrieval, isV3OrHigher, isV4OrHigher, retrievalMode } from '../index/retrieval-mode.mjs';
 import { searchFtsBm25, searchFtsBm25FBundle } from '../index/store.mjs';
 import {
   DEFAULT_BUDGET,
@@ -34,7 +34,7 @@ export async function mapCommand(args, flags) {
   const task = typeof flags.task === 'string' ? flags.task : '';
   const retrieval = retrievalMode(flags.retrieval);
   if (retrieval === null) {
-    return fail(`unknown retrieval version ${flags.retrieval}`, EXIT.USAGE, 'use --retrieval v1, v2, v3 or v4');
+    return fail(`unknown retrieval version ${flags.retrieval}`, EXIT.USAGE, 'use --retrieval v1, v2, v3, v4 or v5');
   }
   const experimental = isModernRetrieval(retrieval);
   const isV3 = isV3OrHigher(retrieval);
@@ -52,7 +52,7 @@ export async function mapCommand(args, flags) {
         embed: flags.embed === true,
       }),
       experimental && searching ? searchFtsBm25FBundle(root, task, {
-        fields: retrieval === 'v4' || retrieval === 'v5' ? BM25F_FIELDS : V3_BM25F_FIELDS,
+        fields: isV4OrHigher(retrieval) ? BM25F_FIELDS : V3_BM25F_FIELDS,
       }).catch(() => null) : null,
     ]);
     if (loaded.broken) throw new Error(loaded.indexError?.message ?? 'the index cannot be read');

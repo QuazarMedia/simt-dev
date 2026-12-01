@@ -338,7 +338,7 @@ test('LF10(fix): mode-isolated v4/v5 keys read cleanly and return null on missin
   assert.ok(V5_DEFAULT_LEVERS.includes('res-lambda-gam'));
 });
 
-test('LF13(diag): role-projection misses Migrate/Test prompts & exact-pack aborts silently above 64 items', async () => {
+test('LF13(fix): role-projection handles Migrate/Test prompts & exact-pack pre-prunes above 64 items', async () => {
   const root = await tempDir('lf01-pack-diag-');
   const files = {
     'package.json': '{"name":"lf01-pack","type":"module","scripts":{"test":"node --test"}}\n',
@@ -354,7 +354,6 @@ test('LF13(diag): role-projection misses Migrate/Test prompts & exact-pack abort
   }
   await ensureGit(root);
   await reindex(root, { fielded: true });
-  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true, cochange: true });
 
   const res = await assembleBrief({
     root,
@@ -369,20 +368,20 @@ test('LF13(diag): role-projection misses Migrate/Test prompts & exact-pack abort
     recordSeen: false,
   });
   assert.ok(res.composite.subtasks.length >= 2);
-  // Pre-LF13: "Test the recovery path." does not surface test/recovery.test.mjs ahead of src/recovery.mjs because
-  // isExplicitArtifactOnlyQuery misses leading `^test\b`, so role-projection falls back to code files.
-  assert.notEqual(res.composite.subtasks[1].files[0]?.path, 'test/recovery.test.mjs');
+  assert.equal(res.composite.subtasks[0].files[0]?.path, 'src/config/app.json');
+  assert.equal(res.composite.subtasks[1].files[0]?.path, 'test/recovery.test.mjs');
 
-  // Pre-LF13: > MAX_EXACT_ITEMS (64) silently falls back to 'nash' instead of anchor-preserving pre-pruning.
-  const tooMany = Array.from({ length: MAX_EXACT_ITEMS + 5 }, (_, i) => ({
-    id: `f:${(i % 4) + 1}:${i}`,
+  // LF13: > MAX_EXACT_ITEMS (64) deterministically pre-prunes and runs exact leximin DP
+  const tooMany = Array.from({ length: MAX_EXACT_ITEMS + 20 }, (_, i) => ({
+    id: `f:${(i % 6) + 1}:${i}`,
     section: 'FILES',
     text: `item ${i}`,
     bytes: 40,
-    relevance: [{ subtask: (i % 4) + 1, score: 1 }],
+    relevance: [{ subtask: (i % 6) + 1, score: 1 - (i % 10) * 0.05 }],
   }));
   const packed = packSubmodular(tooMany, { budget: 1024, algorithm: 'exact' });
-  assert.equal(packed.method, 'nash');
+  assert.equal(packed.method, 'exact');
+  assert.equal(packed.leximinPrimary, 6);
 });
 
 test('LF01(integration): rankMapV2 executes v4 and v5 deterministically on isolated fixture', async () => {

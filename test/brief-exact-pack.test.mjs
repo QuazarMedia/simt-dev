@@ -53,16 +53,17 @@ describe('brief/exact-pack (R15)', () => {
     assert.deepEqual(forward, reversed);
     assert.deepEqual(forward.kept, ['f:1:a', 'f:2:a']);
 
-    // Exceed MAX_EXACT_ITEMS (64) -> fallback to nash
+    // Exceed MAX_EXACT_ITEMS (64) -> deterministically pre-prunes soft items and still runs exact
     const tooMany = Array.from({ length: MAX_EXACT_ITEMS + 1 }, (_, i) => ({
       id: `f:${(i % 4) + 1}:${i}`,
       section: 'FILES',
       text: `item ${i}`,
       bytes: 40,
-      relevance: [{ subtask: (i % 4) + 1, score: 1 }],
+      relevance: [{ subtask: (i % 4) + 1, score: 1 - (i % 10) * 0.05 }],
     }));
-    const fallbackItems = packSubmodular(tooMany, { budget: 1024, algorithm: 'exact' });
-    assert.equal(fallbackItems.method, 'nash');
+    const preprunedItems = packSubmodular(tooMany, { budget: 1024, algorithm: 'exact' });
+    assert.equal(preprunedItems.method, 'exact');
+    assert.equal(preprunedItems.leximinPrimary, 4);
 
     // Exceed MAX_EXACT_BUDGET (8192) -> fallback to nash
     const fallbackBudget = packSubmodular(items, { budget: MAX_EXACT_BUDGET + 1, algorithm: 'exact' });

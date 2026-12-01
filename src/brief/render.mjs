@@ -82,29 +82,65 @@ function optionCost({ text }) {
   return text.split('\n').reduce((sum, line) => sum + bytes(line) + 3, 0);
 }
 
-function hasUncoveredSubtask(ordered, cutSet) {
+function fileSubtaskStats(ordered, cutSet) {
   const fileSubtasks = new Set();
   const keptFileSubtasks = new Set();
+  const keptPrimarySubtasks = new Set();
+  const maxFileScore = new Map();
   const allSubtasks = new Set();
   const keptSubtasks = new Set();
   for (const item of ordered) {
+    const uw = item.utilityWeight ?? 1;
     for (const rel of item.relevance ?? []) {
       if (Number.isFinite(rel.subtask) && rel.subtask > 0 && rel.score > 0) {
         allSubtasks.add(rel.subtask);
         if (!cutSet.has(item.id)) keptSubtasks.add(rel.subtask);
         if (item.section === 'FILES') {
           fileSubtasks.add(rel.subtask);
+          const s = rel.score * uw;
+          if (s > (maxFileScore.get(rel.subtask) ?? 0)) maxFileScore.set(rel.subtask, s);
           if (!cutSet.has(item.id)) keptFileSubtasks.add(rel.subtask);
         }
       }
     }
   }
-  const target = fileSubtasks.size ? fileSubtasks : allSubtasks;
-  const covered = fileSubtasks.size ? keptFileSubtasks : keptSubtasks;
-  for (const subtask of target) {
-    if (!covered.has(subtask)) return true;
+  for (const item of ordered) {
+    if (item.section !== 'FILES' || cutSet.has(item.id)) continue;
+    const uw = item.utilityWeight ?? 1;
+    for (const rel of item.relevance ?? []) {
+      if (!Number.isFinite(rel.subtask) || rel.subtask <= 0 || rel.score <= 0) continue;
+      const maxS = maxFileScore.get(rel.subtask) ?? 0;
+      if (maxS > 0 && rel.score * uw >= 0.75 * maxS - 1e-12) {
+        keptPrimarySubtasks.add(rel.subtask);
+      }
+    }
+  }
+  return { fileSubtasks, keptFileSubtasks, keptPrimarySubtasks, allSubtasks, keptSubtasks };
+}
+
+function hasUncoveredSubtask(ordered, cutSet) {
+  const { fileSubtasks, keptFileSubtasks, keptPrimarySubtasks, allSubtasks, keptSubtasks } = fileSubtaskStats(ordered, cutSet);
+  if (fileSubtasks.size) {
+    for (const subtask of fileSubtasks) {
+      if (!keptFileSubtasks.has(subtask) || !keptPrimarySubtasks.has(subtask)) return true;
+    }
+    return false;
+  }
+  for (const subtask of allSubtasks) {
+    if (!keptSubtasks.has(subtask)) return true;
   }
   return false;
+}
+
+function compactPathOnlyFileText(item) {
+  const raw = String(item.text ?? '').trim();
+  if (!raw) return raw;
+  const tagMatch = raw.match(/^(\[T[^\]]+\]\s+)/u);
+  const prefix = tagMatch ? tagMatch[1] : '';
+  const rest = raw.slice(prefix.length);
+  const pathToken = rest.split(/\s+/u)[0] ?? '';
+  const cleanPath = pathToken.replace(/:\d+-\d+$/u, '');
+  return cleanPath ? prefix + cleanPath : raw;
 }
 
 export function buildCompactPacket(items, {
@@ -170,6 +206,24 @@ export function buildCompactPacket(items, {
     const trial = packRows(nextRows);
     currentRows = nextRows;
     if (trial.after <= budget) result = trial;
+  }
+
+  const stats = fileSubtaskStats(currentRows, new Set(result.cut));
+  if (budget <= 1024 && stats.fileSubtasks.size >= 4 && hasUncoveredSubtask(currentRows, new Set(result.cut))) {
+    const compactRows = currentRows.map((item) => {
+      if (item.section !== 'FILES') return item;
+      const lastVariant = item.variants?.length ? item.variants[item.variants.length - 1] : null;
+      const pathOnly = compactPathOnlyFileText(item);
+      const best = lastVariant && bytes(lastVariant) <= bytes(pathOnly) ? lastVariant : pathOnly;
+      if (!best || bytes(best) >= bytes(item.text)) return item;
+      const updated = { ...item, text: best };
+      return { ...updated, bytes: optionCost(updated) };
+    });
+    const trial = packRows(compactRows);
+    if (trial.after <= budget) {
+      const trialPrimary = fileSubtaskStats(compactRows, new Set(trial.cut)).keptPrimarySubtasks.size;
+      if (trialPrimary >= stats.keptPrimarySubtasks.size) result = trial;
+    }
   }
 
   const { utility, ...output } = result;

@@ -11,12 +11,15 @@ import {
   cordScaleProbabilities, evaluateCalibrationAdoption, extractTop1Features, fitChannelCalibration,
   fuseCalibratedChannels, predictTop1Cord,
 } from './calibrate.mjs';
+import { isUntangledCommit } from './commit-ir.mjs';
 import { readSqliteRows } from './persist.mjs';
 import {
   DEFAULT_FAMILY_WEIGHTS,
+  FILE_RECENCY_KEY,
   SHRINKAGE_ETA,
   SIMPLEX_ALPHA,
   evaluateShrinkageGrid,
+  parseFileRecencySummary,
   recallAtK,
   reciprocalRank,
   tuneFamilyWeights,
@@ -36,7 +39,7 @@ export function rankerKeysForMode(mode = 'v4') {
 }
 export const DEFAULT_RESIDUAL_LR = 0.06;
 export const DEFAULT_RESIDUAL_L2 = 1.5;
-export { DEFAULT_FAMILY_WEIGHTS, SHRINKAGE_ETA, SIMPLEX_ALPHA, tuneFamilyWeights };
+export { DEFAULT_FAMILY_WEIGHTS, FILE_RECENCY_KEY, SHRINKAGE_ETA, SIMPLEX_ALPHA, tuneFamilyWeights };
 
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
@@ -118,7 +121,34 @@ function stdTop10(scores) {
 }
 
 export function computeDeltaMax(baseScores) {
-  return round6(0.65 * Math.max(0.25, stdTop10(baseScores)));
+  if (!baseScores?.length) return round6(0.55 * 0.25);
+  const sorted = [...baseScores].sort((a, b) => b - a);
+  const s1 = sorted[0];
+  const s2 = sorted.length > 1 ? sorted[1] : s1;
+  const minVal = Math.min(0, sorted[sorted.length - 1] ?? 0);
+  const span = s1 - minVal;
+  const top1Margin = span > 1e-9 ? clamp(0, 1, (s1 - s2) / span) : 0;
+  const scale = clamp(0.15, 0.65, 0.55 * (1 - 0.5 * top1Margin));
+  return round6(scale * Math.max(0.25, stdTop10(baseScores)));
+}
+
+export function buildFileRecencySummary(commitRecords, root = null) {
+  const counts = new Map();
+  const recency = new Map();
+  for (let age = 0; age < (commitRecords?.length ?? 0); age += 1) {
+    const rec = commitRecords[age];
+    const unique = [...new Set(rec?.paths ?? [])];
+    if (!unique.length || !isUntangledCommit(unique, root)) continue;
+    for (const p of unique) {
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+      if (!recency.has(p)) recency.set(p, round6(2 ** (-age / 150)));
+    }
+  }
+  const out = {};
+  for (const p of [...counts.keys()].sort(cmp)) {
+    out[p] = [recency.get(p) ?? 0, counts.get(p) ?? 0];
+  }
+  return out;
 }
 
 /** Monotone PAV projection of a 1D lookup table (`dir = 1` non-decreasing, `dir = -1` non-increasing). */
@@ -184,12 +214,12 @@ function inferFamilyCount(channels) {
   return fams.size;
 }
 
-function poolStatsForCandidates(cands) {
+export function poolStatsForCandidates(cands) {
   const baseScores = cands.map((c) => Number(c.baseScore ?? c.v3Score ?? 0));
   const top1Base = baseScores.length ? Math.max(...baseScores) : 0;
   const s10 = stdTop10(baseScores);
   const denomStd = Math.max(1e-3, s10);
-  const deltaMax = round6(0.65 * Math.max(0.25, s10));
+  const deltaMax = computeDeltaMax(baseScores);
   let maxBm25f = 1e-9;
   let maxCommitIr = 1e-9;
   let maxHyperWalk = 0.25;
@@ -204,7 +234,7 @@ function poolStatsForCandidates(cands) {
   return { top1Base, denomStd, deltaMax, maxBm25f, maxCommitIr, maxHyperWalk };
 }
 
-function buildFeatureVector(cand, poolStats, precisionPriors, recencyMap = null) {
+export function buildFeatureVector(cand, poolStats, precisionPriors, recencyMap = null, commitCountMap = null) {
   const f = cand.features ?? {};
   const baseScore = Number(cand.baseScore ?? cand.v3Score ?? 0);
   const bm25fNorm = (cand.channels?.bm25f?.score ?? 0) / poolStats.maxBm25f;
@@ -214,7 +244,7 @@ function buildFeatureVector(cand, poolStats, precisionPriors, recencyMap = null)
     ? Math.min(1, 0.5 * (ciScore / poolStats.maxCommitIr + hwScore / poolStats.maxHyperWalk))
     : Math.min(1, Math.max(ciScore / poolStats.maxCommitIr, hwScore / poolStats.maxHyperWalk));
   const recency = clamp(0, 1, f.recency !== undefined ? f.recency : (recencyMap?.get(cand.path) ?? 0));
-  const commitCount = Math.max(0, Number(f.commitCount ?? 0));
+  const commitCount = Math.max(0, Number(f.commitCount ?? commitCountMap?.get(cand.path) ?? 0));
   const tier1 = f.tier1Anchor !== undefined
     ? (f.tier1Anchor ? 1 : 0)
     : ((cand.channels?.entity?.rank === 1 && (cand.channels?.entity?.score ?? 0) >= 1) ? 1 : 0);
@@ -521,8 +551,8 @@ export function evaluateGamAdoption(examples, model, _calibration = null, {
 export async function readRankerState(root, { mode = 'v4' } = {}) {
   if (!root) return null;
   const keys = mode === 'v5'
-    ? [RANKER_V5_STATE_KEY, RANKER_V5_ADOPTION_KEY, RANKER_STATE_KEY, RANKER_ADOPTION_KEY]
-    : [RANKER_STATE_KEY, RANKER_ADOPTION_KEY];
+    ? [RANKER_V5_STATE_KEY, RANKER_V5_ADOPTION_KEY, RANKER_STATE_KEY, RANKER_ADOPTION_KEY, FILE_RECENCY_KEY]
+    : [RANKER_STATE_KEY, RANKER_ADOPTION_KEY, FILE_RECENCY_KEY];
   const placeholders = keys.map(() => '?').join(', ');
   const { rows, error } = await readSqliteRows(
     root,
@@ -539,11 +569,14 @@ export async function readRankerState(root, { mode = 'v4' } = {}) {
     const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
     const model = rawModel ? JSON.parse(rawModel) : null;
     if (!adoption && !model) return null;
+    const { recencyMap, commitCountMap } = parseFileRecencySummary(byKey.get(FILE_RECENCY_KEY));
     return {
       adopted: adoption ? (adoption.adopted === 1 || adoption.adopted === true) : false,
       adoption,
       model,
       familyWeights: adoption?.familyWeights ?? model?.familyWeights ?? null,
+      recencyMap,
+      commitCountMap,
       mode: useV5 ? 'v5' : 'v4',
     };
   } catch {
@@ -652,6 +685,7 @@ export function fitAndPersistLearning(db, {
   const v5 = fitModeLearning(built.examplesV5, { mode: 'v5' });
 
   writeLearningState(db, 'training_meta', built.state);
+  writeLearningState(db, FILE_RECENCY_KEY, buildFileRecencySummary(commitRecords, root));
   writeLearningState(db, CALIBRATION_STATE_KEY, v4.calibration);
   writeLearningState(db, CALIBRATION_ADOPTION_KEY, v4.calAdoption);
   writeLearningState(db, RANKER_STATE_KEY, v4.ranker);
@@ -682,9 +716,12 @@ export function applyGamRanker(candidates, {
   entities = null,
   grammarConfMap = null,
   recencyMap = null,
+  commitCountMap = null,
   qTermsCount = 0,
   docTokensByPath = null,
   queryTerms = null,
+  termWeights = null,
+  decisions = null,
   intent = 'default',
   root = null,
   kindPriorFn = null,
@@ -712,7 +749,7 @@ export function applyGamRanker(candidates, {
   const top1Base = Math.max(...baseScores);
   const s10 = stdTop10(baseScores);
   const denomStd = Math.max(1e-3, s10);
-  const deltaMax = round6(0.65 * Math.max(0.25, s10));
+  const deltaMax = computeDeltaMax(baseScores);
   let maxBm25f = 1e-9;
   let maxCommitIr = 1e-9;
   let maxHyperWalk = 0.25;
@@ -723,14 +760,26 @@ export function applyGamRanker(candidates, {
     if ((ch?.commit_walk?.score ?? 0) > maxHyperWalk) maxHyperWalk = ch.commit_walk.score;
   }
   const pStats = { top1Base, denomStd, deltaMax, maxBm25f, maxCommitIr, maxHyperWalk };
+  const qTokenList = Array.isArray(queryTerms) ? queryTerms : [...(queryTerms ?? [])];
 
   return candidates.map((row) => {
     const ch = chMap.get(row.path) ?? {};
     const ent = entityMap.get(row.path);
     const pInfo = phaseContribs?.get(row.path);
-    const cov = qTermsCount > 0 && docTokensByPath?.get(row.path)
-      ? [...queryTerms].filter((t) => docTokensByPath.get(row.path).has(t)).length / qTermsCount
-      : 0;
+    const docToks = docTokensByPath?.get(row.path);
+    let cov = 0;
+    if (docToks && qTokenList.length) {
+      let wSum = 0;
+      let hitW = 0;
+      for (const t of qTokenList) {
+        const w = termWeights?.get(t) ?? 1;
+        wSum += w;
+        if (docToks.has(t)) hitW += w;
+      }
+      cov = wSum > 0 ? round6(hitW / wSum) : 0;
+    } else if (docToks && qTermsCount > 0) {
+      cov = [...(queryTerms ?? [])].filter((t) => docToks.has(t)).length / qTermsCount;
+    }
     const cand = {
       path: row.path,
       baseScore: row.rank ?? 0,
@@ -739,13 +788,16 @@ export function applyGamRanker(candidates, {
       features: {
         tier1Anchor: ent?.tier === 1 ? 1 : 0,
         symbolDirectHit: anchorSet.has(row.path) ? 1 : 0,
-        kindPrior: kindPriorFn ? kindPriorFn(row.path, intent, isTestPath(row.path, root)) : 1,
+        kindPrior: kindPriorFn
+          ? kindPriorFn(row.path, intent, isTestPath(row.path, root), decisions?.get(row.path))
+          : 1,
         grammarConf: grammarConfMap?.get(row.path) ?? 0,
         recency: recencyMap?.get(row.path) ?? 0,
+        commitCount: commitCountMap?.get(row.path) ?? 0,
         keyConceptCoverage: cov,
       },
     };
-    const fv = buildFeatureVector(cand, pStats, rankerModel?.precisionPriors, recencyMap);
+    const fv = buildFeatureVector(cand, pStats, rankerModel?.precisionPriors, recencyMap, commitCountMap);
     const res = scoreResLambdaCandidate(Number(row.rank ?? 0), fv, rankerModel, { deltaMax, eta });
     return {
       ...row,

@@ -58,27 +58,98 @@ export function queryPairs(task) {
   return [...pairs.values()];
 }
 
-export function fieldProximity(rows, pairs, { fields = BM25F_FIELDS } = {}) {
+function tokenOffsets(raw, word) {
+  const out = [];
+  const wLen = word.length;
+  const rLen = raw.length;
+  let pos = raw.indexOf(word, 0);
+  while (pos !== -1) {
+    const end = pos + wLen;
+    if ((pos === 0 || raw.charCodeAt(pos - 1) === 32) && (end === rLen || raw.charCodeAt(end) === 32)) {
+      out.push(pos);
+    }
+    pos = raw.indexOf(word, pos + 1);
+  }
+  return out;
+}
+
+function spacesWithin(raw, lo, hi, limit) {
+  let spaces = 0;
+  for (let i = lo; i < hi; i += 1) {
+    if (raw.charCodeAt(i) === 32) {
+      spaces += 1;
+      if (spaces > limit) return false;
+    }
+  }
+  return spaces <= limit;
+}
+
+export function fieldProximity(rows, pairs, { fields = BM25F_FIELDS, cache = null } = {}) {
   const hits = new Map();
   if (!pairs.length) return hits;
-  const vocabulary = new Set(pairs.flat());
-  for (const row of rows) {
+  const maxDist = PHRASE_WINDOW + 1;
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r];
     const path = row.ref ?? row.path;
-    const found = hits.get(path) ?? new Set();
-    for (const field of fields) {
-      if (!row[field] || found.size === pairs.length) continue;
-      const previous = new Map();
-      for (const [position, word] of row[field].split(' ').entries()) {
-        if (!vocabulary.has(word)) continue;
-        for (const [index, [left, right]] of pairs.entries()) {
-          const other = word === left ? right : word === right ? left : null;
-          const before = previous.get(other);
-          if (before !== undefined && position - before <= PHRASE_WINDOW + 1) found.add(index);
+    let found = hits.get(path);
+    let rowCache = cache ? cache.get(row) : null;
+    for (let f = 0; f < fields.length; f += 1) {
+      const field = fields[f];
+      const raw = row[field];
+      if (!raw || (found && found.size === pairs.length)) continue;
+      let offsetsCache = rowCache ? rowCache.get(field) : null;
+      for (let index = 0; index < pairs.length; index += 1) {
+        if (found?.has(index)) continue;
+        const [left, right] = pairs[index];
+        if (!left || !right) continue;
+        if (!offsetsCache) {
+          if (cache) {
+            if (!rowCache) { rowCache = new Map(); cache.set(row, rowCache); }
+            offsetsCache = new Map();
+            rowCache.set(field, offsetsCache);
+          } else {
+            if (!raw.includes(left) || (right !== left && !raw.includes(right))) continue;
+            offsetsCache = new Map();
+          }
         }
-        previous.set(word, position);
+        let posL = offsetsCache.get(left);
+        if (posL === undefined) {
+          posL = raw.includes(left) ? tokenOffsets(raw, left) : [];
+          offsetsCache.set(left, posL);
+        }
+        if (!posL.length) continue;
+        let matched = false;
+        if (left === right) {
+          for (let k = 1; k < posL.length; k += 1) {
+            if (spacesWithin(raw, posL[k - 1], posL[k], maxDist)) { matched = true; break; }
+          }
+        } else {
+          let posR = offsetsCache.get(right);
+          if (posR === undefined) {
+            posR = raw.includes(right) ? tokenOffsets(raw, right) : [];
+            offsetsCache.set(right, posR);
+          }
+          if (posR.length) {
+            let i = 0;
+            let j = 0;
+            while (i < posL.length && j < posR.length) {
+              const a = posL[i];
+              const b = posR[j];
+              const lo = a < b ? a : b;
+              const hi = a < b ? b : a;
+              if (spacesWithin(raw, lo, hi, maxDist)) { matched = true; break; }
+              if (a < b) i += 1;
+              else j += 1;
+            }
+          }
+        }
+        if (matched) {
+          if (!found) found = new Set();
+          found.add(index);
+        }
       }
     }
-    if (found.size) hits.set(path, found);
+    if (found && found.size) hits.set(path, found);
   }
   return hits;
 }

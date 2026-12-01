@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { gitPaths } from '../sys/git.mjs';
 import { cmp } from '../util/sort.mjs';
 import { bindSymbols, BINDING_VERSION, symbolNodePaths } from './bind.mjs';
+import { createOverlayCsrView } from './csr-overlay.mjs';
 import { readCsrSnapshot } from './csr-snapshot.mjs';
 import { createImportResolver, extract, resolveImports } from './extract.mjs';
 import { readCochange, readLiveSnapshot, readNarrowBindings } from './graph-read.mjs';
@@ -116,11 +117,17 @@ export async function loadLiveGraph(root, options = {}) {
       embeddings = embRes;
       if (!metaRes.error && metaRes.rows?.length) {
         csrMetaMap = Object.fromEntries(metaRes.rows.map(({ key, value }) => [key, value]));
-        if (csrRes && csrMetaMap.build && csrRes.meta.build === csrMetaMap.build
-          && csrRes.meta.tree === csrMetaMap.tree && csrMetaMap.git_index_stat === fastStamp
+        const csrMetaOk = Boolean(csrRes && csrMetaMap.build && csrRes.meta.build === csrMetaMap.build
+          && csrRes.meta.tree === csrMetaMap.tree
           && (!fielded || csrRes.meta.ftsFields === '1')
-          && (!binding || csrRes.meta.bindingVersion === BINDING_VERSION)) {
-          csr = csrRes;
+          && (!binding || csrRes.meta.bindingVersion === BINDING_VERSION));
+        if (csrMetaOk) {
+          if (csrMetaMap.git_index_stat === fastStamp) {
+            csr = csrRes;
+          } else {
+            listed = await lsFiles(root);
+            if (treeDigest(listed) === csrMetaMap.tree) csr = csrRes;
+          }
         }
       }
     }
@@ -236,12 +243,13 @@ export async function loadLiveGraph(root, options = {}) {
         const packageCache = new Map();
         const parsedDirty = new Map();
         const dirtyCodePaths = [];
+        const addedPaths = [];
         const overlayFiles = [];
         const overlaySymbols = [];
-        const files = [...baseGraph.files];
+        const fieldedRows = [];
         for (const [path, node] of csrOverlayNodes) {
           const fid = csrView.fileId(path);
-          const old = fid >= 0 ? files[fid] : null;
+          const old = fid >= 0 ? csrView.fileInfo(path) : null;
           const body = csrReads.get(path);
           const lang = old?.lang || langOf(path, root);
           const file = {
@@ -253,60 +261,57 @@ export async function loadLiveGraph(root, options = {}) {
           parsedDirty.set(path, { file, parsed });
           overlayFiles.push(file);
           if (parsed.symbols.length) overlaySymbols.push(...parsed.symbols);
-          if (fid >= 0) files[fid] = file;
-          else {
-            let lo = 0;
-            let hi = files.length;
-            while (lo < hi) {
-              const mid = (lo + hi) >>> 1;
-              if (cmp(files[mid].path, path) < 0) lo = mid + 1;
-              else hi = mid;
-            }
-            files.splice(lo, 0, file);
-          }
+          if (parsed.fielded.length) fieldedRows.push(...parsed.fielded);
+          if (fid < 0) addedPaths.push(path);
           if (lang) dirtyCodePaths.push(path);
         }
-        let symbols = baseGraph.symbols;
-        let edges = baseGraph.edges;
-        const fieldedRows = [];
-        symbols = symbols.filter(({ path }) => !parsedDirty.has(path));
-        for (const { parsed } of parsedDirty.values()) {
-          if (parsed.symbols.length) symbols.push(...parsed.symbols);
-          if (parsed.fielded.length) fieldedRows.push(...parsed.fielded);
-        }
+        addedPaths.sort(cmp);
+        const overlayEdges = [];
+        const dirtyEdgeSrcs = new Set(dirtyCodePaths);
         if (dirtyCodePaths.length > 0) {
-          const pathSet = new Set(files.map(({ path }) => path));
-          const resolveImport = createImportResolver(pathSet);
-          edges = edges.filter(({ src }) => !parsedDirty.has(src));
+          const addedSet = new Set(addedPaths);
+          const pathSetAdapter = {
+            has: (p) => csrView.hasPath(p) || addedSet.has(p),
+            [Symbol.iterator]: function* () {
+              yield* csrView.paths;
+              yield* addedPaths;
+            },
+          };
+          const resolveImport = createImportResolver(pathSetAdapter);
           for (const path of dirtyCodePaths) {
             const { file, parsed } = parsedDirty.get(path);
-            for (const edge of resolveImports(path, parsed.file.imports ?? [], pathSet, file.lang, resolveImport)) {
-              edges.push({ ...edge, provenance: 'worktree' });
+            for (const edge of resolveImports(path, parsed.file.imports ?? [], pathSetAdapter, file.lang, resolveImport)) {
+              overlayEdges.push({ ...edge, provenance: 'worktree' });
             }
           }
         }
-        let symbolGraph = baseGraph.symbolGraph;
-        if (binding && dirtyCodePaths.length > 0 && symbolGraph) {
-          const narrowScope = new Set(dirtyCodePaths);
-          for (const { src, dst, kind } of baseGraph.edges) {
-            if (kind && kind !== 'import') continue;
-            if (narrowScope.has(dst)) narrowScope.add(src);
-            else if (narrowScope.has(src)) narrowScope.add(dst);
+        let narrowScope = null;
+        let narrowEdges = [];
+        if (binding && dirtyCodePaths.length > 0 && csr.meta.bindingVersion === BINDING_VERSION) {
+          narrowScope = new Set(dirtyCodePaths);
+          for (const path of dirtyCodePaths) {
+            for (const p of csrView.importersOf(path)) narrowScope.add(p);
+            for (const p of csrView.outImportsOf(path)) narrowScope.add(p);
           }
-          const needFromDb = [...narrowScope].filter((path) => !parsedDirty.has(path));
+          for (const edge of overlayEdges) {
+            if (edge.kind === 'import' && csrView.hasPath(edge.dst)) narrowScope.add(edge.dst);
+          }
+          const symbolTargetPaths = new Set(narrowScope);
+          for (const path of narrowScope) {
+            for (const dst of csrView.outImportsOf(path)) symbolTargetPaths.add(dst);
+          }
+          for (const edge of overlayEdges) {
+            if (edge.kind === 'import' && csrView.hasPath(edge.dst)) symbolTargetPaths.add(edge.dst);
+          }
+          const needFromDb = [...symbolTargetPaths].filter((path) => !parsedDirty.has(path));
           const byPath = new Map();
-          if (needFromDb.length > 0) {
-            const needSet = new Set(needFromDb);
-            for (const row of files) {
-              if (needSet.has(row.path)) {
-                byPath.set(row.path, row);
-                if (byPath.size === needSet.size) break;
-              }
-            }
+          for (const path of needFromDb) {
+            const info = csrView.fileInfo(path);
+            if (info) byPath.set(path, info);
           }
           let dbBindings = null;
           const parsedNeighbours = new Map();
-          if (needFromDb.length > 0 && needFromDb.length <= 8) {
+          if (needFromDb.length > 0 && needFromDb.length <= 16) {
             try {
               const bodies = await Promise.all(needFromDb.map((path) => readFile(join(root, path), 'utf8')));
               for (let i = 0; i < needFromDb.length; i += 1) {
@@ -323,7 +328,7 @@ export async function loadLiveGraph(root, options = {}) {
             dbBindings = await readNarrowBindings(root, needFromDb);
           }
           const evidence = [];
-          for (const path of narrowScope) {
+          for (const path of symbolTargetPaths) {
             const dirtyEntry = parsedDirty.get(path);
             if (dirtyEntry) evidence.push(dirtyEntry.parsed.file);
             else if (parsedNeighbours.has(path)) evidence.push(parsedNeighbours.get(path));
@@ -333,24 +338,36 @@ export async function loadLiveGraph(root, options = {}) {
               if (row && extra) evidence.push({ ...row, ...extra });
             }
           }
-          const scopeSymbols = symbols.filter(({ path }) => narrowScope.has(path));
+          const scopeSymbols = [
+            ...(needFromDb.length ? csrView.symbolsForPaths(new Set(needFromDb)) : []),
+            ...overlaySymbols.filter(({ path }) => symbolTargetPaths.has(path)),
+          ];
           const { ownerRows } = bindSymbols(evidence, scopeSymbols);
-          const keptEdges = symbolGraph.edges.filter(({ path }) => !narrowScope.has(path));
-          const updatedEdges = [...ownerRows].flatMap(([path, owner]) =>
-            owner.edges.map((edge) => ({ path, ...edge, provenance: csrReads.has(path) ? 'worktree' : 'committed' })));
-          symbolGraph = { ...symbolGraph, edges: [...keptEdges, ...updatedEdges] };
+          narrowEdges = [...ownerRows]
+            .filter(([path]) => narrowScope.has(path))
+            .flatMap(([path, owner]) =>
+              owner.edges.map((edge) => ({ path, ...edge, provenance: csrReads.has(path) ? 'worktree' : 'committed' })));
         }
+        const dirtyPathSet = new Set(parsedDirty.keys());
+        const overlayCsrView = createOverlayCsrView(csrView, {
+          dirtyPathSet, addedPaths, overlayFiles, overlaySymbols,
+          overlayEdges, dirtyEdgeSrcs, narrowScope, narrowEdges,
+        });
+        let cachedFiles = null;
+        let cachedSymbols = null;
+        let cachedEdges = null;
+        let cachedSymbolGraph = null;
         const out = {
-          files, symbols, edges, fts: [], fieldedRows,
+          fts: [], fieldedRows,
           embeddings: embed ? embeddings.filter(({ path }) => !csrReads.has(path)) : [],
-          symbolGraph, stale: false, ranges: new Map(),
+          stale: false, ranges: new Map(),
           nativeLexical: csr.meta.ftsFields === '1',
-          csrView,
+          csrView: overlayCsrView,
           _dirtyFiles: true,
           _dirtySymbols: parsedDirty.size > 0,
           _dirtyEdges: dirtyCodePaths.length > 0,
           _dirtyBinding: binding && dirtyCodePaths.length > 0,
-          _dirtyPathSet: new Set(parsedDirty.keys()),
+          _dirtyPathSet: dirtyPathSet,
           _overlayFiles: overlayFiles,
           _overlaySymbols: overlaySymbols,
           _sqliteSynced: true,
@@ -363,6 +380,59 @@ export async function loadLiveGraph(root, options = {}) {
             overlay: { applied: csrOverlay.nodes.length > 0, revision: csrOverlay.revision, readPaths: csrOverlay.readPaths, unreadable: [] },
           },
         };
+        Object.defineProperties(out, {
+          files: {
+            enumerable: true, configurable: true,
+            get() {
+              if (!cachedFiles) {
+                cachedFiles = [...baseGraph.files];
+                for (const [path, { file }] of parsedDirty) {
+                  const fid = csrView.fileId(path);
+                  if (fid >= 0) cachedFiles[fid] = file;
+                  else {
+                    let lo = 0; let hi = cachedFiles.length;
+                    while (lo < hi) { const mid = (lo + hi) >>> 1; if (cmp(cachedFiles[mid].path, path) < 0) lo = mid + 1; else hi = mid; }
+                    cachedFiles.splice(lo, 0, file);
+                  }
+                }
+              }
+              return cachedFiles;
+            },
+          },
+          symbols: {
+            enumerable: true, configurable: true,
+            get() {
+              if (!cachedSymbols) {
+                cachedSymbols = baseGraph.symbols.filter(({ path }) => !dirtyPathSet.has(path));
+                if (overlaySymbols.length) cachedSymbols.push(...overlaySymbols);
+              }
+              return cachedSymbols;
+            },
+          },
+          edges: {
+            enumerable: true, configurable: true,
+            get() {
+              if (!cachedEdges) {
+                cachedEdges = dirtyEdgeSrcs.size
+                  ? [...baseGraph.edges.filter(({ src }) => !dirtyEdgeSrcs.has(src)), ...overlayEdges]
+                  : baseGraph.edges;
+              }
+              return cachedEdges;
+            },
+          },
+          symbolGraph: {
+            enumerable: true, configurable: true,
+            get() {
+              if (!cachedSymbolGraph) {
+                const baseSg = baseGraph.symbolGraph;
+                cachedSymbolGraph = (narrowScope && baseSg)
+                  ? { ...baseSg, edges: [...baseSg.edges.filter(({ path }) => !narrowScope.has(path)), ...narrowEdges] }
+                  : baseSg;
+              }
+              return cachedSymbolGraph;
+            },
+          },
+        });
         if (cochange) {
           const desc = Object.getOwnPropertyDescriptor(baseGraph, 'cochange');
           if (desc) Object.defineProperty(out, 'cochange', desc);

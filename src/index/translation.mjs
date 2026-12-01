@@ -3,7 +3,7 @@ import { STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
 import { fieldQueryTerms } from './bm25f.mjs';
 import { isUntangledCommit, truncateUtf8 } from './commit-ir.mjs';
-import { readSqliteBatch, readSqliteRows } from './persist.mjs';
+import { openResolvedRead } from './sqlite-read.mjs';
 
 export const TRANSLATION_HUNK_BYTES = 8192;
 export const TRANSLATION_EM_ITERATIONS = 12;
@@ -387,19 +387,26 @@ export function scoreTranslationModel(docs, task, modelRows, {
   mu = TRANSLATION_MU,
   selfP = TRANSLATION_SELF_P,
   limit = 80,
+  byProseMap = null,
+  includePairs = true,
 } = {}) {
   const queryTerms = translationQueryTerms(task);
   if (!queryTerms.length || !Array.isArray(docs) || !docs.length) return [];
 
-  const byProse = new Map();
-  for (const row of modelRows ?? []) {
-    if (!row?.proseTerm || !row?.codeTerm || !(row.p > 0) || row.codeTerm === row.proseTerm) continue;
-    let list = byProse.get(row.proseTerm);
-    if (!list) {
-      list = [];
-      byProse.set(row.proseTerm, list);
+  let byProse = byProseMap;
+  if (!byProse) {
+    const qSet = new Set(queryTerms);
+    byProse = new Map();
+    for (const row of modelRows ?? []) {
+      if (!row?.proseTerm || !row?.codeTerm || !(row.p > 0) || row.codeTerm === row.proseTerm) continue;
+      if (!qSet.has(row.proseTerm)) continue;
+      let list = byProse.get(row.proseTerm);
+      if (!list) {
+        list = [];
+        byProse.set(row.proseTerm, list);
+      }
+      list.push({ codeTerm: row.codeTerm, p: (1 - selfP) * row.p, rawP: row.p });
     }
-    list.push({ codeTerm: row.codeTerm, p: (1 - selfP) * row.p, rawP: row.p });
   }
 
   let totalTokens = collectionStats?.totalTokens ?? 0;
@@ -417,7 +424,11 @@ export function scoreTranslationModel(docs, task, modelRows, {
   totalTokens = Math.max(1, totalTokens);
   vocabSize = Math.max(1, vocabSize);
 
-  const bgProb = queryTerms.map((w) => {
+  const qLen = queryTerms.length;
+  const qMuBg = new Float64Array(qLen);
+  const qProseLists = new Array(qLen);
+  for (let i = 0; i < qLen; i += 1) {
+    const w = queryTerms[i];
     let cf = cfMap.get(w);
     if (cf === undefined) {
       cf = 0;
@@ -426,64 +437,81 @@ export function scoreTranslationModel(docs, task, modelRows, {
         cf += f;
       }
     }
-    return Math.max(1e-9, (cf + 0.5) / (totalTokens + 0.5 * vocabSize));
-  });
+    qMuBg[i] = mu * Math.max(1e-9, (cf + 0.5) / (totalTokens + 0.5 * vocabSize));
+    qProseLists[i] = byProse.get(w) ?? null;
+  }
 
-  let maxDl = 1;
-  for (const doc of docs) {
-    if ((doc.dl ?? 0) > maxDl) maxDl = doc.dl;
+  let maxDl = collectionStats?.maxDl ?? 1;
+  if (!(collectionStats?.maxDl > 0)) {
+    for (const doc of docs) {
+      if ((doc.dl ?? 0) > maxDl) maxDl = doc.dl;
+    }
   }
   const baseLengthTerm = Math.log(mu / (maxDl + mu));
 
   const hits = [];
-  for (const doc of docs) {
+  for (let d = 0; d < docs.length; d += 1) {
+    const doc = docs[d];
     const dl = Math.max(1, doc.dl ?? 0);
-    const tfGet = (term) => (doc.tf instanceof Map ? (doc.tf.get(term) ?? 0) : (doc.tf?.[term] ?? 0));
+    const tf = doc.tf;
+    const isMap = tf instanceof Map;
     let anyMatch = false;
     let sumGain = 0;
-    const pairContributions = [];
-    for (let i = 0; i < queryTerms.length; i += 1) {
+    const pairContributions = includePairs ? [] : null;
+    for (let i = 0; i < qLen; i += 1) {
       const w = queryTerms[i];
-      const muBg = mu * bgProb[i];
+      const muBg = qMuBg[i];
       let expectedTf = 0;
-      const selfTf = tfGet(w);
+      const selfTf = isMap ? (tf.get(w) ?? 0) : (tf?.[w] ?? 0);
       if (selfTf > 0) {
         anyMatch = true;
         const termPart = selfP * selfTf;
         expectedTf += termPart;
-        pairContributions.push({
-          from: w,
-          to: w,
-          t: selfP,
-          contrib: Math.log(1 + termPart / muBg),
-        });
+        if (pairContributions) {
+          pairContributions.push({
+            from: w,
+            to: w,
+            t: selfP,
+            contrib: Math.log(1 + termPart / muBg),
+          });
+        }
       }
-      for (const { codeTerm, p, rawP } of byProse.get(w) ?? []) {
-        const cTf = tfGet(codeTerm);
-        if (!(cTf > 0)) continue;
-        anyMatch = true;
-        const termPart = p * cTf;
-        expectedTf += termPart;
-        pairContributions.push({
-          from: w,
-          to: codeTerm,
-          t: round6(rawP),
-          contrib: Math.log(1 + termPart / muBg),
-        });
+      const proseList = qProseLists[i];
+      if (proseList) {
+        for (let k = 0; k < proseList.length; k += 1) {
+          const entry = proseList[k];
+          const cTf = isMap ? (tf.get(entry.codeTerm) ?? 0) : (tf?.[entry.codeTerm] ?? 0);
+          if (!(cTf > 0)) continue;
+          anyMatch = true;
+          const termPart = entry.p * cTf;
+          expectedTf += termPart;
+          if (pairContributions) {
+            pairContributions.push({
+              from: w,
+              to: entry.codeTerm,
+              t: round6(entry.rawP),
+              contrib: Math.log(1 + termPart / muBg),
+            });
+          }
+        }
       }
       if (expectedTf > 0) {
         sumGain += Math.log(1 + expectedTf / muBg);
       }
     }
     if (!anyMatch) continue;
-    const score = round6(sumGain + queryTerms.length * (Math.log(mu / (dl + mu)) - baseLengthTerm));
+    const score = round6(sumGain + qLen * (Math.log(mu / (dl + mu)) - baseLengthTerm));
     if (!(score > 0)) continue;
-    pairContributions.sort((a, b) => b.contrib - a.contrib || cmp(a.from, b.from) || cmp(a.to, b.to));
-    hits.push({
-      path: doc.path,
-      score,
-      pairs: pairContributions.slice(0, 3).map(({ from, to, t }) => ({ from, to, t })),
-    });
+    if (pairContributions) {
+      pairContributions.sort((a, b) => b.contrib - a.contrib || cmp(a.from, b.from) || cmp(a.to, b.to));
+      hits.push({
+        path: doc.path,
+        score,
+        pairs: pairContributions.slice(0, 3).map(({ from, to, t }) => ({ from, to, t })),
+      });
+    } else {
+      hits.push({ path: doc.path, score, pairs: [] });
+    }
   }
   return hits.sort((a, b) => b.score - a.score || cmp(a.path, b.path)).slice(0, limit);
 }
@@ -542,75 +570,111 @@ export async function searchTranslationChannel(root, task, {
     return scoreTranslationModel(docs, task, model, { limit });
   }
 
-  const batch1 = await readSqliteBatch(root, [
-    [
-      `select prose_term as proseTerm, code_term as codeTerm, p, support
-       from translation_model where prose_term in (select value from json_each(?))
-       order by prose_term, p desc, code_term`,
-      [JSON.stringify(queryTerms)],
-    ],
-    [
+  if (Array.isArray(modelRows) && !modelRows.length) return [];
+
+  const { db, error: openErr } = await openResolvedRead(root);
+  if (openErr || !db) return [];
+
+  let fetchedModel = modelRows;
+  let cfMap;
+  let statsRow = null;
+  let termRows = [];
+  try {
+    if (!fetchedModel) {
+      fetchedModel = db.prepare(
+        `select prose_term as proseTerm, code_term as codeTerm, p, support
+         from translation_model where prose_term in (select value from json_each(?))
+         order by prose_term, p desc, code_term`,
+      ).all(JSON.stringify(queryTerms));
+    }
+    if (!fetchedModel.length) return [];
+
+    const cfRows = db.prepare(
       'select term, cf from term_stats where term in (select value from json_each(?))',
-      [JSON.stringify(queryTerms)],
-    ],
-    ['select coalesce(sum(cf), 0) as total, count(*) as vocab from term_stats'],
-  ], { legacySql: null });
-  if (batch1.error) return [];
+    ).all(JSON.stringify(queryTerms));
+    cfMap = new Map(cfRows.map((r) => [r.term, r.cf]));
+    const cachedTotals = db.prepare("select value from meta where key = 'term_stats_totals'").get()?.value;
+    if (typeof cachedTotals === 'string' && cachedTotals) {
+      try { statsRow = JSON.parse(cachedTotals); } catch { statsRow = null; }
+    }
+    if (!statsRow) {
+      statsRow = db.prepare('select coalesce(sum(cf), 0) as total, count(*) as vocab from term_stats').get()
+        ?? { total: 0, vocab: 0 };
+    }
 
-  const fetchedModel = modelRows ?? (batch1.results?.[0] ?? []);
-  if (!fetchedModel.length) return [];
+    const targetTerms = new Set();
+    for (const row of fetchedModel) {
+      if (row.codeTerm && row.codeTerm !== row.proseTerm) targetTerms.add(row.codeTerm);
+    }
+    const allTerms = [...new Set([...queryTerms, ...targetTerms])].sort(cmp);
+    const bm25Paths = [...new Set(
+      (bm25fCandidates ?? []).slice(0, 200).map((item) => (typeof item === 'string' ? item : item?.path)).filter(Boolean),
+    )];
+    const targetList = [...targetTerms].sort(cmp);
 
-  const cfRows = batch1.results?.[1] ?? [];
-  const cfMap = new Map(cfRows.map((r) => [r.term, r.cf]));
-  const statsRow = batch1.results?.[2]?.[0] ?? { total: 0, vocab: 0 };
-
-  const targetTerms = new Set();
-  for (const row of fetchedModel) {
-    if (row.codeTerm && row.codeTerm !== row.proseTerm) targetTerms.add(row.codeTerm);
-  }
-  const allTerms = [...new Set([...queryTerms, ...targetTerms])].sort(cmp);
-  const bm25Paths = [...new Set(
-    (bm25fCandidates ?? []).slice(0, 200).map((item) => (typeof item === 'string' ? item : item?.path)).filter(Boolean),
-  )];
-  const targetList = [...targetTerms].sort(cmp);
-
-  const { rows: termRows, error } = await readSqliteRows(
-    root,
-    `with bm25_paths as (
-       select s.id as source_id, s.path
-       from sources s
-       where s.kind = 'blob' and s.path in (select value from json_each(?))
-     ),
-     target_hits as (
-       select ft.source_id, s.path, sum(ft.tf) as hit_tf
-       from file_terms ft indexed by idx_file_terms_term
-       join sources s on s.id = ft.source_id
-       where s.kind = 'blob' and ft.term in (select value from json_each(?))
-       group by ft.source_id
-       order by hit_tf desc, s.path asc
-       limit 200
-     ),
-     cand as (
+    const candRows = db.prepare(
+      `with bm25_paths as (
+         select s.id as source_id, s.path
+         from sources s
+         where s.kind = 'blob' and s.path in (select value from json_each(?))
+       ),
+       target_hits as (
+         with grouped as (
+           select ft.source_id, sum(ft.tf) as hit_tf
+           from file_terms ft indexed by idx_file_terms_term
+           where ft.term in (select value from json_each(?))
+           group by ft.source_id
+         )
+         select g.source_id, s.path, g.hit_tf
+         from grouped g
+         join sources s on s.id = g.source_id
+         where s.kind = 'blob'
+         order by g.hit_tf desc, s.path asc
+         limit 200
+       )
        select source_id, path from bm25_paths
        union
-       select source_id, path from target_hits
-     ),
-     doc_lens as (
-       select ft.source_id, sum(ft.tf) as dl
-       from file_terms ft
-       join cand c on c.source_id = ft.source_id
-       group by ft.source_id
-     )
-     select c.path, dl.dl, ft.term, ft.tf
-     from cand c
-     join doc_lens dl on dl.source_id = c.source_id
-     join file_terms ft on ft.source_id = c.source_id
-     where ft.term in (select value from json_each(?))
-     order by c.path, ft.term`,
-    [JSON.stringify(bm25Paths), JSON.stringify(targetList), JSON.stringify(allTerms)],
-    { legacySql: null },
-  );
-  if (error || !termRows.length) return [];
+       select source_id, path from target_hits`,
+    ).all(JSON.stringify(bm25Paths), JSON.stringify(targetList));
+    if (!candRows.length) return [];
+
+    const idToPath = new Map();
+    const candIds = [];
+    for (const c of candRows) {
+      if (allowPath && !allowPath(c.path)) continue;
+      idToPath.set(c.source_id, c.path);
+      candIds.push(c.source_id);
+    }
+    if (!candIds.length) return [];
+
+    const candIdsJson = JSON.stringify(candIds);
+    const dlRows = db.prepare(
+      `select source_id, sum(tf) as dl
+       from file_terms
+       where source_id in (select value from json_each(?))
+       group by source_id`,
+    ).all(candIdsJson);
+    const dlById = new Map(dlRows.map((r) => [r.source_id, r.dl]));
+
+    const rawTermRows = db.prepare(
+      `select source_id, term, tf
+       from file_terms
+       where source_id in (select value from json_each(?))
+         and term in (select value from json_each(?))`,
+    ).all(candIdsJson, JSON.stringify(allTerms));
+    termRows = rawTermRows.map((r) => ({
+      path: idToPath.get(r.source_id),
+      dl: dlById.get(r.source_id) ?? 0,
+      term: r.term,
+      tf: r.tf,
+    })).filter((r) => r.path && r.dl > 0);
+    termRows.sort((a, b) => cmp(a.path, b.path) || cmp(a.term, b.term));
+  } catch {
+    return [];
+  } finally {
+    db.close();
+  }
+  if (!termRows.length) return [];
 
   const byPath = new Map();
   for (const row of termRows) {

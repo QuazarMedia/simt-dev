@@ -7,7 +7,7 @@ import {
   fieldQueryTokenRoles, fieldQueryTerms, queryPairs, scoreFieldRows,
 } from './bm25f.mjs';
 import { runCcaeExpansionSync } from './ccae.mjs';
-import { buildCodeLsa, queryCodeLsa } from './code-lsa.mjs';
+import { buildCodeLsa, prepareCodeLsaBase, queryCodeLsa } from './code-lsa.mjs';
 import { buildCommitFtsRows, isUntangledCommit, scoreCommitRows } from './commit-ir.mjs';
 import { fuseEntitySignals, queryEntities, resolveAnchors } from './entities.mjs';
 import { computeHitsScores } from './hits.mjs';
@@ -46,6 +46,9 @@ const entityKey = (v) => foldIdentifierText(v).toLowerCase();
 
 const FIELD_INDEX = new Map(BM25F_FIELDS.map((f, i) => [f, i]));
 const ALL_FIELD_INDICES = BM25F_FIELDS.map((_, i) => i);
+const V3_FIELD_INDICES = BM25F_FIELDS
+  .map((f, i) => (f !== 'history_terms' && f !== 'anchor_terms' ? i : -1))
+  .filter((i) => i >= 0);
 const V4_META_INDICES = BM25F_FIELDS
   .map((f, i) => (f !== 'body' && f !== 'invocations' && f !== 'string_literals' ? i : -1))
   .filter((i) => i >= 0);
@@ -95,26 +98,37 @@ function buildConceptualIndex(ftsRows) {
       arr.push(path);
     }
   }
-  return { signatures, termToPaths };
+  return { signatures, termToPaths, partnerCache: new Map() };
 }
 
 function fastConceptualPartners(conceptIdx, sources, allowedSet) {
-  const anchorSigs = [...sources].sort(cmp).map((p) => [p, conceptIdx.signatures.get(p) ?? []]);
-  const vocab = new Set(anchorSigs.flatMap(([, sig]) => sig.map(({ term }) => term)));
-  if (!vocab.size) return [];
-  const candPaths = new Set();
-  for (const term of vocab) {
-    for (const p of conceptIdx.termToPaths.get(term) ?? []) {
-      if (!sources.has(p) && allowedSet.has(p)) candPaths.add(p);
-    }
-  }
   const partners = [];
-  for (const path of candPaths) {
-    const sig = conceptIdx.signatures.get(path);
-    if (!sig?.length) continue;
-    for (const [source, anchor] of anchorSigs) {
-      const score = sparseTfIdfCosine(anchor, sig);
-      if (score > 0) partners.push({ path, source, score });
+  for (const source of [...sources].sort(cmp)) {
+    let cached = conceptIdx.partnerCache.get(source);
+    if (!cached) {
+      const anchor = conceptIdx.signatures.get(source) ?? [];
+      if (!anchor.length) {
+        cached = [];
+      } else {
+        const candPaths = new Set();
+        for (const { term } of anchor) {
+          for (const p of conceptIdx.termToPaths.get(term) ?? []) {
+            if (p !== source) candPaths.add(p);
+          }
+        }
+        cached = [];
+        for (const path of candPaths) {
+          const sig = conceptIdx.signatures.get(path);
+          if (!sig?.length) continue;
+          const score = sparseTfIdfCosine(anchor, sig);
+          if (score > 0) cached.push({ path, source, score });
+        }
+      }
+      conceptIdx.partnerCache.set(source, cached);
+    }
+    for (let i = 0; i < cached.length; i += 1) {
+      const row = cached[i];
+      if (!sources.has(row.path) && allowedSet.has(row.path)) partners.push(row);
     }
   }
   return partners;
@@ -253,7 +267,23 @@ export function buildStaticTrainingContext({
     }
   }
   const transDocs = [...transDocsByPath.values()];
-  const fullTransStats = { totalTokens: Math.max(1, totalTransTokens), vocabSize: Math.max(1, transCf.size), cf: transCf };
+  const transDocsByTerm = new Map();
+  let maxTransDl = 1;
+  for (let i = 0; i < transDocs.length; i += 1) {
+    const doc = transDocs[i];
+    if (doc.dl > maxTransDl) maxTransDl = doc.dl;
+    for (const tok of doc.tf.keys()) {
+      let arr = transDocsByTerm.get(tok);
+      if (!arr) { arr = []; transDocsByTerm.set(tok, arr); }
+      arr.push(doc);
+    }
+  }
+  const fullTransStats = {
+    totalTokens: Math.max(1, totalTransTokens),
+    vocabSize: Math.max(1, transCf.size),
+    cf: transCf,
+    maxDl: maxTransDl,
+  };
 
   // Entity directory maps (for O(1) filtered lookup per query & allowedSet)
   const pathSuffixMap = new Map();
@@ -359,6 +389,7 @@ export function buildStaticTrainingContext({
     return bestFieldHits(hits, limit);
   }
 
+  const proximityCache = new Map();
   function resolveEntities(query, allowedSet) {
     const pairs = queryPairs(query);
     const terms = queryEntities(query);
@@ -396,7 +427,7 @@ export function buildStaticTrainingContext({
         }
       }
       if (pairRows.size) {
-        proximityHits = fieldProximity([...pairRows].map((r) => normalizedRows[r]), pairs, { fields: BM25F_FIELDS });
+        proximityHits = fieldProximity([...pairRows].map((r) => normalizedRows[r]), pairs, { fields: BM25F_FIELDS, cache: proximityCache });
       }
     }
     return {
@@ -405,9 +436,15 @@ export function buildStaticTrainingContext({
     };
   }
 
+  const testPaths = new Set();
+  for (const p of paths) {
+    if (isTestPath(p, root)) testPaths.add(p);
+  }
+
   return {
     root,
     paths,
+    testPaths,
     fileList: effectiveFiles,
     symbols: symbols ?? [],
     edges: edges ?? [],
@@ -429,6 +466,7 @@ export function buildStaticTrainingContext({
     mapStructure,
     conceptIdx,
     transDocs,
+    transDocsByTerm,
     fullTransStats,
     scoreFieldSubset,
     resolveEntities,
@@ -510,7 +548,7 @@ function scoreCommitIrCausal(commitHelper, minAge, query, { allowPath, limit, te
   return { hits, seeds };
 }
 
-function computeCausalHistoryMeta(commitRecords, minAge, query, allowedSet, staticCtx, topCommitPaths = []) {
+function computeCausalHistoryMeta(commitRecords, commitHelper, minAge, query, allowedSet, staticCtx, topCommitPaths = []) {
   const qSet = new Set(fieldQueryTerms(query));
   const fileHistMatched = new Map();
   const fileHistCount = new Map();
@@ -519,11 +557,23 @@ function computeCausalHistoryMeta(commitRecords, minAge, query, allowedSet, stat
   const seedSet = new Set(topCommitPaths.slice(0, 3));
   const cochangeCounts = new Map();
   for (let age = minAge; age < commitRecords.length; age += 1) {
-    const rec = commitRecords[age];
-    const unique = [...new Set(rec?.paths ?? [])].filter((p) => allowedSet.has(p));
-    if (!unique.length || !isUntangledCommit(rec?.paths ?? [], staticCtx.root)) continue;
-    const subjToks = fieldQueryTerms(rec?.subject ?? '');
-    const subjHits = qSet.size ? subjToks.filter((t) => qSet.has(t)) : [];
+    const rawUnique = commitHelper.subjMap.get(age);
+    if (!rawUnique) continue;
+    const unique = [];
+    for (let i = 0; i < rawUnique.length; i += 1) {
+      if (allowedSet.has(rawUnique[i])) unique.push(rawUnique[i]);
+    }
+    if (!unique.length) continue;
+    const subjToks = commitHelper.termsMap.get(age);
+    let subjHits = null;
+    if (qSet.size && subjToks?.size) {
+      for (const t of qSet) {
+        if (subjToks.has(t)) {
+          if (!subjHits) subjHits = [];
+          subjHits.push(t);
+        }
+      }
+    }
     const relAge = age - minAge;
     let hasSeed = false;
     for (const p of unique) {
@@ -533,7 +583,7 @@ function computeCausalHistoryMeta(commitRecords, minAge, query, allowedSet, stat
       const cnt = fileHistCount.get(p) ?? 0;
       if (cnt < 20) {
         fileHistCount.set(p, cnt + 1);
-        if (subjHits.length) {
+        if (subjHits) {
           let set = fileHistMatched.get(p);
           if (!set) { set = new Set(); fileHistMatched.set(p, set); }
           for (const t of subjHits) set.add(t);
@@ -611,10 +661,13 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     multiFileCountFrom[age] = multiFileCountFrom[age + 1] + isMf;
   }
 
+  const precomputedCodeLsaBase = prepareCodeLsaBase(
+    staticCtx.normalizedRows.map((r) => ({ ...r, path: r.ref ?? r.path })),
+  );
   const checkpointCache = new Map();
   function getCausalCheckpoint(olderCount, isHeadCommit) {
     const total = commitRecords.length;
-    const blockSize = total <= 40 || isHeadCommit ? 1 : 50;
+    const blockSize = total <= 40 || isHeadCommit ? 1 : 100;
     const cutoffCount = blockSize === 1 ? olderCount : Math.floor(olderCount / blockSize) * blockSize;
     let entry = checkpointCache.get(cutoffCount);
     if (entry) return entry;
@@ -622,12 +675,23 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     const slice = commitRecords.slice(startIdx);
     const observations = buildTranslationObservations(slice, { root: staticCtx.root, symbolsByPath });
     const translationModel = fitTranslationModel(observations);
+    const transByProse = new Map();
+    const transScoredByProse = new Map();
+    for (const row of translationModel) {
+      if (!row?.proseTerm || !row?.codeTerm || !(row.p > 0) || row.codeTerm === row.proseTerm) continue;
+      let arr = transByProse.get(row.proseTerm);
+      if (!arr) { arr = []; transByProse.set(row.proseTerm, arr); }
+      arr.push(row.codeTerm);
+      let sArr = transScoredByProse.get(row.proseTerm);
+      if (!sArr) { sArr = []; transScoredByProse.set(row.proseTerm, sArr); }
+      sArr.push({ codeTerm: row.codeTerm, p: 0.5 * row.p, rawP: row.p });
+    }
     const codeLsa = buildCodeLsa({
-      files: staticCtx.normalizedRows.map((r) => ({ ...r, path: r.ref ?? r.path })),
+      precomputedBase: precomputedCodeLsaBase,
       commitRecords: slice,
       root: staticCtx.root,
     });
-    entry = { translationModel, codeLsa };
+    entry = { translationModel, transByProse, transScoredByProse, codeLsa };
     checkpointCache.set(cutoffCount, entry);
     return entry;
   }
@@ -690,12 +754,13 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       limit: 200,
     });
     const entities = staticCtx.resolveEntities(query, allowedSet);
-    const explicitTestAnchor = entities.candidates.some(({ tier, path }) => tier === 1 && isTestPath(path, staticCtx.root));
+    const isTest = (p) => staticCtx.testPaths.has(p);
+    const explicitTestAnchor = entities.candidates.some(({ tier, path }) => tier === 1 && isTest(path));
     const intent = inferRetrievalIntent(query, { includeTests: explicitTestAnchor });
     const allowTests = intent === 'tests' || explicitTestAnchor;
     const allowPath = allowTests
       ? (p) => allowedSet.has(p)
-      : (p) => allowedSet.has(p) && !isTestPath(p, staticCtx.root);
+      : (p) => allowedSet.has(p) && !isTest(p);
     const pathsProxy = { has: allowPath, size: allowedSet.size };
     const isMeta = (p) => staticCtx.decisions.has(p) || isMetaDocPath(p);
 
@@ -721,7 +786,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     const phrases = new Map(entities.candidates.map(({ path, phrase, components }) => [path, { phrase, score: components.proximity }]));
     const primary = rawBm25Hits.filter(({ path }) => allowPath(path));
     const weightedRaw = primary.map((row) => {
-      const prior = kindPriorFor(row.path, intent, isTestPath(row.path, staticCtx.root), staticCtx.decisions.get(row.path));
+      const prior = kindPriorFor(row.path, intent, isTest(row.path), staticCtx.decisions.get(row.path));
       return { row, prior, weighted: row.score * prior };
     });
     const globalHigh = Math.max(...weightedRaw.map(({ weighted }) => weighted), 1e-9);
@@ -776,12 +841,37 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       query,
       { allowPath, limit: STAGE1_CAPS.commit_ir, termWeights },
     );
-    const allowedTransDocs = transDocs.filter((d) => allowPath(d.path));
-    const translationHits = checkpoint.translationModel.length && allowedTransDocs.length
-      ? scoreTranslationModel(allowedTransDocs, query, checkpoint.translationModel, {
-        limit: STAGE1_CAPS.translation,
-      })
-      : [];
+    let translationHits = [];
+    if (checkpoint.translationModel.length && qTerms.length) {
+      const candidateTransDocs = new Set();
+      for (const w of qTerms) {
+        const direct = staticCtx.transDocsByTerm.get(w);
+        if (direct) {
+          for (let i = 0; i < direct.length; i += 1) {
+            if (allowPath(direct[i].path)) candidateTransDocs.add(direct[i]);
+          }
+        }
+        const translated = checkpoint.transByProse.get(w);
+        if (translated) {
+          for (let j = 0; j < translated.length; j += 1) {
+            const list = staticCtx.transDocsByTerm.get(translated[j]);
+            if (list) {
+              for (let i = 0; i < list.length; i += 1) {
+                if (allowPath(list[i].path)) candidateTransDocs.add(list[i]);
+              }
+            }
+          }
+        }
+      }
+      if (candidateTransDocs.size) {
+        translationHits = scoreTranslationModel([...candidateTransDocs], query, checkpoint.translationModel, {
+          collectionStats: staticCtx.fullTransStats,
+          byProseMap: checkpoint.transScoredByProse,
+          includePairs: false,
+          limit: STAGE1_CAPS.translation,
+        });
+      }
+    }
     const codeLsaHits = queryCodeLsa(checkpoint.codeLsa, query, {
       queryWeights: termWeights,
       allowPath,
@@ -818,6 +908,11 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         stats: staticCtx.stats,
         allowPath,
         translationRows: checkpoint.translationModel,
+        scoreExpandedQuery: (expandedQuery, termWeightMap) => staticCtx.scoreFieldSubset(
+          fieldQueryTokenRoles(expandedQuery),
+          V3_FIELD_INDICES,
+          { allowedSet, termWeights: termWeightMap, limit: 200 },
+        ),
       })
       : { hits: [] };
 
@@ -865,6 +960,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
 
     const histMeta = computeCausalHistoryMeta(
       commitRecords,
+      commitHelper,
       minAge,
       query,
       allowedSet,

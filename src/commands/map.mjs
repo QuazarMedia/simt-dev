@@ -52,7 +52,7 @@ export async function mapCommand(args, flags) {
         embed: flags.embed === true,
       }),
       experimental && searching ? searchFtsBm25FBundle(root, task, {
-        fields: retrieval === 'v4' ? BM25F_FIELDS : V3_BM25F_FIELDS,
+        fields: retrieval === 'v4' || retrieval === 'v5' ? BM25F_FIELDS : V3_BM25F_FIELDS,
       }).catch(() => null) : null,
     ]);
     if (loaded.broken) throw new Error(loaded.indexError?.message ?? 'the index cannot be read');
@@ -76,7 +76,7 @@ export async function mapCommand(args, flags) {
     })
     : null;
   const ranked = result?.ranked ?? rankFiles({ ...loaded, bm25, queryVector, task });
-  const symbolSource = loaded.csrView && !loaded._dirtySymbols ? loaded.csrView : loaded.symbols;
+  const symbolSource = loaded.csrView && (loaded.csrView.overlayAware || !loaded._dirtySymbols) ? loaded.csrView : loaded.symbols;
   const rendered = renderMap(ranked, symbolSource, { level, budget });
   // What the ranking is an answer to. `unmatched` says no path or symbol mentioned the
   // task; the list can then be the graph hub or BM25 body hits, both context rather than

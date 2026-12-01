@@ -102,7 +102,7 @@ function stemOf(path) {
 }
 
 function buildTestLookup(graph, root, rawPaths, fileSet) {
-  const csrView = graph.csrView && !graph._dirtyFiles && !graph._dirtyBinding ? graph.csrView : null;
+  const csrView = graph.csrView && (graph.csrView.overlayAware || (!graph._dirtyFiles && !graph._dirtyBinding)) ? graph.csrView : null;
   let edges;
   let testPaths;
   if (csrView) {
@@ -233,7 +233,7 @@ function projectByRole(role, anchors, rankedPaths, { graph, tests, include, root
     for (const path of rankedPaths) if (isTestPath(path, root)) push(path);
   } else if (role === 'config') {
     const anchorSet = new Set(anchors);
-    const edgeCochange = graph.csrView && !graph._dirtyBinding && !graph.csrView.hasEdgeKind('cochange')
+    const edgeCochange = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyBinding) && !graph.csrView.hasEdgeKind('cochange')
       ? []
       : graph.edges.filter(({ kind }) => kind === 'cochange');
     const cochange = [...(graph.cochange ?? []), ...edgeCochange]
@@ -283,7 +283,7 @@ function isExplicitArtifactOnlyQuery(query, role) {
 
 function hasAnchorRelation(anchor, target, { tests, graph }) {
   if (tests.hasEdge ? tests.hasEdge(anchor, target) : testsFor(anchor, tests).includes(target)) return true;
-  if (!tests.hasEdge || graph._dirtyBinding) {
+  if (!tests.hasEdge || (graph._dirtyBinding && !graph.csrView?.overlayAware)) {
     for (const edge of graph.edges ?? []) {
       if ((edge.src === anchor && edge.dst === target) || (edge.src === target && edge.dst === anchor)) {
         return true;
@@ -620,7 +620,7 @@ export async function assembleCompositeBrief({
   });
   const named = paths === null ? null : parsePathList(paths);
   const allowed = named === null ? null : new Set(named);
-  const rawPaths = graph.csrView && !graph._dirtyFiles ? graph.csrView.paths : graph.files.map(({ path }) => path);
+  const rawPaths = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyFiles) ? graph.csrView.paths : graph.files.map(({ path }) => path);
   const filePaths = new Set(rawPaths);
   const tests = buildTestLookup(graph, root, rawPaths, filePaths);
   const bound = bindSubtaskAnchors(parts, graph, { paths: named, scopes: repo.manifest?.work?.scopes });
@@ -656,7 +656,7 @@ export async function assembleCompositeBrief({
   }
 
   const likelyPaths = new Set(tasks.flatMap(({ files }) => files.map(({ path }) => path)));
-  const useCsrSyms = Boolean(graph.csrView && !graph._dirtySymbols);
+  const useCsrSyms = Boolean(graph.csrView && (graph.csrView.overlayAware || !graph._dirtySymbols));
   const scopedSymbols = useCsrSyms ? graph.csrView.symbolsForPaths(likelyPaths) : graph.symbols;
   const symbols = new Map();
   for (const symbol of scopedSymbols) {
@@ -664,7 +664,7 @@ export async function assembleCompositeBrief({
     bucket.push(symbol);
     symbols.set(symbol.path, bucket);
   }
-  const entrypoints = graph.csrView && !graph._dirtyBinding
+  const entrypoints = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyBinding)
     ? graph.csrView.symbolEntrypointsForPaths(likelyPaths)
     : symbolEntrypoints(graph.symbolGraph?.edges ?? []);
   const liveScopes = scopeSpans ? await resolveLiveScopes(root, [...likelyPaths], graph) : new Map();

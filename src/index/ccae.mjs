@@ -180,7 +180,7 @@ function prepareCcaeQuery(task, {
 
 function finalizeCcaeExpansion({
   querySet, anchors, mode, cLex, wCcae, anchorRows, termDf, N, ibmRows,
-  candidateRows, stats, allowPath,
+  candidateRows, stats, allowPath, scoreExpandedQuery = null,
 }) {
   const supportMap = extractCandidateTermsFromRows(anchorRows, querySet, { termDf, N });
   if (!supportMap.size) {
@@ -212,11 +212,13 @@ function finalizeCcaeExpansion({
   const expandedQuery = topTerms.map((t) => t.term).join(' ');
   const termWeightMap = new Map(topTerms.map((t) => [t.term, Math.min(1, t.score / (topTerms[0].score + 1e-9))]));
   const expandedStats = stats ? { N: stats.N, avgdl: stats.avgdl } : null;
-  const scoredHits = scoreFtsBm25F(candidateRows ?? [], expandedQuery, {
-    fields: V3_BM25F_FIELDS,
-    stats: expandedStats,
-    termWeights: termWeightMap,
-  });
+  const scoredHits = typeof scoreExpandedQuery === 'function'
+    ? scoreExpandedQuery(expandedQuery, termWeightMap)
+    : scoreFtsBm25F(candidateRows ?? [], expandedQuery, {
+      fields: V3_BM25F_FIELDS,
+      stats: expandedStats,
+      termWeights: termWeightMap,
+    });
 
   const hits = [];
   for (const h of scoredHits) {
@@ -250,6 +252,7 @@ export function runCcaeExpansionSync(task, {
   stats = null,
   allowPath = null,
   translationRows = null,
+  scoreExpandedQuery = null,
 } = {}) {
   const prep = prepareCcaeQuery(task, {
     bm25fHits, entityHits, commitIrHits, commitWalkHits, translationHits, codeLsaHits, allFtsRows,
@@ -297,6 +300,7 @@ export function runCcaeExpansionSync(task, {
     candidateRows: allFtsRows,
     stats,
     allowPath,
+    scoreExpandedQuery,
   });
 }
 

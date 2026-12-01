@@ -43,7 +43,7 @@ function normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx, minCommitIdx) {
     } else if (Array.isArray(s.files) && s.files.length > 0) {
       const fids = [];
       for (const p of s.files) {
-        const fid = hcg.pathToId.get(p);
+        const fid = hcg.fileId ? hcg.fileId(p) : hcg.pathToId.get(p);
         if (fid !== undefined) fids.push(fid);
       }
       if (fids.length > 0) {
@@ -55,7 +55,7 @@ function normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx, minCommitIdx) {
 
   const lexFiltered = [];
   for (const s of rawLex.slice(0, LEX_SEED_CAP)) {
-    const fid = hcg.pathToId.get(s.path);
+    const fid = hcg.fileId ? hcg.fileId(s.path) : hcg.pathToId.get(s.path);
     const score = Number(s.score);
     if (fid !== undefined && score > 0) lexFiltered.push([fid, score]);
   }
@@ -74,7 +74,7 @@ function normalizeMultiSeeds(hcg, seedsInput, maxCommitIdx, minCommitIdx) {
   const semMass = [];
   let semSum = 0;
   for (const s of rawSem.slice(0, SEM_SEED_CAP)) {
-    const fid = hcg.pathToId.get(s.path);
+    const fid = hcg.fileId ? hcg.fileId(s.path) : hcg.pathToId.get(s.path);
     const score = Number(s.score);
     if (fid !== undefined && score > 0) {
       semMass.push([fid, score]);

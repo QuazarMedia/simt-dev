@@ -45,9 +45,10 @@ export function lexicalWriter(db, { enabled, invalidated }) {
   const removeFile = db.prepare('delete from lexical_files where source_id = ?');
   const addFile = db.prepare('insert into lexical_files(source_id) values (?)');
   const addTerms = db.prepare('insert into file_terms(source_id, term, tf) select ?, key, value from json_each(?)');
-  const increase = db.prepare(`insert into term_stats(term, df, cf)
-    select key, 1, value from json_each(?) where true
-    on conflict(term) do update set df = df + 1, cf = cf + excluded.cf`);
+  const increaseBatch = db.prepare(`insert into term_stats(term, df, cf)
+    select json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]')
+    from json_each(?) where true
+    on conflict(term) do update set df = df + excluded.df, cf = cf + excluded.cf`);
   const trim = db.prepare('delete from term_stats where df = 0');
   return {
     drop(sourceId) {
@@ -56,13 +57,29 @@ export function lexicalWriter(db, { enabled, invalidated }) {
       removeFile.run(sourceId);
     },
     add(sections, ids) {
+      const dfDelta = new Map();
+      const cfDelta = new Map();
       for (const [path, terms] of collectFileTerms(sections)) {
         const sourceId = ids.get(path)?.sourceId;
         if (sourceId === undefined) continue;
         const data = JSON.stringify(Object.fromEntries(terms));
         addFile.run(sourceId);
         addTerms.run(sourceId, data);
-        increase.run(data);
+        for (const [term, tf] of terms) {
+          dfDelta.set(term, (dfDelta.get(term) ?? 0) + 1);
+          cfDelta.set(term, (cfDelta.get(term) ?? 0) + tf);
+        }
+      }
+      if (dfDelta.size) {
+        const batch = [];
+        for (const [term, df] of dfDelta) {
+          batch.push([term, df, cfDelta.get(term)]);
+          if (batch.length >= 4000) {
+            increaseBatch.run(JSON.stringify(batch));
+            batch.length = 0;
+          }
+        }
+        if (batch.length) increaseBatch.run(JSON.stringify(batch));
       }
       trim.run();
     },

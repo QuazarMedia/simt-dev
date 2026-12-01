@@ -290,8 +290,9 @@ export async function resolveQueryTermWeights(root, task, {
     if (!modelRows) {
       transIdx = queries.length;
       queries.push([
-        `select prose_term as proseTerm, code_term as codeTerm, p
-         from translation_model where prose_term in (select value from json_each(?))`,
+        `select prose_term as proseTerm, code_term as codeTerm, p, support
+         from translation_model where prose_term in (select value from json_each(?))
+         order by prose_term, p desc, code_term`,
         [JSON.stringify(queryTerms)],
       ]);
     }
@@ -353,7 +354,7 @@ export async function resolveQueryTermWeights(root, task, {
     }
   }
 
-  return computeQueryTermWeights(task, {
+  const computed = computeQueryTermWeights(task, {
     stats,
     identVocab,
     pathStemVocab,
@@ -361,4 +362,5 @@ export async function resolveQueryTermWeights(root, task, {
     translationRows: modelRows ?? [],
     beta,
   });
+  return { ...computed, translationRows: modelRows ?? null };
 }

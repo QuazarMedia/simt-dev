@@ -386,45 +386,59 @@ function fitPavCore(fitSet, valSet, channels) {
     shrinkage[ch] = 0.5;
   }
 
-  const valRows = valSet.map((ex) => {
-    const deltasByCh = {};
-    for (const ch of activeChannels) {
-      const b = qppBucketFor(ex.channelQpp?.[ch]?.phi ?? 0, thresholds[ch]);
-      deltasByCh[ch] = (ex.candidates ?? []).map((cand) => {
+  let totalVal = 0;
+  for (const ex of valSet) totalVal += (ex.candidates ?? []).length;
+  const flatLabels = new Uint8Array(totalVal);
+  const flatDeltas = Object.fromEntries(activeChannels.map((ch) => [ch, new Float64Array(totalVal)]));
+  const zSum = new Float64Array(totalVal);
+  zSum.fill(baseLogit);
+  let cursor = 0;
+  for (const ex of valSet) {
+    const cands = ex.candidates ?? [];
+    const chBuckets = activeChannels.map((ch) => qppBucketFor(ex.channelQpp?.[ch]?.phi ?? 0, thresholds[ch]));
+    for (let j = 0; j < cands.length; j += 1) {
+      const cand = cands[j];
+      flatLabels[cursor] = cand.label ? 1 : 0;
+      for (let c = 0; c < activeChannels.length; c += 1) {
+        const ch = activeChannels[c];
         const bin = rankToBin(cand.channels?.[ch]?.rank ?? null);
-        return logit(curves[ch][b][bin]) - baseLogit;
-      });
-    }
-    return { labels: (ex.candidates ?? []).map((c) => (c.label ? 1 : 0)), deltasByCh };
-  });
-
-  const evalValLoss = (lambdas) => {
-    const probs = [];
-    const labels = [];
-    for (const row of valRows) {
-      for (let i = 0; i < row.labels.length; i += 1) {
-        let z = baseLogit;
-        for (const ch of activeChannels) z += (lambdas[ch] ?? 0.5) * row.deltasByCh[ch][i];
-        probs.push(sigmoid(z));
-        labels.push(row.labels[i]);
+        const delta = logit(curves[ch][chBuckets[c]][bin]) - baseLogit;
+        flatDeltas[ch][cursor] = delta;
+        zSum[cursor] += 0.5 * delta;
       }
+      cursor += 1;
     }
-    return binaryLogLoss(probs, labels);
+  }
+
+  const evalShiftedLoss = (dArr, dLam) => {
+    if (totalVal === 0) return 0;
+    let loss = 0;
+    for (let i = 0; i < totalVal; i += 1) {
+      const p = sigmoid(zSum[i] + dLam * dArr[i]);
+      loss -= flatLabels[i] ? Math.log(p) : Math.log(1 - p);
+    }
+    return round6(loss / totalVal);
   };
 
   for (let pass = 0; pass < 2; pass += 1) {
     for (const ch of activeChannels) {
-      let bestLam = shrinkage[ch];
-      let bestLoss = evalValLoss(shrinkage);
+      const curLam = shrinkage[ch];
+      const dArr = flatDeltas[ch];
+      let bestLam = curLam;
+      let bestLoss = evalShiftedLoss(dArr, 0);
       for (const candidateLam of SHRINKAGE_GRID) {
-        shrinkage[ch] = candidateLam;
-        const loss = evalValLoss(shrinkage);
+        if (candidateLam === curLam) continue;
+        const loss = evalShiftedLoss(dArr, candidateLam - curLam);
         if (loss < bestLoss - 1e-7) {
           bestLoss = loss;
           bestLam = candidateLam;
         }
       }
-      shrinkage[ch] = bestLam;
+      if (bestLam !== curLam) {
+        const shift = bestLam - curLam;
+        for (let i = 0; i < totalVal; i += 1) zSum[i] += shift * dArr[i];
+        shrinkage[ch] = bestLam;
+      }
     }
   }
 

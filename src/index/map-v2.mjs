@@ -742,8 +742,9 @@ export async function rankMapV2(root, graph, task, {
   const needGrammar = leverOn('change-grammar') && !Array.isArray(grammarRows);
   const needCalibration = leverOn('calibrated-fusion') && calibration === undefined;
   const needRanker = (leverOn('gam-ranker') || leverOn('res-lambda-gam') || leverOn('phase-fusion')) && ranker === undefined;
+  const supportMode = retrieval === 'v5' ? 'v5' : 'v4';
   const supportBatchPromise = (needGrammar || needCalibration || needRanker)
-    ? readRankerSupportBatch(root, { needGrammar, needCalibration, needRanker })
+    ? readRankerSupportBatch(root, { needGrammar, needCalibration, needRanker, mode: supportMode })
     : Promise.resolve({ grammar: [], calibration: null, ranker: null });
   const hitsPromise = hitsWalk
     ? (graph.hits ? Promise.resolve(graph.hits) : readFileHits(root))

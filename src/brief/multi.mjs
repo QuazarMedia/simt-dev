@@ -789,7 +789,7 @@ export async function assembleCompositeBrief({
   await saveSeenLedger(seenState, items.filter((item) => !cut.has(item.id)));
   let confidence = null;
   if (useConformal) {
-    const confState = await readConformalState(root);
+    const confState = await readConformalState(root, { mode: retrieval === 'v5' ? 'v5' : 'v4' });
     if (confState) {
       const merged = new Map();
       for (const t of tasks) {

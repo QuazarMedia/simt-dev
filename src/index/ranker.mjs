@@ -1,9 +1,13 @@
-import { CONFORMAL_STATE_KEY, fitConformalThreshold } from '../brief/conformal.mjs';
+import {
+  CONFORMAL_STATE_KEY, CONFORMAL_V5_STATE_KEY, fitConformalThreshold,
+} from '../brief/conformal.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS } from './bm25f.mjs';
 import {
-  CALIBRATION_ADOPTION_KEY, CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY,
+  CALIBRATION_ADOPTION_KEY, CALIBRATION_STATE_KEY,
+  CALIBRATION_V5_ADOPTION_KEY, CALIBRATION_V5_STATE_KEY,
+  RANKER_ADOPTION_KEY, RANKER_V5_ADOPTION_KEY,
   cordScaleProbabilities, evaluateCalibrationAdoption, extractTop1Features, fitChannelCalibration,
   fuseCalibratedChannels, predictTop1Cord,
 } from './calibrate.mjs';
@@ -22,7 +26,14 @@ import {
 } from './training.mjs';
 
 export const RANKER_STATE_KEY = 'ranker_v4';
+export const RANKER_V5_STATE_KEY = 'ranker_v5';
 export const DEFAULT_RESIDUAL_ROUNDS = 120;
+
+export function rankerKeysForMode(mode = 'v4') {
+  return mode === 'v5'
+    ? { modelKey: RANKER_V5_STATE_KEY, adoptionKey: RANKER_V5_ADOPTION_KEY }
+    : { modelKey: RANKER_STATE_KEY, adoptionKey: RANKER_ADOPTION_KEY };
+}
 export const DEFAULT_RESIDUAL_LR = 0.06;
 export const DEFAULT_RESIDUAL_L2 = 1.5;
 export { DEFAULT_FAMILY_WEIGHTS, SHRINKAGE_ETA, SIMPLEX_ALPHA, tuneFamilyWeights };
@@ -507,18 +518,23 @@ export function evaluateGamAdoption(examples, model, _calibration = null, {
 }
 
 /** Read persisted GAM + adoption status from SQLite learning_state. */
-export async function readRankerState(root) {
+export async function readRankerState(root, { mode = 'v4' } = {}) {
   if (!root) return null;
+  const keys = mode === 'v5'
+    ? [RANKER_V5_STATE_KEY, RANKER_V5_ADOPTION_KEY, RANKER_STATE_KEY, RANKER_ADOPTION_KEY]
+    : [RANKER_STATE_KEY, RANKER_ADOPTION_KEY];
+  const placeholders = keys.map(() => '?').join(', ');
   const { rows, error } = await readSqliteRows(
     root,
-    'select key, value from learning_state where key in (?, ?)',
-    [RANKER_STATE_KEY, RANKER_ADOPTION_KEY],
+    `select key, value from learning_state where key in (${placeholders})`,
+    keys,
     { legacySql: null },
   );
   if (error || !rows?.length) return null;
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
-  const rawAdoption = byKey.get(RANKER_ADOPTION_KEY);
-  const rawModel = byKey.get(RANKER_STATE_KEY);
+  const useV5 = mode === 'v5' && (byKey.has(RANKER_V5_STATE_KEY) || byKey.has(RANKER_V5_ADOPTION_KEY));
+  const rawAdoption = useV5 ? byKey.get(RANKER_V5_ADOPTION_KEY) : byKey.get(RANKER_ADOPTION_KEY);
+  const rawModel = useV5 ? byKey.get(RANKER_V5_STATE_KEY) : byKey.get(RANKER_STATE_KEY);
   try {
     const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
     const model = rawModel ? JSON.parse(rawModel) : null;
@@ -528,70 +544,26 @@ export async function readRankerState(root) {
       adoption,
       model,
       familyWeights: adoption?.familyWeights ?? model?.familyWeights ?? null,
+      mode: useV5 ? 'v5' : 'v4',
     };
   } catch {
     return null;
   }
 }
 
-/**
- * Orchestrate training-set construction, calibrated fusion, and guarded ResLambdaGAM fitting
- * inside `reindex()` under the 25-commit refit gate (ADR-275).
- */
-export function fitAndPersistLearning(db, {
-  root = null,
-  commitRecords = [],
-  ftsRows = [],
-  files = [],
-  symbols = [],
-  edges = [],
-  symbolEdges = null,
-  hitsMap = null,
-  minNewCommits = REFIT_MIN_COMMITS,
-  force = false,
-} = {}) {
-  const lastMeta = readLearningState(db, 'training_meta');
-  const gate = shouldRefitModels(lastMeta, commitRecords, { minNewCommits, force });
-  if (!gate.refit) {
-    const prevAdopt = readLearningState(db, RANKER_ADOPTION_KEY);
-    const prevCalAdopt = readLearningState(db, CALIBRATION_ADOPTION_KEY);
-    return {
-      reused: true,
-      reason: gate.reason,
-      adopted: prevAdopt?.adopted ?? 0,
-      calAdopted: prevCalAdopt?.adopted ?? 0,
-      eta: prevAdopt?.eta ?? 0,
-      familyWeights: prevAdopt?.familyWeights ?? null,
-      holdoutEce: prevAdopt?.holdoutEce ?? null,
-      deltaMrrLower95: prevAdopt?.deltaMrrLower95 ?? null,
-      regressionRate: prevAdopt?.regressionRate ?? null,
-    };
-  }
-
-  const built = buildTrainingSet({
-    root,
-    commitRecords,
-    ftsRows,
-    files,
-    symbols,
-    edges,
-    symbolEdges,
-    hitsMap,
-    lastState: lastMeta,
-    minNewCommits,
-    force: true,
-  });
-
-  const calibration = fitChannelCalibration(built.examples);
-  const calAdoption = evaluateCalibrationAdoption(built.examples, calibration);
-  const familyTune = tuneFamilyWeights(built.examples);
+function fitModeLearning(examples, { mode = 'v4' } = {}) {
+  const calibration = fitChannelCalibration(examples);
+  const calAdoption = evaluateCalibrationAdoption(examples, calibration);
+  const familyTune = mode === 'v5'
+    ? tuneFamilyWeights(examples)
+    : { familyWeights: { ...DEFAULT_FAMILY_WEIGHTS }, alphaMix: 0, adopted: 0, reason: 'not-applicable' };
   const ranker = {
-    ...fitMonotoneGam(built.examples, calibration),
+    ...fitMonotoneGam(examples, calibration),
     familyWeights: familyTune.familyWeights,
   };
-  const adoption = evaluateGamAdoption(built.examples, ranker, calibration);
-  const holdoutEx = built.examples.filter((ex) => ex.fold === 'holdout');
-  const confEx = holdoutEx.length ? holdoutEx : built.examples;
+  const adoption = evaluateGamAdoption(examples, ranker, calibration);
+  const holdoutEx = examples.filter((ex) => ex.fold === 'holdout');
+  const confEx = holdoutEx.length ? holdoutEx : examples;
   const cordProbCache = new WeakMap();
   const conformal = fitConformalThreshold(confEx, {
     top1Ece: calibration.metrics.holdoutTop1Ece,
@@ -623,18 +595,81 @@ export function fitAndPersistLearning(db, {
     conformalTau: conformal.tau,
     conformalCoverage: conformal.coverage,
   };
+  return { calibration, calAdoption, ranker, conformal, summary };
+}
+
+/**
+ * Orchestrate mode-isolated (`v4` & `v5`) training-set construction, calibrated fusion,
+ * and guarded ResLambdaGAM fitting inside `reindex()` under the 25-commit refit gate (ADR-275).
+ */
+export function fitAndPersistLearning(db, {
+  root = null,
+  commitRecords = [],
+  ftsRows = [],
+  files = [],
+  symbols = [],
+  edges = [],
+  symbolEdges = null,
+  hitsMap = null,
+  minNewCommits = REFIT_MIN_COMMITS,
+  force = false,
+} = {}) {
+  const lastMeta = readLearningState(db, 'training_meta');
+  const gate = shouldRefitModels(lastMeta, commitRecords, { minNewCommits, force });
+  if (!gate.refit) {
+    const prevAdoptV5 = readLearningState(db, RANKER_V5_ADOPTION_KEY);
+    const prevAdopt = prevAdoptV5 ?? readLearningState(db, RANKER_ADOPTION_KEY);
+    const prevCalAdopt = readLearningState(db, CALIBRATION_ADOPTION_KEY);
+    return {
+      reused: true,
+      reason: gate.reason,
+      adopted: prevAdopt?.adopted ?? 0,
+      calAdopted: prevCalAdopt?.adopted ?? 0,
+      eta: prevAdopt?.eta ?? 0,
+      familyWeights: prevAdopt?.familyWeights ?? null,
+      holdoutEce: prevAdopt?.holdoutEce ?? null,
+      deltaMrrLower95: prevAdopt?.deltaMrrLower95 ?? null,
+      regressionRate: prevAdopt?.regressionRate ?? null,
+    };
+  }
+
+  const built = buildTrainingSet({
+    root,
+    commitRecords,
+    ftsRows,
+    files,
+    symbols,
+    edges,
+    symbolEdges,
+    hitsMap,
+    lastState: lastMeta,
+    minNewCommits,
+    force: true,
+    mode: 'both',
+  });
+
+  const v4 = fitModeLearning(built.examplesV4, { mode: 'v4' });
+  const v5 = fitModeLearning(built.examplesV5, { mode: 'v5' });
 
   writeLearningState(db, 'training_meta', built.state);
-  writeLearningState(db, CALIBRATION_STATE_KEY, calibration);
-  writeLearningState(db, CALIBRATION_ADOPTION_KEY, calAdoption);
-  writeLearningState(db, RANKER_STATE_KEY, ranker);
-  writeLearningState(db, RANKER_ADOPTION_KEY, summary);
-  writeLearningState(db, CONFORMAL_STATE_KEY, conformal);
+  writeLearningState(db, CALIBRATION_STATE_KEY, v4.calibration);
+  writeLearningState(db, CALIBRATION_ADOPTION_KEY, v4.calAdoption);
+  writeLearningState(db, RANKER_STATE_KEY, v4.ranker);
+  writeLearningState(db, RANKER_ADOPTION_KEY, v4.summary);
+  writeLearningState(db, CONFORMAL_STATE_KEY, v4.conformal);
+
+  writeLearningState(db, CALIBRATION_V5_STATE_KEY, v5.calibration);
+  writeLearningState(db, CALIBRATION_V5_ADOPTION_KEY, v5.calAdoption);
+  writeLearningState(db, RANKER_V5_STATE_KEY, v5.ranker);
+  writeLearningState(db, RANKER_V5_ADOPTION_KEY, v5.summary);
+  writeLearningState(db, CONFORMAL_V5_STATE_KEY, v5.conformal);
 
   return {
     reused: false,
-    calAdoption,
-    ...summary,
+    calAdoption: v4.calAdoption,
+    v4: v4.summary,
+    v5: v5.summary,
+    ...v5.summary,
   };
 }
 
@@ -748,7 +783,7 @@ export function syncLearningFromDb(db, {
   const lastMeta = readLearningState(db, 'training_meta');
   const gate = shouldRefitModels(lastMeta, records, { minNewCommits, force });
   if (!gate.refit) {
-    const prevAdopt = readLearningState(db, RANKER_ADOPTION_KEY);
+    const prevAdopt = readLearningState(db, RANKER_V5_ADOPTION_KEY) ?? readLearningState(db, RANKER_ADOPTION_KEY);
     return prevAdopt ? { reused: true, reason: gate.reason, ...prevAdopt } : null;
   }
 

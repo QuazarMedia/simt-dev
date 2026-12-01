@@ -328,12 +328,12 @@ test('LF09(fix): phase-fusion restores bm25f maxPhi=2.0 and gates rank-15/19 con
   assert.equal(res.phaseContribs.get('src/noise.mjs').familyConsensusCount, 0);
 });
 
-test('LF10-12(diag): conformal-brief returns null on missing/high-ECE state and v4/v5 share single ranker_v4 key', async () => {
+test('LF10(fix): mode-isolated v4/v5 keys read cleanly and return null on missing conformal state', async () => {
   const root = await tempDir('lf01-conf-diag-');
   await mkdir(join(root, '.simt'), { recursive: true });
-  // Empty / missing conformal state returns null
-  const missing = await readConformalState(root);
-  assert.equal(missing, null);
+  // Empty / missing conformal state returns null on both modes
+  assert.equal(await readConformalState(root, { mode: 'v4' }), null);
+  assert.equal(await readConformalState(root, { mode: 'v5' }), null);
   assert.ok(V4_DEFAULT_LEVERS.includes('gam-ranker'));
   assert.ok(V5_DEFAULT_LEVERS.includes('res-lambda-gam'));
 });

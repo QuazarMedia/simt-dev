@@ -4,8 +4,17 @@ import { computeQppMetrics, fuseQppChannels } from './qpp.mjs';
 import { pairedBootstrapLower95, recallAtK, reciprocalRank } from './ranker-guard.mjs';
 
 export const CALIBRATION_STATE_KEY = 'calibration_v4';
+export const CALIBRATION_V5_STATE_KEY = 'calibration_v5';
 export const CALIBRATION_ADOPTION_KEY = 'cal_adoption_v4';
+export const CALIBRATION_V5_ADOPTION_KEY = 'cal_adoption_v5';
 export const RANKER_ADOPTION_KEY = 'ranker_adoption_v4';
+export const RANKER_V5_ADOPTION_KEY = 'ranker_adoption_v5';
+
+export function calibrationKeysForMode(mode = 'v4') {
+  return mode === 'v5'
+    ? { modelKey: CALIBRATION_V5_STATE_KEY, adoptionKey: CALIBRATION_V5_ADOPTION_KEY }
+    : { modelKey: CALIBRATION_STATE_KEY, adoptionKey: CALIBRATION_ADOPTION_KEY };
+}
 export const RANK_BIN_EDGES = Object.freeze([1, 2, 3, 5, 8, 12, 20, 35, 80, 200]);
 export const ABSENT_RANK_BIN = RANK_BIN_EDGES.length;
 export const SHRINKAGE_GRID = Object.freeze([0.25, 0.5, 0.75, 1]);
@@ -874,24 +883,29 @@ export function formatChannelNatsExplain(contribution) {
     .join(' ');
 }
 
-export async function readCalibrationState(root) {
+export async function readCalibrationState(root, { mode = 'v4' } = {}) {
   if (!root) return null;
+  const keys = mode === 'v5'
+    ? [CALIBRATION_V5_STATE_KEY, CALIBRATION_V5_ADOPTION_KEY, CALIBRATION_STATE_KEY, CALIBRATION_ADOPTION_KEY]
+    : [CALIBRATION_STATE_KEY, CALIBRATION_ADOPTION_KEY];
+  const placeholders = keys.map(() => '?').join(', ');
   const { rows, error } = await readSqliteRows(
     root,
-    'select key, value from learning_state where key in (?, ?)',
-    [CALIBRATION_STATE_KEY, CALIBRATION_ADOPTION_KEY],
+    `select key, value from learning_state where key in (${placeholders})`,
+    keys,
     { legacySql: null },
   );
   if (error || !rows?.length) return null;
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
-  const rawModel = byKey.get(CALIBRATION_STATE_KEY);
-  const rawAdoption = byKey.get(CALIBRATION_ADOPTION_KEY);
+  const useV5 = mode === 'v5' && byKey.has(CALIBRATION_V5_STATE_KEY);
+  const rawModel = useV5 ? byKey.get(CALIBRATION_V5_STATE_KEY) : byKey.get(CALIBRATION_STATE_KEY);
+  const rawAdoption = useV5 ? byKey.get(CALIBRATION_V5_ADOPTION_KEY) : byKey.get(CALIBRATION_ADOPTION_KEY);
   if (!rawModel) return null;
   try {
     const model = JSON.parse(rawModel);
     const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
     const adopted = adoption ? adoption.adopted === 1 || adoption.adopted === true : Boolean(model.adopted);
-    return { model, adopted, adoption };
+    return { model, adopted, adoption, mode: useV5 ? 'v5' : 'v4' };
   } catch {
     return null;
   }

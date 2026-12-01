@@ -5,14 +5,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
+import { DatabaseSync } from 'node:sqlite';
 import {
   V4_RETRIEVAL_ARMS,
   V5_RETRIEVAL_ARMS,
   runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
+import { readConformalState } from '../src/brief/conformal.mjs';
 import { assembleScopedBrief } from '../src/brief/local-work.mjs';
+import { readCalibrationState } from '../src/index/calibrate.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
+import { SQLITE_FILE } from '../src/index/persist.mjs';
+import { fitAndPersistLearning, readRankerState } from '../src/index/ranker.mjs';
+import { readRankerSupportBatch } from '../src/index/ranker-guard.mjs';
 import {
   ALL_LEVERS,
   RETRIEVAL_MODES,
@@ -335,4 +341,78 @@ test('(f) V4_RETRIEVAL_ARMS and V5_RETRIEVAL_ARMS include clean arms without bro
   for (const lever of SUPERSEDED_V4_LEVERS) {
     assert.equal(seenFeatures.get('full-v5').includes(lever), false);
   }
+});
+
+test('(g) learning_state persists independent v4 and v5 keys with mode-isolated readers and fallback', async () => {
+  const files = {
+    'package.json': '{"name":"v5-sep-keys","type":"module","scripts":{"test":"node --test"}}\n',
+    '.gitignore': '.simt/\n',
+    'src/a.mjs': 'export function alphaKey(x) { return x + 1; }\n',
+    'src/b.mjs': 'export function betaKey(x) { return x + 2; }\n',
+    'src/c.mjs': 'export function gammaKey(x) { return x + 3; }\n',
+  };
+  const commits = Array.from({ length: 12 }, (_, i) => ({
+    message: `fix(core): alphaKey betaKey step ${i}`,
+    edits: { [i % 2 === 0 ? 'src/a.mjs' : 'src/b.mjs']: `export function k${i}(x) { return x + ${i}; }\n` },
+  }));
+
+  await withTempRepo('v5-sep-keys-', files, commits, async (root) => {
+    await reindex(root, { fielded: true });
+    const db = new DatabaseSync(join(root, SQLITE_FILE));
+    let keys;
+    try {
+      const ftsRows = db.prepare(
+        'select f.kind, substr(n.key, 6) as ref, f.path_tokens, f.symbol_names, f.qual_names, f.signatures, f.headings, f.body, f.invocations, f.string_literals, f.history_terms, f.anchor_terms from fts f join nodes n on n.id = f.node_id order by ref, f.rowid',
+      ).all();
+      const srcFiles = db.prepare("select path, bytes, json_extract(props, '$.lines') as lines from sources where kind = 'blob' order by path").all();
+      const commitRecords = JSON.parse(db.prepare("select value from meta where key = 'commit_ir_records'").get().value);
+      fitAndPersistLearning(db, { root, commitRecords, ftsRows, files: srcFiles, force: true });
+      keys = new Set(db.prepare('select key from learning_state').all().map((r) => r.key));
+    } finally {
+      db.close();
+    }
+
+    for (const expectedKey of [
+      'calibration_v4', 'cal_adoption_v4', 'ranker_v4', 'ranker_adoption_v4', 'conformal_v4',
+      'calibration_v5', 'cal_adoption_v5', 'ranker_v5', 'ranker_adoption_v5', 'conformal_v5',
+    ]) {
+      assert.equal(keys.has(expectedKey), true, `missing learning_state key ${expectedKey}`);
+    }
+
+    // Mutate v5 keys and confirm v4 readers stay strictly isolated while v5 readers see v5 keys
+    const db2 = new DatabaseSync(join(root, SQLITE_FILE));
+    try {
+      db2.prepare("update learning_state set value = ? where key = 'ranker_adoption_v5'")
+        .run(JSON.stringify({ adopted: 1, eta: 0.75, familyWeights: { F_lex: 1.2, F_hist: 1, F_sem: 1, F_graph: 1 } }));
+      db2.prepare("update learning_state set value = ? where key = 'ranker_adoption_v4'")
+        .run(JSON.stringify({ adopted: 0, eta: 0 }));
+      db2.prepare("update learning_state set value = ? where key = 'conformal_v5'")
+        .run(JSON.stringify({ version: 2, alpha: 0.1, tau: 0.2, threshold: 0.8, sampleCount: 25, top1Ece: 0.02 }));
+      db2.prepare("update learning_state set value = ? where key = 'conformal_v4'")
+        .run(JSON.stringify({ version: 2, alpha: 0.1, tau: 0.4, threshold: 0.6, sampleCount: 25, top1Ece: 0.03 }));
+    } finally {
+      db2.close();
+    }
+
+    const rV4 = await readRankerState(root, { mode: 'v4' });
+    const rV5 = await readRankerState(root, { mode: 'v5' });
+    assert.equal(rV4.adopted, false);
+    assert.equal(rV5.adopted, true);
+    assert.equal(rV5.adoption.eta, 0.75);
+
+    const bV4 = await readRankerSupportBatch(root, { needCalibration: true, needRanker: true, mode: 'v4' });
+    const bV5 = await readRankerSupportBatch(root, { needCalibration: true, needRanker: true, mode: 'v5' });
+    assert.equal(bV4.ranker.adopted, false);
+    assert.equal(bV5.ranker.adopted, true);
+
+    const cV4 = await readConformalState(root, { mode: 'v4' });
+    const cV5 = await readConformalState(root, { mode: 'v5' });
+    assert.equal(cV4.tau, 0.4);
+    assert.equal(cV5.tau, 0.2);
+
+    const calV4 = await readCalibrationState(root, { mode: 'v4' });
+    const calV5 = await readCalibrationState(root, { mode: 'v5' });
+    assert.equal(calV4.mode, 'v4');
+    assert.equal(calV5.mode, 'v5');
+  });
 });

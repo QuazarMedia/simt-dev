@@ -7,7 +7,7 @@ import { scopeHits } from '../index/govern.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { rankMapV2 } from '../index/map-v2.mjs';
 import { namedSource, testEdges, testsFor } from '../index/tests.mjs';
-import { isV3OrHigher, isV4OrHigher, isV5, resolveRetrievalLevers } from '../index/retrieval-mode.mjs';
+import { isV3OrHigher, isV4OrHigher, resolveRetrievalLevers } from '../index/retrieval-mode.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { commandCard } from '../kernel/card.mjs';
 import { readCachedFingerprint } from '../resolve/fingerprint-cache.mjs';
@@ -271,13 +271,13 @@ function isExplicitArtifactOnlyQuery(query, role) {
   const clauses = text.split(/\s+(?:and|then|plus)\s+|;\s*/iu).map((c) => c.trim()).filter(Boolean);
   if (clauses.length > 1 && classifyArtifactRole(clauses[0]) === 'code') return false;
   if (role === 'tests') {
-    return /^(?:add|write|update|fix|create|extend|restore)\s+(?:[\w-]+\s+){0,3}(?:tests?|specs?|test\s+coverage)\b|\b(?:tests?|specs?)\s+for\b/iu.test(text);
+    return /^(?:add|write|update|fix|create|extend|restore)\s+(?:[\w-]+\s+){0,3}(?:tests?|specs?|test\s+coverage)\b|\b(?:tests?|specs?)\s+for\b|^(?:test|verify|check)\b/iu.test(text);
   }
   if (role === 'docs') {
     return /^(?:add|write|update|document|explain|describe|edit|revise)\s+(?:[\w-]+\s+){0,3}(?:doc|docs|documentation|guide|readme|changelog)\b|^document\b|\bin\s+the\s+(?:doc|docs|documentation|guide|readme)\b/iu.test(text);
   }
   if (role === 'config') {
-    return /^(?:add|write|update|edit|enable|disable|configure|set)\s+(?:[\w-]+\s+){0,3}(?:config|configuration|settings?|yaml|toml|json)\b|\bin\s+(?:the\s+)?(?:config|configuration|settings)\b/iu.test(text);
+    return /^(?:add|write|update|edit|enable|disable|configure|set|migrate|switch|move|replace)\s+(?:[\w-]+\s+){0,3}(?:config|configuration|settings?|yaml|toml|json)\b|\bin\s+(?:the\s+)?(?:config|configuration|settings)\b/iu.test(text);
   }
   return false;
 }
@@ -488,7 +488,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
   const explicitLevers = levers ?? v4Levers ?? null;
   const activeLevers = resolveRetrievalLevers(retrieval, explicitLevers);
   const useRoleProjection = activeLevers.has('role-projection');
-  const precisionGate = isV5(retrieval) || activeLevers.has('anchor-pack') || activeLevers.has('phase-fusion');
+  const precisionGate = useRoleProjection;
   const grammarRules = useRoleProjection ? await readChangeGrammar(root) : [];
   const v3Options = v3
     ? {
@@ -736,7 +736,7 @@ export async function assembleCompositeBrief({
           const fileScopes = scopeSpans ? (pathScopes.get(path) ?? []) : [];
           const variants = [2, 1, 0].map((maxSymbols) =>
             compactScopedFileLine(path, fileScopes, symbols.get(path) ?? [], query, { entrypoints, subtasks: ids, maxSymbols }));
-          if (budget <= 1536 && tasks.length >= 2) variants.push(taggedLine(path, ids));
+          if (tasks.length >= 2) variants.push(taggedLine(path, ids));
           return variants;
         },
       );

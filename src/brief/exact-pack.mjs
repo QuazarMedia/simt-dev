@@ -273,6 +273,99 @@ function isBetterState(a, b) {
   return compareChoiceOrder(a.choice, b.choice) < 0;
 }
 
+function prepruneSoftCandidates(hard, soft, maxSoft, budget, hardBytes) {
+  if (maxSoft <= 0) return null;
+  const subtaskIds = [...new Set(
+    [...hard, ...soft].flatMap((row) => row.subtasks.map(({ subtask }) => subtask)),
+  )].filter((id) => Number.isFinite(id) && id > 0).sort((a, b) => a - b);
+  if (subtaskIds.length === 0 || subtaskIds.length > MAX_SUBTASKS) return null;
+
+  const K = subtaskIds.length;
+  const subtaskIdx = new Map(subtaskIds.map((id, i) => [id, i]));
+  const maxFileScore = new Float64Array(K);
+  for (const row of [...hard, ...soft]) {
+    if (row.section !== 'FILES') continue;
+    const uw = row.utilityWeight ?? 1;
+    for (const entry of row.subtasks) {
+      const bit = subtaskIdx.get(entry.subtask);
+      if (bit === undefined) continue;
+      const s = entry.score * uw;
+      if (s > maxFileScore[bit]) maxFileScore[bit] = s;
+    }
+  }
+
+  const meta = soft.map((row, idx) => {
+    const uw = row.utilityWeight ?? 1;
+    const scores = new Map();
+    const primaryBits = [];
+    let maxScore = 0;
+    for (const entry of row.subtasks) {
+      const bit = subtaskIdx.get(entry.subtask);
+      if (bit === undefined) continue;
+      const s = entry.score * uw;
+      scores.set(bit, Math.max(scores.get(bit) ?? 0, s));
+      if (s > maxScore) maxScore = s;
+      if (row.section === 'FILES' && maxFileScore[bit] > 0 && s >= 0.75 * maxFileScore[bit] - 1e-12) {
+        primaryBits.push(bit);
+      }
+    }
+    const cost = Math.max(1, row.bytes);
+    const fits = hardBytes + row.bytes <= budget;
+    return {
+      idx,
+      row,
+      fits,
+      scores,
+      primaryBits,
+      maxScore,
+      density: (maxScore > 0 ? maxScore : uw) / (cost ** 0.75),
+    };
+  });
+
+  const picked = new Set();
+  const pick = (idx) => {
+    if (picked.size >= maxSoft || picked.has(idx)) return false;
+    picked.add(idx);
+    return true;
+  };
+
+  // 1. Retain primary FILES anchors for all K subtasks first
+  for (let k = 0; k < K && picked.size < maxSoft; k += 1) {
+    const cands = meta
+      .filter((m) => m.fits && m.primaryBits.includes(k))
+      .sort((a, b) => (b.scores.get(k) ?? 0) - (a.scores.get(k) ?? 0) || a.row.bytes - b.row.bytes || a.idx - b.idx);
+    if (cands.length) pick(cands[0].idx);
+  }
+  const extraPrimary = meta
+    .filter((m) => !picked.has(m.idx) && m.fits && m.primaryBits.length > 0)
+    .sort((a, b) => b.primaryBits.length - a.primaryBits.length || b.maxScore - a.maxScore || a.row.bytes - b.row.bytes || a.idx - b.idx);
+  for (const m of extraPrimary) {
+    if (picked.size >= maxSoft) break;
+    pick(m.idx);
+  }
+
+  // 2. Top-utility per-subtask TESTS then secondary FILES
+  for (const sec of ['TESTS', 'FILES']) {
+    for (let k = 0; k < K && picked.size < maxSoft; k += 1) {
+      const cands = meta
+        .filter((m) => !picked.has(m.idx) && m.fits && m.row.section === sec && m.scores.has(k))
+        .sort((a, b) => (b.scores.get(k) ?? 0) - (a.scores.get(k) ?? 0) || a.row.bytes - b.row.bytes || a.idx - b.idx);
+      if (cands.length) pick(cands[0].idx);
+    }
+  }
+
+  // 3. Remaining highest marginal-density soft candidates
+  const rest = meta
+    .filter((m) => !picked.has(m.idx))
+    .sort((a, b) => Number(b.fits) - Number(a.fits) || b.density - a.density || a.row.bytes - b.row.bytes || a.idx - b.idx);
+  for (const m of rest) {
+    if (picked.size >= maxSoft) break;
+    pick(m.idx);
+  }
+
+  return soft.filter((_, idx) => picked.has(idx));
+}
+
 /**
  * Anchor-first two-tier exact lexicographic DP packer:
  *   1. Maximises subtasks covered by a primary FILES anchor (primaryMask)
@@ -281,14 +374,19 @@ function isBetterState(a, b) {
  *   4. Exact byte cost, deterministic item-order tie-break
  */
 export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda = 0.35 } = {}) {
-  if (hard.length + soft.length > MAX_EXACT_ITEMS) return null;
   if (budget <= 0 || budget > MAX_EXACT_BUDGET) return null;
   if (hard.some((r) => r.covers !== null) || soft.some((r) => r.covers !== null)) return null;
 
   const hardBytes = hard.reduce((sum, r) => sum + r.bytes, 0);
   if (hardBytes > budget) return null;
 
-  const ctx = buildEvaluator(model, hard, soft, { eps, lambda });
+  let activeSoft = soft;
+  if (hard.length + soft.length > MAX_EXACT_ITEMS) {
+    activeSoft = prepruneSoftCandidates(hard, soft, MAX_EXACT_ITEMS - hard.length, budget, hardBytes);
+    if (!activeSoft) return null;
+  }
+
+  const ctx = buildEvaluator(model, hard, activeSoft, { eps, lambda });
   if (!ctx) return null;
 
   const { K, initState, encodeRow, evalDelta, applyEncoded } = ctx;
@@ -306,8 +404,8 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
   let maxBitsPerItem = 0;
   let maxPrimaryBitsPerItem = 0;
   const minTaskScore = new Float64Array(K).fill(Infinity);
-  for (let i = 0; i < soft.length; i += 1) {
-    const row = soft[i];
+  for (let i = 0; i < activeSoft.length; i += 1) {
+    const row = activeSoft[i];
     if (initState.bytes + row.bytes > budget) continue;
     const enc = encodeRow(row, i);
     enc.maxGain = evalDelta(emptyRefState, enc);
@@ -664,8 +762,8 @@ export function packExactLeximin(model, hard, soft, budget, { eps = 0.05, lambda
   }
 
   const selectedSoft = [];
-  for (let i = 0; i < soft.length; i += 1) {
-    if ((bestState.choice & (1n << BigInt(i))) !== 0n) selectedSoft.push(soft[i]);
+  for (let i = 0; i < activeSoft.length; i += 1) {
+    if ((bestState.choice & (1n << BigInt(i))) !== 0n) selectedSoft.push(activeSoft[i]);
   }
   const trace = [];
   let running = emptyRefState;

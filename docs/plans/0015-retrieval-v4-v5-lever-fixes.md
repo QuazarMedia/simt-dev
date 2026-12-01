@@ -99,7 +99,7 @@ Every root cause below was verified directly in the current codebase and cross-c
 | LF10 | Complete | Mode-isolated `v4` and `v5` serve-parity training pipelines and `learning_state` persistence | learn | L | S | LF03, LF07, LF08, LF09 | 48f3cb31d361a04b8ac41b792284be3c4b81718d |
 | LF11 | Complete | Fix `gam-ranker` (`v4`) & `res-lambda-gam` (`v5`): live recency/decisions/weighted coverage & `0.125` shrinkage tier | learn | L | S | LF10 | 49d8570a6fdd348ec7875a10e9aa0d33087f7fd2 |
 | LF12 | Complete | Fix `margin-calib` (`CORD`) recency-recalibrated top-1 ECE `<= 0.040` and re-activate `conformal-brief` | calib | L | S | LF10 | cdb58310b3c583a0e3852dd0a3ff99e4c2a3e660 |
-| LF13 | Queued | Fix `role-projection` regexes + `v4`/`v5` `precisionGate` and `exact-pack`/`anchor-pack` `>64`-item anchor pruning | pack | M | S | LF01 | |
+| LF13 | Complete | Fix `role-projection` regexes + `v4`/`v5` `precisionGate` and `exact-pack`/`anchor-pack` `>64`-item anchor pruning | pack | M | S | LF01 | 16da0f0842a497f28dfd582ead9948c556b91057 |
 | LF14 | Queued | Full paired qualification (`v4` & `v5` vs `v3`, `simt-dev` + `../simt-app` + `10k`/`50k` scale + noise trials) | qualify | L | S | LF11, LF12, LF13 | |
 | LF15 | Queued | Ratify promotion/rollout ADRs via `simt decide`, regenerate decisions index, and verify byte-determinism | rollout | M | S | LF14 | |
 | LF16 | Queued | Update `docs/guides/retrieval.md`, regenerate command docs, and run isolated no-sibling full `npm test` (`ADR-031`) | docs | S | S | LF15 | |

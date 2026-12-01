@@ -23,6 +23,29 @@ export const OOF_FOLD_COUNT = 5;
 
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
 
+export function canonicalJson(value) {
+  if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'string') {
+    return JSON.stringify(value ?? null);
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? JSON.stringify(value) : 'null';
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => (v === undefined || typeof v === 'function' || typeof v === 'symbol' ? 'null' : canonicalJson(v))).join(',')}]`;
+  }
+  if (typeof value === 'object') {
+    const keys = Object.keys(value).sort(cmp);
+    const parts = [];
+    for (const k of keys) {
+      const v = value[k];
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      parts.push(`${JSON.stringify(k)}:${canonicalJson(v)}`);
+    }
+    return `{${parts.join(',')}}`;
+  }
+  return 'null';
+}
+
 export function readLearningState(db, key) {
   try {
     const row = db.prepare('select value from learning_state where key = ?').get(key);
@@ -36,7 +59,7 @@ export function writeLearningState(db, key, value) {
   db.exec(LEARNING_STATE_DDL);
   db.prepare(
     'insert into learning_state(key, value) values (?, ?) on conflict(key) do update set value = excluded.value',
-  ).run(key, JSON.stringify(value));
+  ).run(key, canonicalJson(value));
 }
 
 /**
@@ -118,10 +141,104 @@ function queryViewsForCommit(commit) {
   return views;
 }
 
+function buildExampleFromEval(commit, view, query, ev, staticCtx, root, poolLimit) {
+  const positiveSet = new Set(commit.positives);
+  const stage1Top = ev.stage1Sorted.slice(0, poolLimit);
+  const stage1Order = stage1Top.map(({ path }) => path);
+  const stage1RankMap = new Map(stage1Top.map(({ path, rank }, idx) => [path, { pos: idx + 1, score: rank }]));
+
+  const poolPaths = new Set(stage1Order);
+  for (const p of commit.positives) poolPaths.add(p);
+
+  const channelMaps = {};
+  const channelQpp = {};
+  for (const [id, items] of Object.entries(ev.allChannels)) {
+    const m = new Map();
+    for (let idx = 0; idx < items.length; idx += 1) {
+      if (!m.has(items[idx].path)) {
+        m.set(items[idx].path, { rank: idx + 1, score: items[idx].score });
+      }
+    }
+    channelMaps[id] = m;
+    channelQpp[id] = computeQppMetrics(items, 1);
+  }
+
+  const candidates = [...poolPaths].sort(cmp).map((path) => {
+    const s1Info = stage1RankMap.get(path);
+    const channels = {};
+    for (const [id, m] of Object.entries(channelMaps)) {
+      const hit = m.get(path);
+      if (hit) channels[id] = hit;
+    }
+    const docToks = staticCtx.docTokensByPath.get(path);
+    let keyConceptCov = 0;
+    if (docToks && ev.qTerms.length) {
+      let wSum = 0;
+      let hitW = 0;
+      for (const t of ev.qTerms) {
+        const w = ev.qTermInfo.weights.get(t) ?? 1;
+        wSum += w;
+        if (docToks.has(t)) hitW += w;
+      }
+      keyConceptCov = wSum > 0 ? round6(hitW / wSum) : 0;
+    }
+    const meta = staticCtx.fileMeta.get(path) ?? { depth: path.split('/').length, bytes: 0, lines: 0 };
+    const hitsInfo = staticCtx.hitsMap.get(path);
+    const phaseInfo = ev.phaseContribs.get(path);
+    const relAge = ev.fileLatestAge.get(path);
+    const recency = relAge !== undefined ? round6(2 ** (-relAge / 150)) : 0;
+    const anchorHits = ev.entities.anchors.get(path);
+    const symbolDirectHit = anchorHits?.some((h) => h.kind === 'symbol' || h.kind === 'qualified-symbol') ? 1 : 0;
+    const tierVal = ev.tierMap.get(path) ?? null;
+
+    return {
+      path,
+      label: positiveSet.has(path) ? 1 : 0,
+      inStage1: s1Info !== undefined,
+      stage1Rank: s1Info?.pos ?? null,
+      baseScore: s1Info?.score ?? 0,
+      familyConsensusCount: phaseInfo?.familyConsensusCount ?? 0,
+      tier: tierVal,
+      inV3Pool: s1Info !== undefined,
+      v3Rank: s1Info?.pos ?? null,
+      v3Score: s1Info?.score ?? 0,
+      channels,
+      features: {
+        kindPrior: kindPriorFor(path, ev.intent, isTestPath(path, root), staticCtx.decisions.get(path)),
+        isMeta: (staticCtx.decisions.has(path) || isMetaDocPath(path)) ? 1 : 0,
+        depth: meta.depth,
+        bytes: meta.bytes,
+        authority: hitsInfo?.authority ?? 0,
+        grammarConf: ev.grammarConf.get(path) ?? 0,
+        historyScore: ev.historyScores.get(path) ?? 0,
+        recency,
+        commitCount: ev.fileCommitCounts.get(path) ?? 0,
+        keyConceptCoverage: keyConceptCov,
+        symbolDirectHit,
+        tier1Anchor: ev.tier1Paths.has(path) ? 1 : 0,
+        tier2Anchor: (!ev.tier1Paths.has(path) && tierVal === 2) ? 1 : 0,
+      },
+    };
+  });
+
+  return {
+    sha: commit.sha,
+    chronoIdx: commit.chronoIdx,
+    fold: commit.fold,
+    oofFold: commit.oofFold,
+    view,
+    query,
+    positives: commit.positives,
+    v3Order: stage1Order,
+    stage1Order,
+    channelQpp,
+    candidates,
+  };
+}
+
 /**
  * Build leakage-safe, serve-parity training and holdout examples from commit history.
- * Uses the exact `retrieval: 'v5'` channel stack (`HyperCodeWalk`, `CodeLSA`, `CCAE`,
- * `PhaseGraph`) over the Stage-1 top-120 pool with 5-fold chronological OOF labels.
+ * Supports `mode: 'v4' | 'v5' | 'both'` over the same causal static context and checkpoints.
  */
 export function buildTrainingSet({
   root = null,
@@ -138,6 +255,7 @@ export function buildTrainingSet({
   lastState = null,
   force = false,
   poolLimit = TRAINING_POOL_LIMIT,
+  mode = 'v5',
 } = {}) {
   const refitCheck = shouldRefitModels(lastState, commitRecords, { minNewCommits, force });
   if (!refitCheck.refit) {
@@ -146,6 +264,7 @@ export function buildTrainingSet({
       reason: refitCheck.reason,
       state: lastState,
       examples: [],
+      ...(mode === 'both' ? { examplesV4: [], examplesV5: [] } : {}),
     };
   }
 
@@ -180,105 +299,23 @@ export function buildTrainingSet({
     commitRecords,
     baseEligible,
     futureAddedByHistoryIdx,
+    { mode },
   );
 
   const examples = [];
+  const examplesV4 = mode === 'both' ? [] : null;
+  const examplesV5 = mode === 'both' ? [] : null;
   for (const commit of folded) {
-    const positiveSet = new Set(commit.positives);
-
     for (const { view, query } of queryViewsForCommit(commit)) {
       const ev = evaluateServeParity(commit, query);
-      const stage1Top = ev.stage1Sorted.slice(0, poolLimit);
-      const stage1Order = stage1Top.map(({ path }) => path);
-      const stage1RankMap = new Map(stage1Top.map(({ path, rank }, idx) => [path, { pos: idx + 1, score: rank }]));
-
-      const poolPaths = new Set(stage1Order);
-      for (const p of commit.positives) poolPaths.add(p);
-
-      const channelMaps = {};
-      const channelQpp = {};
-      for (const [id, items] of Object.entries(ev.allChannels)) {
-        const m = new Map();
-        for (let idx = 0; idx < items.length; idx += 1) {
-          if (!m.has(items[idx].path)) {
-            m.set(items[idx].path, { rank: idx + 1, score: items[idx].score });
-          }
-        }
-        channelMaps[id] = m;
-        channelQpp[id] = computeQppMetrics(items, 1);
+      if (mode === 'both') {
+        examplesV4.push(buildExampleFromEval(commit, view, query, ev.v4, staticCtx, root, poolLimit));
+        const ex5 = buildExampleFromEval(commit, view, query, ev.v5, staticCtx, root, poolLimit);
+        examplesV5.push(ex5);
+        examples.push(ex5);
+      } else {
+        examples.push(buildExampleFromEval(commit, view, query, ev, staticCtx, root, poolLimit));
       }
-
-      const candidates = [...poolPaths].sort(cmp).map((path) => {
-        const s1Info = stage1RankMap.get(path);
-        const channels = {};
-        for (const [id, m] of Object.entries(channelMaps)) {
-          const hit = m.get(path);
-          if (hit) channels[id] = hit;
-        }
-        const docToks = staticCtx.docTokensByPath.get(path);
-        let keyConceptCov = 0;
-        if (docToks && ev.qTerms.length) {
-          let wSum = 0;
-          let hitW = 0;
-          for (const t of ev.qTerms) {
-            const w = ev.qTermInfo.weights.get(t) ?? 1;
-            wSum += w;
-            if (docToks.has(t)) hitW += w;
-          }
-          keyConceptCov = wSum > 0 ? round6(hitW / wSum) : 0;
-        }
-        const meta = staticCtx.fileMeta.get(path) ?? { depth: path.split('/').length, bytes: 0, lines: 0 };
-        const hitsInfo = staticCtx.hitsMap.get(path);
-        const phaseInfo = ev.phaseContribs.get(path);
-        const relAge = ev.fileLatestAge.get(path);
-        const recency = relAge !== undefined ? round6(2 ** (-relAge / 150)) : 0;
-        const anchorHits = ev.entities.anchors.get(path);
-        const symbolDirectHit = anchorHits?.some((h) => h.kind === 'symbol' || h.kind === 'qualified-symbol') ? 1 : 0;
-        const tierVal = ev.tierMap.get(path) ?? null;
-
-        return {
-          path,
-          label: positiveSet.has(path) ? 1 : 0,
-          inStage1: s1Info !== undefined,
-          stage1Rank: s1Info?.pos ?? null,
-          baseScore: s1Info?.score ?? 0,
-          familyConsensusCount: phaseInfo?.familyConsensusCount ?? 0,
-          tier: tierVal,
-          inV3Pool: s1Info !== undefined,
-          v3Rank: s1Info?.pos ?? null,
-          v3Score: s1Info?.score ?? 0,
-          channels,
-          features: {
-            kindPrior: kindPriorFor(path, ev.intent, isTestPath(path, root), staticCtx.decisions.get(path)),
-            isMeta: (staticCtx.decisions.has(path) || isMetaDocPath(path)) ? 1 : 0,
-            depth: meta.depth,
-            bytes: meta.bytes,
-            authority: hitsInfo?.authority ?? 0,
-            grammarConf: ev.grammarConf.get(path) ?? 0,
-            historyScore: ev.historyScores.get(path) ?? 0,
-            recency,
-            commitCount: ev.fileCommitCounts.get(path) ?? 0,
-            keyConceptCoverage: keyConceptCov,
-            symbolDirectHit,
-            tier1Anchor: ev.tier1Paths.has(path) ? 1 : 0,
-            tier2Anchor: (!ev.tier1Paths.has(path) && tierVal === 2) ? 1 : 0,
-          },
-        };
-      });
-
-      examples.push({
-        sha: commit.sha,
-        chronoIdx: commit.chronoIdx,
-        fold: commit.fold,
-        oofFold: commit.oofFold,
-        view,
-        query,
-        positives: commit.positives,
-        v3Order: stage1Order,
-        stage1Order,
-        channelQpp,
-        candidates,
-      });
     }
   }
 
@@ -296,5 +333,6 @@ export function buildTrainingSet({
     reason: refitCheck.reason,
     state,
     examples,
+    ...(mode === 'both' ? { examplesV4, examplesV5 } : {}),
   };
 }

@@ -307,3 +307,74 @@ test('300-commit training set builds in <= 2.0 s and persists state in learning_
     db.close();
   }
 });
+
+test('LF10: mode-isolated v4 and v5 training builds contain zero cross-mode leakage and repeated builds are byte-identical', async () => {
+  const root = await tempDir('lf10-mode-iso-');
+  await mkdir(join(root, 'src', 'auth'), { recursive: true });
+  await mkdir(join(root, 'src', 'billing'), { recursive: true });
+  await writeFile(join(root, 'src', 'auth', 'token.mjs'), 'export function verifyToken(jwt) { return Boolean(jwt); }\n');
+  await writeFile(join(root, 'src', 'auth', 'session.mjs'), 'export function refreshSession(t) { return t; }\n');
+  await writeFile(join(root, 'src', 'billing', 'invoice.mjs'), 'export function totalInvoice(a) { return a; }\n');
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  let ftsRows;
+  let files;
+  let symbols;
+  let edges;
+  try {
+    ftsRows = db.prepare(
+      `select f.kind, substr(n.key, 6) as ref, f.path_tokens, f.symbol_names, f.qual_names,
+              f.signatures, f.headings, f.body, f.invocations, f.string_literals,
+              f.history_terms, f.anchor_terms
+       from fts f join nodes n on n.id = f.node_id order by ref, f.rowid`,
+    ).all();
+    files = db.prepare("select path, bytes, json_extract(props, '$.lines') as lines from sources where kind = 'blob' order by path").all();
+    symbols = db.prepare("select s.path, n.name, n.line, json_extract(n.props, '$.exported') as exported from nodes n join sources s on s.id = n.source_id where s.kind = 'blob' and n.kind = 'symbol' order by s.path, n.line, n.name").all();
+    edges = db.prepare("select substr(ns.key, 6) as src, e.dst_key as dst, e.kind, e.weight from edges e join nodes ns on ns.id = e.src_id order by src, dst, e.kind").all();
+  } finally {
+    db.close();
+  }
+
+  const commitRecords = [
+    { sha: 'c0', paths: ['src/auth/token.mjs'], subject: 'users get logged out unexpectedly across tabs', body: 'verifyToken check' },
+    { sha: 'c1', paths: ['src/auth/session.mjs'], subject: 'refreshSession cookie expiry', body: 'session renewal' },
+    { sha: 'c2', paths: ['src/billing/invoice.mjs'], subject: 'totalInvoice rounding fix', body: 'invoice tax' },
+    { sha: 'c3', paths: ['src/auth/token.mjs', 'src/auth/session.mjs'], subject: 'align verifyToken refreshSession', body: 'auth flow' },
+  ];
+
+  const bothA = buildTrainingSet({ commitRecords, ftsRows, files, symbols, edges, root, force: true, mode: 'both' });
+  const bothB = buildTrainingSet({ commitRecords, ftsRows, files, symbols, edges, root, force: true, mode: 'both' });
+  assert.equal(JSON.stringify(bothA.examplesV4), JSON.stringify(bothB.examplesV4));
+  assert.equal(JSON.stringify(bothA.examplesV5), JSON.stringify(bothB.examplesV5));
+
+  for (const ex of bothA.examplesV4) {
+    for (const c of ex.candidates) {
+      assert.equal(c.channels.code_lsa, undefined, 'v4 training must never leak code_lsa');
+      assert.equal(c.channels.ccae, undefined, 'v4 training must never leak ccae');
+      assert.equal(c.channels.hyper_walk, undefined, 'v4 training must never leak hyper_walk');
+    }
+  }
+
+  // Verify v5 matches live rankMapV2(..., { retrieval: 'v5' }) within 1e-5
+  const liveGraph = await loadLiveGraph(root, { nativeLexical: true, binding: true });
+  const headQuery = commitRecords[0].subject;
+  const liveV5 = await rankMapV2(root, liveGraph, headQuery, {
+    retrieval: 'v5',
+    commitIr: true,
+    conceptMap: true,
+    qppFusion: true,
+    sdm: true,
+    hitsWalk: true,
+    calibration: null,
+    ranker: null,
+    grammarRows: [],
+  });
+  const headV5 = bothA.examplesV5.find((e) => e.sha === 'c0' && e.view === 'subject');
+  const liveV5Scores = new Map(liveV5.ranked.map((r) => [r.path, r.rank]));
+  for (const cand of headV5.candidates) {
+    const liveScore = liveV5Scores.get(cand.path) ?? 0;
+    assert.ok(Math.abs(cand.baseScore - liveScore) <= 1e-5, `v5 train/serve mismatch on ${cand.path}: ${cand.baseScore} vs ${liveScore}`);
+  }
+});

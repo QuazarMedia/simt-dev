@@ -9,7 +9,9 @@ import {
 import { computeTop1Margin, runCcaeExpansionSync } from './ccae.mjs';
 import { buildCodeLsa, prepareCodeLsaBase, queryCodeLsa } from './code-lsa.mjs';
 import { buildCommitFtsRows, isUntangledCommit, scoreCommitRows } from './commit-ir.mjs';
+import { buildCommitCsr, buildCommitGraphRows, runCommitWalk } from './commit-walk.mjs';
 import { fuseEntitySignals, queryEntities, resolveAnchors } from './entities.mjs';
+import { lexicalNqc, selectiveExpansionWeights } from './explain.mjs';
 import { computeHitsScores } from './hits.mjs';
 import { buildHyperGraph } from './hyper-csr.mjs';
 import { applyHyperMultiFileDamp, runHyperCodeWalk } from './hyper-walk.mjs';
@@ -19,6 +21,8 @@ import {
   couplingHits, prepareMapStructure, stemBoosts, structuralHits, subsystemCohesionDirs,
 } from './map-v2.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
+import { feedbackSources, interpolate, scoreTerms } from './prf.mjs';
+import { fuseQppChannels } from './qpp.mjs';
 import { computeQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import {
@@ -455,6 +459,7 @@ export function buildStaticTrainingContext({
     normalizedRows,
     ftsRowByPath,
     termDf,
+    termCf,
     pathStemVocab,
     dirCountsByTerm,
     docCount: N,
@@ -631,10 +636,15 @@ function computeCausalHistoryMeta(commitRecords, commitHelper, minAge, query, al
 }
 
 /**
- * Create a cached causal evaluator that produces exact `rankMapV2` (`retrieval: 'v5'`)
- * channel scores, `S_base` (`PhaseGraph`), and candidate metadata strictly from `commitRecords.slice(commit.historyIndex + 1)`.
+ * Create a cached causal evaluator that produces exact `rankMapV2` channel scores,
+ * `S_base` (`fuseQppChannels` for `v4`, `PhaseGraph` for `v5`), and candidate metadata
+ * strictly from `commitRecords.slice(commit.historyIndex + 1)`.
  */
-export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligible, futureAddedByHistoryIdx) {
+export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligible, futureAddedByHistoryIdx, {
+  mode = 'v5',
+} = {}) {
+  const needV4 = mode === 'v4' || mode === 'both';
+  const needV5 = mode === 'v5' || mode === 'both';
   const commitHelper = buildCausalCommitHelper(commitRecords, staticCtx.root);
   const symbolsByPath = new Map();
   for (const s of staticCtx.symbols) {
@@ -645,26 +655,30 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
   }
   for (const arr of symbolsByPath.values()) arr.sort((a, b) => a.line - b.line || cmp(a.name, b.name));
 
-  const hyperGraph = buildHyperGraph({
-    filePaths: [...staticCtx.paths],
-    commitRecords,
-    symbols: staticCtx.symbols,
-    edges: staticCtx.edges,
-    root: staticCtx.root,
-  });
+  const hyperGraph = needV5
+    ? buildHyperGraph({
+      filePaths: [...staticCtx.paths],
+      commitRecords,
+      symbols: staticCtx.symbols,
+      edges: staticCtx.edges,
+      root: staticCtx.root,
+    })
+    : null;
 
   // Precompute prefix counts of multi-file untangled commits from oldest up to age
-  const multiFileCountFrom = new Int32Array(commitRecords.length + 1);
-  for (let age = commitRecords.length - 1; age >= 0; age -= 1) {
-    const rec = commitRecords[age];
-    const unique = [...new Set(rec?.paths ?? [])];
-    const isMf = isUntangledCommit(unique, staticCtx.root) && unique.length >= 2 && unique.length <= 25 ? 1 : 0;
-    multiFileCountFrom[age] = multiFileCountFrom[age + 1] + isMf;
+  const multiFileCountFrom = needV5 ? new Int32Array(commitRecords.length + 1) : null;
+  if (needV5) {
+    for (let age = commitRecords.length - 1; age >= 0; age -= 1) {
+      const rec = commitRecords[age];
+      const unique = [...new Set(rec?.paths ?? [])];
+      const isMf = isUntangledCommit(unique, staticCtx.root) && unique.length >= 2 && unique.length <= 25 ? 1 : 0;
+      multiFileCountFrom[age] = multiFileCountFrom[age + 1] + isMf;
+    }
   }
 
-  const precomputedCodeLsaBase = prepareCodeLsaBase(
-    staticCtx.normalizedRows.map((r) => ({ ...r, path: r.ref ?? r.path })),
-  );
+  const precomputedCodeLsaBase = needV5
+    ? prepareCodeLsaBase(staticCtx.normalizedRows.map((r) => ({ ...r, path: r.ref ?? r.path })))
+    : null;
   const checkpointCache = new Map();
   function getCausalCheckpoint(olderCount, isHeadCommit) {
     const total = commitRecords.length;
@@ -687,12 +701,17 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       if (!sArr) { sArr = []; transScoredByProse.set(row.proseTerm, sArr); }
       sArr.push({ codeTerm: row.codeTerm, p: (1 - TRANSLATION_SELF_P) * row.p, rawP: row.p });
     }
-    const codeLsa = buildCodeLsa({
-      precomputedBase: precomputedCodeLsaBase,
-      commitRecords: slice,
-      root: staticCtx.root,
-    });
-    entry = { translationModel, transByProse, transScoredByProse, codeLsa };
+    const codeLsa = needV5
+      ? buildCodeLsa({
+        precomputedBase: precomputedCodeLsaBase,
+        commitRecords: slice,
+        root: staticCtx.root,
+      })
+      : null;
+    const commitCsr = needV4
+      ? buildCommitCsr(buildCommitGraphRows(slice, { root: staticCtx.root, eligible: baseEligible }))
+      : null;
+    entry = { translationModel, transByProse, transScoredByProse, codeLsa, commitCsr };
     checkpointCache.set(cutoffCount, entry);
     return entry;
   }
@@ -786,25 +805,32 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     const matched = new Set(entities.candidates.filter(({ tier, path }) => tier <= 3 && allowPath(path)).map(({ path }) => path));
     const phrases = new Map(entities.candidates.map(({ path, phrase, components }) => [path, { phrase, score: components.proximity }]));
     const primary = rawBm25Hits.filter(({ path }) => allowPath(path));
-    const weightedRaw = primary.map((row) => {
-      const prior = kindPriorFor(row.path, intent, isTest(row.path), staticCtx.decisions.get(row.path));
-      return { row, prior, weighted: row.score * prior };
-    });
-    const globalHigh = Math.max(...weightedRaw.map(({ weighted }) => weighted), 1e-9);
-    const baseLexical = weightedRaw.map(({ row, prior, weighted }) => {
-      const phraseBonus = Math.min(0.20, (phrases.get(row.path)?.score ?? 0) * (0.20 / 0.75)) * prior;
-      return {
-        ...row,
-        score: (weighted / globalHigh) + phraseBonus,
-        phrase: phrases.get(row.path)?.phrase ?? [],
-      };
-    }).sort(byScore).slice(0, STAGE1_CAPS.bm25f);
-    const topRows = [];
-    for (const row of baseLexical.slice(0, 32)) {
-      const ftsRow = staticCtx.ftsRowByPath.get(row.path);
-      if (ftsRow) topRows.push(ftsRow);
-    }
-    const lexical = rerankWithSdm(baseLexical, topRows, query, { topK: 32, ...(termWeights ? { termWeights } : {}) });
+    const buildEffectiveLexical = (primaryRows, walkIntent, cohesionDirs, tier1Paths) => {
+      const weightedRaw = primaryRows.map((row) => {
+        const prior = kindPriorFor(row.path, intent, isTest(row.path), staticCtx.decisions.get(row.path));
+        return { row, prior, weighted: row.score * prior };
+      });
+      const globalHigh = Math.max(...weightedRaw.map(({ weighted }) => weighted), 1e-9);
+      const baseLexical = weightedRaw.map(({ row, prior, weighted }) => {
+        const phraseBonus = Math.min(0.20, (phrases.get(row.path)?.score ?? 0) * (0.20 / 0.75)) * prior;
+        return {
+          ...row,
+          score: ((weighted / globalHigh) * prior) + phraseBonus,
+          phrase: phrases.get(row.path)?.phrase ?? [],
+        };
+      }).sort(byScore).slice(0, STAGE1_CAPS.bm25f);
+      const topRows = [];
+      for (const row of baseLexical.slice(0, 32)) {
+        const ftsRow = staticCtx.ftsRowByPath.get(row.path);
+        if (ftsRow) topRows.push(ftsRow);
+      }
+      const lexical = rerankWithSdm(baseLexical, topRows, query, { topK: 32, ...(termWeights ? { termWeights } : {}) });
+      return walkIntent === 'bugfix' && staticCtx.hitsMap?.size
+        ? lexical.map((row) => (staticCtx.hitsMap.get(row.path)?.barrel && !tier1Paths.has(row.path)
+          ? { ...row, score: row.score * 0.25 }
+          : row)).sort(byScore)
+        : lexical;
+    };
 
     const tier1 = exact.filter(({ tier }) => tier === 1);
     const tier2 = exact.filter(({ tier }) => tier === 2);
@@ -812,29 +838,17 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     const walkIntent = /\b(?:wiring|wire|entrypoint|dispatch(?:er)?|command|registry|route)\b/i.test(query)
       ? 'wiring'
       : classifyTask(query).kind;
-    const cohesionDirs = subsystemCohesionDirs(allowedFiles, exact.length ? exact : lexical);
-    const effectiveLexical = walkIntent === 'bugfix' && staticCtx.hitsMap?.size
-      ? lexical.map((row) => (staticCtx.hitsMap.get(row.path)?.barrel && !tier1Paths.has(row.path)
-        ? { ...row, score: row.score * 0.25 }
-        : row)).sort(byScore)
-      : lexical;
+    const cohesionDirsBase = subsystemCohesionDirs(allowedFiles, exact.length ? exact : primary);
+    const effectiveLexical = buildEffectiveLexical(primary, walkIntent, cohesionDirsBase, tier1Paths);
 
-    const directionalHits = structuralHits(
-      staticCtx.mapStructure,
-      pathsProxy,
-      exact,
-      effectiveLexical,
-      { hits: staticCtx.hitsMap, intent: walkIntent, cohesionDirs },
-      STAGE1_CAPS.directional,
-    );
     const nonMeta = (rows) => {
       const kept = rows.filter(({ path }) => !isMeta(path));
       return kept.length ? kept : rows;
     };
-    const couplingAnchors = nonMeta(exact.length ? exact : lexical);
-    const couplingSources = new Set(couplingAnchors.slice(0, 3).map(({ path }) => path));
-    const partners = couplingSources.size ? fastConceptualPartners(staticCtx.conceptIdx, couplingSources, allowedSet) : [];
-    const couplingList = couplingHits([], allowedCochange, couplingAnchors, pathsProxy, partners, STAGE1_CAPS.coupling);
+    const exactAnchor = [...entities.anchors.values()].some((hits) =>
+      hits.some(({ kind, quoted }) => kind === 'path' || kind === 'suffix' || kind === 'qualified-symbol' || quoted === true));
+    const hasScope = /^[a-z]+\([^)]+\):/i.test(String(query ?? '').trim());
+    const tierMap = new Map(exact.map(({ path, tier }) => [path, tier]));
 
     const { hits: commitHits, seeds: commitSeeds } = scoreCommitIrCausal(
       commitHelper,
@@ -878,113 +892,6 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         });
       }
     }
-    const codeLsaHits = queryCodeLsa(checkpoint.codeLsa, query, {
-      queryWeights: termWeights,
-      allowPath,
-      limit: STAGE1_CAPS.code_lsa,
-      intent,
-      kindPriorFn: kindPriorFor,
-      isMeta,
-      isTestFn: isTest,
-      decisions: staticCtx.decisions,
-    });
-    const semanticSeeds = [...translationHits, ...codeLsaHits];
-    const rawHyperHits = (commitSeeds.length || effectiveLexical.length || semanticSeeds.length)
-      ? runHyperCodeWalk(hyperGraph, {
-        commitSeeds,
-        lexicalSeeds: effectiveLexical,
-        semanticSeeds,
-      }, {
-        allowPath,
-        limit: STAGE1_CAPS.commit_walk,
-        minCommitIdx: minAge,
-        intent,
-        isMeta,
-      })
-      : [];
-    const causalMf = multiFileCountFrom[minAge] ?? 0;
-    const commitWalkHits = applyHyperMultiFileDamp(rawHyperHits, causalMf);
-
-    const exactAnchor = [...entities.anchors.values()].some((hits) =>
-      hits.some(({ kind, quoted }) => kind === 'path' || kind === 'suffix' || kind === 'qualified-symbol' || quoted === true));
-    const hasScope = /^[a-z]+\([^)]+\):/i.test(String(query ?? '').trim());
-    const nonMetaLex = intent === 'docs' ? effectiveLexical : effectiveLexical.filter(({ path }) => !isMeta(path));
-    const lexCheck = nonMetaLex.length ? nonMetaLex : effectiveLexical;
-    const topLexPaths = new Set(lexCheck.slice(0, 5).map(({ path }) => path));
-    const directLexMatch = (hasScope && stems.length > 0) || (topLexPaths.size > 0 && (
-      stems.slice(0, 5).some(({ path }) => topLexPaths.has(path))
-      || fileGraph.resolver.slice(0, 5).some(({ path }) => topLexPaths.has(path))
-    ));
-    const ccaeResult = !exactAnchor && !hasScope && !directLexMatch
-      ? runCcaeExpansionSync(query, {
-        bm25fHits: effectiveLexical,
-        entityHits: exact,
-        commitIrHits: commitHits,
-        commitWalkHits,
-        translationHits,
-        codeLsaHits,
-        allFtsRows: staticCtx.normalizedRows,
-        rowsByPath: staticCtx.ftsRowByPath,
-        precomputedTermDf: staticCtx.termDf,
-        stats: staticCtx.stats,
-        allowPath,
-        translationRows: checkpoint.translationModel,
-        exactAnchor,
-        hasScope,
-        directLexMatch,
-        intent,
-        isMeta,
-        scoreExpandedQuery: (expandedQuery, termWeightMap) => staticCtx.scoreFieldSubset(
-          fieldQueryTokenRoles(expandedQuery),
-          V3_FIELD_INDICES,
-          { allowedSet, termWeights: termWeightMap, limit: 200 },
-        ),
-      })
-      : { hits: [], weight: 0 };
-
-    const commitWalkWeight = (exactAnchor || (directLexMatch && computeTop1Margin(effectiveLexical) >= 0.30)) ? 0.25 : 0.65;
-    const lists = [
-      ...(tier1.length ? [{ id: 'entity', qppId: 'entity', weight: 3, items: tier1 }] : []),
-      ...(tier2.length ? [{ id: 'entity', qppId: tier1.length ? 'entity_tier2' : 'entity', weight: 0.35, items: tier2 }] : []),
-      ...(effectiveLexical.length ? [{ id: 'bm25f', weight: 2.35, items: effectiveLexical }] : []),
-      ...(ccaeResult.hits.length && (ccaeResult.weight ?? 0) > 0
-        ? [{ id: 'ccae', weight: 0.70 * ccaeResult.weight, maxPhi: 1.0, items: ccaeResult.hits }]
-        : []),
-      ...(stems.length ? [{ id: 'stem', weight: hasScope ? 1.6 : 0.70, items: stems }] : []),
-      ...(fileGraph.resolver.length ? [{ id: 'resolver', weight: 0.65, items: fileGraph.resolver }] : []),
-      ...(fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
-      ...(directionalHits.length ? [{ id: 'directional', weight: 0.9, maxPhi: 1.0, items: directionalHits }] : []),
-      ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
-      ...(commitWalkHits.length ? [{ id: 'commit_walk', weight: commitWalkWeight, maxPhi: 1.0, items: commitWalkHits }] : []),
-      ...(translationHits.length ? [{ id: 'translation', weight: 0.45, maxPhi: 1.15, items: translationHits }] : []),
-      ...(codeLsaHits.length ? [{ id: 'code_lsa', weight: 0.75, maxPhi: 1.25, items: codeLsaHits }] : []),
-      ...(couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: couplingList }] : []),
-    ];
-    if (lists.every((c) => c.items.length === 0)) {
-      const cent = computeCentrality(allowTests ? allowedSet : new Set([...allowedSet].filter(allowPath)), allowedEdges);
-      if (cent.length) lists.push({ id: 'centrality', weight: 1, items: cent });
-    }
-
-    const tierMap = new Map(exact.map(({ path, tier }) => [path, tier]));
-    const phaseFused = fusePhaseChannels(lists);
-    const stage1Sorted = phaseFused.ranked
-      .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
-      .sort((a, b) => (tierMap.get(a.path) === 1 ? 1 : 2) - (tierMap.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
-
-    const allChannels = {
-      entity: [...tier1, ...tier2],
-      bm25f: effectiveLexical,
-      ccae: ccaeResult.hits,
-      stem: stems,
-      resolver: fileGraph.resolver,
-      pagerank: fileGraph.pagerank,
-      directional: directionalHits,
-      commit_ir: commitHits,
-      commit_walk: commitWalkHits,
-      translation: translationHits,
-      code_lsa: codeLsaHits,
-      coupling: couplingList,
-    };
 
     const histMeta = computeCausalHistoryMeta(
       commitRecords,
@@ -995,18 +902,253 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       staticCtx,
       commitHits.slice(0, 3).map((h) => h.path),
     );
-    return {
-      qTerms,
-      qTermInfo: queryWeightInfo,
-      intent,
-      lists,
-      allChannels,
-      stage1Sorted,
-      phaseContribs: phaseFused.phaseContribs ?? new Map(),
-      tierMap,
-      tier1Paths,
-      entities,
-      ...histMeta,
+
+    const buildCouplingAndDirectional = (lexRows) => {
+      const cohDirs = subsystemCohesionDirs(allowedFiles, exact.length ? exact : lexRows);
+      const dirHits = structuralHits(
+        staticCtx.mapStructure,
+        pathsProxy,
+        exact,
+        lexRows,
+        { hits: staticCtx.hitsMap, intent: walkIntent, cohesionDirs: cohDirs },
+        STAGE1_CAPS.directional,
+      );
+      const cAnchors = nonMeta(exact.length ? exact : lexRows);
+      const cSources = new Set(cAnchors.slice(0, 3).map(({ path }) => path));
+      const partners = cSources.size ? fastConceptualPartners(staticCtx.conceptIdx, cSources, allowedSet) : [];
+      const cList = couplingHits([], allowedCochange, cAnchors, pathsProxy, partners, STAGE1_CAPS.coupling);
+      return { directionalHits: dirHits, couplingList: cList };
     };
+
+    const sharedStructural = buildCouplingAndDirectional(effectiveLexical);
+
+    let v5Result = null;
+    if (needV5) {
+      const codeLsaHits = queryCodeLsa(checkpoint.codeLsa, query, {
+        queryWeights: termWeights,
+        allowPath,
+        limit: STAGE1_CAPS.code_lsa,
+        intent,
+        kindPriorFn: kindPriorFor,
+        isMeta,
+        isTestFn: isTest,
+        decisions: staticCtx.decisions,
+      });
+      const semanticSeeds = [...translationHits, ...codeLsaHits];
+      const rawHyperHits = (commitSeeds.length || effectiveLexical.length || semanticSeeds.length)
+        ? runHyperCodeWalk(hyperGraph, {
+          commitSeeds,
+          lexicalSeeds: effectiveLexical,
+          semanticSeeds,
+        }, {
+          allowPath,
+          limit: STAGE1_CAPS.commit_walk,
+          minCommitIdx: minAge,
+          intent,
+          isMeta,
+        })
+        : [];
+      const causalMf = multiFileCountFrom[minAge] ?? 0;
+      const commitWalkHits = applyHyperMultiFileDamp(rawHyperHits, causalMf);
+
+      const nonMetaLex = intent === 'docs' ? effectiveLexical : effectiveLexical.filter(({ path }) => !isMeta(path));
+      const lexCheck = nonMetaLex.length ? nonMetaLex : effectiveLexical;
+      const topLexPaths = new Set(lexCheck.slice(0, 5).map(({ path }) => path));
+      const directLexMatch = (hasScope && stems.length > 0) || (topLexPaths.size > 0 && (
+        stems.slice(0, 5).some(({ path }) => topLexPaths.has(path))
+        || fileGraph.resolver.slice(0, 5).some(({ path }) => topLexPaths.has(path))
+      ));
+      const ccaeResult = !exactAnchor && !hasScope && !directLexMatch
+        ? runCcaeExpansionSync(query, {
+          bm25fHits: effectiveLexical,
+          entityHits: exact,
+          commitIrHits: commitHits,
+          commitWalkHits,
+          translationHits,
+          codeLsaHits,
+          allFtsRows: staticCtx.normalizedRows,
+          rowsByPath: staticCtx.ftsRowByPath,
+          precomputedTermDf: staticCtx.termDf,
+          stats: staticCtx.stats,
+          allowPath,
+          translationRows: checkpoint.translationModel,
+          exactAnchor,
+          hasScope,
+          directLexMatch,
+          intent,
+          isMeta,
+          scoreExpandedQuery: (expandedQuery, termWeightMap) => staticCtx.scoreFieldSubset(
+            fieldQueryTokenRoles(expandedQuery),
+            V3_FIELD_INDICES,
+            { allowedSet, termWeights: termWeightMap, limit: 200 },
+          ),
+        })
+        : { hits: [], weight: 0 };
+
+      const commitWalkWeight = (exactAnchor || (directLexMatch && computeTop1Margin(effectiveLexical) >= 0.30)) ? 0.25 : 0.65;
+      const lists = [
+        ...(tier1.length ? [{ id: 'entity', qppId: 'entity', weight: 3, items: tier1 }] : []),
+        ...(tier2.length ? [{ id: 'entity', qppId: tier1.length ? 'entity_tier2' : 'entity', weight: 0.35, items: tier2 }] : []),
+        ...(effectiveLexical.length ? [{ id: 'bm25f', weight: 2.35, items: effectiveLexical }] : []),
+        ...(ccaeResult.hits.length && (ccaeResult.weight ?? 0) > 0
+          ? [{ id: 'ccae', weight: 0.70 * ccaeResult.weight, maxPhi: 1.0, items: ccaeResult.hits }]
+          : []),
+        ...(stems.length ? [{ id: 'stem', weight: hasScope ? 1.6 : 0.70, items: stems }] : []),
+        ...(fileGraph.resolver.length ? [{ id: 'resolver', weight: 0.65, items: fileGraph.resolver }] : []),
+        ...(fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
+        ...(sharedStructural.directionalHits.length ? [{ id: 'directional', weight: 0.9, maxPhi: 1.0, items: sharedStructural.directionalHits }] : []),
+        ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
+        ...(commitWalkHits.length ? [{ id: 'commit_walk', weight: commitWalkWeight, maxPhi: 1.0, items: commitWalkHits }] : []),
+        ...(translationHits.length ? [{ id: 'translation', weight: 0.45, maxPhi: 1.15, items: translationHits }] : []),
+        ...(codeLsaHits.length ? [{ id: 'code_lsa', weight: 0.75, maxPhi: 1.25, items: codeLsaHits }] : []),
+        ...(sharedStructural.couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: sharedStructural.couplingList }] : []),
+      ];
+      if (lists.every((c) => c.items.length === 0)) {
+        const cent = computeCentrality(allowTests ? allowedSet : new Set([...allowedSet].filter(allowPath)), allowedEdges);
+        if (cent.length) lists.push({ id: 'centrality', weight: 1, items: cent });
+      }
+      const phaseFused = fusePhaseChannels(lists);
+      const stage1Sorted = phaseFused.ranked
+        .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
+        .sort((a, b) => (tierMap.get(a.path) === 1 ? 1 : 2) - (tierMap.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+      const allChannels = {
+        entity: [...tier1, ...tier2],
+        bm25f: effectiveLexical,
+        ccae: ccaeResult.hits,
+        stem: stems,
+        resolver: fileGraph.resolver,
+        pagerank: fileGraph.pagerank,
+        directional: sharedStructural.directionalHits,
+        commit_ir: commitHits,
+        commit_walk: commitWalkHits,
+        translation: translationHits,
+        code_lsa: codeLsaHits,
+        coupling: sharedStructural.couplingList,
+      };
+      v5Result = {
+        mode: 'v5',
+        qTerms,
+        qTermInfo: queryWeightInfo,
+        intent,
+        lists,
+        allChannels,
+        stage1Sorted,
+        phaseContribs: phaseFused.phaseContribs ?? new Map(),
+        tierMap,
+        tier1Paths,
+        entities,
+        ...histMeta,
+      };
+    }
+
+    let v4Result = null;
+    if (needV4) {
+      const v4FeedbackInput = intent === 'docs' ? primary : nonMeta(primary);
+      const v4TopPaths = new Set(v4FeedbackInput.slice(0, 5).map(({ path }) => path));
+      const v4DirectLexMatch = (hasScope && stems.length > 0) || (v4TopPaths.size > 0 && (
+        stems.slice(0, 5).some(({ path }) => v4TopPaths.has(path))
+        || fileGraph.resolver.slice(0, 5).some(({ path }) => v4TopPaths.has(path))
+      ));
+      const expansionSchedule = selectiveExpansionWeights(lexicalNqc(v4FeedbackInput), {
+        top1Probability: null,
+        top1Margin: computeTop1Margin(v4FeedbackInput),
+        hasScope,
+        directLexMatch: v4DirectLexMatch,
+      });
+      let v4Primary = primary;
+      let expanded = false;
+      if (!exactAnchor && expansionSchedule.prfWeight > 0 && v4FeedbackInput.length >= 2 && v4FeedbackInput[0].score > 0) {
+        const bareSymbol = entities.anchors.size > 0 && fieldQueryTerms(query).length <= 1;
+        if (!bareSymbol) {
+          const sources = feedbackSources(v4FeedbackInput, allowedEdges, allowedSet.size);
+          if (sources.length) {
+            const sourceRows = sources.map((s) => staticCtx.ftsRowByPath.get(s.path)).filter(Boolean);
+            const filesMap = collectFileTerms(sourceRows);
+            const termsMap = new Map();
+            for (const counts of filesMap.values()) {
+              for (const t of counts.keys()) {
+                if (!termsMap.has(t)) {
+                  termsMap.set(t, { df: staticCtx.termDf.get(t) ?? 0, cf: staticCtx.termCf.get(t) ?? 0 });
+                }
+              }
+            }
+            const expansion = scoreTerms(
+              query,
+              sources,
+              { documents: allowedSet.size, files: filesMap, terms: termsMap },
+              'bo1',
+              expansionSchedule.prfWeight,
+            );
+            if (expansion.length) {
+              const expChannels = expansion.map(({ term }) => staticCtx.scoreFieldSubset(
+                fieldQueryTokenRoles(term),
+                staticCtx.ALL_FIELD_INDICES,
+                { allowedSet, limit: 200 },
+              ));
+              v4Primary = interpolate(primary, expansion, expChannels).filter(({ path }) => allowPath(path));
+              expanded = true;
+            }
+          }
+        }
+      }
+      const v4EffectiveLexical = expanded
+        ? buildEffectiveLexical(v4Primary, walkIntent, cohesionDirsBase, tier1Paths)
+        : effectiveLexical;
+      const v4Structural = expanded ? buildCouplingAndDirectional(v4EffectiveLexical) : sharedStructural;
+      const v4CommitWalkHits = commitSeeds.length
+        ? runCommitWalk(checkpoint.commitCsr, commitSeeds, { allowPath, limit: STAGE1_CAPS.commit_walk })
+        : [];
+      const v4CommitWalkWeight = (exactAnchor || (v4DirectLexMatch && computeTop1Margin(v4EffectiveLexical) >= 0.30)) ? 0.25 : 0.65;
+      const v4Lists = [
+        ...(tier1.length ? [{ id: 'entity', qppId: 'entity', weight: 3, items: tier1 }] : []),
+        ...(tier2.length ? [{ id: 'entity', qppId: tier1.length ? 'entity_tier2' : 'entity', weight: 0.35, items: tier2 }] : []),
+        ...(v4EffectiveLexical.length ? [{ id: 'bm25f', weight: 2.35, items: v4EffectiveLexical }] : []),
+        ...(stems.length ? [{ id: 'stem', weight: hasScope ? 1.6 : 0.70, items: stems }] : []),
+        ...(fileGraph.resolver.length ? [{ id: 'resolver', weight: 0.65, items: fileGraph.resolver }] : []),
+        ...(fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
+        ...(v4Structural.directionalHits.length ? [{ id: 'directional', weight: 0.9, maxPhi: 1.0, items: v4Structural.directionalHits }] : []),
+        ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
+        ...(v4CommitWalkHits.length ? [{ id: 'commit_walk', weight: v4CommitWalkWeight, maxPhi: 1.0, items: v4CommitWalkHits }] : []),
+        ...(translationHits.length ? [{ id: 'translation', weight: 0.45, maxPhi: 1.15, items: translationHits }] : []),
+        ...(v4Structural.couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: v4Structural.couplingList }] : []),
+      ];
+      if (v4Lists.every((c) => c.items.length === 0)) {
+        const cent = computeCentrality(allowTests ? allowedSet : new Set([...allowedSet].filter(allowPath)), allowedEdges);
+        if (cent.length) v4Lists.push({ id: 'centrality', weight: 1, items: cent });
+      }
+      const v4QppFused = fuseQppChannels(v4Lists);
+      const v4Stage1Sorted = v4QppFused.ranked
+        .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
+        .sort((a, b) => (tierMap.get(a.path) === 1 ? 1 : 2) - (tierMap.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+      const v4AllChannels = {
+        entity: [...tier1, ...tier2],
+        bm25f: v4EffectiveLexical,
+        stem: stems,
+        resolver: fileGraph.resolver,
+        pagerank: fileGraph.pagerank,
+        directional: v4Structural.directionalHits,
+        commit_ir: commitHits,
+        commit_walk: v4CommitWalkHits,
+        translation: translationHits,
+        coupling: v4Structural.couplingList,
+      };
+      v4Result = {
+        mode: 'v4',
+        qTerms,
+        qTermInfo: queryWeightInfo,
+        intent,
+        lists: v4Lists,
+        allChannels: v4AllChannels,
+        stage1Sorted: v4Stage1Sorted,
+        phaseContribs: new Map(),
+        tierMap,
+        tier1Paths,
+        entities,
+        ...histMeta,
+      };
+    }
+
+    if (mode === 'both') return { v4: v4Result, v5: v5Result };
+    return mode === 'v4' ? v4Result : v5Result;
   };
 }

@@ -16,7 +16,7 @@ const EXPANSION_WEIGHT = 0.3;
 const byScore = (a, b) => b.score - a.score || cmp(a.path, b.path);
 const round = (value) => Math.round(value * 1e6) / 1e6;
 
-function feedbackSources(ranking, edges, documents, precomputedIncoming = null) {
+export function feedbackSources(ranking, edges, documents, precomputedIncoming = null) {
   const paths = new Set(ranking.map(({ path }) => path));
   const incoming = precomputedIncoming ?? (() => {
     const map = new Map();
@@ -40,7 +40,7 @@ function bo1(tf, collectionFrequency, documents) {
   return tf * Math.log2(1 + 1 / lambda) + Math.log2(1 + lambda);
 }
 
-function scoreTerms(task, sources, evidence, method, expansionWeight = EXPANSION_WEIGHT) {
+export function scoreTerms(task, sources, evidence, method, expansionWeight = EXPANSION_WEIGHT) {
   const original = new Set(fieldQueryTerms(task));
   const candidates = new Map();
   for (const { path, score } of sources) {
@@ -67,7 +67,7 @@ function scoreTerms(task, sources, evidence, method, expansionWeight = EXPANSION
   }));
 }
 
-function interpolate(original, expansion, channels) {
+export function interpolate(original, expansion, channels) {
   const rows = new Map();
   function add(ranking, weight, signal) {
     const best = ranking.reduce((score, row) => Math.max(score, row.score), 0);

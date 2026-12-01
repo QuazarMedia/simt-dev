@@ -7,7 +7,12 @@ import { readSqliteRows } from '../index/persist.mjs';
 import { cmp } from '../util/sort.mjs';
 
 export const CONFORMAL_STATE_KEY = 'conformal_v4';
+export const CONFORMAL_V5_STATE_KEY = 'conformal_v5';
 export const DEFAULT_CONFORMAL_ALPHA = 0.1;
+
+export function conformalKeyForMode(mode = 'v4') {
+  return mode === 'v5' ? CONFORMAL_V5_STATE_KEY : CONFORMAL_STATE_KEY;
+}
 
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
@@ -151,19 +156,26 @@ export function conformalPredictionSet(ranked, conformalState) {
 /**
  * Load persisted split-conformal state decoupled from GAM adoption (`eta = 0` still
  * supplies valid CORD conformal sets when `sampleCount >= 10` and `top1Ece <= 0.05`).
+ * Reads `conformal_v5` for `mode: 'v5'` (falling back to `conformal_v4` on older caches)
+ * and `conformal_v4` strictly for `mode: 'v4'`.
  */
-export async function readConformalState(root) {
+export async function readConformalState(root, { mode = 'v4' } = {}) {
   if (!root) return null;
+  const keys = mode === 'v5'
+    ? [CONFORMAL_V5_STATE_KEY, 'ranker_adoption_v5', CONFORMAL_STATE_KEY, 'ranker_adoption_v4']
+    : [CONFORMAL_STATE_KEY, 'ranker_adoption_v4'];
+  const placeholders = keys.map(() => '?').join(', ');
   const { rows, error } = await readSqliteRows(
     root,
-    'select key, value from learning_state where key in (?, ?)',
-    [CONFORMAL_STATE_KEY, 'ranker_adoption_v4'],
+    `select key, value from learning_state where key in (${placeholders})`,
+    keys,
     { legacySql: null },
   );
   if (error || !rows?.length) return null;
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
-  const rawConf = byKey.get(CONFORMAL_STATE_KEY);
-  const rawAdopt = byKey.get('ranker_adoption_v4');
+  const useV5 = mode === 'v5' && byKey.has(CONFORMAL_V5_STATE_KEY);
+  const rawConf = useV5 ? byKey.get(CONFORMAL_V5_STATE_KEY) : byKey.get(CONFORMAL_STATE_KEY);
+  const rawAdopt = useV5 ? byKey.get('ranker_adoption_v5') : byKey.get('ranker_adoption_v4');
   if (!rawConf) return null;
   try {
     const conf = JSON.parse(rawConf);

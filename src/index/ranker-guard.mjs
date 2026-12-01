@@ -309,13 +309,15 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
 }
 
 /**
- * Coalesce `change_grammar`, `calibration_v4`, and `ranker_v4` reads into a single
+ * Coalesce `change_grammar`, calibration, and ranker reads into a single
  * SQLite connection when not already preloaded by the caller.
+ * Supports mode-isolated `v4` (`*_v4`) and `v5` (`*_v5`, with fallback to `*_v4`).
  */
 export async function readRankerSupportBatch(root, {
   needGrammar = false,
   needCalibration = false,
   needRanker = false,
+  mode = 'v4',
 } = {}) {
   const empty = { grammar: [], calibration: null, ranker: null };
   if (!root || (!needGrammar && !needCalibration && !needRanker)) return empty;
@@ -336,15 +338,21 @@ export async function readRankerSupportBatch(root, {
     let ranker = null;
     if (needCalibration || needRanker) {
       try {
+        const keys = mode === 'v5'
+          ? [
+            'calibration_v5', 'cal_adoption_v5', 'ranker_adoption_v5', 'ranker_v5',
+            'calibration_v4', 'cal_adoption_v4', 'ranker_adoption_v4', 'ranker_v4',
+          ]
+          : ['calibration_v4', 'cal_adoption_v4', 'ranker_adoption_v4', 'ranker_v4'];
+        const placeholders = keys.map(() => '?').join(', ');
         const rows = db.prepare(
-          "select key, value from learning_state where key in ('calibration_v4', 'cal_adoption_v4', 'ranker_adoption_v4', 'ranker_v4')",
-        ).all();
+          `select key, value from learning_state where key in (${placeholders})`,
+        ).all(...keys);
         const byKey = new Map(rows.map((r) => [r.key, r.value]));
-        const rawAdoption = byKey.get('ranker_adoption_v4');
-        const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
         if (needCalibration) {
-          const rawCal = byKey.get('calibration_v4');
-          const rawCalAdoption = byKey.get('cal_adoption_v4');
+          const useV5Cal = mode === 'v5' && byKey.has('calibration_v5');
+          const rawCal = useV5Cal ? byKey.get('calibration_v5') : byKey.get('calibration_v4');
+          const rawCalAdoption = useV5Cal ? byKey.get('cal_adoption_v5') : byKey.get('cal_adoption_v4');
           if (rawCal) {
             const model = JSON.parse(rawCal);
             const calAdoption = rawCalAdoption ? JSON.parse(rawCalAdoption) : null;
@@ -355,7 +363,10 @@ export async function readRankerSupportBatch(root, {
           }
         }
         if (needRanker) {
-          const rawModel = byKey.get('ranker_v4');
+          const useV5Ranker = mode === 'v5' && (byKey.has('ranker_v5') || byKey.has('ranker_adoption_v5'));
+          const rawAdoption = useV5Ranker ? byKey.get('ranker_adoption_v5') : byKey.get('ranker_adoption_v4');
+          const rawModel = useV5Ranker ? byKey.get('ranker_v5') : byKey.get('ranker_v4');
+          const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
           const model = rawModel ? JSON.parse(rawModel) : null;
           if (adoption || model) {
             ranker = {

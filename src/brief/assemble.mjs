@@ -311,7 +311,7 @@ export async function assembleBrief({
     isV3 && searching ? searchFtsBm25FBundle(root, task, {
       fields: useDocExpansion ? BM25F_FIELDS : V3_BM25F_FIELDS,
     }).catch(() => null) : null,
-    useConformal && searching ? readConformalState(root) : null,
+    useConformal && searching ? readConformalState(root, { mode: retrieval === 'v5' ? 'v5' : 'v4' }) : null,
   ]);
   if (graph.cold) {
     return { cold: true, broken: graph.broken === true, indexError: graph.indexError ?? null };

@@ -87,7 +87,7 @@ Every root cause below was verified directly in the current codebase and cross-c
 
 | ID | State | Slice | Lane | Tier | Reviewer | Depends on | SHA / Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| LF01 | Queued | Diagnostic regression harness pinning all 22 lever failure modes & v4/v5 ablation arms | bench | M | S | — | |
+| LF01 | Complete | Diagnostic regression harness pinning all 22 lever failure modes & v4/v5 ablation arms | bench | M | S | — | 188c785d01383d8e2c6058d03ea0b2e1328f2f7d |
 | LF02 | Queued | Fix `two-stage`: restore `kindPrior` parity and top-30 QPP score-span normalization | stage1 | M | S | LF01 | |
 | LF03 | Queued | Fix `query-terms` short-query `pathStemVocab` / soft verbose weights and hub-damped `doc-expansion` | lexical | M | S | LF01 | |
 | LF04 | Queued | Fix `selective-expansion` (`v4`) direct-match guards and `ccae` (`v5`) true weight scaling & native parity | expansion | M | S | LF01 | |

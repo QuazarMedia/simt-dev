@@ -491,15 +491,27 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
           const rankerArg = options.unconditional && basePreloaded.ranker
             ? { ...basePreloaded.ranker, adopted: true }
             : basePreloaded.ranker;
-          return {
-            ranking: (await rankMapV2(fresh, graph, task.prompt, {
-              ...effectiveOpts,
-              preloadedBundle,
-              calibration: calArg,
-              ranker: rankerArg,
-              grammarRows: basePreloaded.grammarRows,
-            })).ranked.map(({ path }) => path),
-          };
+          const mapRes = await rankMapV2(fresh, graph, task.prompt, {
+            ...effectiveOpts,
+            preloadedBundle,
+            calibration: calArg,
+            ranker: rankerArg,
+            grammarRows: basePreloaded.grammarRows,
+            ...(isV4Suite ? { explain: true } : {}),
+          });
+          const ranking = mapRes.ranked.map(({ path }) => path);
+          if (!isV4Suite) return { ranking };
+          const channelLogOdds = {};
+          for (const entry of (mapRes.evidence ?? []).slice(0, 10)) {
+            const ch = {};
+            for (const key of Object.keys(entry.channels ?? {}).sort()) {
+              const info = entry.channels[key];
+              const val = info?.contrib ?? info?.nats ?? info?.score ?? (info?.rank ? 1 / info.rank : 0);
+              if (Number.isFinite(val)) ch[key] = Math.round(val * 1e6) / 1e6;
+            }
+            channelLogOdds[entry.path] = ch;
+          }
+          return { ranking, channelLogOdds };
         });
       }
 

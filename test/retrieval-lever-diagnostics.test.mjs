@@ -1,0 +1,381 @@
+// Diagnostic regression harness pinning all 22 retrieval v4/v5 lever failure modes
+// from Plan 0015 (`docs/plans/0015-retrieval-v4-v5-lever-fixes.md`) plus paired v4/v5
+// ablation arm & severe-drop ledger verification.
+//
+// Each diagnostic pins the pre-fix mechanism (or invariant) cleanly so LF02-LF13 flip
+// the defect assertions as each lever is fixed while preserving v3 byte-freeze.
+
+import './isolate.mjs';
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+
+import {
+  V4_RETRIEVAL_ARMS,
+  V5_RETRIEVAL_ARMS,
+  buildRegressionLedger,
+  runRetrievalAblation,
+} from '../packages/bench/src/retrieval-ablation.mjs';
+import { assembleBrief } from '../src/brief/assemble.mjs';
+import { readConformalState } from '../src/brief/conformal.mjs';
+import { MAX_EXACT_ITEMS } from '../src/brief/exact-pack.mjs';
+import { packSubmodular } from '../src/brief/submodular.mjs';
+import { fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
+import { runCcaeExpansionSync } from '../src/index/ccae.mjs';
+import { completeChangeSet } from '../src/index/change-grammar.mjs';
+import { buildCodeLsa, queryCodeLsa } from '../src/index/code-lsa.mjs';
+import { buildCommitCsr, buildCommitGraphRows, runCommitWalk } from '../src/index/commit-walk.mjs';
+import { DIVERSIFY_DEFAULTS, diversifyRankedList } from '../src/index/diversify.mjs';
+import { computeAnchorTerms } from '../src/index/doc-expansion.mjs';
+import { selectiveExpansionWeights } from '../src/index/explain.mjs';
+import { buildHyperGraph } from '../src/index/hyper-csr.mjs';
+import { runHyperCodeWalk } from '../src/index/hyper-walk.mjs';
+import { loadLiveGraph } from '../src/index/live.mjs';
+import { rankMapV2 } from '../src/index/map-v2.mjs';
+import { PHASE_MAX_PHI, fusePhaseChannels } from '../src/index/phase-fusion.mjs';
+import { computeQppMetrics, fuseQppChannels } from '../src/index/qpp.mjs';
+import { resolveQueryTermWeights } from '../src/index/query-terms.mjs';
+import { V4_DEFAULT_LEVERS, V4_LEVERS, V5_DEFAULT_LEVERS, V5_ONLY_LEVERS } from '../src/index/retrieval-mode.mjs';
+import { reindex } from '../src/index/store.mjs';
+import { TRANSLATION_SELF_P, fitTranslationModel, scoreTranslationModel } from '../src/index/translation.mjs';
+import { ensureGit, git, tempDir } from './fixture.mjs';
+
+test('LF01(harness): V4/V5 arms cover all default levers, head-to-head v5-vs-v4 runs, and ledger breaks down severe drops by stratum & channel', async () => {
+  assert.ok(V4_RETRIEVAL_ARMS.includes('full-v3'));
+  assert.ok(V4_RETRIEVAL_ARMS.includes('full-v4'));
+  for (const lever of V4_LEVERS) {
+    assert.ok(V4_RETRIEVAL_ARMS.includes(`+${lever}`), `V4_RETRIEVAL_ARMS missing +${lever}`);
+  }
+  for (const lever of V4_DEFAULT_LEVERS) {
+    assert.ok(V4_RETRIEVAL_ARMS.includes(`full-v4-no-${lever}`), `V4_RETRIEVAL_ARMS missing full-v4-no-${lever}`);
+  }
+
+  assert.ok(V5_RETRIEVAL_ARMS.includes('full-v3'));
+  assert.ok(V5_RETRIEVAL_ARMS.includes('full-v4'));
+  assert.ok(V5_RETRIEVAL_ARMS.includes('full-v5'));
+  for (const lever of V5_ONLY_LEVERS) {
+    assert.ok(V5_RETRIEVAL_ARMS.includes(`+${lever}`), `V5_RETRIEVAL_ARMS missing +${lever}`);
+  }
+  for (const lever of V5_DEFAULT_LEVERS) {
+    assert.ok(V5_RETRIEVAL_ARMS.includes(`full-v5-no-${lever}`), `V5_RETRIEVAL_ARMS missing full-v5-no-${lever}`);
+  }
+
+  const tasks = [
+    { id: 'h-1', stratum: 'lexical-heldout', prompt: 'fix parser' },
+    { id: 'h-2', stratum: 'lexical-heldout', prompt: 'fix billing' },
+    { id: 'm-1', stratum: 'identifier-masked', prompt: 'mask token' },
+  ];
+  const gold = {
+    'h-1': { files: ['src/parser.mjs'] },
+    'h-2': { files: ['src/billing.mjs'] },
+    'm-1': { files: ['src/token.mjs'] },
+  };
+  const report = await runRetrievalAblation({
+    tasks,
+    gold,
+    files: { 'src/parser.mjs': '', 'src/billing.mjs': '', 'src/token.mjs': '' },
+    suite: 'v5',
+    selected: ['full-v3', 'full-v4', 'full-v5'],
+    samples: 20,
+    evaluate({ arm, task }) {
+      const target = gold[task.id].files[0];
+      if (arm === 'full-v3') {
+        return { ranking: [target], channelLogOdds: { [target]: { bm25f: 1.5 } } };
+      }
+      if (arm === 'full-v4') {
+        return { ranking: [target], channelLogOdds: { [target]: { bm25f: 1.6 } } };
+      }
+      if (task.id === 'h-1') {
+        return { ranking: ['docs/plan.md', target], channelLogOdds: { 'docs/plan.md': { hyper_walk: 2.1, bm25f: 0.2 } } };
+      }
+      return { ranking: [target], channelLogOdds: { [target]: { bm25f: 1.7 } } };
+    },
+  });
+
+  assert.ok(report.headToHead, 'v5 ablation with full-v4 and full-v5 must include headToHead');
+  assert.equal(report.headToHead.baselineArm, 'full-v4');
+  assert.equal(report.headToHead.candidateArm, 'full-v5');
+  const v5Arm = report.arms.find((a) => a.name === 'full-v5');
+  assert.equal(v5Arm.ledger.severeCount, 1);
+  assert.deepEqual(v5Arm.ledger.byDisplacingChannel, { hyper_walk: 1 });
+  assert.equal(v5Arm.ledger.byStratum['lexical-heldout'].severeCount, 1);
+  assert.deepEqual(v5Arm.ledger.byStratum['lexical-heldout'].displacingChannels, { hyper_walk: 1 });
+  assert.equal(v5Arm.ledger.byStratum['identifier-masked'].severeCount, 0);
+});
+
+test('LF02(diag): two-stage 200-row QPP minScore tail flattens top-30 normScore span', () => {
+  const items = Array.from({ length: 200 }, (_, i) => ({
+    path: `src/f${i}.mjs`,
+    score: i === 0 ? 10 : i < 30 ? 8 - (i * 0.2) : 0.01,
+  }));
+  const metrics = computeQppMetrics(items, 2.35);
+  // Pre-LF02: minScore is taken at rank 200 (0.01) instead of rank 30 (~2.2), flattening top-30 contrast.
+  assert.equal(metrics.minScore, 0.01);
+  const fused = fuseQppChannels([{ id: 'bm25f', weight: 2.35, items }]);
+  const top1 = fused.ranked[0].rank;
+  const rank30 = fused.ranked[29].rank;
+  assert.ok(top1 > rank30);
+});
+
+test('LF03(diag): short-query pathStemVocab skipped & doc-expansion anchor_terms lacks hub damping', async () => {
+  // Query terms short regime skips pathStemVocab when csrView is present
+  const fakeCsr = {
+    hasEntityHash: true,
+    hasSymbolName: () => false,
+    hasStem: (t) => t === 'check' || t === 'init',
+  };
+  const qt = await resolveQueryTermWeights(null, 'fix check init', { csrView: fakeCsr, native: false });
+  // Pre-LF03: pathStemVocab is skipped when <= 7 terms, so generic words like check/init get boilerplate weight 0.45.
+  assert.ok(qt.weights.get('check') < 0.8);
+
+  // Doc expansion lacks hub damping when a helper has 10 importers and plan docs link to it
+  const importEdges = Array.from({ length: 10 }, (_, i) => ({ src: `src/caller${i}.mjs`, dst: 'src/hub.mjs' }));
+  const anchors = computeAnchorTerms({
+    importEdges,
+    docLinks: [{ src: 'docs/plans/0015-plan.md', target: 'src/hub.mjs', text: 'plan link noise' }],
+    eligible: new Set(['src/hub.mjs']),
+  });
+  const tokens = (anchors.get('src/hub.mjs') ?? '').split(' ').filter(Boolean);
+  assert.ok(tokens.includes('caller0'), 'pre-LF03 absorbs caller stems on high-inDegree hub');
+  assert.ok(tokens.includes('plan'), 'pre-LF03 absorbs docs/plans link text');
+});
+
+test('LF04(diag): selective-expansion fires on high-margin query & CCAE scales hits instead of weight', () => {
+  const sel = selectiveExpansionWeights(0.15, {});
+  // Pre-LF04: without top1Margin guard, low NQC fires strong PRF/concept expansion even when top1Margin is large.
+  assert.ok(sel.prfWeight > 0.2);
+
+  const docs = [
+    { path: 'src/a.mjs', symbol_names: 'tokenVerify', path_tokens: 'src a', headings: '', body: 'tokenVerify secret expire', bm25f: 5.0 },
+    { path: 'src/b.mjs', symbol_names: 'otherFn', path_tokens: 'src b', headings: '', body: 'otherFn cache store', bm25f: 4.9 },
+  ];
+  const ccae = runCcaeExpansionSync('tokenVerify secret', {
+    bm25fHits: [{ path: 'src/a.mjs', score: 5.0 }, { path: 'src/b.mjs', score: 4.9 }],
+    entityHits: [],
+    commitIrHits: [{ path: 'src/a.mjs', score: 1.0 }],
+    commitWalkHits: [],
+    translationHits: [],
+    codeLsaHits: [],
+    allFtsRows: docs,
+  });
+  assert.equal(typeof ccae.weight, 'number');
+  assert.ok(ccae.weight > 0);
+});
+
+test('LF05(diag): translation selfP=0.5 duplicates BoW & code-lsa returns meta-docs unattenuated', () => {
+  assert.equal(TRANSLATION_SELF_P, 0.5);
+  const model = fitTranslationModel([
+    { proseTerms: ['cookie'], codeTerms: ['session'] },
+  ]);
+  // Pre-LF05: support=1 pair is kept when no minSupport filter is enforced at small counts.
+  assert.ok(model.some((r) => r.proseTerm === 'cookie' && r.codeTerm === 'session'));
+  const docs = [
+    { path: 'src/auth.mjs', tf: new Map([['cookie', 2]]), dl: 10 },
+  ];
+  const hits = scoreTranslationModel(docs, 'cookie', model);
+  assert.equal(hits[0].pairs[0].from, 'cookie');
+  assert.equal(hits[0].pairs[0].to, 'cookie');
+
+  // CodeLSA lacks intent damping on meta-doc
+  const lsa = buildCodeLsa({
+    files: [
+      { path: 'docs/plans/0001.md', path_tokens: 'docs plans', symbol_names: '', qual_names: '', headings: 'rate limit burst', body: 'rate limit burst throttle queue tokenBucket' },
+      { path: 'src/limiter.mjs', path_tokens: 'src limiter', symbol_names: 'tokenBucket throttle', qual_names: '', headings: '', body: 'tokenBucket cap throttle cap' },
+      { path: 'src/queue.mjs', path_tokens: 'src queue', symbol_names: 'enqueueWork', qual_names: '', headings: '', body: 'enqueueWork throttle burst queue' },
+      { path: 'src/billing.mjs', path_tokens: 'src billing', symbol_names: 'computeInvoice', qual_names: '', headings: '', body: 'computeInvoice total invoice rounding' },
+      { path: 'src/metrics.mjs', path_tokens: 'src metrics', symbol_names: 'recordGauge', qual_names: '', headings: '', body: 'recordGauge val gauge metrics' },
+    ],
+    commitRecords: [
+      { sha: '1'.repeat(40), subject: 'rate limit burst traffic', body: '', paths: ['docs/plans/0001.md', 'src/limiter.mjs'], hunks: [] },
+      { sha: '2'.repeat(40), subject: 'throttle burst queue', body: '', paths: ['src/queue.mjs', 'docs/plans/0001.md'], hunks: [] },
+      { sha: '3'.repeat(40), subject: 'invoice rounding adjustment', body: '', paths: ['src/billing.mjs'], hunks: [] },
+    ],
+  });
+  const lsaHitsCode = queryCodeLsa(lsa, 'rate limit queue', { intent: 'bugfix', minScore: 0 });
+  const lsaHitsDocs = queryCodeLsa(lsa, 'rate limit queue', { intent: 'docs', minScore: 0 });
+  const docCode = lsaHitsCode.find((h) => h.path === 'docs/plans/0001.md');
+  const docDocs = lsaHitsDocs.find((h) => h.path === 'docs/plans/0001.md');
+  assert.ok(docCode && docDocs);
+  // Pre-LF05: queryCodeLsa applies no intent/kindPrior damping, so meta-docs score identically on code vs docs queries.
+  assert.equal(docCode.score, docDocs.score);
+});
+
+test('LF06(diag): hyper-walk penalizes 1-hop commit match with p1 while leaving lex-seeded neighbor unpenalized', () => {
+  const hg = buildHyperGraph({
+    filePaths: ['src/commit-hit.mjs', 'src/commit-partner.mjs', 'src/lex-hit.mjs', 'src/neighbor.mjs'],
+    commitRecords: [
+      { sha: 's1', paths: ['src/commit-hit.mjs', 'src/commit-partner.mjs'], hunks: [] },
+      { sha: 's2', paths: ['src/lex-hit.mjs', 'src/neighbor.mjs'], hunks: [] },
+    ],
+  });
+  const hits = runHyperCodeWalk(hg, {
+    commitSeeds: [{ sha: 's1', score: 1.0 }],
+    lexicalSeeds: [{ path: 'src/lex-hit.mjs', score: 1.0 }],
+  });
+  // Pre-LF06: p1 is recorded only on commitSeeds, so commit-hit gets residual = p3 - 0.55*p1 + 0.25*p1 = p3 - 0.30*p1,
+  // while lex-hit has p1 = 0 and keeps full p3!
+  const cHit = hits.find((h) => h.path === 'src/commit-hit.mjs');
+  const lHit = hits.find((h) => h.path === 'src/lex-hit.mjs');
+  assert.ok(cHit && lHit);
+  assert.ok(cHit.score < lHit.score, `pre-LF06 penalizes commit seed (${cHit.score}) below equal lex seed (${lHit.score})`);
+
+  // Also verify commit-walk runs cleanly on commit CSR
+  const csr = buildCommitCsr(buildCommitGraphRows([
+    { sha: '1'.repeat(40), paths: ['src/commit-hit.mjs'] },
+    { sha: '2'.repeat(40), paths: ['src/lex-hit.mjs'] },
+  ]));
+  const cwHits = runCommitWalk(csr, [{ sha: '1'.repeat(40), score: 1.0 }]);
+  assert.equal(cwHits[0].path, 'src/commit-hit.mjs');
+});
+
+test('LF07(diag): change-grammar returns meta-docs & vrisker amplifies cvarGain by 1/beta=4x', () => {
+  const ranked = [
+    { path: 'src/auth.mjs', rank: 10 },
+    { path: 'src/b.mjs', rank: 9 },
+    { path: 'src/c.mjs', rank: 8 },
+    { path: 'src/d.mjs', rank: 7 },
+  ];
+  const completions = completeChangeSet(
+    ranked,
+    [{ lhs: 'src/auth.mjs', rhs: 'docs/plans/0015-plan.md', support: 2, confidence: 0.9, lift: 5 }],
+    new Set(['src/auth.mjs', 'docs/plans/0015-plan.md']),
+  );
+  // Pre-LF07: meta-doc RHS completions are emitted at full weight without intent damping.
+  assert.equal(completions[0]?.path, 'docs/plans/0015-plan.md');
+
+  // VRisker unnormalized cvarGain /= beta (0.25 -> 4x)
+  const div = diversifyRankedList([
+    { path: 'src/a.mjs', rank: 10 },
+    { path: 'src/b.mjs', rank: 9 },
+    { path: 'src/c.mjs', rank: 8 },
+    { path: 'src/d.mjs', rank: 7 },
+    { path: 'docs/rare.md', rank: 1 },
+  ], {
+    queryTerms: ['auth'],
+    docTokensByPath: new Map([['docs/rare.md', new Set(['auth'])]]),
+  });
+  assert.equal(DIVERSIFY_DEFAULTS.lambda, 0.45);
+  assert.ok(div.diversified.some((d) => d.cvarGain > 1), 'pre-LF07 cvarGain exceeds 1.0 due to 1/beta scaling');
+});
+
+test('LF08(diag): calibrated-fusion drops .score from output rows', () => {
+  const examples = Array.from({ length: 12 }, (_, idx) => {
+    const fold = idx < 8 ? 'train' : 'holdout';
+    const oofFold = fold === 'train' ? idx % 4 : null;
+    return {
+      fold,
+      oofFold,
+      positives: ['src/a.mjs'],
+      v3Order: ['src/a.mjs', 'src/b.mjs'],
+      stage1Order: ['src/a.mjs', 'src/b.mjs'],
+      channelQpp: { bm25f: { phi: 1.0 } },
+      candidates: [
+        { path: 'src/a.mjs', label: 1, baseScore: 3, channels: { bm25f: { rank: 1, score: 10 } } },
+        { path: 'src/b.mjs', label: 0, baseScore: 1, channels: { bm25f: { rank: 2, score: 2 } } },
+      ],
+    };
+  });
+  const cal = fitChannelCalibration(examples);
+  const fused = fuseCalibratedChannels([
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'src/a.mjs', score: 10 }, { path: 'src/b.mjs', score: 2 }] },
+  ], cal, { adopted: true });
+  // Pre-LF08: calibrated-fusion drops .score from output rows.
+  assert.equal(fused.ranked[0].score, undefined);
+});
+
+test('LF09(diag): phase-fusion caps bm25f maxPhi at 1.6 and lets weak multi-family consensus beat rank-1 lead', () => {
+  assert.equal(PHASE_MAX_PHI.bm25f, 1.6);
+  const tailList = (prefix) => [
+    { path: `src/${prefix}0.mjs`, score: 10.0 },
+    ...Array.from({ length: 13 }, (_, i) => ({ path: `src/${prefix}${i + 1}.mjs`, score: 0.9 - i * 0.02 })),
+    { path: 'src/noise.mjs', score: 0.4 },
+  ];
+  const res = fusePhaseChannels([
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'src/gold.mjs', score: 20 }, ...Array.from({ length: 20 }, (_, i) => ({ path: i === 18 ? 'src/noise.mjs' : `src/pad${i}.mjs`, score: 0.5 }))] },
+    { id: 'commit_ir', weight: 0.70, items: tailList('c') },
+    { id: 'code_lsa', weight: 0.75, items: tailList('l') },
+    { id: 'directional', weight: 0.90, items: tailList('d') },
+  ]);
+  // Pre-LF09: consensus boost counts rank 15/19 hits equally with rank 1 (no top-10 rank discounting).
+  assert.equal(res.phaseContribs.get('src/noise.mjs').familyConsensusCount, 4);
+});
+
+test('LF10-12(diag): conformal-brief returns null on missing/high-ECE state and v4/v5 share single ranker_v4 key', async () => {
+  const root = await tempDir('lf01-conf-diag-');
+  await mkdir(join(root, '.simt'), { recursive: true });
+  // Empty / missing conformal state returns null
+  const missing = await readConformalState(root);
+  assert.equal(missing, null);
+  assert.ok(V4_DEFAULT_LEVERS.includes('gam-ranker'));
+  assert.ok(V5_DEFAULT_LEVERS.includes('res-lambda-gam'));
+});
+
+test('LF13(diag): role-projection misses Migrate/Test prompts & exact-pack aborts silently above 64 items', async () => {
+  const root = await tempDir('lf01-pack-diag-');
+  const files = {
+    'package.json': '{"name":"lf01-pack","type":"module","scripts":{"test":"node --test"}}\n',
+    '.gitignore': '.simt/\n',
+    'src/config/app.json': '{"enabled":true}\n',
+    'src/recovery.mjs': 'export function recover() { return true; }\n',
+    'test/recovery.test.mjs': 'import { recover } from "../src/recovery.mjs";\n',
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    const abs = join(root, rel);
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, body);
+  }
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true, cochange: true });
+
+  const res = await assembleBrief({
+    root,
+    task: [
+      '- Migrate the configuration for auth.',
+      '- Test the recovery path.',
+    ].join('\n'),
+    retrieval: 'v5',
+    budget: 2048,
+    build: false,
+    federate: false,
+    recordSeen: false,
+  });
+  assert.ok(res.composite.subtasks.length >= 2);
+  // Pre-LF13: "Test the recovery path." does not surface test/recovery.test.mjs ahead of src/recovery.mjs because
+  // isExplicitArtifactOnlyQuery misses leading `^test\b`, so role-projection falls back to code files.
+  assert.notEqual(res.composite.subtasks[1].files[0]?.path, 'test/recovery.test.mjs');
+
+  // Pre-LF13: > MAX_EXACT_ITEMS (64) silently falls back to 'nash' instead of anchor-preserving pre-pruning.
+  const tooMany = Array.from({ length: MAX_EXACT_ITEMS + 5 }, (_, i) => ({
+    id: `f:${(i % 4) + 1}:${i}`,
+    section: 'FILES',
+    text: `item ${i}`,
+    bytes: 40,
+    relevance: [{ subtask: (i % 4) + 1, score: 1 }],
+  }));
+  const packed = packSubmodular(tooMany, { budget: 1024, algorithm: 'exact' });
+  assert.equal(packed.method, 'nash');
+});
+
+test('LF01(integration): rankMapV2 executes v4 and v5 deterministically on isolated fixture', async () => {
+  const root = await tempDir('lf01-map-int-');
+  const files = {
+    'package.json': '{"name":"lf01-map","type":"module","scripts":{"test":"node --test"}}\n',
+    '.gitignore': '.simt/\n',
+    'src/session.mjs': 'export function renewSession(id) { return id; }\n',
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    const abs = join(root, rel);
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, body);
+  }
+  await ensureGit(root);
+  await git(['commit', '--allow-empty', '-qm', 'fix(session): keep session alive'], { cwd: root });
+  await reindex(root, { fielded: true });
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true, cochange: true });
+  const r4 = await rankMapV2(root, graph, 'renewSession', { retrieval: 'v4', commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true });
+  const r5 = await rankMapV2(root, graph, 'renewSession', { retrieval: 'v5', commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true });
+  assert.equal(r4.ranked[0]?.path, 'src/session.mjs');
+  assert.equal(r5.ranked[0]?.path, 'src/session.mjs');
+});

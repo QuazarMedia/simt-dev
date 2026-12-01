@@ -295,3 +295,32 @@ test('X18(g): verbose query with distilled pruned terms scores commit_ir without
   assert.ok(res.ranked.length > 0, 'verbose query with pruned terms must return ranked hits');
   assert.equal(res.ranked[0].path, 'src/parser.mjs');
 });
+
+test('LF02: +two-stage preserves v3 quadratic kindPrior suppression against meta-doc inflation', async () => {
+  const root = await tempDir('lf02-kind-prior-');
+  const files = {
+    'package.json': '{"name":"lf02-kind-prior","type":"module","scripts":{"test":"node --test"}}\n',
+    '.gitignore': '.simt/\n',
+    'src/session.mjs': 'export function refreshSessionToken(tok) { return tok; }\n',
+    'docs/plans/0001-session.md': '# Plan 0001\n\nrefreshSessionToken refreshSessionToken refreshSessionToken\n',
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    const abs = join(root, rel);
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, body);
+  }
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true, cochange: true });
+  const v3 = await rankMapV2(root, graph, 'fix refreshSessionToken', {
+    retrieval: 'v3', commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, explain: true,
+  });
+  const twoStageOnly = await rankMapV2(root, graph, 'fix refreshSessionToken', {
+    retrieval: 'v4', v4Levers: ['two-stage'], commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, explain: true,
+  });
+  assert.equal(v3.ranked[0].path, 'src/session.mjs');
+  assert.equal(twoStageOnly.ranked[0].path, 'src/session.mjs');
+  const v3Doc = v3.evidence.find((e) => e.path === 'docs/plans/0001-session.md')?.channels?.bm25f?.score ?? 0;
+  const tsDoc = twoStageOnly.evidence.find((e) => e.path === 'docs/plans/0001-session.md')?.channels?.bm25f?.score ?? 0;
+  assert.ok(Math.abs(tsDoc - v3Doc) < 1e-6, `expected meta-doc score parity with v3 (${v3Doc}), got ${tsDoc}`);
+});

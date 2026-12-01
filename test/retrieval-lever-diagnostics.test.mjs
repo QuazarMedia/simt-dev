@@ -104,18 +104,21 @@ test('LF01(harness): V4/V5 arms cover all default levers, head-to-head v5-vs-v4 
   assert.equal(v5Arm.ledger.byStratum['identifier-masked'].severeCount, 0);
 });
 
-test('LF02(diag): two-stage 200-row QPP minScore tail flattens top-30 normScore span', () => {
+test('LF02(fix): two-stage 200-row QPP minScore uses rank-30 tail and preserves top-30 discrimination', () => {
   const items = Array.from({ length: 200 }, (_, i) => ({
     path: `src/f${i}.mjs`,
     score: i === 0 ? 10 : i < 30 ? 8 - (i * 0.2) : 0.01,
   }));
-  const metrics = computeQppMetrics(items, 2.35);
-  // Pre-LF02: minScore is taken at rank 200 (0.01) instead of rank 30 (~2.2), flattening top-30 contrast.
-  assert.equal(metrics.minScore, 0.01);
-  const fused = fuseQppChannels([{ id: 'bm25f', weight: 2.35, items }]);
-  const top1 = fused.ranked[0].rank;
-  const rank30 = fused.ranked[29].rank;
-  assert.ok(top1 > rank30);
+  const metrics200 = computeQppMetrics(items, 2.35);
+  const metrics30 = computeQppMetrics(items.slice(0, 30), 2.35);
+  // Post-LF02: minScore is taken at min(30, N) so rank-31..200 tail never flattens top-30 normScore contrast.
+  assert.equal(metrics200.minScore, metrics30.minScore);
+  assert.ok(Math.abs(metrics200.minScore - 2.2) < 1e-6);
+  const fused200 = fuseQppChannels([{ id: 'bm25f', weight: 2.35, items }]);
+  const fused30 = fuseQppChannels([{ id: 'bm25f', weight: 2.35, items: items.slice(0, 30) }]);
+  assert.equal(fused200.ranked[0].rank, fused30.ranked[0].rank);
+  assert.equal(fused200.ranked[29].rank, fused30.ranked[29].rank);
+  assert.ok(fused200.ranked.length === 200, 'deep tail recall pool remains preserved');
 });
 
 test('LF03(diag): short-query pathStemVocab skipped & doc-expansion anchor_terms lacks hub damping', async () => {

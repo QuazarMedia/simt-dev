@@ -19,7 +19,8 @@ export function computeQppMetrics(items, baseWeight) {
   ));
   const sorted = [...scores].sort((a, b) => b - a);
   const maxScore = sorted[0];
-  const minScore = sorted[sorted.length - 1];
+  const tailLen = Math.min(30, sorted.length);
+  const minScore = sorted[tailLen - 1];
 
   if (sorted.length === 1) {
     const phi = maxScore > 0 ? 1 : 0.25;
@@ -91,7 +92,7 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA } = {}
         ? entry.score
         : 1 / (i + 1);
       const normScore = span > EPS
-        ? (rawScore - metrics.minScore) / span
+        ? clamp(0, 1, (rawScore - metrics.minScore) / span)
         : (items.length === 1 && metrics.maxScore > 0 ? 1 : (metrics.maxScore > 0 ? 0.5 : 0));
       const contrib = metrics.effectiveWeight * (0.7 / (k + i + 1) + 0.3 * normScore);
       fused.set(path, (fused.get(path) ?? 0) + contrib);

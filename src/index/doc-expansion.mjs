@@ -225,12 +225,23 @@ function addAnchorTokens(byTarget, targetPath, rawText) {
   }
 }
 
+const ANCHOR_HUB_INDEGREE = 8;
+
+function isPlanOrReviewDoc(path) {
+  return /(?:^|\/)docs\/(?:plans|reviews)\//i.test(String(path ?? ''));
+}
+
+function isDocTarget(path) {
+  const lower = String(path ?? '').toLowerCase();
+  return /\.(?:md|mdx|rst|txt)$/.test(lower) || /(?:^|\/)docs?\//.test(lower);
+}
+
 /**
  * Compute `anchor_terms` per target path from:
  *  - import binding aliases (`namedImports` / `reexports` local aliases)
- *  - importer filename stems (`import` edges `src -> dst`)
+ *  - importer filename stems (`import` edges `src -> dst`, skipped for hubs >= 8)
  *  - titles of ADRs whose `simt-affects` names the file
- *  - link text of Markdown docs linking to the file
+ *  - link text of Markdown docs linking to the file (excluding plans/reviews on code)
  */
 export function computeAnchorTerms({
   importEdges = [],
@@ -241,12 +252,26 @@ export function computeAnchorTerms({
   eligible = null,
   termDf = null,
   docCount = 0,
+  ownIdentTokensByPath = null,
 } = {}) {
   const byTarget = new Map();
+  const importersByTarget = new Map();
 
   for (const { src, dst } of importEdges) {
     if (!src || !dst || src === dst || (eligible && !eligible.has(dst))) continue;
-    addAnchorTokens(byTarget, dst, fileStem(src));
+    let set = importersByTarget.get(dst);
+    if (!set) {
+      set = new Set();
+      importersByTarget.set(dst, set);
+    }
+    set.add(src);
+  }
+
+  for (const [dst, srcs] of importersByTarget) {
+    if (srcs.size >= ANCHOR_HUB_INDEGREE) continue;
+    for (const src of srcs) {
+      addAnchorTokens(byTarget, dst, fileStem(src));
+    }
   }
 
   for (const [srcPath, bindings] of bindingsByPath) {
@@ -264,15 +289,19 @@ export function computeAnchorTerms({
     addAnchorTokens(byTarget, path, title);
   }
 
-  for (const { target, text } of docLinks) {
+  for (const { src, target, text } of docLinks) {
     if (!target || !text || (eligible && !eligible.has(target))) continue;
+    if (src && isPlanOrReviewDoc(src) && !isDocTarget(target)) continue;
     addAnchorTokens(byTarget, target, text);
   }
 
   const N = Math.max(docCount, eligible?.size ?? 0, 1);
   const out = new Map();
   for (const [path, set] of byTarget) {
+    const ownSet = ownIdentTokensByPath?.get(path) ?? null;
+    const stemTokens = new Set(fieldTokens(fileStem(path)).split(' ').filter(Boolean));
     const filtered = [...set].filter((tok) => {
+      if (ownSet?.has(tok) || stemTokens.has(tok)) return false;
       if (!termDf || N < 16) return true;
       return (termDf.get(tok) ?? 0) <= Math.max(24, Math.floor(N * 0.12));
     });
@@ -281,7 +310,9 @@ export function computeAnchorTerms({
     } else {
       filtered.sort(cmp);
     }
-    if (filtered.length > 0) out.set(path, filtered.slice(0, ANCHOR_TERM_CAP).join(' '));
+    const inDeg = importersByTarget.get(path)?.size ?? 0;
+    const cap = Math.max(4, Math.floor(16 / Math.sqrt(1 + inDeg / 4)));
+    if (filtered.length > 0) out.set(path, filtered.slice(0, Math.min(ANCHOR_TERM_CAP, cap)).join(' '));
   }
   return out;
 }
@@ -543,7 +574,9 @@ export function syncDocExpansionInDb(db, {
   ).all();
 
   const docLinks = [];
-  for (const row of db.prepare('select target, terms as text from doc_anchor_refs').all()) {
+  for (const row of db.prepare(
+    'select s.path as src, dar.target as target, dar.terms as text from doc_anchor_refs dar join sources s on s.id = dar.source_id',
+  ).all()) {
     docLinks.push(row);
   }
 
@@ -560,6 +593,38 @@ export function syncDocExpansionInDb(db, {
     }
   } catch { /* governance tables absent */ }
 
+  const anchorTargetPaths = new Set();
+  for (const { dst } of importEdges) if (dst && eligible.has(dst)) anchorTargetPaths.add(dst);
+  for (const { target } of docLinks) if (target && eligible.has(target)) anchorTargetPaths.add(target);
+  for (const { path } of adrAffects) if (path && eligible.has(path)) anchorTargetPaths.add(path);
+  const anchorOwnIdents = new Map();
+  if (anchorTargetPaths.size > 0) {
+    const rowids = [];
+    const ridToPath = new Map();
+    for (const p of anchorTargetPaths) {
+      const sid = ids.get(p)?.sourceId;
+      if (sid === undefined) continue;
+      const rid = firstFtsRowidBySource.get(sid) ?? existingState.get(sid)?.first_fts_rowid;
+      if (rid) {
+        rowids.push(rid);
+        ridToPath.set(rid, p);
+      }
+    }
+    if (rowids.length > 0) {
+      for (const row of db.prepare(
+        'select rowid, path_tokens, symbol_names from fts where rowid in (select value from json_each(?))',
+      ).all(JSON.stringify(rowids))) {
+        const p = ridToPath.get(row.rowid);
+        if (!p) continue;
+        const set = anchorOwnIdents.get(p) ?? new Set();
+        for (const tok of `${row.path_tokens ?? ''} ${row.symbol_names ?? ''}`.split(/\s+/)) {
+          if (tok) set.add(tok);
+        }
+        anchorOwnIdents.set(p, set);
+      }
+    }
+  }
+
   const anchorMap = computeAnchorTerms({
     importEdges,
     adrAffects,
@@ -567,6 +632,7 @@ export function syncDocExpansionInDb(db, {
     eligible,
     termDf,
     docCount,
+    ownIdentTokensByPath: anchorOwnIdents,
   });
   void incrementalAnchor;
 

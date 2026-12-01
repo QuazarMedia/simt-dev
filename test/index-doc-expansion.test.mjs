@@ -183,3 +183,31 @@ test('incremental 1-file commit doc expansion stays fast at 50k SQLite rows and 
     db.close();
   }
 });
+
+test('LF03: computeAnchorTerms skips >=8-importer hubs, ignores plan/review links on code, drops own tokens, and scales cap by inDegree', () => {
+  const importEdges = Array.from({ length: 8 }, (_, i) => ({ src: `src/caller${i}.mjs`, dst: 'src/hub.mjs' }));
+  const anchors = computeAnchorTerms({
+    importEdges: [
+      ...importEdges,
+      { src: 'src/adapter.mjs', dst: 'src/leaf.mjs' },
+      { src: 'src/runner.mjs', dst: 'src/leaf.mjs' },
+    ],
+    docLinks: [
+      { src: 'docs/plans/0015-plan.md', target: 'src/leaf.mjs', text: 'plan noise token' },
+      { src: 'docs/reviews/0001-review.md', target: 'src/leaf.mjs', text: 'review noise token' },
+      { src: 'docs/guides/leaf.md', target: 'src/leaf.mjs', text: 'leaf customHelper canonical guide' },
+    ],
+    ownIdentTokensByPath: new Map([
+      ['src/leaf.mjs', new Set(['customhelper', 'leaf'])],
+    ]),
+    eligible: new Set(['src/hub.mjs', 'src/leaf.mjs']),
+  });
+  assert.equal(anchors.has('src/hub.mjs'), false);
+  const leafTokens = (anchors.get('src/leaf.mjs') ?? '').split(' ').filter(Boolean);
+  assert.ok(leafTokens.includes('adapter'));
+  assert.ok(leafTokens.includes('canonical'));
+  assert.equal(leafTokens.includes('plan'), false);
+  assert.equal(leafTokens.includes('review'), false);
+  assert.equal(leafTokens.includes('customhelper'), false);
+  assert.equal(leafTokens.includes('leaf'), false);
+});

@@ -89,7 +89,7 @@ Every root cause below was verified directly in the current codebase and cross-c
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | LF01 | Complete | Diagnostic regression harness pinning all 22 lever failure modes & v4/v5 ablation arms | bench | M | S | — | 188c785d01383d8e2c6058d03ea0b2e1328f2f7d |
 | LF02 | Complete | Fix `two-stage`: restore `kindPrior` parity and top-30 QPP score-span normalization | stage1 | M | S | LF01 | 1b06aaa6c7ac3e645df59cc9e093be66e04f8969 |
-| LF03 | Queued | Fix `query-terms` short-query `pathStemVocab` / soft verbose weights and hub-damped `doc-expansion` | lexical | M | S | LF01 | |
+| LF03 | Complete | Fix `query-terms` short-query `pathStemVocab` / soft verbose weights and hub-damped `doc-expansion` | lexical | M | S | LF01 | 075dd7f9dfc3ed44e150001e655934b67655d25d |
 | LF04 | Queued | Fix `selective-expansion` (`v4`) direct-match guards and `ccae` (`v5`) true weight scaling & native parity | expansion | M | S | LF01 | |
 | LF05 | Queued | Fix `translation` cross-vocab shrinkage, `code-lsa` intent damping, and `dense-calibrated` 10-bin fallback | semantic | M | S | LF01 | |
 | LF06 | Queued | Fix `commit-walk` (`v4`) hub damping + head guard and `hyper-walk` (`v5`) `p1` residual & directed `doc_link` | graph | L | S | LF01 | |

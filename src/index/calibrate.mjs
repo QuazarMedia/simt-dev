@@ -1,8 +1,10 @@
 import { cmp } from '../util/sort.mjs';
 import { readSqliteRows } from './persist.mjs';
-import { computeQppMetrics } from './qpp.mjs';
+import { computeQppMetrics, fuseQppChannels } from './qpp.mjs';
+import { pairedBootstrapLower95, recallAtK, reciprocalRank } from './ranker-guard.mjs';
 
 export const CALIBRATION_STATE_KEY = 'calibration_v4';
+export const CALIBRATION_ADOPTION_KEY = 'cal_adoption_v4';
 export const RANKER_ADOPTION_KEY = 'ranker_adoption_v4';
 export const RANK_BIN_EDGES = Object.freeze([1, 2, 3, 5, 8, 12, 20, 35, 80, 200]);
 export const ABSENT_RANK_BIN = RANK_BIN_EDGES.length;
@@ -11,12 +13,43 @@ export const CALIBRATED_CHANNELS = Object.freeze([
   'entity', 'bm25f', 'ccae', 'stem', 'resolver', 'pagerank',
   'directional', 'commit_ir', 'commit_walk', 'translation', 'code_lsa', 'coupling', 'embedding',
 ]);
+export const V4_CALIBRATED_CHANNELS = Object.freeze([
+  'entity', 'bm25f', 'stem', 'resolver', 'pagerank',
+  'directional', 'commit_ir', 'commit_walk', 'translation', 'coupling', 'embedding',
+]);
 
 const PROB_MIN = 1e-4;
 const PROB_MAX = 1 - 1e-4;
+const CORR_SECONDARY_DAMP = 0.5;
+const MARGIN_GAMMA = 1.5;
+const V4_DEFAULT_WEIGHTS = Object.freeze({
+  entity: 3,
+  bm25f: 2.35,
+  ccae: 0.70,
+  stem: 0.70,
+  resolver: 0.65,
+  pagerank: 0.30,
+  directional: 0.90,
+  commit_ir: 0.70,
+  commit_walk: 0.65,
+  translation: 0.45,
+  code_lsa: 0.75,
+  coupling: 0.15,
+  embedding: 1.5,
+});
+const V4_DEFAULT_MAX_PHI = Object.freeze({
+  pagerank: 1.0,
+  directional: 1.0,
+  commit_walk: 1.0,
+  translation: 1.15,
+  code_lsa: 1.25,
+  ccae: 1.0,
+  coupling: 1.0,
+});
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
 const clampProb = (p) => Math.min(PROB_MAX, Math.max(PROB_MIN, p));
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
 const CHANNEL_FAMILIES = Object.freeze({
   entity: 'lex',
@@ -564,8 +597,10 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
   const baseLogit = logit(baseRate);
 
   const channelRanks = new Map();
+  const channelNormScores = new Map();
   const channelWeights = new Map();
   const channelQpp = {};
+  const bestRawScore = new Map();
   const allPaths = new Set();
 
   for (const ch of lists ?? []) {
@@ -573,17 +608,35 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
     const id = ch.id;
     let map = channelRanks.get(id);
     if (!map) { map = new Map(); channelRanks.set(id, map); }
+    let normMap = channelNormScores.get(id);
+    if (!normMap) { normMap = new Map(); channelNormScores.set(id, normMap); }
     const w = Number(ch.weight ?? 1);
     if (w > (channelWeights.get(id) ?? 0)) channelWeights.set(id, w);
-    const qpp = computeQppMetrics(ch.items, ch.weight ?? 1);
+    const qpp = computeQppMetrics(ch.items, w);
     if (!channelQpp[id] || qpp.phi > channelQpp[id].phi) channelQpp[id] = qpp;
+    const span = qpp.maxScore - qpp.minScore;
     for (let idx = 0; idx < ch.items.length; idx += 1) {
-      const path = ch.items[idx]?.path;
+      const entry = ch.items[idx];
+      const path = typeof entry === 'string' ? entry : entry?.path;
       if (!path) continue;
       allPaths.add(path);
+      const rawScore = typeof entry === 'object' && typeof entry?.score === 'number' && Number.isFinite(entry.score)
+        ? entry.score
+        : 1 / (idx + 1);
+      if (typeof entry === 'object' && typeof entry?.score === 'number' && Number.isFinite(entry.score)) {
+        bestRawScore.set(path, Math.max(bestRawScore.get(path) ?? 0, entry.score));
+      }
+      const normScore = span > 1e-9
+        ? clamp01((rawScore - qpp.minScore) / span)
+        : (ch.items.length === 1 && qpp.maxScore > 0 ? 1 : (qpp.maxScore > 0 ? 0.5 : 0));
       const r = idx + 1;
       const prev = map.get(path);
-      if (prev === undefined || r < prev) map.set(path, r);
+      if (prev === undefined || r < prev) {
+        map.set(path, r);
+        normMap.set(path, normScore);
+      } else if (r === prev) {
+        normMap.set(path, Math.max(normMap.get(path) ?? 0, normScore));
+      }
     }
   }
 
@@ -623,6 +676,7 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
     let totalLogit = baseLogit;
     const chContrib = {};
     const fams = new Set();
+    const rawContribs = [];
     for (const id of evalChannels) {
       const curveSet = calibration.curves[id];
       const isCustom = !curveSet && id !== 'embedding';
@@ -638,13 +692,54 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
       const lam = curveSet
         ? (calibration.shrinkage?.[id] ?? 0.5)
         : (isCustom ? (channelWeights.get(id) ?? 1) : (calibration.shrinkage?.[id] ?? 0.5));
-      const nats = round6(lam * (logit(p) - baseLogit));
-      totalLogit += nats;
-      chContrib[id] = { nats, p, rank, qppBucket: bucket, absent: rank === null };
+      const natsRank = lam * (logit(p) - baseLogit);
+      const normScore = rank !== null ? (channelNormScores.get(id)?.get(path) ?? 0.5) : null;
+      const marginNats = normScore !== null ? MARGIN_GAMMA * lam * (normScore - 0.5) : 0;
+      const rawNats = natsRank + marginNats;
+      rawContribs.push({
+        id,
+        family: CHANNEL_FAMILIES[id] ?? null,
+        rawNats,
+        marginNats: round6(marginNats),
+        p,
+        rank,
+        qppBucket: bucket,
+        absent: rank === null,
+      });
     }
+
+    // Within-family correlation damping: strongest positive channel in each family stays at 1.0x,
+    // secondary positive channels in the same family are damped by 0.5x.
+    const bestPositiveByFamily = new Map();
+    for (const item of rawContribs) {
+      if (!item.family || !(item.rawNats > 0)) continue;
+      const cur = bestPositiveByFamily.get(item.family);
+      if (!cur || item.rawNats > cur.rawNats || (item.rawNats === cur.rawNats && cmp(item.id, cur.id) < 0)) {
+        bestPositiveByFamily.set(item.family, item);
+      }
+    }
+
+    for (const item of rawContribs) {
+      const best = item.family ? bestPositiveByFamily.get(item.family) : null;
+      const corrFactor = (best && item.rawNats > 0 && best.id !== item.id) ? CORR_SECONDARY_DAMP : 1.0;
+      const nats = round6(item.rawNats * corrFactor);
+      totalLogit += nats;
+      chContrib[item.id] = {
+        nats,
+        p: item.p,
+        rank: item.rank,
+        qppBucket: item.qppBucket,
+        absent: item.absent,
+        marginNats: item.marginNats,
+        corrFactor,
+      };
+    }
+
+    const score = round6(bestRawScore.get(path) ?? 0);
     const entry = {
       path,
       rank: round6(totalLogit),
+      score,
       prob: round4(sigmoid(totalLogit)),
       baseNats: round6(baseLogit),
       familyCount: fams.size,
@@ -652,7 +747,7 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
       channels: chContrib,
     };
     contributions.set(path, entry);
-    scored.push({ path, rank: entry.rank, prob: entry.prob, familyCount: entry.familyCount, tier1Anchor: entry.tier1Anchor });
+    scored.push({ path, rank: entry.rank, score, prob: entry.prob, familyCount: entry.familyCount, tier1Anchor: entry.tier1Anchor });
   }
 
   scored.sort((a, b) => b.rank - a.rank || cmp(a.path, b.path));
@@ -670,9 +765,104 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
 
   return {
     adopted: true,
-    ranked: scored.map(({ path, rank, prob }) => ({ path, rank, prob })),
+    ranked: scored.map(({ path, rank, score, prob }) => ({ path, rank, score, prob })),
     contributions,
     top1Probability,
+  };
+}
+
+function listsFromExample(ex, allowedChannels) {
+  if (Array.isArray(ex.v4Lists) && ex.v4Lists.length) return ex.v4Lists;
+  const present = new Set();
+  for (const c of ex.candidates ?? []) {
+    for (const id of Object.keys(c.channels ?? {})) {
+      if (!allowedChannels || allowedChannels.has(id)) present.add(id);
+    }
+  }
+  const lists = [];
+  for (const id of [...present].sort(cmp)) {
+    const items = (ex.candidates ?? [])
+      .filter((c) => c.channels?.[id])
+      .sort((a, b) => (a.channels[id].rank ?? 999999) - (b.channels[id].rank ?? 999999) || cmp(a.path, b.path))
+      .map((c) => ({
+        path: c.path,
+        score: Number.isFinite(c.channels[id].score) ? c.channels[id].score : (1 / Math.max(1, c.channels[id].rank ?? 1)),
+      }));
+    if (!items.length) continue;
+    lists.push({
+      id,
+      weight: V4_DEFAULT_WEIGHTS[id] ?? 1,
+      ...(V4_DEFAULT_MAX_PHI[id] !== undefined ? { maxPhi: V4_DEFAULT_MAX_PHI[id] } : {}),
+      items,
+    });
+  }
+  return lists;
+}
+
+/**
+ * Independent held-out adoption guard for `calibrated-fusion` vs `fuseQppChannels`
+ * on the same `v4` channels (`severeDropRate <= 0.015`, `deltaMrrLower95 >= -0.002`, `deltaR10Lower95 >= 0`).
+ */
+export function evaluateCalibrationAdoption(examples, calibration, { channels = null } = {}) {
+  const holdout = (examples ?? []).filter((ex) => ex.fold === 'holdout');
+  if (holdout.length < 5 || !calibration?.curves) {
+    return {
+      adopted: 0,
+      holdoutCount: holdout.length,
+      severeDropRate: 0,
+      deltaMrrMean: 0,
+      deltaMrrLower95: 0,
+      deltaR10Mean: 0,
+      deltaR10Lower95: 0,
+      reason: 'insufficient-holdout',
+    };
+  }
+
+  const allowedSet = Array.isArray(channels) && channels.length
+    ? new Set(channels)
+    : new Set(V4_CALIBRATED_CHANNELS);
+  const dMrr = [];
+  const dR10 = [];
+  let drops = 0;
+
+  for (const ex of holdout) {
+    const positives = ex.positives?.length
+      ? ex.positives
+      : (ex.candidates ?? []).filter((c) => c.label).map((c) => c.path);
+    const lists = listsFromExample(ex, allowedSet);
+    if (!lists.length) {
+      dMrr.push(0);
+      dR10.push(0);
+      continue;
+    }
+    const qppOrder = fuseQppChannels(lists).ranked.map((r) => r.path);
+    const calOrder = fuseCalibratedChannels(lists, calibration, { adopted: true }).ranked.map((r) => r.path);
+    const dm = reciprocalRank(calOrder, positives) - reciprocalRank(qppOrder, positives);
+    const dr = recallAtK(calOrder, positives, 10) - recallAtK(qppOrder, positives, 10);
+    dMrr.push(dm);
+    dR10.push(dr);
+    if (dm <= -0.25) drops += 1;
+  }
+
+  const n = holdout.length;
+  const severeDropRate = round6(drops / n);
+  const deltaMrrMean = round6(dMrr.reduce((a, b) => a + b, 0) / n);
+  const deltaMrrLower95 = pairedBootstrapLower95(dMrr);
+  const deltaR10Mean = round6(dR10.reduce((a, b) => a + b, 0) / n);
+  const deltaR10Lower95 = pairedBootstrapLower95(dR10);
+  const passed = severeDropRate <= 0.015 && deltaMrrLower95 >= -0.002 && deltaR10Lower95 >= 0;
+
+  return {
+    adopted: passed ? 1 : 0,
+    holdoutCount: n,
+    severeDropRate,
+    deltaMrrMean,
+    deltaMrrLower95,
+    deltaR10Mean,
+    deltaR10Lower95,
+    reason: passed
+      ? 'adopted'
+      : (severeDropRate > 0.015 ? 'regression-budget-exceeded' : 'holdout-guard-failed'),
   };
 }
 
@@ -689,19 +879,19 @@ export async function readCalibrationState(root) {
   const { rows, error } = await readSqliteRows(
     root,
     'select key, value from learning_state where key in (?, ?)',
-    [CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY],
+    [CALIBRATION_STATE_KEY, CALIBRATION_ADOPTION_KEY],
     { legacySql: null },
   );
   if (error || !rows?.length) return null;
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
   const rawModel = byKey.get(CALIBRATION_STATE_KEY);
-  const rawAdoption = byKey.get(RANKER_ADOPTION_KEY);
+  const rawAdoption = byKey.get(CALIBRATION_ADOPTION_KEY);
   if (!rawModel) return null;
   try {
     const model = JSON.parse(rawModel);
     const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
     const adopted = adoption ? adoption.adopted === 1 || adoption.adopted === true : Boolean(model.adopted);
-    return { model, adopted };
+    return { model, adopted, adoption };
   } catch {
     return null;
   }

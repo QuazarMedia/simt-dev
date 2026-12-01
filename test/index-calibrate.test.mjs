@@ -6,9 +6,11 @@ import { test } from 'node:test';
 
 import {
   ABSENT_RANK_BIN,
+  CALIBRATION_ADOPTION_KEY,
   CALIBRATION_STATE_KEY,
   RANKER_ADOPTION_KEY,
   cordScaleProbabilities,
+  evaluateCalibrationAdoption,
   expectedCalibrationError,
   fitChannelCalibration,
   fitMonotoneNonIncreasingPav,
@@ -170,4 +172,88 @@ test('unadopted calibration falls back identically to QPP fusion and SQLite stat
     calibration: { model, adopted: true },
   });
   assert.ok(adoptedRes.evidence[0].natsExplain.includes('nats'));
+});
+
+test('LF08: fuseCalibratedChannels preserves continuous score margins, damps duplicate-family channels, preserves .score, and gates independently', async () => {
+  const examples = makeSyntheticExamples(120, 29);
+  const model = fitChannelCalibration(examples, { channels: ['bm25f', 'commit_ir', 'commit_walk', 'stem'] });
+
+  // 1. Score-margin preservation + .score preservation
+  const wideGap = fuseCalibratedChannels([
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'src/a.mjs', score: 20 }, { path: 'src/b.mjs', score: 2 }, { path: 'src/c.mjs', score: 1 }] },
+  ], model, { adopted: true });
+  const narrowGap = fuseCalibratedChannels([
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'src/a.mjs', score: 20 }, { path: 'src/b.mjs', score: 19 }, { path: 'src/c.mjs', score: 1 }] },
+  ], model, { adopted: true });
+  assert.equal(wideGap.ranked[0].score, 20);
+  assert.equal(wideGap.ranked[1].score, 2);
+  const wideRankMargin = wideGap.ranked[0].rank - wideGap.ranked[1].rank;
+  const narrowRankMargin = narrowGap.ranked[0].rank - narrowGap.ranked[1].rank;
+  assert.ok(wideRankMargin > narrowRankMargin, `expected wide margin ${wideRankMargin} > narrow margin ${narrowRankMargin}`);
+
+  // 2. Within-family correlation damping: secondary positive channels in same family (hist) get 0.5x
+  const histModel = {
+    version: 2,
+    baseRate: 0.05,
+    channels: ['commit_ir', 'commit_walk'],
+    thresholds: { commit_ir: [0.3, 0.8], commit_walk: [0.3, 0.8] },
+    curves: {
+      commit_ir: [Array(ABSENT_RANK_BIN + 1).fill(0.04), [0.5, 0.4, 0.3, ...Array(ABSENT_RANK_BIN - 2).fill(0.04)], Array(ABSENT_RANK_BIN + 1).fill(0.5)],
+      commit_walk: [Array(ABSENT_RANK_BIN + 1).fill(0.04), [0.45, 0.35, 0.25, ...Array(ABSENT_RANK_BIN - 2).fill(0.04)], Array(ABSENT_RANK_BIN + 1).fill(0.45)],
+    },
+    shrinkage: { commit_ir: 1, commit_walk: 1 },
+  };
+  const corrFused = fuseCalibratedChannels([
+    { id: 'commit_ir', weight: 0.70, items: [{ path: 'src/x.mjs', score: 10 }, { path: 'src/y.mjs', score: 2 }] },
+    { id: 'commit_walk', weight: 0.65, items: [{ path: 'src/x.mjs', score: 10 }, { path: 'src/y.mjs', score: 2 }] },
+  ], histModel, { adopted: true });
+  const xContrib = corrFused.contributions.get('src/x.mjs').channels;
+  assert.equal(xContrib.commit_ir.corrFactor, 1.0);
+  assert.equal(xContrib.commit_walk.corrFactor, 0.5);
+
+  // 3. Independent calAdoption refuses degrading calibration (even if ranker_adoption_v4 is 1)
+  const badCal = {
+    ...model,
+    channels: ['bm25f', 'stem'],
+    curves: {
+      bm25f: [Array(ABSENT_RANK_BIN + 1).fill(0.05), Array(ABSENT_RANK_BIN + 1).fill(0.05), Array(ABSENT_RANK_BIN + 1).fill(0.05)],
+      stem: [
+        [0.95, 0.9, 0.85, 0.8, 0.7, ...Array(ABSENT_RANK_BIN - 4).fill(0.02)],
+        [0.95, 0.9, 0.85, 0.8, 0.7, ...Array(ABSENT_RANK_BIN - 4).fill(0.02)],
+        [0.95, 0.9, 0.85, 0.8, 0.7, ...Array(ABSENT_RANK_BIN - 4).fill(0.02)],
+      ],
+    },
+    shrinkage: { bm25f: 0.25, stem: 1.0 },
+  };
+  const rejected = evaluateCalibrationAdoption(examples, badCal, { channels: ['bm25f', 'commit_ir', 'stem'] });
+  assert.equal(rejected.adopted, 0);
+  assert.ok(rejected.severeDropRate > 0.015 || rejected.deltaMrrLower95 < -0.002);
+
+  // 4. Independent cal_adoption_v4 in SQLite ignores ranker_adoption_v4
+  const root = await tempDir('lf08-cal-adopt-');
+  await mkdir(join(root, 'src'), { recursive: true });
+  await writeFile(join(root, 'src', 'a.mjs'), 'export const a = 1;\n');
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    db.exec(LEARNING_STATE_DDL);
+    writeLearningState(db, CALIBRATION_STATE_KEY, model);
+    writeLearningState(db, RANKER_ADOPTION_KEY, { adopted: 1 });
+    writeLearningState(db, CALIBRATION_ADOPTION_KEY, { adopted: 0, reason: 'regression-budget-exceeded' });
+  } finally {
+    db.close();
+  }
+  const stateOff = await readCalibrationState(root);
+  assert.equal(stateOff.adopted, false);
+
+  const db2 = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    writeLearningState(db2, RANKER_ADOPTION_KEY, { adopted: 0 });
+    writeLearningState(db2, CALIBRATION_ADOPTION_KEY, { adopted: 1, reason: 'adopted' });
+  } finally {
+    db2.close();
+  }
+  const stateOn = await readCalibrationState(root);
+  assert.equal(stateOn.adopted, true);
 });

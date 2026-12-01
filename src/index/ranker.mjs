@@ -3,8 +3,8 @@ import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS } from './bm25f.mjs';
 import {
-  CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY,
-  cordScaleProbabilities, extractTop1Features, fitChannelCalibration,
+  CALIBRATION_ADOPTION_KEY, CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY,
+  cordScaleProbabilities, evaluateCalibrationAdoption, extractTop1Features, fitChannelCalibration,
   fuseCalibratedChannels, predictTop1Cord,
 } from './calibrate.mjs';
 import { readSqliteRows } from './persist.mjs';
@@ -554,10 +554,12 @@ export function fitAndPersistLearning(db, {
   const gate = shouldRefitModels(lastMeta, commitRecords, { minNewCommits, force });
   if (!gate.refit) {
     const prevAdopt = readLearningState(db, RANKER_ADOPTION_KEY);
+    const prevCalAdopt = readLearningState(db, CALIBRATION_ADOPTION_KEY);
     return {
       reused: true,
       reason: gate.reason,
       adopted: prevAdopt?.adopted ?? 0,
+      calAdopted: prevCalAdopt?.adopted ?? 0,
       eta: prevAdopt?.eta ?? 0,
       familyWeights: prevAdopt?.familyWeights ?? null,
       holdoutEce: prevAdopt?.holdoutEce ?? null,
@@ -581,6 +583,7 @@ export function fitAndPersistLearning(db, {
   });
 
   const calibration = fitChannelCalibration(built.examples);
+  const calAdoption = evaluateCalibrationAdoption(built.examples, calibration);
   const familyTune = tuneFamilyWeights(built.examples);
   const ranker = {
     ...fitMonotoneGam(built.examples, calibration),
@@ -612,6 +615,7 @@ export function fitAndPersistLearning(db, {
   });
   const summary = {
     ...adoption,
+    calAdopted: calAdoption.adopted,
     familyWeights: familyTune.familyWeights,
     familyAlphaMix: familyTune.alphaMix,
     holdoutEce: calibration.metrics.holdoutEce,
@@ -622,12 +626,14 @@ export function fitAndPersistLearning(db, {
 
   writeLearningState(db, 'training_meta', built.state);
   writeLearningState(db, CALIBRATION_STATE_KEY, calibration);
+  writeLearningState(db, CALIBRATION_ADOPTION_KEY, calAdoption);
   writeLearningState(db, RANKER_STATE_KEY, ranker);
   writeLearningState(db, RANKER_ADOPTION_KEY, summary);
   writeLearningState(db, CONFORMAL_STATE_KEY, conformal);
 
   return {
     reused: false,
+    calAdoption,
     ...summary,
   };
 }

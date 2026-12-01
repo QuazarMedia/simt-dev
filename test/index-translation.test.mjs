@@ -107,18 +107,29 @@ test('fitTranslationModel is deterministic, enforces caps/thresholds, and fits 5
   assert.ok(symptom0Targets.includes('handler0') || symptom0Targets.includes('backoffpolicy0'));
 });
 
-test('scoreTranslationModel keeps self-translation t(w|w)=0.5 above translated matches', () => {
+test('scoreTranslationModel uses selfP=0.20, requires non-identity pair, shrinks 1-commit pairs on >=30 commits, and damps meta-docs', () => {
   const model = [{ proseTerm: 'logout', codeTerm: 'sessionttl', p: 0.95, support: 4 }];
   const docs = [
-    { path: 'src/exact.mjs', dl: 20, tf: new Map([['logout', 1]]) },
+    { path: 'src/exact_only.mjs', dl: 20, tf: new Map([['logout', 1]]) },
     { path: 'src/translated.mjs', dl: 20, tf: new Map([['sessionttl', 1]]) },
+    { path: 'docs/plans/0001-logout.md', dl: 20, tf: new Map([['sessionttl', 1]]) },
   ];
   const ranked = scoreTranslationModel(docs, 'logout', model, {
     collectionStats: { totalTokens: 400, vocabSize: 100, cf: new Map([['logout', 1], ['sessionttl', 1]]) },
   });
-  assert.equal(ranked[0].path, 'src/exact.mjs');
-  assert.equal(ranked[1].path, 'src/translated.mjs');
-  assert.ok(ranked[1].pairs.some((p) => p.from === 'logout' && p.to === 'sessionttl'));
+  assert.equal(ranked.some((r) => r.path === 'src/exact_only.mjs'), false, 'pure self-match without translated pair is excluded');
+  assert.equal(ranked[0].path, 'src/translated.mjs');
+  assert.ok(ranked[0].score > ranked[1].score, 'code file outranks meta-doc via kindPriorFor');
+  assert.ok(ranked[0].pairs.some((p) => p.from === 'logout' && p.to === 'sessionttl'));
+
+  // 1-commit pairs are pruned when corpus observations >= 30
+  const largeObs = Array.from({ length: 30 }, (_, i) => ({
+    proseTerms: i === 0 ? ['rareprose', 'commonprose'] : ['commonprose'],
+    codeTerms: i === 0 ? ['rarecode', 'commoncode'] : ['commoncode'],
+  }));
+  const prunedModel = fitTranslationModel(largeObs);
+  assert.equal(prunedModel.some((r) => r.proseTerm === 'rareprose' && r.codeTerm === 'rarecode'), false);
+  assert.ok(prunedModel.some((r) => r.proseTerm === 'commonprose' && r.codeTerm === 'commoncode'));
 });
 
 test('reindex persists translation_model and v4 map --explain emits top translation pairs without changing v3', async () => {

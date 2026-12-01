@@ -1,3 +1,4 @@
+import { kindPriorFor } from '../brief/kind.mjs';
 import { tokenizeIdentifiers } from '../text/identifiers.mjs';
 import { STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
@@ -9,7 +10,7 @@ export const TRANSLATION_HUNK_BYTES = 8192;
 export const TRANSLATION_EM_ITERATIONS = 12;
 export const TRANSLATION_MIN_P = 0.01;
 export const TRANSLATION_TOP_K = 16;
-export const TRANSLATION_SELF_P = 0.5;
+export const TRANSLATION_SELF_P = 0.20;
 export const TRANSLATION_MU = 400;
 
 export const TRANSLATION_MODEL_DDL = `create table if not exists translation_model(
@@ -171,6 +172,7 @@ export function fitTranslationModel(observations, {
   iterations = TRANSLATION_EM_ITERATIONS,
   minP = TRANSLATION_MIN_P,
   topK = TRANSLATION_TOP_K,
+  minSupport = null,
 } = {}) {
   if (!Array.isArray(observations) || observations.length === 0) return [];
 
@@ -310,6 +312,7 @@ export function fitTranslationModel(observations, {
     }
   }
 
+  const effectiveMinSupport = minSupport ?? (cleanObs.length >= 30 ? 2 : 1);
   const rows = [];
   for (let w = 1; w < P; w += 1) { // skip NULL_WORD at index 0
     const proseTerm = proseVocab[w];
@@ -317,13 +320,15 @@ export function fitTranslationModel(observations, {
     const end = proseOffsets[w + 1];
     const candidates = [];
     for (let e = start; e < end; e += 1) {
-      const p = round6(edgeProb[e]);
+      const support = edgeSupport[e];
+      if (support < effectiveMinSupport) continue;
+      const p = round6(edgeProb[e] * (support / (support + 2)));
       if (p < minP) continue;
       candidates.push({
         proseTerm,
         codeTerm: codeVocab[edgeCode[e]],
         p,
-        support: edgeSupport[e],
+        support,
       });
     }
     candidates.sort((a, b) => b.p - a.p || cmp(a.codeTerm, b.codeTerm));
@@ -389,6 +394,12 @@ export function scoreTranslationModel(docs, task, modelRows, {
   limit = 80,
   byProseMap = null,
   includePairs = true,
+  termWeights = null,
+  intent = 'default',
+  kindPriorFn = null,
+  isTestFn = null,
+  decisions = null,
+  requireNonIdentity = true,
 } = {}) {
   const queryTerms = translationQueryTerms(task);
   if (!queryTerms.length || !Array.isArray(docs) || !docs.length) return [];
@@ -427,6 +438,7 @@ export function scoreTranslationModel(docs, task, modelRows, {
   const qLen = queryTerms.length;
   const qMuBg = new Float64Array(qLen);
   const qProseLists = new Array(qLen);
+  const qWeights = new Float64Array(qLen);
   for (let i = 0; i < qLen; i += 1) {
     const w = queryTerms[i];
     let cf = cfMap.get(w);
@@ -439,6 +451,8 @@ export function scoreTranslationModel(docs, task, modelRows, {
     }
     qMuBg[i] = mu * Math.max(1e-9, (cf + 0.5) / (totalTokens + 0.5 * vocabSize));
     qProseLists[i] = byProse.get(w) ?? null;
+    const rawW = termWeights ? (termWeights.get(w) ?? 1.0) : 1.0;
+    qWeights[i] = Number.isFinite(rawW) && rawW > 0 ? rawW : 0;
   }
 
   let maxDl = collectionStats?.maxDl ?? 1;
@@ -448,6 +462,7 @@ export function scoreTranslationModel(docs, task, modelRows, {
     }
   }
   const baseLengthTerm = Math.log(mu / (maxDl + mu));
+  const priorFor = kindPriorFn ?? kindPriorFor;
 
   const hits = [];
   for (let d = 0; d < docs.length; d += 1) {
@@ -456,9 +471,12 @@ export function scoreTranslationModel(docs, task, modelRows, {
     const tf = doc.tf;
     const isMap = tf instanceof Map;
     let anyMatch = false;
+    let hasTranslatedMatch = false;
     let sumGain = 0;
     const pairContributions = includePairs ? [] : null;
     for (let i = 0; i < qLen; i += 1) {
+      const qWeight = qWeights[i];
+      if (!(qWeight > 0)) continue;
       const w = queryTerms[i];
       const muBg = qMuBg[i];
       let expectedTf = 0;
@@ -472,7 +490,7 @@ export function scoreTranslationModel(docs, task, modelRows, {
             from: w,
             to: w,
             t: selfP,
-            contrib: Math.log(1 + termPart / muBg),
+            contrib: qWeight * Math.log(1 + termPart / muBg),
           });
         }
       }
@@ -483,6 +501,7 @@ export function scoreTranslationModel(docs, task, modelRows, {
           const cTf = isMap ? (tf.get(entry.codeTerm) ?? 0) : (tf?.[entry.codeTerm] ?? 0);
           if (!(cTf > 0)) continue;
           anyMatch = true;
+          hasTranslatedMatch = true;
           const termPart = entry.p * cTf;
           expectedTf += termPart;
           if (pairContributions) {
@@ -490,17 +509,25 @@ export function scoreTranslationModel(docs, task, modelRows, {
               from: w,
               to: entry.codeTerm,
               t: round6(entry.rawP),
-              contrib: Math.log(1 + termPart / muBg),
+              contrib: qWeight * Math.log(1 + termPart / muBg),
             });
           }
         }
       }
       if (expectedTf > 0) {
-        sumGain += Math.log(1 + expectedTf / muBg);
+        sumGain += qWeight * Math.log(1 + expectedTf / muBg);
       }
     }
-    if (!anyMatch) continue;
-    const score = round6(sumGain + qLen * (Math.log(mu / (dl + mu)) - baseLengthTerm));
+    if (!anyMatch || (requireNonIdentity && !hasTranslatedMatch)) continue;
+    const rawScore = sumGain + qLen * (Math.log(mu / (dl + mu)) - baseLengthTerm);
+    if (!(rawScore > 0)) continue;
+    const prior = priorFor(
+      doc.path,
+      intent,
+      isTestFn ? isTestFn(doc.path) : false,
+      decisions?.get?.(doc.path) ?? null,
+    );
+    const score = round6(rawScore * prior);
     if (!(score > 0)) continue;
     if (pairContributions) {
       pairContributions.sort((a, b) => b.contrib - a.contrib || cmp(a.from, b.from) || cmp(a.to, b.to));
@@ -516,6 +543,17 @@ export function scoreTranslationModel(docs, task, modelRows, {
   return hits.sort((a, b) => b.score - a.score || cmp(a.path, b.path)).slice(0, limit);
 }
 
+const TRANS_FIELD_WEIGHTS = [
+  ['path_tokens', 3],
+  ['symbol_names', 3],
+  ['qual_names', 2],
+  ['signatures', 2],
+  ['headings', 2],
+  ['body', 1],
+  ['invocations', 1],
+  ['string_literals', 1],
+];
+
 function ftsRowsToDocs(rows, allowPath = null) {
   const byPath = new Map();
   for (const row of rows ?? []) {
@@ -526,13 +564,13 @@ function ftsRowsToDocs(rows, allowPath = null) {
       entry = { path, tf: new Map(), dl: 0 };
       byPath.set(path, entry);
     }
-    for (const field of ['path_tokens', 'symbol_names', 'qual_names', 'signatures', 'headings', 'body', 'invocations', 'string_literals']) {
+    for (const [field, w] of TRANS_FIELD_WEIGHTS) {
       const text = row[field];
       if (!text) continue;
       for (const tok of String(text).split(' ')) {
         if (!tok) continue;
-        entry.tf.set(tok, (entry.tf.get(tok) ?? 0) + 1);
-        entry.dl += 1;
+        entry.tf.set(tok, (entry.tf.get(tok) ?? 0) + w);
+        entry.dl += w;
       }
     }
   }
@@ -559,6 +597,12 @@ export async function searchTranslationChannel(root, task, {
   limit = 80,
   rows = null,
   modelRows = null,
+  termWeights = null,
+  intent = 'default',
+  kindPriorFn = null,
+  isTestFn = null,
+  decisions = null,
+  requireNonIdentity = true,
 } = {}) {
   const queryTerms = translationQueryTerms(task);
   if (!queryTerms.length) return [];
@@ -567,7 +611,15 @@ export async function searchTranslationChannel(root, task, {
     const model = modelRows ?? await readTranslationModel(root, queryTerms);
     if (!model.length) return [];
     const docs = ftsRowsToDocs(rows, allowPath);
-    return scoreTranslationModel(docs, task, model, { limit });
+    return scoreTranslationModel(docs, task, model, {
+      limit,
+      termWeights,
+      intent,
+      kindPriorFn,
+      isTestFn,
+      decisions,
+      requireNonIdentity,
+    });
   }
 
   if (Array.isArray(modelRows) && !modelRows.length) return [];
@@ -690,5 +742,11 @@ export async function searchTranslationChannel(root, task, {
   return scoreTranslationModel(docs, task, fetchedModel, {
     collectionStats: { totalTokens: statsRow.total, vocabSize: statsRow.vocab, cf: cfMap },
     limit,
+    termWeights,
+    intent,
+    kindPriorFn,
+    isTestFn,
+    decisions,
+    requireNonIdentity,
   });
 }

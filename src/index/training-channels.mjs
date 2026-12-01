@@ -22,6 +22,7 @@ import { fusePhaseChannels } from './phase-fusion.mjs';
 import { computeQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import {
+  TRANSLATION_SELF_P,
   buildTranslationObservations,
   fitTranslationModel, scoreTranslationModel,
 } from './translation.mjs';
@@ -684,7 +685,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       arr.push(row.codeTerm);
       let sArr = transScoredByProse.get(row.proseTerm);
       if (!sArr) { sArr = []; transScoredByProse.set(row.proseTerm, sArr); }
-      sArr.push({ codeTerm: row.codeTerm, p: 0.5 * row.p, rawP: row.p });
+      sArr.push({ codeTerm: row.codeTerm, p: (1 - TRANSLATION_SELF_P) * row.p, rawP: row.p });
     }
     const codeLsa = buildCodeLsa({
       precomputedBase: precomputedCodeLsaBase,
@@ -869,6 +870,11 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
           byProseMap: checkpoint.transScoredByProse,
           includePairs: false,
           limit: STAGE1_CAPS.translation,
+          termWeights,
+          intent,
+          kindPriorFn: kindPriorFor,
+          isTestFn: isTest,
+          decisions: staticCtx.decisions,
         });
       }
     }
@@ -876,6 +882,11 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       queryWeights: termWeights,
       allowPath,
       limit: STAGE1_CAPS.code_lsa,
+      intent,
+      kindPriorFn: kindPriorFor,
+      isMeta,
+      isTestFn: isTest,
+      decisions: staticCtx.decisions,
     });
     const semanticSeeds = [...translationHits, ...codeLsaHits];
     const rawHyperHits = (commitSeeds.length || effectiveLexical.length || semanticSeeds.length)
@@ -942,7 +953,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       ...(directionalHits.length ? [{ id: 'directional', weight: 0.9, maxPhi: 1.0, items: directionalHits }] : []),
       ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
       ...(commitWalkHits.length ? [{ id: 'commit_walk', weight: 0.60, maxPhi: 1.0, items: commitWalkHits }] : []),
-      ...(translationHits.length ? [{ id: 'translation', weight: 0.85, items: translationHits }] : []),
+      ...(translationHits.length ? [{ id: 'translation', weight: 0.45, maxPhi: 1.15, items: translationHits }] : []),
       ...(codeLsaHits.length ? [{ id: 'code_lsa', weight: 0.75, maxPhi: 1.25, items: codeLsaHits }] : []),
       ...(couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: couplingList }] : []),
     ];

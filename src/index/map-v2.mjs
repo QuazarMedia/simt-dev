@@ -686,6 +686,11 @@ export async function rankMapV2(root, graph, task, {
       bm25fCandidates: lexical,
       allowPath,
       limit: stage1Limit('translation'),
+      termWeights,
+      intent,
+      kindPriorFn: kindPriorFor,
+      isTestFn: (p) => isTestPath(p, root),
+      decisions,
       ...(queryWeightInfo?.translationRows ? { modelRows: queryWeightInfo.translationRows } : {}),
       ...(graph.nativeLexical ? {} : { rows: entityRows ?? overlayRows }),
     })
@@ -696,6 +701,11 @@ export async function rankMapV2(root, graph, task, {
       queryWeights: termWeights,
       allowPath,
       limit: stage1Limit('code_lsa'),
+      intent,
+      kindPriorFn: kindPriorFor,
+      isMeta,
+      isTestFn: (p) => isTestPath(p, root),
+      decisions,
     })
     : null;
   const useHyperWalk = leverOn('hyper-walk');

@@ -119,7 +119,8 @@ export const CORE_V4_CHANNELS = Object.freeze([
   },
   {
     id: 'translation',
-    weight: 0.85,
+    weight: 0.45,
+    maxPhi: 1.15,
     produce: (ctx) => ctx.translationHits ?? [],
   },
   {

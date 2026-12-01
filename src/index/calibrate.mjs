@@ -602,7 +602,21 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
   ).sort(cmp);
   for (const id of customChannels) evalChannels.push(id);
   const fallbackDenseCurve = fallbackDense || customChannels.length
-    ? [Math.min(0.95, baseRate * 4), Math.min(0.9, baseRate * 2.5), Math.min(0.8, baseRate * 1.5), Math.min(0.7, baseRate * 1.1), Math.max(1e-4, baseRate * 0.9)]
+    ? (() => {
+      const numBins = ABSENT_RANK_BIN + 1;
+      const high = Math.min(0.95, baseRate * 4);
+      const low = Math.max(1e-4, baseRate * 0.9);
+      const out = [];
+      for (let b = 0; b < numBins; b += 1) {
+        const t = b / Math.max(1, numBins - 1);
+        const val = low + (high - low) * ((1 - t) ** 2.2);
+        out.push(round4(clampProb(val)));
+      }
+      for (let b = 1; b < numBins; b += 1) {
+        if (out[b] > out[b - 1]) out[b] = out[b - 1];
+      }
+      return out;
+    })()
     : null;
 
   for (const path of allPaths) {

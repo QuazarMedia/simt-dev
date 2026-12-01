@@ -697,7 +697,7 @@ Columns follow `templates/plan/tracker.json`. `Lane` names disjoint file sets so
 | X17 | Amortized incremental sidecar updates at 50k (delta BMW + SVD fold-in) | 4 | perf | S | X02, X03, X15 | S | — | 50k 1-file incremental reindex `<= 1.20 s`; fold-in parity verified | Complete | efde04802ab77d60941b5f29d97aa769b0283a50 · test: node --test test/index-incremental-sidecars.test.mjs test/index-csr-v2.test.mjs test/index-hyper-walk.test.mjs test/index-code-lsa.test.mjs test/index-bmw.test.mjs test/retrieval-v3-freeze.test.mjs test/unused-imports.test.mjs test/shipped-decisions.test.mjs |
 | X18 | Full paired qualification, ablation matrix, external repo & 10k/50k report | 5 | rollout | M | X09, X10, X11, X13, X16, X17 | M | — | 0 missing obs; every §2 bar & regression ledger published in `0008` report | Complete | c345cd66d704bfdeaa26063bef3e5b42525fdd7f · test: node --test test/brief-exact-pack.test.mjs test/retrieval-v4-regressions.test.mjs test/retrieval-v3-freeze.test.mjs test/scale-latency-regression.test.mjs |
 | X19 | Isolated compat, byte-determinism audit, ADRs & gated default promotion | 5 | rollout | M | X18 | M | P5 | 100% byte-identical sidecars; `ADR-031` isolated 100%; gated default | Complete | 43885b5148360642962c5ce1586a5457ed0fd445 |
-| X20 | Receiver-clean docs, `--explain` telemetry reference & retrieval guide | 5 | rollout | S | X19 | S | — | `docs`/`shipped`/`decisions-index`/`freeze` tests 100%; receiver-clean | Queued | — |
+| X20 | Receiver-clean docs, `--explain` telemetry reference & retrieval guide | 5 | rollout | S | X19 | S | — | `docs`/`shipped`/`decisions-index`/`freeze` tests 100%; receiver-clean | Complete | 7317463911add2f5f3d23c5c541fcb3d17405bae |
 
 ---
 

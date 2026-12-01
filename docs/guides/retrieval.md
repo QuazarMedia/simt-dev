@@ -8,9 +8,13 @@ a prompt hook or MCP brief.
 simt index
 ```
 
-`simt index` builds the local v8 SQLite cache (`v3` is the default query mode;
-`--retrieval v1`, `--retrieval v2`, `--retrieval v3`, and `--retrieval v4` all
-run on the same index with no rebuild required).
+`simt index` builds the local v8 SQLite cache plus regenerable zero-copy binary
+sidecars under `.simt/local/` (`lexical.bmw`, `lexical.delta`, `graph.csr`,
+`hyper.csr`, `latent.svd`, `commit-graph.csr`), falling back transparently to
+SQLite whenever a sidecar is missing or stale (`ADR-285`). `v3` remains the
+default query mode (`ADR-289`), and `--retrieval v1`, `--retrieval v2`,
+`--retrieval v3`, `--retrieval v4`, and `--retrieval v5` all run on the exact
+same cache with zero rebuild required.
 
 ## Brief a prompt with several tasks
 
@@ -40,27 +44,31 @@ Optional `simt brief` flags work across modes:
   prior turn; edited files reset to full weight automatically.
 
 Use `--retrieval v2` or `--retrieval v1` to restore v2 or legacy v1 ranking on
-the same index, or `--retrieval v4` to opt into retrieval v4. Prompt hooks
-default to `v3` when `"brief": {}` is configured in `simt.json`, and honour
-`"brief": { "retrieval": "v4" | "v3" | "v2" | "v1" }` (plus
-`"brief": { "seen": true }` for session anti-redundancy). MCP `brief` accepts
-`retrieval`, `scopes`, `nash`, and `seen` without mutating any session ledger on
-disk.
+the same index, or `--retrieval v4` / `--retrieval v5` to opt into newer
+retrieval modes. Prompt hooks default to `v3` when `"brief": {}` is configured
+in `simt.json`, and honour `"brief": { "retrieval": "v5" | "v4" | "v3" | "v2" | "v1" }`
+(plus `"brief": { "seen": true }` for session anti-redundancy). MCP `brief`,
+`skills_brief`, and `impact` accept the same `retrieval` modes (`v1`–`v5`) with
+CLI parity, and MCP `brief` accepts `scopes`, `nash`, and `seen` without
+mutating any session ledger on disk.
 
 ## Opt into retrieval v4
 
-`--retrieval v4` adds two-stage candidate generation, selective query expansion,
-hunk-aligned translation, two-hop commit-graph walks, role-level change-set
-grammar completion, calibrated log-odds fusion, a guarded monotone GAM ranker,
-protected-head diversification, conformal brief sizing, and exact leximin
-subtask packing on top of the same v8 cache.
+`--retrieval v4` opts into calibrated log-odds fusion, two-stage candidate
+generation, selective query expansion, hunk-aligned translation, two-hop
+commit-graph walks, role-level change-set grammar completion, a guarded monotone
+GAM ranker, protected-head diversification, conformal brief sizing, and exact
+leximin subtask packing on top of the same v8 cache (`v5` replaces several of
+these stages with hypergraph, spectral, phase-fusion, and residual-GAM upgrades
+described below).
 
 - **Reading `simt index` adoption output:** When the repository has enough
   untangled commit history, `simt index --json` reports `learning` adoption
   decisions (`calibration`, `ranker`, `conformal`). If the held-out bootstrap
   lower bound on `ΔMRR` is not positive or more than `2%` of held-out tasks
-  drop by `>= 0.25` RR, `ranker` records `adopted: false` and `v4` falls back
-  to `v3` ranking order automatically.
+  drop by `>= 0.25` RR, `ranker` records `adopted: false` (or `eta: 0`).
+  Refusing the learned residual/ranker disables only the learned ranker layer
+  while keeping all deterministic retrieval channels active.
 - **Reading `nats` in `map --explain`:** Under `--retrieval v4`,
   `simt map --task "..." --retrieval v4 --explain` prints each channel's
   calibrated log-odds contribution in `nats` (how much each channel moves the
@@ -74,6 +82,70 @@ subtask packing on top of the same v8 cache.
     breadth packet).
   - `alpha`: target miscoverage rate (default `0.1`).
   - `topProbability`: calibrated probability of the top-ranked file.
+
+## Opt into retrieval v5
+
+`--retrieval v5` builds on the same v8 cache and binary sidecars with no
+rebuild required (`ADR-289`) and upgrades the opt-in pipeline over `v4` with:
+
+- **Heterogeneous hypergraph diffusion (`HyperCodeWalk`):** multi-hop walks
+  across commits, shared symbols, documentation links, and change-grammar
+  edges (`hyper.csr`).
+- **Deterministic spectral latent bridging (`CodeLSA`):** rank-64 SVD latent
+  matching plus morphological subword matching (`latent.svd`).
+- **Cross-channel consensus-anchored expansion (`CCAE`):** consensus-seeded
+  expansion when lexical confidence is low, suppressed on exact-anchor or
+  high-margin lexical queries.
+- **Query-length-conditioned key-concept distillation:** trims verbose prompts
+  down to high-signal query terms without dropping short-query terms.
+- **4-family rank-score energy fusion (`PhaseGraph`):** distribution-normalized
+  rank-score fusion across four orthogonal evidence families (`F_lex`,
+  `F_hist`, `F_sem`, `F_graph`) so correlated channels do not double-count
+  (`ADR-286`).
+- **Guarded residual monotone GAM (`ResLambdaGAM`):** zero-initialized,
+  bounded residual adjustments with tiered shrinkage
+  `η ∈ {0, 0.25, 0.5, 0.75, 1.0}` (`ADR-287`). When the adoption guard selects
+  `eta: 0` or `adopted: false`, only the learned residual layer is disabled
+  while all deterministic `v5` channels and `PhaseGraph` fusion stay active.
+- **Prediction-preserving top-1 calibration (`CORD`):** out-of-fold
+  margin-entropy calibration decoupled from GAM adoption (`ADR-286`).
+- **CVaR worst-aspect diversification (`VRisker`):** tail diversification over
+  ranks `4..30` with ranks `1..3` strictly locked.
+- **Anchor-first packing and precision-gated role projection:** two-tier exact
+  leximin subtask packing plus precision-gated subtask role projection with
+  inter-subtask hub deduplication (`ADR-288`).
+
+### Reading `--explain` telemetry under `v5`
+
+Run `simt map --task "..." --retrieval v5 --explain --json` and
+`simt brief "..." --retrieval v5 --json` to inspect per-channel evidence and
+confidence diagnostics:
+
+- **`HyperCodeWalk` witnesses (`evidence[].channels.commit_walk.witness`):**
+  returns `{ seed, steps: [{ kind, dst, via }] }`, where `kind` is `commit`,
+  `symbol`, `doc_link`, or `grammar_virtual`.
+- **`CodeLSA` bridge concepts (`evidence[].channels.code_lsa.bridgeTerms`):**
+  lists up to the top-3 latent concepts bridging the query vocabulary to a
+  zero-lexical-overlap file.
+- **`CCAE` consensus expansion (`feedback.ccaeAnchors`, `feedback.ccaeTerms`, `evidence[].channels.ccae`):**
+  lists the cross-channel anchor files and expansion terms emitted when lexical
+  confidence is low (suppressed on exact-anchor or high-margin lexical queries).
+- **`PhaseGraph` family consensus (`evidence[].familyConsensusCount`):** reports
+  how many of the four orthogonal families (`F_lex`, `F_hist`, `F_sem`,
+  `F_graph`) support each ranked entry, alongside per-channel `normScore`,
+  `rankKernel`, `phi`, `family`, and `contrib` fields.
+- **`ResLambdaGAM` residual and shrinkage (`evidence[].baseScore`, `residualDelta`, `eta`, `gamScore`, `gamContribs`):**
+  present when the residual GAM is adopted, showing the adopted shrinkage
+  `η ∈ {0, 0.25, 0.5, 0.75, 1.0}` and bounded residual adjustment relative to
+  `baseScore`.
+- **`CORD` top-1 probability and query distillation (`confidence`, `feedback.queryDistillation`):**
+  in `simt brief "..." --retrieval v5 --json`, `confidence` reports `setSize`,
+  `alpha`, and `topProbability` (decoupled from GAM adoption so confidence
+  reporting stays active even when `eta === 0`). On verbose prompts,
+  `map --explain --json` also emits `feedback.queryDistillation`.
+
+Run `simt rules why ADR-NNN` (for example `simt rules why ADR-285` through
+`ADR-289`) to inspect the rationale behind any cited retrieval decision.
 
 ## Trace a source edit and select tests
 

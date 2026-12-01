@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
+import { buildV4ChannelRegistry } from '../src/index/channels.mjs';
 import {
   buildCommitCsr,
   buildCommitGraphRows,
@@ -110,4 +111,36 @@ test('reindex persists commit_graph + commit-graph.csr and v4 commit_walk surfac
   assert.equal(v3.evidence.some((e) => e.channels?.commit_walk), false);
   const explainLedger = v4.evidence.find((e) => e.path === 'src/ledger/journal.mjs');
   assert.ok(explainLedger?.channels?.commit_walk?.commits?.length === 2);
+});
+
+test('runCommitWalk damps high-churn hubs with D_F^-0.35 and 1/m_c^1.25 and respects lexical head guard', async () => {
+  const commits = [];
+  for (let i = 0; i < 2; i += 1) {
+    commits.push({ sha: `a${String(i).padStart(39, '0')}`, paths: ['src/seed.mjs', 'src/target.mjs'] });
+  }
+  for (let i = 0; i < 40; i += 1) {
+    commits.push({
+      sha: `b${String(i).padStart(39, '0')}`,
+      paths: ['src/hub.mjs', `src/other${i}.mjs`, ...(i === 0 ? ['src/seed.mjs'] : [])],
+    });
+  }
+  const csr = buildCommitCsr(buildCommitGraphRows(commits));
+  const hits = runCommitWalk(csr, [{ sha: commits[0].sha, score: 5.0 }, { sha: commits[2].sha, score: 5.0 }]);
+  const targetHit = hits.find((h) => h.path === 'src/target.mjs');
+  const hubHit = hits.find((h) => h.path === 'src/hub.mjs');
+  assert.ok(targetHit && hubHit);
+  assert.ok(targetHit.score > hubHit.score, `expected surgical target (${targetHit.score}) above 40-commit hub (${hubHit.score})`);
+
+  const registry = buildV4ChannelRegistry();
+  const baseCtx = {
+    tier1: [], tier2: [], exact: [], effectiveLexical: [], stems: [],
+    fileGraph: { resolver: [], pagerank: [] }, directional: false, directionalHits: [],
+    commitHits: [], commitWalkHits: [{ path: 'src/target.mjs', score: 0.5 }],
+    translationHits: [], codeLsaHits: [], couplingHits: [], embeddingHits: [],
+    paths: new Set(['src/target.mjs']),
+  };
+  const guarded = await registry.evaluate({ ...baseCtx, exactAnchor: false, directLexMatch: true, top1Margin: 0.35 });
+  const unguarded = await registry.evaluate({ ...baseCtx, exactAnchor: false, directLexMatch: false, top1Margin: 0.05 });
+  assert.equal(guarded.lists.find((l) => l.id === 'commit_walk').weight, 0.25);
+  assert.equal(unguarded.lists.find((l) => l.id === 'commit_walk').weight, 0.65);
 });

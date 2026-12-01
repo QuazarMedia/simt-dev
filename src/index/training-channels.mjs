@@ -6,7 +6,7 @@ import {
   BM25F_B, BM25F_FIELDS, BM25F_WEIGHTS, bestFieldHits, fieldProximity,
   fieldQueryTokenRoles, fieldQueryTerms, queryPairs, scoreFieldRows,
 } from './bm25f.mjs';
-import { runCcaeExpansionSync } from './ccae.mjs';
+import { computeTop1Margin, runCcaeExpansionSync } from './ccae.mjs';
 import { buildCodeLsa, prepareCodeLsaBase, queryCodeLsa } from './code-lsa.mjs';
 import { buildCommitFtsRows, isUntangledCommit, scoreCommitRows } from './commit-ir.mjs';
 import { fuseEntitySignals, queryEntities, resolveAnchors } from './entities.mjs';
@@ -898,6 +898,8 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         allowPath,
         limit: STAGE1_CAPS.commit_walk,
         minCommitIdx: minAge,
+        intent,
+        isMeta,
       })
       : [];
     const causalMf = multiFileCountFrom[minAge] ?? 0;
@@ -940,6 +942,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       })
       : { hits: [], weight: 0 };
 
+    const commitWalkWeight = (exactAnchor || (directLexMatch && computeTop1Margin(effectiveLexical) >= 0.30)) ? 0.25 : 0.65;
     const lists = [
       ...(tier1.length ? [{ id: 'entity', qppId: 'entity', weight: 3, items: tier1 }] : []),
       ...(tier2.length ? [{ id: 'entity', qppId: tier1.length ? 'entity_tier2' : 'entity', weight: 0.35, items: tier2 }] : []),
@@ -952,7 +955,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       ...(fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
       ...(directionalHits.length ? [{ id: 'directional', weight: 0.9, maxPhi: 1.0, items: directionalHits }] : []),
       ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
-      ...(commitWalkHits.length ? [{ id: 'commit_walk', weight: 0.60, maxPhi: 1.0, items: commitWalkHits }] : []),
+      ...(commitWalkHits.length ? [{ id: 'commit_walk', weight: commitWalkWeight, maxPhi: 1.0, items: commitWalkHits }] : []),
       ...(translationHits.length ? [{ id: 'translation', weight: 0.45, maxPhi: 1.15, items: translationHits }] : []),
       ...(codeLsaHits.length ? [{ id: 'code_lsa', weight: 0.75, maxPhi: 1.25, items: codeLsaHits }] : []),
       ...(couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: couplingList }] : []),

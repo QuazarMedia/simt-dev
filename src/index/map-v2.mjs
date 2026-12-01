@@ -724,6 +724,8 @@ export async function rankMapV2(root, graph, task, {
           expectedBuild: graph.csrView?.meta?.build ?? null,
           allowPath,
           limit: stage1Limit('commit_walk'),
+          intent,
+          isMeta,
         })
         : [];
     })
@@ -826,6 +828,9 @@ export async function rankMapV2(root, graph, task, {
       task,
       intent,
       hasScope,
+      exactAnchor,
+      directLexMatch,
+      top1Margin: computeTop1Margin(effectiveLexical),
       tier1,
       tier2,
       exact,

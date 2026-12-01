@@ -317,6 +317,28 @@ export function runCommitWalk(csr, seeds, {
   if (C === 0 || F === 0 || !Array.isArray(seeds) || !seeds.length) return [];
 
   const { cOffsets, cTargets, cInvDeg, fOffsets, fTargets, fWeights, commitShas, filePaths, shaToCommit } = csr;
+  const fDeg = new Uint32Array(F);
+  const posDeg = [];
+  for (let f = 0; f < F; f += 1) {
+    const d = fOffsets[f + 1] - fOffsets[f];
+    fDeg[f] = d;
+    if (d > 0) posDeg.push(d);
+  }
+  posDeg.sort((a, b) => a - b);
+  const medDeg = posDeg.length
+    ? (posDeg.length % 2 === 1 ? posDeg[posDeg.length >>> 1] : (posDeg[(posDeg.length >>> 1) - 1] + posDeg[posDeg.length >>> 1]) * 0.5)
+    : 1;
+  const dMin = Math.max(1, medDeg * 0.25);
+  const fDegDamp = new Float64Array(F);
+  for (let f = 0; f < F; f += 1) {
+    fDegDamp[f] = (Math.max(dMin, fDeg[f]) / dMin) ** -0.35;
+  }
+  const cSizeStep = new Float64Array(C);
+  for (let c = 0; c < C; c += 1) {
+    const mc = cOffsets[c + 1] - cOffsets[c];
+    cSizeStep[c] = mc > 0 ? (cInvDeg[c] * (mc ** -0.25)) : 0;
+  }
+
   const seedVec = new Float64Array(C);
   let totalSeedMass = 0;
   for (const seed of seeds.slice(0, SEED_LIMIT)) {
@@ -358,13 +380,14 @@ export function runCommitWalk(csr, seeds, {
     for (let c = 0; c < C; c += 1) {
       const p = cProb[c];
       if (!(p > 0)) continue;
-      const step = p * cInvDeg[c];
-      if (!(step > 0)) continue;
+      const baseStep = p * cSizeStep[c];
+      if (!(baseStep > 0)) continue;
       const seedIdx = cBestSeed[c] >= 0 ? cBestSeed[c] : c;
       const start = cOffsets[c];
       const end = cOffsets[c + 1];
       for (let e = start; e < end; e += 1) {
         const f = cTargets[e];
+        const step = baseStep * fDegDamp[f];
         fProb[f] += step;
         if (step > fBestMass[f]) {
           fBestMass[f] = step;
@@ -415,13 +438,14 @@ export function runCommitWalk(csr, seeds, {
   for (let c = 0; c < C; c += 1) {
     const p = cProb[c];
     if (!(p > 0)) continue;
-    const step = p * cInvDeg[c];
-    if (!(step > 0)) continue;
+    const baseStep = p * cSizeStep[c];
+    if (!(baseStep > 0)) continue;
     const seedIdx = cBestSeed[c] >= 0 ? cBestSeed[c] : c;
     const start = cOffsets[c];
     const end = cOffsets[c + 1];
     for (let e = start; e < end; e += 1) {
       const f = cTargets[e];
+      const step = baseStep * fDegDamp[f];
       fProb[f] += step;
       if (step > fBestMass[f]) {
         fBestMass[f] = step;
@@ -433,7 +457,7 @@ export function runCommitWalk(csr, seeds, {
 
   const hits = [];
   for (let f = 0; f < F; f += 1) {
-    const score = round6(fProb[f]);
+    const score = round6(fProb[f] * fDegDamp[f]);
     if (!(score > 0)) continue;
     const path = filePaths[f];
     if (allowPath && !allowPath(path)) continue;

@@ -288,3 +288,7 @@ in [architecture/history.md](architecture/history.md).
 | [278](decisions/ADR-278-opt-in-local-dense-channel.md) | Dense embedding channel stays opt-in behind the named local adapter | accepted · 2026-11-29 |
 | [279](decisions/ADR-279-a-slice-is-named-by-its-document-and-row-and-selection-is-deterministic.md) | A slice is named by its document and row, and selection is deterministic | accepted · 2026-11-30 |
 | [280](decisions/ADR-280-plans-configuration-is-typed-templates-are-data-and-the-slice-lifecycle-is-declared.md) | Plans configuration is typed, templates are data, and the slice lifecycle is declared | accepted · 2026-11-30 |
+| [281](decisions/ADR-281-phased-parallel-gate-execution-staged-file-filtering-and-pre-commit-ledg.md) | Phased parallel gate execution, staged-file filtering, and pre-commit ledger skips | accepted · 2026-11-30 |
+| [282](decisions/ADR-282-configurable-agent-hook-policy-engine-and-fast-path-evaluation.md) | Configurable agent-hook policy engine and fast-path evaluation | accepted · 2026-11-30 |
+| [283](decisions/ADR-283-opt-in-local-file-watcher-and-owner-only-unix-socket-daemon.md) | Opt-in local file watcher and owner-only Unix-socket daemon | accepted · 2026-11-30 |
+| [284](decisions/ADR-284-agent-capability-catalog-and-generated-command-skill.md) | Declarative capability taxonomy and generated agent command reference | accepted · 2026-11-30 |

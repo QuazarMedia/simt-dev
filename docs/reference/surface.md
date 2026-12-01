@@ -18,6 +18,7 @@ promise, a shipping decision, a prototype without one, and a frozen experimental
 | `distill` | optional | distill | a maintainer turning a repository into a skill or rule proposal | one command, proposal output only; it writes no rule into a projected region | — |
 | `plugin` | optional | distribution | a harness vendor packaging the same tables this repository ships | generates a harness package; the shipped artefacts are qualified by the packaging tests | — |
 | `studio` | optional | studio | a maintainer watching and steering the doors of the tool in a browser | one loopback socket, opened only by explicit invocation and read-only except the guarded writer path (ADR-212, ADR-227); nothing leaves the machine (ADR-075) | f6760f1 |
+| `watch` | optional | watch | a developer or agent pre-warming index, checks, and focused gates on edit | opt-in background file watcher and local state pre-warmer (ADR-283) | — |
 | `local-models` | optional | local | an operator pointing at a loopback model endpoint | off unless configured; bounded by ADR-075 and ADR-204 | — |
 | `work` | prototype | work | a design partner sequencing work from documents | document-driven doors; `work inspect` and `work setup` are the usable half and ship in the core path | — |
 | `action` | prototype | action | an execution runner reading a journal | read and review only; no command here starts an operation | — |
@@ -43,7 +44,7 @@ promise, a shipping decision, a prototype without one, and a frozen experimental
 
 ## Command inventory
 
-136 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
+140 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
 command pages carry the flags; this table carries the promise.
 
 | Command | Stability | Owner | Writes | MCP tool | Aliases |
@@ -88,6 +89,7 @@ command pages carry the flags; this table carries the promise.
 | `simt hooks install` | stable | adoption | repo | — | — |
 | `simt hooks run` | stable | adoption | repo | — | — |
 | `simt hooks status` | stable | adoption | none | — | — |
+| `simt hooks timing` | stable | adoption | none | `gate_timing` | `hooks bench` |
 | `simt ignore` | stable | adoption | repo | — | — |
 | `simt impact` | stable | adoption | none | `impact` | — |
 | `simt index` | stable | adoption | none | — | — |
@@ -181,6 +183,9 @@ command pages carry the flags; this table carries the promise.
 | `simt verify select` | prototype | verification | none | `verify_select` | — |
 | `simt verify run` | prototype | verification | repo | — | — |
 | `simt verify status` | prototype | verification | none | `verify_status` | — |
+| `simt watch start` | optional | watch | none | — | — |
+| `simt watch status` | optional | watch | none | `watch_status` | — |
+| `simt watch stop` | optional | watch | none | — | — |
 | `simt undo` | stable | adoption | repo | — | — |
 | `simt workspace upgrade` | stable | adoption | repo | — | `upgrade` |
 | `simt why` | stable | adoption | none | — | — |
@@ -199,6 +204,7 @@ next major, and removing one is a deprecation with a window like any other name.
 | `harness hook` | `agent-hook` |
 | `harness install` | `agent-hooks install` |
 | `harness plugin` | `plugin` |
+| `hooks bench` | `hooks timing` |
 | `plan abandon` | `slice abandon` |
 | `plan finish` | `slice finish` |
 | `plan start` | `slice start` |

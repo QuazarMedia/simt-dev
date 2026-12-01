@@ -16,7 +16,7 @@ repositories had no typed way to declare protected paths, AST-matched blocked co
 ## Ruling
 
 1. **`agent-hook` executes through a slim fast-path entrypoint and optional warm socket.**
-   `bin/simt.mjs` dispatches `agent-hook` directly to `src/agenthooks/entry.mjs` without loading
+   The CLI dispatcher routes `agent-hook` directly to the slim hot-path entrypoint without loading
    the full CLI command table, and skips redundant `git rev-parse` calls when a verified project
    root is already provided.
 
@@ -34,7 +34,7 @@ repositories had no typed way to declare protected paths, AST-matched blocked co
 
 ## Consequences
 
-- `agentHooks` configuration in `simt.json` is strictly typed by `src/manifest/schema.mjs`.
+- `agentHooks` configuration in `simt.json` is strictly typed by the manifest schema.
 - Allowed tool calls never record fake `hook-denial` lessons, and `SIMT_ALLOW` overrides emit
   auditable `policy.overridden` events.
 

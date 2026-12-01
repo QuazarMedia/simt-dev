@@ -32,8 +32,7 @@ import { runAgentHook } from '../agenthooks/entry.mjs';
 import { diffField, emitDiffs, readBefore } from '../diff.mjs';
 
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
-import { CLI, MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
-import { EVENTS } from '../agenthooks/policy.mjs';
+import { CLI } from '../name.mjs';
 import {
   adapter,
   adapters,

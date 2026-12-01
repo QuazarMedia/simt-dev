@@ -19,6 +19,8 @@ through it. `simt mcp --list` prints the surface without reading stdin.
 | `doctor` | Classify a repository: stack tags, the facts with the file that proved each, and manifest presence. Call this first when the repo is unknown. Read-only: `--fix` and `--diff` stay on the command. |
 | `evidence_validate` | Validate a ledger evidence record against a tree, target and obligations, and report the chain of custody behind it. |
 | `federation_query` | Ask a declared code-graph server one structural question; the answer names the server. Starts only servers simt.json names; none declared is an error. |
+| `gate_diagnostics` | Read-only cached per-file diagnostics and gate outcomes from the background watcher (.simt/local/diagnostics.json). |
+| `gate_timing` | Read-only gate timing analytics from the ledger: p50/p95/max latencies, skip hit rate, parallel speedup estimate, and filter/watch tips. |
 | `impact` | Trace impact for file or symbol targets, Git diff hunks, or named entities in a task. Reports callers, tests, governance and consumers. |
 | `index_overlay` | A working-tree or staged index node labelled by the provenance its revision proves, with the artifact obligations it carries. |
 | `knowledge_export` | A bounded, permission-filtered packet another repository can read offline; restricted facts are dropped before the page is cut. |
@@ -45,6 +47,7 @@ through it. `simt mcp --list` prints the surface without reading stdin.
 | `verify_procedures` | Check procedures for missing imports, calls to undeclared procedures, and flag prerequisites no environment can satisfy. |
 | `verify_select` | The narrowest checks that prove a change: mandatory first, then cover by cost, with independence kept and unverified said out loud. |
 | `verify_status` | Closure over recorded obligations: the verdict, what is unresolved and why. An unreachable verifier is never a pass, and a remote-scope closure needs its reviewed contract. |
+| `watch_status` | Read-only background watcher state, PID, Unix socket availability, and cached failing-gate summary. |
 | `work_inspect` | What a repository work consists of: artifact kinds, activities, execution loci, and five validation capabilities that keep declared, available and authorized apart. Derived from paths and the manifest; nothing is executed. |
 | `work_packet` | The proof-bearing task packet: mandatory units kept, citations required, and an over-budget packet reported as incomplete rather than trimmed. |
 

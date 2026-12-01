@@ -25,7 +25,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [gate](gate.md) | 1 |
 | [graph](graph.md) | 1 |
 | [harness](harness.md) | 2 |
-| [hooks](hooks.md) | 3 |
+| [hooks](hooks.md) | 4 |
 | [ignore](ignore.md) | 1 |
 | [impact](impact.md) | 1 |
 | [index](index.md) | 2 |
@@ -51,6 +51,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [sync](sync.md) | 1 |
 | [tests](tests.md) | 1 |
 | [tokens](tokens.md) | 1 |
+| [watch](watch.md) | 3 |
 | [undo](undo.md) | 1 |
 | [why](why.md) | 1 |
 
@@ -156,6 +157,7 @@ simt harness loaders [--table]                                                  
 simt hooks install --yes                                                                                                                     # install the shared dispatcher; --agent writes each harness hooks file
 simt hooks run <event>                                                                                                                       # run one git event's gates now, as git would
 simt hooks status                                                                                                                            # what each git event routes to; --agent reports each harness instead
+simt hooks timing [--run]                                                                                                                    # summarise gate timings, skip hits, parallel speedup, and optimization tips
 
 # ignore
 simt ignore [--yes] [--diff]                                                                                                                 # render the one ignore list into every harness ignore file
@@ -285,6 +287,11 @@ simt tests <path> [--cochange]  |  --run [--changed] [--precise]                
 
 # tokens
 simt tokens [--repos] [--session]                                                                                                            # count tokens per instruction file and per skill
+
+# watch
+simt watch start [--daemon]                                                                                                                  # watch repository edits and pre-warm index, checks, and focused gates
+simt watch status                                                                                                                            # report background watcher state, PID, and cached diagnostics
+simt watch stop                                                                                                                              # stop a running background watcher daemon
 
 # undo
 simt undo --yes                                                                                                                              # restore the last journaled set of writes, if untouched

@@ -77,13 +77,23 @@ export function hasExactAnchor(anchors) {
 
 export function selectiveExpansionWeights(nqc, {
   top1Probability = null,
+  top1Margin = null,
+  hasScope = false,
+  directLexMatch = false,
   prfMax = 0.3,
   conceptMax = 0.35,
 } = {}) {
+  const nqcVal = Number.isFinite(nqc) ? nqc : 0;
+  const marginVal = Number.isFinite(top1Margin) ? Math.min(1, Math.max(0, top1Margin)) : 0;
+  if (hasScope || (marginVal >= 0.28 && nqcVal >= 0.40)) {
+    return { pTop1: 1, prfWeight: 0, conceptWeight: 0 };
+  }
+  const jointProb = Math.min(1, Math.max(0, Math.max(nqcVal / 0.75, marginVal / 0.45)));
   const pTop1 = Number.isFinite(top1Probability)
     ? Math.min(1, Math.max(0, top1Probability))
-    : Math.min(1, Math.max(0, (Number.isFinite(nqc) ? nqc : 0) / 0.75));
-  const scale = 1 - pTop1;
+    : jointProb;
+  const lexAtten = directLexMatch ? 0.25 : 1;
+  const scale = (1 - pTop1) * lexAtten;
   const round = (v) => Math.round(v * 1e6) / 1e6;
   return {
     pTop1: round(pTop1),

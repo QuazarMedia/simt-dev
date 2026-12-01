@@ -1,3 +1,4 @@
+import { isMetaDocPath } from '../brief/kind.mjs';
 import { STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
 import { fieldQueryTerms, scoreFtsBm25F, V3_BM25F_FIELDS } from './bm25f.mjs';
@@ -46,19 +47,23 @@ export function selectConsensusAnchors({
   codeLsaHits = [],
   top1Margin = null,
   matchedQueryTermCount = null,
+  intent = 'default',
+  isMeta = null,
 } = {}) {
   const families = [
     ['lex', [bm25fHits, entityHits]],
     ['hist', [commitIrHits, commitWalkHits]],
     ['sem', [translationHits, codeLsaHits]],
   ];
+  const excludeMeta = intent !== 'docs';
+  const metaCheck = isMeta ?? isMetaDocPath;
 
   const byPath = new Map();
   for (const [fam, lists] of families) {
     for (const list of lists) {
       for (let i = 0; i < Math.min(ANCHOR_TOP_K, list?.length ?? 0); i += 1) {
         const path = list[i]?.path;
-        if (!path) continue;
+        if (!path || (excludeMeta && metaCheck(path))) continue;
         let rec = byPath.get(path);
         if (!rec) {
           rec = { path, fams: new Set(), bestRank: Infinity, rankSum: 0, hits: 0 };
@@ -93,7 +98,7 @@ export function selectConsensusAnchors({
   for (const list of [commitWalkHits, commitIrHits, translationHits, codeLsaHits]) {
     for (let i = 0; i < Math.min(8, list?.length ?? 0); i += 1) {
       const path = list[i]?.path;
-      if (!path) continue;
+      if (!path || (excludeMeta && metaCheck(path))) continue;
       const cur = nonLexCounts.get(path) ?? { path, score: 0, bestRank: i + 1 };
       cur.score += 1 / (i + 1);
       if (i + 1 < cur.bestRank) cur.bestRank = i + 1;
@@ -137,26 +142,32 @@ function prepareCcaeQuery(task, {
   translationHits = [],
   codeLsaHits = [],
   allFtsRows = null,
+  top1Row = null,
+  exactAnchor = false,
+  hasScope = false,
+  directLexMatch = false,
+  intent = 'default',
+  isMeta = null,
 } = {}) {
   const queryTerms = fieldQueryTerms(task);
   const querySet = new Set(queryTerms);
-  if (!queryTerms.length) {
-    return { empty: true, result: { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0 } };
+  if (!queryTerms.length || exactAnchor || hasScope || directLexMatch) {
+    return { empty: true, result: { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0, mode: 'none' } };
   }
 
   const top1Margin = computeTop1Margin(bm25fHits);
   const cLex = Math.min(1, Math.max(0, top1Margin * 2.0));
-  const wCcae = round6(0.35 * (1 - 0.85 * cLex));
+  const wCcae = top1Margin >= 0.25 ? 0 : round6(1 - cLex);
 
   let matchedQueryTermCount = null;
-  if (Array.isArray(allFtsRows) && bm25fHits[0]?.path) {
-    const topRow = allFtsRows.find((r) => (r.ref ?? r.path) === bm25fHits[0].path);
-    if (topRow) {
-      const hay = new Set(
-        V3_BM25F_FIELDS.flatMap((f) => String(topRow[f] ?? '').split(/\s+/)).filter(Boolean),
-      );
-      matchedQueryTermCount = queryTerms.filter((t) => hay.has(t)).length;
-    }
+  const resolvedTopRow = top1Row ?? (Array.isArray(allFtsRows) && bm25fHits[0]?.path
+    ? allFtsRows.find((r) => (r.ref ?? r.path) === bm25fHits[0].path)
+    : null);
+  if (resolvedTopRow) {
+    const hay = new Set(
+      V3_BM25F_FIELDS.flatMap((f) => String(resolvedTopRow[f] ?? '').split(/\s+/)).filter(Boolean),
+    );
+    matchedQueryTermCount = queryTerms.filter((t) => hay.has(t)).length;
   }
 
   const { anchors, mode } = selectConsensusAnchors({
@@ -168,8 +179,10 @@ function prepareCcaeQuery(task, {
     codeLsaHits,
     top1Margin,
     matchedQueryTermCount,
+    intent,
+    isMeta,
   });
-  if (!anchors.length || wCcae <= 0.06) {
+  if (!anchors.length || wCcae <= 0) {
     return {
       empty: true,
       result: { hits: [], ccaeAnchors: anchors, ccaeTerms: [], cLex: round6(cLex), weight: wCcae, mode },
@@ -195,8 +208,10 @@ function finalizeCcaeExpansion({
   }
 
   const docN = Math.max(N, 2);
+  const minSupport = anchors.length >= 2 ? 2 : 1;
   const scoredTerms = [];
   for (const [term, sup] of supportMap) {
+    if (sup < minSupport) continue;
     const df = termDf?.get(term) ?? 1;
     if (N >= 16 && df > Math.floor(0.15 * N)) continue;
     const idf = Math.log(1 + (docN - df + 0.5) / (df + 0.5));
@@ -223,8 +238,8 @@ function finalizeCcaeExpansion({
   const hits = [];
   for (const h of scoredHits) {
     if (allowPath && !allowPath(h.path)) continue;
-    const scaled = round6(h.score * wCcae);
-    if (scaled > 0) hits.push({ path: h.path, score: scaled });
+    const raw = round6(h.score);
+    if (raw > 0) hits.push({ path: h.path, score: raw });
     if (hits.length >= MAX_CCAE_HITS) break;
   }
 
@@ -253,9 +268,25 @@ export function runCcaeExpansionSync(task, {
   allowPath = null,
   translationRows = null,
   scoreExpandedQuery = null,
+  exactAnchor = false,
+  hasScope = false,
+  directLexMatch = false,
+  intent = 'default',
+  isMeta = null,
 } = {}) {
   const prep = prepareCcaeQuery(task, {
-    bm25fHits, entityHits, commitIrHits, commitWalkHits, translationHits, codeLsaHits, allFtsRows,
+    bm25fHits,
+    entityHits,
+    commitIrHits,
+    commitWalkHits,
+    translationHits,
+    codeLsaHits,
+    allFtsRows,
+    exactAnchor,
+    hasScope,
+    directLexMatch,
+    intent,
+    isMeta,
   });
   if (prep.empty) return prep.result;
   const { querySet, anchors, mode, cLex, wCcae } = prep;
@@ -321,9 +352,38 @@ export async function runCcaeExpansion(root, task, {
   allowPath = null,
   native = true,
   translationRows = null,
+  exactAnchor = false,
+  hasScope = false,
+  directLexMatch = false,
+  intent = 'default',
+  isMeta = null,
 } = {}) {
+  let top1Row = null;
+  if (native && root && !Array.isArray(allFtsRows) && bm25fHits[0]?.path && !exactAnchor && !hasScope && !directLexMatch) {
+    const { results, error } = await readSqliteBatch(root, [[
+      `select f.path_tokens, f.symbol_names, f.qual_names, f.signatures, f.headings, f.body, f.invocations, f.string_literals
+       from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id
+       where s.kind = 'blob' and s.path = ? limit 1`,
+      [bm25fHits[0].path],
+    ]], { legacySql: null });
+    if (!error && Array.isArray(results?.[0]) && results[0][0]) {
+      top1Row = results[0][0];
+    }
+  }
   const prep = prepareCcaeQuery(task, {
-    bm25fHits, entityHits, commitIrHits, commitWalkHits, translationHits, codeLsaHits, allFtsRows,
+    bm25fHits,
+    entityHits,
+    commitIrHits,
+    commitWalkHits,
+    translationHits,
+    codeLsaHits,
+    allFtsRows,
+    top1Row,
+    exactAnchor,
+    hasScope,
+    directLexMatch,
+    intent,
+    isMeta,
   });
   if (prep.empty) return prep.result;
   const { queryTerms, querySet, anchors, mode, cLex, wCcae } = prep;
@@ -400,8 +460,9 @@ export async function runCcaeExpansion(root, task, {
       }
     }
     const docN = Math.max(N, 2);
+    const minSupport = anchors.length >= 2 ? 2 : 1;
     const topTerms = [...prePrep.entries()]
-      .filter(([term]) => !(N >= 16 && (termDf?.get(term) ?? 1) > Math.floor(0.15 * N)))
+      .filter(([term, sup]) => sup >= minSupport && !(N >= 16 && (termDf?.get(term) ?? 1) > Math.floor(0.15 * N)))
       .map(([term, sup]) => {
         const df = termDf?.get(term) ?? 1;
         const idf = Math.log(1 + (docN - df + 0.5) / (df + 0.5));

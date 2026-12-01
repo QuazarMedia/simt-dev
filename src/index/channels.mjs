@@ -80,7 +80,7 @@ export const CORE_V4_CHANNELS = Object.freeze([
   },
   {
     id: 'ccae',
-    weight: 0.70,
+    weight: (ctx) => 0.70 * (ctx.ccaeWeight ?? 0),
     maxPhi: 1.0,
     produce: (ctx) => ctx.ccaeHits ?? [],
   },

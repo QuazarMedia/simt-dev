@@ -147,26 +147,40 @@ test('LF03(fix): short-query pathStemVocab protects check/init & doc-expansion d
   assert.ok(tokens.includes('registry'), 'legitimate guide link token retained');
 });
 
-test('LF04(diag): selective-expansion fires on high-margin query & CCAE scales hits instead of weight', () => {
-  const sel = selectiveExpansionWeights(0.15, {});
-  // Pre-LF04: without top1Margin guard, low NQC fires strong PRF/concept expansion even when top1Margin is large.
-  assert.ok(sel.prfWeight > 0.2);
+test('LF04(fix): selective-expansion guards on top1Margin/hasScope/directLexMatch & CCAE propagates channel weight cleanly', () => {
+  const sel = selectiveExpansionWeights(0.45, { top1Margin: 0.30 });
+  assert.equal(sel.prfWeight, 0);
+  assert.equal(sel.conceptWeight, 0);
+  const selScope = selectiveExpansionWeights(0.15, { hasScope: true });
+  assert.equal(selScope.prfWeight, 0);
+  const selLex = selectiveExpansionWeights(0.0, { top1Probability: 0.1, directLexMatch: true });
+  assert.ok(Math.abs(selLex.prfWeight - 0.0675) < 1e-6);
 
   const docs = [
-    { path: 'src/a.mjs', symbol_names: 'tokenVerify', path_tokens: 'src a', headings: '', body: 'tokenVerify secret expire', bm25f: 5.0 },
-    { path: 'src/b.mjs', symbol_names: 'otherFn', path_tokens: 'src b', headings: '', body: 'otherFn cache store', bm25f: 4.9 },
+    { path: 'src/a.mjs', symbol_names: 'tokenVerify sharedAuth', path_tokens: 'src a', headings: '', body: 'tokenVerify secret expire', bm25f: 5.0 },
+    { path: 'src/b.mjs', symbol_names: 'otherFn sharedAuth', path_tokens: 'src b', headings: '', body: 'otherFn cache store', bm25f: 4.9 },
   ];
-  const ccae = runCcaeExpansionSync('tokenVerify secret', {
+  const ccaeLow = runCcaeExpansionSync('tokenVerify secret', {
     bm25fHits: [{ path: 'src/a.mjs', score: 5.0 }, { path: 'src/b.mjs', score: 4.9 }],
     entityHits: [],
-    commitIrHits: [{ path: 'src/a.mjs', score: 1.0 }],
+    commitIrHits: [{ path: 'src/a.mjs', score: 1.0 }, { path: 'src/b.mjs', score: 0.9 }],
     commitWalkHits: [],
     translationHits: [],
     codeLsaHits: [],
     allFtsRows: docs,
   });
-  assert.equal(typeof ccae.weight, 'number');
-  assert.ok(ccae.weight > 0);
+  const ccaeSuppressed = runCcaeExpansionSync('tokenVerify secret', {
+    bm25fHits: [{ path: 'src/a.mjs', score: 5.0 }, { path: 'src/b.mjs', score: 3.5 }],
+    entityHits: [],
+    commitIrHits: [{ path: 'src/a.mjs', score: 1.0 }, { path: 'src/b.mjs', score: 0.9 }],
+    commitWalkHits: [],
+    translationHits: [],
+    codeLsaHits: [],
+    allFtsRows: docs,
+  });
+  assert.ok(ccaeLow.weight > 0.8);
+  assert.equal(ccaeSuppressed.weight, 0);
+  assert.equal(ccaeSuppressed.hits.length, 0);
 });
 
 test('LF05(diag): translation selfP=0.5 duplicates BoW & code-lsa returns meta-docs unattenuated', () => {

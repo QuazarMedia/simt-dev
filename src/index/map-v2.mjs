@@ -17,7 +17,7 @@ import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-r
 import { searchCommitWalk } from './commit-walk.mjs';
 import { searchHyperWalk } from './hyper-walk.mjs';
 import { searchCodeLsa } from './code-lsa.mjs';
-import { runCcaeExpansion } from './ccae.mjs';
+import { computeTop1Margin, runCcaeExpansion } from './ccae.mjs';
 import {
   explainRanks, hasExactAnchor, lexicalNqc, matchedFields, selectiveExpansionWeights,
 } from './explain.mjs';
@@ -585,7 +585,12 @@ export async function rankMapV2(root, graph, task, {
   const bareSymbolQuery = entities.anchors.size > 0 && fieldQueryTerms(task).length <= 1;
   const useCcae = leverOn('ccae');
   const expansionSchedule = !useCcae && leverOn('selective-expansion')
-    ? selectiveExpansionWeights(lexicalNqc(feedbackInput), { top1Probability })
+    ? selectiveExpansionWeights(lexicalNqc(feedbackInput), {
+      top1Probability,
+      top1Margin: computeTop1Margin(feedbackInput),
+      hasScope,
+      directLexMatch,
+    })
     : null;
   const feedback = useCcae
     ? { ranking, reason: 'ccae', expansion: [] }
@@ -779,19 +784,26 @@ export async function rankMapV2(root, graph, task, {
   const embeddingHits = effectiveQueryVector && graph.embeddings?.length
     ? rankByCosine(graph.embeddings, effectiveQueryVector).filter(({ path }) => paths.has(path)).slice(0, stage1Limit('embedding'))
     : [];
-  const ccaeResult = useCcae && feedbackEnabled && !exactOnly && !exactAnchor
-    ? await runCcaeExpansion(root, task, {
-      bm25fHits: effectiveLexical,
-      entityHits: exact,
-      commitIrHits: commitHits,
-      commitWalkHits,
-      translationHits,
-      codeLsaHits,
-      allFtsRows: graph.nativeLexical ? null : (entityRows ?? overlayRows),
-      stats: bundle.stats,
-      allowPath,
-      native: Boolean(graph.nativeLexical),
-    })
+  const ccaeResult = useCcae
+    ? (feedbackEnabled && !exactOnly && !exactAnchor && !hasScope && !directLexMatch
+      ? await runCcaeExpansion(root, task, {
+        bm25fHits: effectiveLexical,
+        entityHits: exact,
+        commitIrHits: commitHits,
+        commitWalkHits,
+        translationHits,
+        codeLsaHits,
+        allFtsRows: graph.nativeLexical ? null : (entityRows ?? overlayRows),
+        stats: bundle.stats,
+        allowPath,
+        native: Boolean(graph.nativeLexical),
+        exactAnchor,
+        hasScope,
+        directLexMatch,
+        intent,
+        isMeta,
+      })
+      : { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0, mode: 'none' })
     : null;
   const stemWeight = hasScope ? 1.6 : 0.70;
   let lists;
@@ -809,6 +821,7 @@ export async function rankMapV2(root, graph, task, {
       exact,
       effectiveLexical,
       ccaeHits: ccaeResult?.hits ?? [],
+      ccaeWeight: ccaeResult?.weight ?? 0,
       stems,
       fileGraph,
       directional,

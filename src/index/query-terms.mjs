@@ -154,9 +154,12 @@ export function computeQueryTermWeights(task, {
     const fIdf = N > 0 && df !== undefined && maxIdf > 0
       ? Math.min(1, Math.max(0, bm25PlusIdf(N, df) / maxIdf))
       : 0.5;
-    const rawIdent = identVocab
-      ? (identVocab.has(token) || (pathStemVocab?.has(token) ?? false) || literalSet.has(token) ? 1 : 0)
-      : ((role === 'exact' || literalSet.has(token)) ? 1 : 0);
+    const isNumericOnly = /^\d+$/.test(token);
+    const rawIdent = isNumericOnly
+      ? 0
+      : (identVocab
+        ? (identVocab.has(token) || (pathStemVocab?.has(token) ?? false) || literalSet.has(token) ? 1 : 0)
+        : ((role === 'exact' || literalSet.has(token)) ? 1 : 0));
     const fIdent = rawIdent ? round4(0.25 + 0.75 * fIdf) : 0;
     const hNorm = entropyMap.get(token);
     const fFocus = hNorm !== undefined ? 1 - hNorm : 0.5;
@@ -172,12 +175,22 @@ export function computeQueryTermWeights(task, {
 
     let weight;
     if (regime === 'short') {
-      if (SHORT_BOILERPLATE.has(token) && !isBoilerProtected) {
-        weight = 0.80;
+      weight = SHORT_BOILERPLATE.has(token) && !isBoilerProtected ? 0.80 : 1.0;
+    } else if (tokenRoles.length <= VERBOSE_PRUNE_THRESHOLD) {
+      if (isBoiler && !isBoilerProtected) {
+        const z = (beta.bias ?? DEFAULT_QUERY_TERM_BETA.bias)
+          + (beta.idf ?? DEFAULT_QUERY_TERM_BETA.idf) * fIdf
+          + (beta.ident ?? DEFAULT_QUERY_TERM_BETA.ident) * fIdent
+          + (beta.focus ?? DEFAULT_QUERY_TERM_BETA.focus) * fFocus
+          + (beta.scope ?? DEFAULT_QUERY_TERM_BETA.scope) * fScope
+          + (beta.pos ?? DEFAULT_QUERY_TERM_BETA.pos) * fPos
+          + (beta.locality ?? DEFAULT_QUERY_TERM_BETA.locality) * fLocality;
+        weight = Math.min(0.75, 0.55 + 0.20 * sigmoid(z));
       } else {
-        const boost = 0.40 * fIdf + 0.35 * (rawIdent ? 1 : 0) + 0.25 * fScope;
-        weight = Math.min(1.0, Math.max(0.80, round4(0.85 + 0.15 * Math.min(1, Math.max(0, boost)))));
+        weight = 1.0;
       }
+    } else if (isNumericOnly) {
+      weight = 0.25;
     } else {
       const z = (beta.bias ?? DEFAULT_QUERY_TERM_BETA.bias)
         + (beta.idf ?? DEFAULT_QUERY_TERM_BETA.idf) * fIdf
@@ -200,6 +213,8 @@ export function computeQueryTermWeights(task, {
       role,
       weight,
       df,
+      rawIdent,
+      fScope,
       isBoilerProtected,
       features: {
         idf: round4(fIdf),
@@ -222,7 +237,7 @@ export function computeQueryTermWeights(task, {
     const keepSet = new Set(top.map((t) => t.token));
     const retained = [];
     for (const t of scoredTerms) {
-      if (keepSet.has(t.token)) {
+      if (keepSet.has(t.token) || t.rawIdent > 0 || t.fScope > 0) {
         retained.push(t);
       } else if (
         SCATTERED_PROSE.has(t.token)
@@ -245,7 +260,7 @@ export function computeQueryTermWeights(task, {
 
   return {
     weights,
-    terms: scoredTerms.map(({ index: _idx, df: _df, isBoilerProtected: _prot, ...rest }) => rest),
+    terms: scoredTerms.map(({ index: _idx, df: _df, rawIdent: _ri, fScope: _fs, isBoilerProtected: _prot, ...rest }) => rest),
     distillation: {
       regime,
       keptTerms: kept.map((t) => t.token),
@@ -311,7 +326,16 @@ export async function resolveQueryTermWeights(root, task, {
       ]);
     }
     if (isVerbose) {
-      const ftsMatch = queryTerms
+      const ftsProbeTerms = queryTerms.filter((t, idx) => {
+        if (SCATTERED_PROSE.has(t)) return false;
+        const N = stats?.N ?? 0;
+        const tIdx = tokenRoles.findIndex((r) => r.token === t);
+        const df = tIdx >= 0 ? stats?.df?.[tIdx] : undefined;
+        if (N > 0 && df !== undefined && df > 0.25 * N) return false;
+        return idx >= 0;
+      });
+      const probeList = ftsProbeTerms.length ? ftsProbeTerms : queryTerms;
+      const ftsMatch = probeList
         .map((t) => `"${String(t).replaceAll('"', '""')}"`)
         .join(' OR ');
       ftsIdx = queries.length;

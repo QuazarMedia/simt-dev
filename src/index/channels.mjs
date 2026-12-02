@@ -87,6 +87,7 @@ export const CORE_V4_CHANNELS = Object.freeze([
   {
     id: 'stem',
     weight: (ctx) => (ctx.hasScope ? 1.6 : 0.70),
+    maxPhi: 0.85,
     produce: (ctx) => ctx.stems,
   },
   {
@@ -114,18 +115,18 @@ export const CORE_V4_CHANNELS = Object.freeze([
   {
     id: 'commit_walk',
     weight: (ctx) => (ctx.exactAnchor || (ctx.directLexMatch && (ctx.top1Margin ?? 0) >= 0.30) ? 0.25 : 0.65),
-    maxPhi: 1.0,
+    maxPhi: 1.25,
     produce: (ctx) => ctx.commitWalkHits ?? [],
   },
   {
     id: 'translation',
-    weight: 0.45,
-    maxPhi: 1.15,
+    weight: (ctx) => (ctx.exactAnchor ? 0.0 : (ctx.directLexMatch && (ctx.top1Margin ?? 0) >= 0.30 ? 0.15 : 0.40)),
+    maxPhi: 0.90,
     produce: (ctx) => ctx.translationHits ?? [],
   },
   {
     id: 'code_lsa',
-    weight: 0.75,
+    weight: (ctx) => (ctx.exactAnchor || (ctx.directLexMatch && (ctx.top1Margin ?? 0) >= 0.30) ? 0.35 : 0.75),
     maxPhi: 1.25,
     produce: (ctx) => ctx.codeLsaHits ?? [],
   },

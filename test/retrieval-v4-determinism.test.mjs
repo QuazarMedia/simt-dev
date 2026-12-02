@@ -148,15 +148,26 @@ test('reversed-order file, anchor, and training inputs produce identical v8 lear
   const priorsReverse = computeHistoricalPrecisionPriors([...trainForward.examples].reverse());
   assert.equal(JSON.stringify(priorsForward), JSON.stringify(priorsReverse));
 
-  // Anchor terms with >64 candidate tokens must not depend on edge/link input order.
+  // Anchor terms with >64 candidate tokens must not depend on edge/link input order,
+  // while high-indegree import hubs (>= 8 importers) are deterministically damped (LF03).
   const manyEdges = Array.from({ length: 80 }, (_, i) => ({
     src: `src/caller${String(i).padStart(2, '0')}.mjs`,
     dst: 'src/target.mjs',
   }));
-  const forwardAnchors = computeAnchorTerms({ importEdges: manyEdges });
-  const reverseAnchors = computeAnchorTerms({ importEdges: [...manyEdges].reverse() });
+  const forwardHubAnchors = computeAnchorTerms({ importEdges: manyEdges });
+  const reverseHubAnchors = computeAnchorTerms({ importEdges: [...manyEdges].reverse() });
+  assert.equal(forwardHubAnchors.get('src/target.mjs'), undefined);
+  assert.equal(forwardHubAnchors.get('src/target.mjs'), reverseHubAnchors.get('src/target.mjs'));
+
+  const manyLinks = Array.from({ length: 80 }, (_, i) => ({
+    src: 'docs/guide.md',
+    target: 'src/target.mjs',
+    text: `caller${String(i).padStart(2, '0')}link`,
+  }));
+  const forwardAnchors = computeAnchorTerms({ docLinks: manyLinks });
+  const reverseAnchors = computeAnchorTerms({ docLinks: [...manyLinks].reverse() });
   assert.equal(forwardAnchors.get('src/target.mjs'), reverseAnchors.get('src/target.mjs'));
-  assert.equal(forwardAnchors.get('src/target.mjs').split(' ').length, 32);
+  assert.equal(forwardAnchors.get('src/target.mjs').split(' ').length, 16);
 });
 
 test('quantisation boundaries hold at 1e-6, 1e-4, and conformal rounding edges', () => {

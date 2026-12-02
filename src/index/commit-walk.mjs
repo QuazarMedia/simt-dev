@@ -328,7 +328,7 @@ export function runCommitWalk(csr, seeds, {
   const medDeg = posDeg.length
     ? (posDeg.length % 2 === 1 ? posDeg[posDeg.length >>> 1] : (posDeg[(posDeg.length >>> 1) - 1] + posDeg[posDeg.length >>> 1]) * 0.5)
     : 1;
-  const dMin = Math.max(1, medDeg * 0.25);
+  const dMin = Math.max(2, medDeg * 1.5);
   const fDegDamp = new Float64Array(F);
   for (let f = 0; f < F; f += 1) {
     fDegDamp[f] = (Math.max(dMin, fDeg[f]) / dMin) ** -0.35;
@@ -380,14 +380,13 @@ export function runCommitWalk(csr, seeds, {
     for (let c = 0; c < C; c += 1) {
       const p = cProb[c];
       if (!(p > 0)) continue;
-      const baseStep = p * cSizeStep[c];
-      if (!(baseStep > 0)) continue;
+      const step = p * cSizeStep[c];
+      if (!(step > 0)) continue;
       const seedIdx = cBestSeed[c] >= 0 ? cBestSeed[c] : c;
       const start = cOffsets[c];
       const end = cOffsets[c + 1];
       for (let e = start; e < end; e += 1) {
         const f = cTargets[e];
-        const step = baseStep * fDegDamp[f];
         fProb[f] += step;
         if (step > fBestMass[f]) {
           fBestMass[f] = step;
@@ -438,14 +437,13 @@ export function runCommitWalk(csr, seeds, {
   for (let c = 0; c < C; c += 1) {
     const p = cProb[c];
     if (!(p > 0)) continue;
-    const baseStep = p * cSizeStep[c];
-    if (!(baseStep > 0)) continue;
+    const step = p * cSizeStep[c];
+    if (!(step > 0)) continue;
     const seedIdx = cBestSeed[c] >= 0 ? cBestSeed[c] : c;
     const start = cOffsets[c];
     const end = cOffsets[c + 1];
     for (let e = start; e < end; e += 1) {
       const f = cTargets[e];
-      const step = baseStep * fDegDamp[f];
       fProb[f] += step;
       if (step > fBestMass[f]) {
         fBestMass[f] = step;

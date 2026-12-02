@@ -1,7 +1,17 @@
 import { cmp } from '../util/sort.mjs';
+import {
+  CHANNEL_FAMILIES, clampProb, cordScaleProbabilities, extractTop1Features,
+  fitCordAlphaT, fitPlattMarginLogistic, inferFamilyCount, logit, predictTop1Cord,
+  recalibrateRecentBlock, round4, round6, sigmoid,
+} from './cord-calibrate.mjs';
 import { readSqliteRows } from './persist.mjs';
 import { computeQppMetrics, fuseQppChannels } from './qpp.mjs';
 import { pairedBootstrapLower95, recallAtK, reciprocalRank } from './ranker-guard.mjs';
+
+export {
+  cordScaleProbabilities, extractTop1Features, fitPlattMarginLogistic,
+  logit, predictTop1Cord, sigmoid,
+};
 
 export const CALIBRATION_STATE_KEY = 'calibration_v4';
 export const CALIBRATION_V5_STATE_KEY = 'calibration_v5';
@@ -27,10 +37,8 @@ export const V4_CALIBRATED_CHANNELS = Object.freeze([
   'directional', 'commit_ir', 'commit_walk', 'translation', 'coupling', 'embedding',
 ]);
 
-const PROB_MIN = 1e-4;
-const PROB_MAX = 1 - 1e-4;
 const CORR_SECONDARY_DAMP = 0.5;
-const MARGIN_GAMMA = 1.5;
+const MARGIN_GAMMA = 0.05;
 const V4_DEFAULT_WEIGHTS = Object.freeze({
   entity: 3,
   bm25f: 2.35,
@@ -41,7 +49,7 @@ const V4_DEFAULT_WEIGHTS = Object.freeze({
   directional: 0.90,
   commit_ir: 0.70,
   commit_walk: 0.65,
-  translation: 0.45,
+  translation: 0.40,
   code_lsa: 0.75,
   coupling: 0.15,
   embedding: 1.5,
@@ -49,44 +57,13 @@ const V4_DEFAULT_WEIGHTS = Object.freeze({
 const V4_DEFAULT_MAX_PHI = Object.freeze({
   pagerank: 1.0,
   directional: 1.0,
-  commit_walk: 1.0,
-  translation: 1.15,
+  commit_walk: 1.25,
+  translation: 0.90,
   code_lsa: 1.25,
   ccae: 1.0,
   coupling: 1.0,
 });
-const round4 = (v) => Math.round(v * 1e4) / 1e4;
-const round6 = (v) => Math.round(v * 1e6) / 1e6;
-const clampProb = (p) => Math.min(PROB_MAX, Math.max(PROB_MIN, p));
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
-
-const CHANNEL_FAMILIES = Object.freeze({
-  entity: 'lex',
-  bm25f: 'lex',
-  stem: 'lex',
-  ccae: 'lex',
-  commit_ir: 'hist',
-  commit_walk: 'hist',
-  hyper_walk: 'hist',
-  translation: 'sem',
-  code_lsa: 'sem',
-  embedding: 'sem',
-  resolver: 'graph',
-  directional: 'graph',
-  pagerank: 'graph',
-  coupling: 'graph',
-});
-
-export function logit(p) {
-  const c = clampProb(p);
-  return Math.log(c / (1 - c));
-}
-
-export function sigmoid(z) {
-  if (z >= 30) return PROB_MAX;
-  if (z <= -30) return PROB_MIN;
-  return clampProb(1 / (1 + Math.exp(-z)));
-}
 
 export function rankToBin(rank) {
   if (rank == null || !(rank >= 1)) return ABSENT_RANK_BIN;
@@ -201,312 +178,6 @@ export function binaryLogLoss(probs, labels) {
     loss -= labels[i] ? Math.log(p) : Math.log(1 - p);
   }
   return round6(loss / n);
-}
-
-function stdDev(arr) {
-  if (arr.length < 2) return 0;
-  let sum = 0;
-  for (const v of arr) sum += v;
-  const mean = sum / arr.length;
-  let sq = 0;
-  for (const v of arr) sq += (v - mean) ** 2;
-  return Math.sqrt(sq / arr.length);
-}
-
-function inferFamilyCount(channels) {
-  if (!channels) return 0;
-  const fams = new Set();
-  for (const [id, hit] of Object.entries(channels)) {
-    if (!hit || !(hit.rank <= 25)) continue;
-    const fam = CHANNEL_FAMILIES[id];
-    if (fam) fams.add(fam);
-  }
-  return fams.size;
-}
-
-/**
- * Extract 6 ZAEC/margin top-1 uncertainty features from descending-sorted candidates:
- * [margin_1_2, peakedness(1 - H10/ln(10)), famConsensus/4, tier1Anchor, bm25fTop1Margin, logPoolSizeNorm].
- */
-export function extractTop1Features(sortedCandidates) {
-  if (!sortedCandidates?.length) return [0, 0, 0, 0, 0, 0];
-  const scoreOf = (c) => Number(c?.score ?? c?.baseScore ?? c?.rank ?? 0);
-  const s1 = scoreOf(sortedCandidates[0]);
-  const s2 = sortedCandidates.length > 1 ? scoreOf(sortedCandidates[1]) : s1;
-  const top10 = sortedCandidates.slice(0, 10).map(scoreOf);
-  const sStd = stdDev(top10);
-  const x1 = Math.min(8, Math.max(0, (s1 - s2) / Math.max(0.1, sStd)));
-
-  let x2 = 1;
-  if (top10.length > 1) {
-    const temp = Math.max(0.25, sStd);
-    const maxS = top10[0];
-    const exps = top10.map((s) => Math.exp(Math.max(-30, (s - maxS) / temp)));
-    const denom = exps.reduce((a, b) => a + b, 0) || 1;
-    let ent = 0;
-    for (const e of exps) {
-      const q = e / denom;
-      if (q > 1e-12) ent -= q * Math.log(q);
-    }
-    x2 = Math.max(0, Math.min(1, 1 - ent / Math.LN10));
-  }
-
-  const top = sortedCandidates[0];
-  const famCount = top.familyCount ?? inferFamilyCount(top.channels);
-  const x3 = Math.min(1, Math.max(0, famCount / 4));
-  const x4 = top.tier1Anchor ? 1 : 0;
-  const b1 = Number(top.bm25fScore ?? top.channels?.bm25f?.score ?? 0);
-  const b2 = sortedCandidates.length > 1
-    ? Number(sortedCandidates[1].bm25fScore ?? sortedCandidates[1].channels?.bm25f?.score ?? 0)
-    : 0;
-  const x5 = b1 > 0 ? Math.min(1, Math.max(0, (b1 - Math.max(0, b2)) / Math.max(1, b1))) : 0;
-  const x6 = Math.min(1, Math.max(0, Math.log1p(sortedCandidates.length) / Math.log1p(200)));
-  return [round6(x1), round6(x2), round6(x3), x4, round6(x5), round6(x6)];
-}
-
-function solveLinear(A, b) {
-  const n = b.length;
-  const M = A.map((row, i) => [...row, b[i]]);
-  for (let col = 0; col < n; col += 1) {
-    let piv = col;
-    for (let r = col + 1; r < n; r += 1) {
-      if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
-    }
-    if (piv !== col) [M[col], M[piv]] = [M[piv], M[col]];
-    const diag = M[col][col];
-    if (Math.abs(diag) < 1e-12) continue;
-    for (let j = col; j <= n; j += 1) M[col][j] /= diag;
-    for (let r = 0; r < n; r += 1) {
-      if (r === col) continue;
-      const factor = M[r][col];
-      for (let j = col; j <= n; j += 1) M[r][j] -= factor * M[col][j];
-    }
-  }
-  return M.map((row) => row[n]);
-}
-
-function runWeightedIrls(oofRows, { l2 = 0.5, maxIter = 40 } = {}) {
-  const D = 7;
-  const w = new Array(D).fill(0);
-  if (!oofRows?.length) return w;
-
-  let wPos = 0;
-  let wTot = 0;
-  for (const r of oofRows) {
-    const wt = r.weight ?? 1;
-    wTot += wt;
-    if (r.y) wPos += wt;
-  }
-  w[0] = logit((wPos + 1) / (wTot + 2));
-
-  for (let iter = 0; iter < maxIter; iter += 1) {
-    const g = w.map((val, idx) => (idx === 0 ? 1e-4 * val : l2 * val));
-    const H = Array.from({ length: D }, (_, a) =>
-      Array.from({ length: D }, (__, b) => (a === b ? (a === 0 ? 1e-4 : l2) : 0)));
-    for (const row of oofRows) {
-      const rw = row.weight ?? 1;
-      const xv = [1, row.x[0] ?? 0, row.x[1] ?? 0, row.x[2] ?? 0, row.x[3] ?? 0, row.x[4] ?? 0, row.x[5] ?? 0];
-      let z = 0;
-      for (let a = 0; a < D; a += 1) z += w[a] * xv[a];
-      const p = sigmoid(z);
-      const err = rw * (p - (row.y ? 1 : 0));
-      const wt = rw * Math.max(1e-6, p * (1 - p));
-      for (let a = 0; a < D; a += 1) {
-        g[a] += err * xv[a];
-        for (let b = 0; b < D; b += 1) H[a][b] += wt * xv[a] * xv[b];
-      }
-    }
-    const step = solveLinear(H, g.map((v) => -v));
-    let maxStep = 0;
-    for (let a = 0; a < D; a += 1) {
-      if (!Number.isFinite(step[a])) continue;
-      const d = Math.max(-2, Math.min(2, step[a]));
-      w[a] += d;
-      if (Math.abs(d) > maxStep) maxStep = Math.abs(d);
-    }
-    if (maxStep < 1e-7) break;
-  }
-  return w.map(round6);
-}
-
-/** Regularized 7-parameter logistic (Platt-Margin) calibrator via 40-iter weighted IRLS Newton-Raphson. */
-export function fitPlattMarginLogistic(oofRows, { l2 = null, maxIter = 40 } = {}) {
-  if (!oofRows?.length) return [0, 0, 0, 0, 0, 0, 0];
-  let chosenL2 = l2;
-  if (chosenL2 === null) {
-    if (oofRows.length < 12) {
-      chosenL2 = 0.5;
-    } else {
-      const hasFolds = oofRows.some((r) => r.oofFold != null);
-      const maxFold = hasFolds ? Math.max(...oofRows.map((r) => r.oofFold ?? -1)) : -1;
-      const splitIdx = Math.max(6, Math.floor(oofRows.length * 0.75));
-      const trRows = hasFolds ? oofRows.filter((r) => (r.oofFold ?? -1) < maxFold) : oofRows.slice(0, splitIdx);
-      const vaRows = hasFolds ? oofRows.filter((r) => (r.oofFold ?? -1) === maxFold) : oofRows.slice(splitIdx);
-      if (trRows.length >= 6 && vaRows.length >= 4) {
-        chosenL2 = 0.5;
-        let bestLoss = Infinity;
-        for (const candL2 of [0.25, 0.5, 1.0, 2.0, 4.0]) {
-          const wCand = runWeightedIrls(trRows, { l2: candL2, maxIter });
-          let loss = 0;
-          let wSum = 0;
-          for (const row of vaRows) {
-            const rw = row.weight ?? 1;
-            const p = clampProb(predictTop1Cord(wCand, row.x));
-            loss -= rw * (row.y ? Math.log(p) : Math.log(1 - p));
-            wSum += rw;
-          }
-          const avgLoss = wSum > 0 ? loss / wSum : loss;
-          if (avgLoss < bestLoss - 1e-7) {
-            bestLoss = avgLoss;
-            chosenL2 = candL2;
-          }
-        }
-      } else {
-        chosenL2 = 0.5;
-      }
-    }
-  }
-  return runWeightedIrls(oofRows, { l2: chosenL2, maxIter });
-}
-
-function evalCordLogit(weights, features) {
-  let z = weights[0] ?? 0;
-  for (let i = 1; i < weights.length; i += 1) {
-    z += weights[i] * (features?.[i - 1] ?? 0);
-  }
-  return z;
-}
-
-export function predictTop1Cord(weights, features) {
-  if (!Array.isArray(weights) || weights.length < 5) return 0.5;
-  return sigmoid(evalCordLogit(weights, features));
-}
-
-function recalibrateRecentBlock(oofRows, baseWeights) {
-  if (!oofRows?.length || oofRows.length < 10) return { weights: baseWeights, meta: null };
-  const hasFolds = oofRows.some((r) => r.oofFold != null);
-  const maxFold = hasFolds ? Math.max(...oofRows.map((r) => r.oofFold ?? -1)) : -1;
-  let recentRows = hasFolds ? oofRows.filter((r) => r.oofFold === maxFold) : [];
-  if (recentRows.length < 6) {
-    const start = Math.max(0, oofRows.length - Math.max(8, Math.floor(oofRows.length * 0.28)));
-    recentRows = oofRows.slice(start);
-  }
-  if (recentRows.length < 6) return { weights: baseWeights, meta: null };
-
-  let wPos = 0;
-  let wTot = 0;
-  for (const r of oofRows) {
-    const rw = r.weight ?? 1;
-    wTot += rw;
-    if (r.y) wPos += rw;
-  }
-  const priorHitRate = wTot > 0 ? wPos / wTot : 0.5;
-  const zs = recentRows.map((r) => evalCordLogit(baseWeights, r.x));
-  const zMean = zs.reduce((s, z) => s + z, 0) / zs.length;
-
-  // Empirical-Bayes recent-block recalibration: fit deltaIntercept + temp on recent OOF rows
-  // with light shrinkage toward priorHitRate only when recentCount < 20.
-  let a = 0;
-  let b = 1;
-  const ebWeight = recentRows.length < 20 ? 1.5 : 0.25;
-  const l2A = 0.15;
-  const l2B = 2.0;
-  for (let iter = 0; iter < 15; iter += 1) {
-    let g0 = l2A * a;
-    let g1 = l2B * (b - 1);
-    let h00 = l2A;
-    let h01 = 0;
-    let h11 = l2B;
-    for (let i = 0; i < recentRows.length; i += 1) {
-      const z = zs[i];
-      const y = recentRows[i].y ? 1 : 0;
-      const p = sigmoid(a + b * z);
-      const err = p - y;
-      const wt = Math.max(1e-6, p * (1 - p));
-      g0 += err;
-      g1 += err * z;
-      h00 += wt;
-      h01 += wt * z;
-      h11 += wt * z * z;
-    }
-    const pEb = sigmoid(a + b * zMean);
-    const errEb = ebWeight * (pEb - priorHitRate);
-    const wtEb = ebWeight * Math.max(1e-6, pEb * (1 - pEb));
-    g0 += errEb;
-    g1 += errEb * zMean;
-    h00 += wtEb;
-    h01 += wtEb * zMean;
-    h11 += wtEb * zMean * zMean;
-
-    const det = h00 * h11 - h01 * h01;
-    if (Math.abs(det) < 1e-12) break;
-    const da = Math.max(-1.5, Math.min(1.5, -(h11 * g0 - h01 * g1) / det));
-    const db = Math.max(-0.5, Math.min(0.5, -(-h01 * g0 + h00 * g1) / det));
-    a += da;
-    b = Math.max(0.25, Math.min(2.5, b + db));
-    if (Math.abs(da) < 1e-6 && Math.abs(db) < 1e-6) break;
-  }
-
-  const out = baseWeights.map((val, idx) => (idx === 0 ? round6(a + b * val) : round6(b * val)));
-  const recentHits = recentRows.reduce((s, r) => s + (r.y ? 1 : 0), 0);
-  return {
-    weights: out,
-    recentRows,
-    meta: {
-      deltaIntercept: round6(a),
-      temp: round6(b),
-      recentHitRate: round4(recentHits / recentRows.length),
-      recentCount: recentRows.length,
-    },
-  };
-}
-
-/**
- * CORD prediction-preserving probability scaling:
- * `p_1 === top1Prob` and `p_i = sigmoid(logit(top1Prob) - alphaT * (s_1 - s_i))`
- * guarantees `argmax p_i === argmax s_i` and 0% ranking reversals (`TPCR === 0`).
- */
-export function cordScaleProbabilities(sortedScores, top1Prob, alphaT = 1.0) {
-  if (!sortedScores?.length) return [];
-  const p1 = round4(clampProb(top1Prob));
-  const z1 = logit(p1);
-  const s1 = sortedScores[0];
-  const aT = Math.max(0.05, alphaT);
-  const out = new Array(sortedScores.length);
-  out[0] = p1;
-  for (let i = 1; i < sortedScores.length; i += 1) {
-    const gap = Math.max(0, s1 - sortedScores[i]);
-    const p = round4(sigmoid(z1 - aT * gap));
-    out[i] = Math.min(out[i - 1], p);
-  }
-  return out;
-}
-
-function fitCordAlphaT(oofRows, weights) {
-  if (!oofRows?.length) return 1.0;
-  const candGrid = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 9.0, 12.0];
-  let bestAlpha = 1.0;
-  let bestLoss = Infinity;
-  for (const a of candGrid) {
-    let loss = 0;
-    let totalWt = 0;
-    for (const row of oofRows) {
-      const rw = row.weight ?? 1;
-      const pTop1 = predictTop1Cord(weights, row.x);
-      const scaled = cordScaleProbabilities(row.scores, pTop1, a);
-      for (let i = 0; i < scaled.length; i += 1) {
-        const p = clampProb(scaled[i]);
-        loss -= rw * (row.labels[i] ? Math.log(p) : Math.log(1 - p));
-        totalWt += rw;
-      }
-    }
-    const avgLoss = totalWt > 0 ? loss / totalWt : loss;
-    if (avgLoss < bestLoss - 1e-7) {
-      bestLoss = avgLoss;
-      bestAlpha = a;
-    }
-  }
-  return bestAlpha;
 }
 
 function fitPavCore(fitSet, valSet, channels) {
@@ -677,9 +348,10 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
         if (!sorted.length) continue;
         const age = (nFit - 1) - i;
         oofRows.push({
+          sha: fitSet[i].sha ?? String(i),
           chronoRank: i,
           oofFold: f,
-          weight: round6(2 ** (-age / 120)),
+          weight: round6(2 ** (-age / 160)),
           x: extractTop1Features(sorted),
           y: sorted[0].label,
           scores: sorted.map((s) => s.score),
@@ -698,9 +370,10 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
       if (!sorted.length) continue;
       const age = (nFit - 1) - i;
       oofRows.push({
+        sha: fitSet[i].sha ?? String(i),
         chronoRank: i,
         oofFold: fitSet[i].oofFold ?? null,
-        weight: round6(2 ** (-age / 120)),
+        weight: round6(2 ** (-age / 160)),
         x: extractTop1Features(sorted),
         y: sorted[0].label,
         scores: sorted.map((s) => s.score),
@@ -709,8 +382,47 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
     }
   }
 
-  const baseWeights = fitPlattMarginLogistic(oofRows, { l2: null, maxIter: 40 });
-  const { weights: cordWeights, meta: recalibration, recentRows } = recalibrateRecentBlock(oofRows, baseWeights);
+  // Gate regime-shift recalibration by statistical deviation (> 3.0 sigma on unique commits)
+  // on the newest OOF block: stationary repos keep variance-standardized L2=32 weights without
+  // chasing single-block commit-view variance.
+  const baseL2Weights = fitPlattMarginLogistic(oofRows, { l2: 32.0, maxIter: 40 });
+  const maxOofFold = oofRows.some((r) => r.oofFold != null) ? Math.max(...oofRows.map((r) => r.oofFold ?? -1)) : -1;
+  const recentCheck = maxOofFold >= 0
+    ? oofRows.filter((r) => r.oofFold === maxOofFold)
+    : oofRows.slice(Math.max(0, oofRows.length - Math.max(8, Math.floor(oofRows.length * 0.28))));
+  let shiftGate = 0;
+  if (recentCheck.length >= 6) {
+    const recMeanP = recentCheck.reduce((s, r) => s + predictTop1Cord(baseL2Weights, r.x), 0) / recentCheck.length;
+    const recMeanY = recentCheck.reduce((s, r) => s + (r.y ? 1 : 0), 0) / recentCheck.length;
+    const uniqueCommits = new Set(recentCheck.map((r) => r.sha)).size || recentCheck.length;
+    const se = Math.sqrt(Math.max(1e-4, recMeanP * (1 - recMeanP)) / uniqueCommits);
+    const zDiff = Math.abs(recMeanY - recMeanP) / se;
+    shiftGate = Math.max(0, Math.min(1, (zDiff - 3.0) / 0.5));
+  }
+  const shiftedOofRows = shiftGate > 0.25
+    ? oofRows.map((r, idx) => ({
+      ...r,
+      weight: round6(2 ** (-((oofRows.length - 1) - idx) / 120)),
+    }))
+    : oofRows;
+  const baseWeights = shiftGate > 0.25
+    ? fitPlattMarginLogistic(shiftedOofRows, { l2: 6.0, maxIter: 40 })
+    : baseL2Weights;
+  const recalRes = recalibrateRecentBlock(shiftedOofRows, baseWeights);
+  const cordWeights = shiftGate > 0.25 && recalRes.meta
+    ? baseWeights.map((val, idx) => {
+      const recVal = recalRes.weights[idx];
+      return round6(val + shiftGate * (recVal - val));
+    })
+    : baseWeights;
+  const recalibration = recalRes.meta
+    ? {
+      ...recalRes.meta,
+      shiftGate: round4(shiftGate),
+      ...(shiftGate <= 0.25 ? { deltaIntercept: 0, temp: 1 } : {}),
+    }
+    : null;
+  const recentRows = recalRes.recentRows;
   const alphaRows = recentRows?.length >= 12 ? recentRows : oofRows;
   const cordAlphaT = fitCordAlphaT(alphaRows, cordWeights);
   const cord = { weights: cordWeights, alphaT: cordAlphaT, ...(recalibration ? { recalibration } : {}) };
@@ -760,6 +472,10 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
   const baseRate = calibration.baseRate ?? 0.05;
   const baseLogit = logit(baseRate);
 
+  const qppBaseline = fuseQppChannels(lists);
+  const qppScoreByPath = new Map((qppBaseline.ranked ?? []).map((r) => [r.path, r.rank]));
+  const qppMax = Math.max(1e-9, qppBaseline.ranked?.[0]?.rank ?? 1);
+
   const channelRanks = new Map();
   const channelNormScores = new Map();
   const channelWeights = new Map();
@@ -779,7 +495,17 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
     if (w > (channelWeights.get(id) ?? 0)) channelWeights.set(id, w);
     const qpp = computeQppMetrics(ch.items, w);
     if (!channelQpp[id] || qpp.phi > channelQpp[id].phi) channelQpp[id] = qpp;
-    const span = qpp.maxScore - qpp.minScore;
+    const headCount = Math.min(30, ch.items.length);
+    let headMin = Infinity;
+    for (let idx = 0; idx < headCount; idx += 1) {
+      const entry = ch.items[idx];
+      const s = typeof entry === 'object' && typeof entry?.score === 'number' && Number.isFinite(entry.score)
+        ? entry.score
+        : 1 / (idx + 1);
+      if (s < headMin) headMin = s;
+    }
+    const minRef = Number.isFinite(headMin) ? headMin : qpp.minScore;
+    const span = qpp.maxScore - minRef;
     for (let idx = 0; idx < ch.items.length; idx += 1) {
       const entry = ch.items[idx];
       const path = typeof entry === 'string' ? entry : entry?.path;
@@ -793,7 +519,7 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
         if (id === 'bm25f') bm25fRawScore.set(path, Math.max(bm25fRawScore.get(path) ?? 0, entry.score));
       }
       const normScore = span > 1e-9
-        ? clamp01((rawScore - qpp.minScore) / span)
+        ? clamp01((rawScore - minRef) / span)
         : (ch.items.length === 1 && qpp.maxScore > 0 ? 1 : (qpp.maxScore > 0 ? 0.5 : 0));
       const r = idx + 1;
       const prev = map.get(path);
@@ -838,6 +564,8 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
     })()
     : null;
 
+  const pending = [];
+  let natMax = 1e-6;
   for (const path of allPaths) {
     let totalLogit = baseLogit;
     const chContrib = {};
@@ -858,10 +586,12 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
       const lam = curveSet
         ? (calibration.shrinkage?.[id] ?? 0.5)
         : (isCustom ? (channelWeights.get(id) ?? 1) : (calibration.shrinkage?.[id] ?? 0.5));
-      const natsRank = lam * (logit(p) - baseLogit);
+      const wChan = channelWeights.get(id) ?? (V4_DEFAULT_WEIGHTS[id] ?? 1);
+      const priorCap = Math.min(1, wChan / 1.5);
+      const natsRank = rank !== null ? lam * priorCap * Math.max(0, logit(p) - baseLogit) : 0;
       const normScore = rank !== null ? (channelNormScores.get(id)?.get(path) ?? 0.5) : null;
-      const marginNats = normScore !== null ? MARGIN_GAMMA * lam * (normScore - 0.5) : 0;
-      const rawNats = natsRank + marginNats;
+      const marginNats = normScore !== null ? MARGIN_GAMMA * lam * priorCap * (normScore - 0.5) : 0;
+      const rawNats = rank !== null ? Math.max(0, natsRank + marginNats) : 0;
       rawContribs.push({
         id,
         family: CHANNEL_FAMILIES[id] ?? null,
@@ -885,11 +615,13 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
       }
     }
 
+    let positiveNats = 0;
     for (const item of rawContribs) {
       const best = item.family ? bestPositiveByFamily.get(item.family) : null;
       const corrFactor = (best && item.rawNats > 0 && best.id !== item.id) ? CORR_SECONDARY_DAMP : 1.0;
       const nats = round6(item.rawNats * corrFactor);
       totalLogit += nats;
+      positiveNats += nats;
       chContrib[item.id] = {
         nats,
         p: item.p,
@@ -901,10 +633,19 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
       };
     }
 
+    if (positiveNats > natMax) natMax = positiveNats;
+    pending.push({ path, totalLogit, positiveNats, chContrib, fams });
+  }
+
+  for (const row of pending) {
+    const { path, totalLogit, positiveNats, chContrib, fams } = row;
+    const qNorm = (qppScoreByPath.get(path) ?? 0) / qppMax;
+    const nNorm = positiveNats / natMax;
+    const blendedRank = round6(0.70 * qNorm + 0.30 * nNorm);
     const score = round6(bestRawScore.get(path) ?? 0);
     const entry = {
       path,
-      rank: round6(totalLogit),
+      rank: blendedRank,
       score,
       prob: round4(sigmoid(totalLogit)),
       baseNats: round6(baseLogit),

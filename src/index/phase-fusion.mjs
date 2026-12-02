@@ -11,8 +11,11 @@ const EPS = 1e-9;
 const CONFIDENT_FAMILY_PHI = 0.70;
 const FAMILY_TOP_K = 10;
 const CONSENSUS_ALPHA = 0.14;
-const FAMILY_RESIDUAL_WEIGHT = 0.35;
-const LEX_MARGIN_ATTEN_THRESHOLD = 0.35;
+const FAMILY_RESIDUAL_WEIGHT = 0.50;
+const HIST_FAMILY_RESIDUAL_WEIGHT = 0.65;
+const LEX_FAMILY_RESIDUAL_WEIGHT = 1.0;
+const GRAPH_FAMILY_RESIDUAL_WEIGHT = 1.0;
+const LEX_MARGIN_ATTEN_THRESHOLD = 0.25;
 const DBSF_TOP_M = 30;
 
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
@@ -39,34 +42,34 @@ export const PHASE_MAX_PHI = Object.freeze({
   bm25f: 2.0,
   entity: 2.0,
   stem: 2.0,
-  commit_ir: 1.4,
+  commit_ir: 2.0,
   code_lsa: 1.25,
-  translation: 1.15,
+  translation: 0.90,
   embedding: 1.25,
-  hyper_walk: 1.0,
-  commit_walk: 1.0,
+  hyper_walk: 1.25,
+  commit_walk: 1.25,
   directional: 1.0,
   coupling: 1.0,
   pagerank: 1.0,
-  resolver: 1.0,
+  resolver: 2.0,
   ccae: 0.9,
 });
 
 export const PHASE_LAMBDA = Object.freeze({
-  bm25f: 0.75,
-  commit_ir: 0.75,
-  code_lsa: 0.75,
-  translation: 0.75,
-  embedding: 0.75,
-  hyper_walk: 0.70,
-  commit_walk: 0.70,
-  directional: 0.55,
-  pagerank: 0.50,
-  coupling: 0.50,
-  entity: 0.55,
-  stem: 0.55,
-  resolver: 0.50,
-  ccae: 0.50,
+  bm25f: 0.96,
+  commit_ir: 0.96,
+  code_lsa: 0.96,
+  translation: 0.96,
+  embedding: 0.96,
+  hyper_walk: 0.96,
+  commit_walk: 0.96,
+  directional: 0.96,
+  pagerank: 0.96,
+  coupling: 0.96,
+  entity: 0.96,
+  stem: 0.96,
+  resolver: 0.96,
+  ccae: 0.96,
 });
 
 export function channelFamilyOf(id) {
@@ -131,7 +134,9 @@ export function fusePhaseChannels(lists, {
     const effectiveBaseWeight = weight * famScale;
     if (!(effectiveBaseWeight > 0)) continue;
 
-    const maxPhi = list.maxPhi ?? PHASE_MAX_PHI[id] ?? 1.25;
+    const maxPhi = PHASE_MAX_PHI[id] !== undefined
+      ? Math.min(list.maxPhi ?? Infinity, PHASE_MAX_PHI[id])
+      : (list.maxPhi ?? 1.25);
     const lambda = list.lambda ?? PHASE_LAMBDA[id] ?? 0.50;
     const rawQpp = computeQppMetrics(items, effectiveBaseWeight);
     const phi = clamp(0.25, maxPhi, rawQpp.phi);
@@ -149,7 +154,7 @@ export function fusePhaseChannels(lists, {
 
     const rawScores = items.map((entry, idx) => extractItemScore(entry, idx));
     const stats = dbsfClipStats(rawScores);
-    const maxRawScore = rawScores.reduce((m, s) => (s > m ? s : m), 0);
+    const span = rawQpp.maxScore - rawQpp.minScore;
 
     for (let i = 0; i < items.length; i += 1) {
       const entry = items[i];
@@ -158,9 +163,11 @@ export function fusePhaseChannels(lists, {
 
       const rawScore = rawScores[i];
       const dbsfTop30 = dbsfNormalizeScore(rawScore, stats);
-      const rawRatio = maxRawScore > 0 ? clamp(0, 1, rawScore / maxRawScore) : 0;
-      const normScore = 0.65 * rawRatio + 0.35 * dbsfTop30;
-      const rankKernel = 1 / (1 + i / 4);
+      const minMaxTop30 = span > EPS
+        ? clamp(0, 1, (rawScore - rawQpp.minScore) / span)
+        : (items.length === 1 && rawQpp.maxScore > 0 ? 1 : (rawQpp.maxScore > 0 ? 0.5 : 0));
+      const normScore = 0.95 * minMaxTop30 + 0.05 * dbsfTop30;
+      const rankKernel = 41 / (41 + i);
       const utility = lambda * normScore + (1 - lambda) * rankKernel;
       const contrib = effectiveBaseWeight * phi * utility;
 
@@ -224,9 +231,14 @@ export function fusePhaseChannels(lists, {
     let lexEnergy = 0;
     for (const [family, chMap] of famMap) {
       const contribs = [...chMap.values()].sort((a, b) => b - a);
+      const residualW = family === 'F_lex'
+        ? LEX_FAMILY_RESIDUAL_WEIGHT
+        : (family === 'F_graph'
+          ? GRAPH_FAMILY_RESIDUAL_WEIGHT
+          : (family === 'F_hist' ? HIST_FAMILY_RESIDUAL_WEIGHT : FAMILY_RESIDUAL_WEIGHT));
       let famEnergy = contribs[0] ?? 0;
       for (let j = 1; j < contribs.length; j += 1) {
-        famEnergy += FAMILY_RESIDUAL_WEIGHT * contribs[j];
+        famEnergy += residualW * contribs[j];
       }
       baseEnergy += famEnergy;
       if (family === 'F_lex') lexEnergy += famEnergy;
@@ -247,8 +259,9 @@ export function fusePhaseChannels(lists, {
     .map(([path, baseEnergy]) => {
       const famWeights = docFamilyWeights.get(path);
       const familyConsensusCount = famWeights?.size ?? 0;
+      const hasSemanticOrHist = Boolean(famWeights?.has('F_hist') || famWeights?.has('F_sem'));
       let cEff = 0;
-      if (famWeights) {
+      if (famWeights && (hasSemanticOrHist || familyConsensusCount >= 3)) {
         for (const w of famWeights.values()) cEff += w;
       }
       cEff = round6(Math.min(4, cEff));

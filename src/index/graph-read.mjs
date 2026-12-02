@@ -293,7 +293,7 @@ export async function searchCommitIrWithSeeds(root, task, { rows = null, allowPa
       },
       df,
     };
-    const hits = scoreCommitRows(matched, task, { allowPath, limit, termWeights, stats });
+    const hits = scoreCommitRows(matched, activeTask, { allowPath, limit, termWeights, stats });
     const scores = scoreFieldRows(matched, terms, {
       columns: ['subject', 'body'],
       weights: [2.0, 1.0],

@@ -4,7 +4,7 @@ import { STOPWORDS } from '../text/tokens.mjs';
 import { cmp } from '../util/sort.mjs';
 import { fieldQueryTerms } from './bm25f.mjs';
 import { isUntangledCommit, truncateUtf8 } from './commit-ir.mjs';
-import { openResolvedRead } from './sqlite-read.mjs';
+import { openResolvedRead, readSqliteRows } from './sqlite-read.mjs';
 
 export const TRANSLATION_HUNK_BYTES = 8192;
 export const TRANSLATION_EM_ITERATIONS = 12;

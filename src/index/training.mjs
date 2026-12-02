@@ -133,10 +133,21 @@ export function selectTrainingCommits(commitRecords, {
   return selected;
 }
 
+const TRAILER_LINE_RE = /^\s*(?:co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by|refs|closes|fixes|change-id|cherry-picked-from|generated-by|assisted-by)\s*:/i;
+
+function stripGitTrailers(text) {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .filter((line) => !TRAILER_LINE_RE.test(line))
+    .join('\n')
+    .trim();
+}
+
 function queryViewsForCommit(commit) {
   const views = [{ view: 'subject', query: commit.subject }];
-  if (commit.body && commit.body !== commit.subject && fieldQueryTerms(commit.body).length >= 2) {
-    views.push({ view: 'body', query: commit.body });
+  const cleanedBody = stripGitTrailers(commit.body);
+  if (cleanedBody && cleanedBody !== commit.subject && fieldQueryTerms(cleanedBody).length >= 3) {
+    views.push({ view: 'body', query: cleanedBody });
   }
   return views;
 }

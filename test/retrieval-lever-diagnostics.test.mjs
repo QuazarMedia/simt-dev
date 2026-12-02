@@ -14,7 +14,6 @@ import { test } from 'node:test';
 import {
   V4_RETRIEVAL_ARMS,
   V5_RETRIEVAL_ARMS,
-  buildRegressionLedger,
   runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
 import { assembleBrief } from '../src/brief/assemble.mjs';

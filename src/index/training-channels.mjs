@@ -1,7 +1,7 @@
 import { classifyTask, inferRetrievalIntent, isMetaDocPath, kindPriorFor } from '../brief/kind.mjs';
 import { cmp } from '../util/sort.mjs';
 import {
-  BM25F_FIELDS, fieldQueryTokenRoles, fieldQueryTerms, scoreFieldRows,
+  fieldQueryTokenRoles, fieldQueryTerms, scoreFieldRows,
 } from './bm25f.mjs';
 import { computeTop1Margin, runCcaeExpansionSync } from './ccae.mjs';
 import { buildCodeLsa, prepareCodeLsaBase, queryCodeLsa } from './code-lsa.mjs';
@@ -22,7 +22,7 @@ import { computeQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import {
   ALL_FIELD_INDICES, V3_FIELD_INDICES, buildStaticTrainingContext,
-  computeCentrality, entityKey, fastConceptualPartners,
+  computeCentrality, fastConceptualPartners,
 } from './training-context.mjs';
 import {
   TRANSLATION_SELF_P,

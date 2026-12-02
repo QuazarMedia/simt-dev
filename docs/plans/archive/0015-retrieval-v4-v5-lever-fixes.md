@@ -1,6 +1,6 @@
 # Plan 0015 — Fix All Retrieval v4 & v5 Levers to Surpass v3
 
-Status: **queued** · 2026-12-01 · baseline `64097e38`
+Status: **closed** — 16 row(s): 16 Complete · 2026-12-02
 Depends on: [Plan 0007](../research/0007-retrieval-v4-self-supervised-calibrated-set-aware-plan.md) (26/26 Complete · [benchmark report](../research/evidence/0007-benchmark-report.md)), [Plan 0008](../research/0008-retrieval-v4-breakthrough-hypergraph-spectral-residual-plan.md) (20/20 Complete · [benchmark report](../research/evidence/0008-benchmark-report.md)), `ADR-252`, `ADR-268`, `ADR-273`, `ADR-274`, `ADR-285`, `ADR-286`, `ADR-287`, `ADR-288`, `ADR-289`.
 Owner: **simt-dev**. Grounded in full paired qualification reports (`876` internal tasks × 26/29 arms + `510` external `../simt-app` tasks + `10k`/`50k` scale) and line-by-line source audit of all 22 retrieval levers in `src/index/*.mjs` and `src/brief/*.mjs`.
 Smallest independently valuable slice: **LF01**, which pins every lever defect identified in this audit in a deterministic diagnostic test suite and ensures paired `v4` and `v5` qualification arms evaluate cleanly against frozen `v3`. Authoring this plan does not complete any slice.

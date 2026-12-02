@@ -1,6 +1,6 @@
 # Plan 0002 — `simt-dev`: the CLI that makes the ecosystem self-installing
 
-Status: **implemented** · created 2026-10-05 · state read at `04ae9e9`
+Status: **closed** — 13 row(s): 13 Complete · 2026-12-02
 Depends on: `0001-centralise-agent-rules.md`
 Package: `@quazarmedia/simt-dev`, binary `simt-dev`
 Runtime: Node >= 22.20.0, **zero runtime dependencies**

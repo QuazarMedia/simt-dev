@@ -1,6 +1,6 @@
 # Plan 0005 — Deterministic Retrieval, Multi-Task Decomposition, and Structural Precision
 
-Status: **complete — 40 of 40 rows Complete · experimental retrieval stays opt-in · Linux runtime qualification pending** · created 2026-11-22 · baseline `8c38faf`
+Status: **closed** — 40 row(s): 40 Complete · 2026-12-02
 Depends on: [plan 0003](0003-intelligence-amplifier-research-plan.md) (55/55 Complete) and [plan 0004](0004-knowledge-and-remote-work-intelligence-plan.md) (52/52 Complete).
 Owner: **simt-dev**. All research findings are grounded in live code inspection at `8c38faf`, read-only CLI probes on this checkout, and primary 2021–2026 IR/SE literature.
 Smallest independently valuable implementation slice: **D01**, an executable baseline audit and live-failure regression suite pinning the four concrete defects exposed below; then **D05** (dual-emission identifier tokenizer) and **D17** (deterministic multi-task prompt segmenter) along disjoint lanes. Authoring this plan does not complete any slice.

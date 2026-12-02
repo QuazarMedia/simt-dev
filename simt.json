@@ -62,5 +62,12 @@
   "workspace": "..",
   "decisions": {
     "historicalCutoff": 96
+  },
+  "plans": {
+    "archivableKinds": [
+      "plans",
+      "reviews",
+      "research"
+    ]
   }
 }

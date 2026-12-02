@@ -1,6 +1,6 @@
 # Plan 0014 — Gates, git hooks, agent hooks, and file watchers optimization
 
-Status: **queued** · 2026-11-29
+Status: **closed** — 18 row(s): 18 Complete · 2026-12-02
 
 ## Scope
 

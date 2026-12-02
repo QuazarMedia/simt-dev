@@ -1,6 +1,6 @@
 # Plan 0008 — Retrieval v5: Hypergraph Diffusion, Spectral Latent Bridging, Risk-Sensitive Residual Ranking & Zero-Copy Block-Max Scale
 
-Status: **in progress — 18 of 20 rows Complete (X01–X18)** · created 2026-11-29 · baseline `e01cace4`
+Status: **closed** — 20 row(s): 20 Complete · 2026-12-02
 Depends on: [plan 0007](0007-retrieval-v4-self-supervised-calibrated-set-aware-plan.md) (26/26 Complete · [benchmark report](evidence/0007-benchmark-report.md)), `ADR-252`, `ADR-268`, `ADR-272`, `ADR-273`, `ADR-274`, `ADR-275`, `ADR-276`, `ADR-277`, `ADR-278`.
 Owner: **simt-dev**. Grounded in the full 29-arm paired Plan 0007 qualification report (`876` internal + `510` external `simt-app` tasks + 10k/50k scale), line-by-line source audit of `src/index/*.mjs` and `src/brief/*.mjs`, and primary 2024–2026 IR / SE localization literature.
 Smallest independently valuable implementation slice: **X01**, which decouples the all-or-nothing GAM fallback cliff from the deterministic v4 evidence channels, fixes the `R09` field-leakage bug in preloaded fallback bundles, and pins every Plan 0007 regression in an automated diagnostic suite. Authoring this plan does not complete any slice.

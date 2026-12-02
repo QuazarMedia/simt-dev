@@ -1,6 +1,6 @@
 # Plan 0003 — simt-dev as an intelligence amplifier: research and development plan
 
-Status: **complete — 55 of 55 rows Complete** · created 2026-10-06 · state read at `ec231ef`
+Status: **closed** — 55 row(s): 55 Complete · 2026-12-02
 Depends on: review 0002 Waves 0–1 (`docs/reviews/archive/0002-full-review-adoption-and-public-release.md`),
 plan 0002
 Blocked by: every slice here is Queued, and R01 and R02 — the task miner and the agent runner

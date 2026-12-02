@@ -1,6 +1,6 @@
 # Plan 0006 — Retrieval v2 Default Promotion and Deterministic v3 Intelligence
 
-Status: **complete — 24 of 24 rows Complete** · created 2026-11-23 · baseline `95466b3`
+Status: **closed** — 24 row(s): 24 Complete · 2026-12-02
 Depends on: [plan 0005](0005-deterministic-retrieval-and-multitask-intelligence-plan.md) (40/40 Complete · [benchmark report](evidence/0005-benchmark-report.md) · [compatibility report](evidence/0005-compatibility.md)) and `ADR-252`.
 Owner: **simt-dev**. Grounded in live code audit at `95466b3`, read-only per-channel diagnostics over the mined commit corpus, D37 paired qualification evidence, and primary 2022–2026 IR/SE literature.
 Smallest independently valuable implementation slice: **V01**, an executable forensic regression suite pinning the six v2 ranking, packing, and scale defects exposed below; then **V03** (anchor discipline), **V06** (intent-projected composite retrieval), and **V08** (SQLite-native `map`/`why` speedups) along disjoint lanes. Authoring this plan does not complete any slice.

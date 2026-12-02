@@ -18,6 +18,7 @@ import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import { fitMonotoneGam } from '../src/index/ranker.mjs';
+import { retrievalMode } from '../src/index/retrieval-mode.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { handle } from '../src/mcp/server.mjs';
 import { TOOLS } from '../src/mcp/tools.mjs';
@@ -233,7 +234,11 @@ test('1. repeated reindex builds produce byte-identical binary sidecars and lear
 
     const learning1 = dumpLearningState(root);
     const keys1 = learning1.map((r) => r.key);
-    for (const expectedKey of ['calibration_v4', 'ranker_v4', 'ranker_adoption_v4', 'conformal_v4']) {
+    for (const expectedKey of [
+      'calibration_v4', 'cal_adoption_v4', 'ranker_v4', 'ranker_adoption_v4', 'conformal_v4',
+      'calibration_v5', 'cal_adoption_v5', 'ranker_v5', 'ranker_adoption_v5', 'conformal_v5',
+      'file_recency',
+    ]) {
       assert.ok(keys1.includes(expectedKey), `missing learning_state key ${expectedKey}`);
     }
 
@@ -601,7 +606,8 @@ test('3. cold v7/v8 SQLite upgrade, transparent sidecar deletion fallback, and z
   });
 });
 
-test('4. CLI and MCP parity holds across v3, v4, and v5 for brief, impact, map, and knowledge rank', async () => {
+test('4. CLI and MCP parity holds across v1-v5 for brief, impact, map, and knowledge rank and default stays v3', async () => {
+  assert.equal(retrievalMode(), 'v3', 'ADR-291 retains v3 as default retrieval mode');
   await withStagedV5Repo(async (root) => {
     await reindex(root, { fielded: true });
 
@@ -639,7 +645,7 @@ test('4. CLI and MCP parity holds across v3, v4, and v5 for brief, impact, map, 
     const briefTask = 'keep session active when cookie lease refreshes';
     const impactTask = 'update src/auth/session.mjs';
 
-    for (const mode of ['v3', 'v4', 'v5']) {
+    for (const mode of ['v1', 'v2', 'v3', 'v4', 'v5']) {
       // 4a. brief parity
       const cliBrief = await run('brief', { root, args: [briefTask], flags: { json: true, retrieval: mode } });
       assert.equal(cliBrief.ok, true, `CLI brief(${mode}) failed: ${JSON.stringify(cliBrief.error)}`);
@@ -655,16 +661,21 @@ test('4. CLI and MCP parity holds across v3, v4, and v5 for brief, impact, map, 
 
       assert.deepEqual(cliBriefDoc.sections, mcpBriefDoc.sections, `brief(${mode}) sections parity`);
       assert.equal(cliBriefDoc.text, mcpBriefDoc.text, `brief(${mode}) text parity`);
-      assert.equal(cliBriefDoc.retrieval, mode);
-      assert.equal(mcpBriefDoc.retrieval, mode);
+      assert.equal(mcpBriefDoc.retrieval, cliBriefDoc.retrieval, `brief(${mode}) retrieval field parity`);
+      if (mode !== 'v1' && mode !== 'v2') assert.equal(cliBriefDoc.retrieval, mode);
 
-      // 4b. impact parity
-      const cliImpact = await run('impact', { root, args: [], flags: { json: true, task: impactTask, retrieval: mode } });
+      // 4b. impact parity (v1 uses explicit file targets; v2-v5 accept --task)
+      const cliImpact = mode === 'v1'
+        ? await run('impact', { root, args: ['src/auth/session.mjs'], flags: { json: true, retrieval: mode } })
+        : await run('impact', { root, args: [], flags: { json: true, task: impactTask, retrieval: mode } });
       assert.equal(cliImpact.ok, true, `CLI impact(${mode}) failed: ${JSON.stringify(cliImpact.error)}`);
       const cliImpactDoc = renderJson(cliImpact);
 
+      const mcpImpactArgs = mode === 'v1'
+        ? { root, targets: ['src/auth/session.mjs'], retrieval: mode }
+        : { root, task: impactTask, retrieval: mode };
       const mcpImpactReply = await handle(
-        req('tools/call', { name: 'impact', arguments: { root, task: impactTask, retrieval: mode } }),
+        req('tools/call', { name: 'impact', arguments: mcpImpactArgs }),
         TOOLS,
       );
       assert.equal(mcpImpactReply.error, undefined, `MCP impact(${mode}) RPC error`);
@@ -679,7 +690,7 @@ test('4. CLI and MCP parity holds across v3, v4, and v5 for brief, impact, map, 
       const cliMap = await run('map', { root, args: [], flags: { json: true, task: briefTask, retrieval: mode } });
       assert.equal(cliMap.ok, true, `CLI map(${mode}) failed: ${JSON.stringify(cliMap.error)}`);
       const cliMapDoc = renderJson(cliMap);
-      assert.equal(cliMapDoc.retrieval, mode);
+      if (mode !== 'v1') assert.equal(cliMapDoc.retrieval, mode);
       assert.ok(cliMapDoc.files.length > 0, `CLI map(${mode}) must return ranked files`);
 
       const cliKrank = await run('knowledge rank', {
@@ -689,7 +700,7 @@ test('4. CLI and MCP parity holds across v3, v4, and v5 for brief, impact, map, 
       });
       assert.equal(cliKrank.ok, true, `CLI knowledge rank(${mode}) failed: ${JSON.stringify(cliKrank.error)}`);
       const cliKrankDoc = renderJson(cliKrank);
-      assert.equal(cliKrankDoc.retrieval, mode);
+      if (mode !== 'v1') assert.equal(cliKrankDoc.retrieval, mode);
       assert.ok(cliKrankDoc.ranked.length > 0, `CLI knowledge rank(${mode}) must rank units`);
     }
   });

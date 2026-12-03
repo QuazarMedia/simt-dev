@@ -42,29 +42,37 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
     assert.ok(Array.isArray(padded) && padded.length >= 10, `expected padded cases, got ${padded?.length}`);
     const window = FIXTURE.reference.max_length;
     const mismatches = [];
+    const paddingLengths = new Set();
     let truncated = 0;
-    let padding = 0;
-    for (const { text, input_ids: ids, attention_mask: mask, untruncated_tokens: before } of padded) {
+    for (const { text, kind, input_ids: ids, attention_mask: mask, untruncated_tokens: before } of padded) {
       const result = tokenizer.tokenize(text);
       const gotIds = Array.from(result.input_ids);
       const gotMask = Array.from(result.attention_mask);
       const used = gotMask.reduce((sum, bit) => sum + bit, 0);
-      if (before > window) {
+      const expectedKind = before > window ? 'truncation' : 'padding';
+      if (kind !== expectedKind) mismatches.push({ text, why: `kind ${kind}, expected ${expectedKind}` });
+      if (kind === 'truncation') {
         truncated += 1;
         if (used !== window) mismatches.push({ text, why: `expected a full window, got ${used} tokens` });
       } else {
-        padding += 1;
+        paddingLengths.add(before);
         if (used !== before) mismatches.push({ text, why: `expected ${before} tokens, got ${used}` });
+        const firstPad = gotIds.indexOf(0);
+        if (firstPad !== before) mismatches.push({ text, why: `first pad at ${firstPad}, expected ${before}` });
       }
-      if (gotIds.length !== ids.length || gotIds.some((id, index) => id !== ids[index])) {
-        mismatches.push({ text, why: 'input_ids differ' });
+      const idAt = gotIds.findIndex((id, index) => id !== ids[index]);
+      if (gotIds.length !== ids.length || idAt !== -1) {
+        const at = idAt === -1 ? gotIds.length : idAt;
+        mismatches.push({ text, why: `input_ids[${at}] ${gotIds[at] ?? 'end'} != ${ids[at] ?? 'end'}` });
       }
-      if (gotMask.length !== mask.length || gotMask.some((bit, index) => bit !== mask[index])) {
-        mismatches.push({ text, why: 'attention_mask differs' });
+      const maskAt = gotMask.findIndex((bit, index) => bit !== mask[index]);
+      if (gotMask.length !== mask.length || maskAt !== -1) {
+        const at = maskAt === -1 ? gotMask.length : maskAt;
+        mismatches.push({ text, why: `attention_mask[${at}] ${gotMask[at] ?? 'end'} != ${mask[at] ?? 'end'}` });
       }
     }
     assert.ok(truncated >= 3, `fixture must contain inputs past the window, got ${truncated}`);
-    assert.ok(padding >= 1, `fixture must contain a padded short input, got ${padding}`);
+    assert.ok(paddingLengths.size >= 2, `padding must be checked at more than one offset, got ${[...paddingLengths]}`);
     assert.deepEqual(mismatches.slice(0, 5), [], `${mismatches.length} padded cases diverge from the reference`);
   });
 

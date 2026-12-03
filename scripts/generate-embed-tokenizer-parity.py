@@ -20,10 +20,12 @@ The reference is the *slow* Python tokenizer, the implementation whose rules the
 tokenizer mirrors. The vocabulary is the bundled model's own `model.vocab`, written back
 to a vocab file in id order so the reference reads exactly the ids the model uses.
 
-`cases` are short single lines with the padding trimmed. `padded` is the full shape: the
-first few short lines (padding visible) and multi-line windows built from consecutive
-non-empty lines until the input is past the window (truncation visible), each encoded with
-`padding='max_length'` so `input_ids` and `attention_mask` both have max_length entries.
+`cases` are short single lines with the padding trimmed. `padded` is the full shape: three
+sampled lines of increasing length in distinct token bands (padding visible at different
+offsets) and multi-line windows built from consecutive non-empty lines until the input is
+past the window (truncation visible). Each is encoded with `padding='max_length'` so
+`input_ids` and `attention_mask` both have max_length entries, and carries `kind` so the
+fixture says whether it exercises truncation or padding.
 """
 
 import argparse
@@ -89,12 +91,29 @@ def untruncated(tokenizer, text):
 
 def padded_case(tokenizer, text):
     encoded = tokenizer(text, truncation=True, max_length=MAX_LENGTH, padding="max_length")
+    before = untruncated(tokenizer, text)
     return {
         "text": text,
+        "kind": "truncation" if before > MAX_LENGTH else "padding",
         "input_ids": encoded["input_ids"],
         "attention_mask": encoded["attention_mask"],
-        "untruncated_tokens": untruncated(tokenizer, text),
+        "untruncated_tokens": before,
     }
+
+
+def short_padded(tokenizer, cases):
+    """Three distinct sampled lines in increasing token bands: padding after one token is
+    not evidence that the pad boundary is right."""
+    chosen = []
+    seen = set()
+    for low, high in [(4, 8), (12, 20), (28, 60)]:
+        for case in cases:
+            count = untruncated(tokenizer, case["text"])
+            if low <= count <= high and count not in seen:
+                chosen.append(case["text"])
+                seen.add(count)
+                break
+    return chosen
 
 
 def long_windows(tokenizer, text, take):
@@ -154,14 +173,13 @@ def main():
 
     tokenizer = reference_tokenizer(root, commit)
     cases = sample(root, commit, tokenizer)
-    short = sorted(cases, key=lambda case: len(case["ids"]))[:3]
     windows = []
     for rel in FILES:
         if len(windows) >= 12:
             break
-        windows.extend(long_windows(tokenizer, read_at(root, commit, rel), 2))
-    padded = [padded_case(tokenizer, text) for text in [case["text"] for case in short]]
-    padded += [padded_case(tokenizer, window) for window in windows[:12]]
+        windows.extend(long_windows(tokenizer, read_at(root, commit, rel), min(2, 12 - len(windows))))
+    padded = [padded_case(tokenizer, text) for text in short_padded(tokenizer, cases)]
+    padded += [padded_case(tokenizer, window) for window in windows]
 
     payload = {
         "reference": {
@@ -174,9 +192,10 @@ def main():
             "strip_accents": True,
             "max_length": MAX_LENGTH,
             "ids": "cases: input_ids including [CLS] and [SEP], padding trimmed",
-            "padded": "padded: max_length input_ids and attention_mask with padding='max_length'",
+            "padded": "padded: max_length input_ids and attention_mask with padding='max_length'; kind is truncation or padding",
             "sampling": "every 7th non-empty line, first 25 distinct lines per file",
-            "windows": "consecutive non-empty lines joined with a newline until past max_length, first 2 per file",
+            "padded_selection": "3 distinct sampled lines of 4-8, 12-20 and 28-60 reference tokens",
+            "windows": "consecutive non-empty lines joined with a newline until past max_length, first 2 per file, cap 12",
             "source_commit": commit,
             "files": FILES,
         },

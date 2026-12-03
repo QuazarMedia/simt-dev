@@ -486,6 +486,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
         return replay(rankKey, async () => {
           graph ??= await loadLiveGraph(fresh, {
             fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+            embed: options.v4Levers?.includes('dense-calibrated') ?? false,
           });
           const stateMode = isV5(effectiveRetrieval) ? 'v5' : 'v4';
           const cacheKey = `${task.base ?? 'fixture'}:${stateMode}`;
@@ -577,6 +578,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
             if (!compositePre) {
               graph ??= await loadLiveGraph(targetRoot, {
                 fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+                embed,
               });
               const [repo, registry, lessons] = await Promise.all([
                 fingerprint(targetRoot),

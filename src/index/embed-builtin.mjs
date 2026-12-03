@@ -26,9 +26,16 @@ export function setBuiltinAdapterLoader(loader) {
   resetBuiltinEmbedder();
 }
 
-async function resolveModelDir() {
+async function resolveModelDir(model) {
   try {
     const adapter = await loadAdapter();
+    const declared = adapter?.MODEL_NAME;
+    // The index records this name and re-embeds when it changes, so loading a different
+    // model than the manifest names would stamp the wrong identity on real vectors.
+    if (declared && model && declared !== model) {
+      loadError = `unknown builtin model "${model}"; this build bundles "${declared}"`;
+      return null;
+    }
     return adapter?.MODEL_DIR ?? null;
   } catch (err) {
     loadError = err?.message ?? String(err);
@@ -63,7 +70,7 @@ async function ensureReady(modelDir) {
 export async function embedBuiltin(model, text) {
   const clean = String(text ?? '').trim();
   if (!clean) return null;
-  const modelDir = await resolveModelDir();
+  const modelDir = await resolveModelDir(model);
   if (!modelDir) return null;
   const r = await ensureReady(modelDir);
   if (!r) return null;
@@ -78,7 +85,7 @@ export async function embedBuiltin(model, text) {
  */
 export async function embedBuiltinBatch(model, texts) {
   const inputs = texts.map((t) => String(t ?? '').trim());
-  const modelDir = await resolveModelDir();
+  const modelDir = await resolveModelDir(model);
   if (!modelDir) return null;
   const r = await ensureReady(modelDir);
   if (!r) return null;

@@ -154,6 +154,18 @@ describe('embedBuiltin: unavailable adapter', () => {
     }
   });
 
+  it('refuses a model name this build does not bundle', async () => {
+    assert.equal(await embedBuiltin('nomic-embed-code', 'fix the bug'), null);
+    assert.equal(await embedBuiltinBatch('nomic-embed-code', ['fix the bug']), null);
+    const refused = await probeBuiltinEmbed('nomic-embed-code');
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /unknown builtin model/);
+    assert.match(refused.error, /simt-embed-v1-int8/);
+    // A refused name must not poison the bundled one.
+    const bundled = await probeBuiltinEmbed(MODEL);
+    assert.equal(bundled.ok, true);
+  });
+
   it('reports ready after the adapter is restored', async () => {
     const probe = await probeBuiltinEmbed(MODEL);
     assert.equal(probe.ok, true);

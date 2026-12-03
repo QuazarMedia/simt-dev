@@ -16,6 +16,24 @@ default query mode (`ADR-289`, `ADR-291`), and `--retrieval v1`, `--retrieval v2
 `--retrieval v3`, `--retrieval v4`, and `--retrieval v5` all run on the exact
 same cache with zero rebuild required.
 
+## Optional embeddings
+
+`--embed` is the only switch: no run reads a stored vector or sends a query embedding
+without it. Two modes exist behind `local.embed` in `simt.json`:
+
+- `{"url": "http://127.0.0.1:11434/v1", "model": "nomic-embed-code"}` calls an
+  OpenAI-compatible endpoint. Non-loopback URLs are refused without `--allow-remote`.
+- `{"mode": "builtin", "model": "simt-embed-v1-int8"}` runs the bundled INT8 model
+  in-process and opens no socket. The model lives in `packages/embed` in a simt-dev
+  checkout and is not part of the published tarball, so an installed copy reports the
+  channel as unavailable (`simt local doctor` names the remedy) instead of writing
+  placeholder vectors.
+
+Builtin vectors cover at most 128 tokens (`tokenizer.json` `truncation`), so a long file is
+represented by its first ~90 words. The INT8 session is not batch-invariant: the same text
+can differ by about 0.6% cosine when a row of a different length shares the batch, so a
+rebuild is the unit of comparison, not one file's vector (`ADR-292`).
+
 ## Brief a prompt with several tasks
 
 Write a clause for each intended change. Include a path or symbol when you

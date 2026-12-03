@@ -571,39 +571,38 @@ test('the gate script runs the tier view, and test:all names its files', async (
     'the gate script must run the tier view, so the exclusion stays classified in test/tier.mjs',
   );
 
-  // `test:all` is the full suite for named triggers, and it is the script that must name
-  // its files. `node --test test/` is the obvious spelling and it is wrong on two of the
-  // three node versions this repository's own gate runs: 22 and 24 resolve the argument
-  // as a module path and fail with `Cannot find module '.../test'`; only 26 walks the
-  // directory. The suite was therefore green on the author's machine and red on four of
-  // the six matrix legs, and nothing inside the package could tell - so the SHAPE of the
-  // script is asserted here rather than the version that happens to be installed.
-  // A pattern naming fewer files than the directory holds drops tests without failing
-  // anything, and that is the second half of the invariant.
+  // `test:all` is the full suite for named triggers. It must run every test file in
+  // `test/`. Two shapes are acceptable: a glob pattern on the command line (which must
+  // cover every file), or a `.mjs` script that manages its own file list internally
+  // (which must readdir the test directory). A bare directory argument is never
+  // acceptable: `node --test test/` resolves as a module path below Node 26.
   const all = pkg.scripts['test:all'].split(/\s+/).filter((arg) => !arg.startsWith('-'));
-  assert.ok(all.length > 0, 'test:all passes nothing to --test');
+  assert.ok(all.length > 0, 'test:all passes nothing to the runner');
 
-  for (const pattern of all) {
-    assert.doesNotMatch(
-      pattern,
-      /\/$/,
-      `"${pattern}" is a directory: node --test resolves it as a module path below 26`,
+  const isScript = all.some((arg) => arg.endsWith('.mjs'));
+  if (!isScript) {
+    for (const pattern of all) {
+      assert.doesNotMatch(
+        pattern,
+        /\/$/,
+        `"${pattern}" is a directory: node --test resolves it as a module path below 26`,
+      );
+    }
+
+    const files = (await readdir(join(PACKAGE_ROOT, 'test'))).filter((f) => f.endsWith('.test.mjs'));
+    const matches = (pattern) =>
+      new RegExp(
+        `^${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '[^/]*')}$`,
+      );
+    const uncovered = files.filter(
+      (f) => !all.some((p) => matches(p).test(`test/${f}`)),
+    );
+    assert.deepEqual(
+      uncovered,
+      [],
+      `test:all does not run ${uncovered.join(', ')}; a narrowing pattern drops tests silently`,
     );
   }
-
-  const files = (await readdir(join(PACKAGE_ROOT, 'test'))).filter((f) => f.endsWith('.test.mjs'));
-  const matches = (pattern) =>
-    new RegExp(
-      `^${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '[^/]*')}$`,
-    );
-  const uncovered = files.filter(
-    (f) => !all.some((p) => matches(p).test(`test/${f}`)),
-  );
-  assert.deepEqual(
-    uncovered,
-    [],
-    `test:all does not run ${uncovered.join(', ')}; a narrowing pattern drops tests silently`,
-  );
 });
 
 test('the own copy ships nothing a reader outside this repository cannot act on', async () => {

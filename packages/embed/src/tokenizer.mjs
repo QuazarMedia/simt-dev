@@ -126,6 +126,26 @@ function wordPiece(word, vocab, prefix = '##', maxChars = 100) {
   return out;
 }
 
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// PreTrainedTokenizer.tokenize splits on every added/special token before the basic
+// tokenizer runs, and passes each one through by id. Without this, a source line that
+// quotes `[CLS]` or `[SEP]` (this repository's own comments do) became `[`, `cls`, `]`
+// instead of the single id the reference produces.
+function splitSpecialTokens(text, pattern, ids) {
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) parts.push({ text: text.slice(last, match.index), id: null });
+    parts.push({ text: match[0], id: ids.get(match[0]) });
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), id: null });
+  return parts;
+}
+
 function specialTokenId(cfg, vocabMap, name, fallback) {
   const declared = cfg.post_processor?.special_tokens?.[name]?.ids?.[0];
   if (Number.isInteger(declared)) return declared;
@@ -151,17 +171,32 @@ export function createTokenizer(modelDir) {
   const wpPrefix = cfg.model.continuing_subword_prefix ?? '##';
   const wpMaxChars = cfg.model.max_input_chars_per_word ?? 100;
   const normOpts = cfg.normalizer ?? {};
+  const specialIds = new Map([
+    ['[PAD]', padId],
+    ['[UNK]', unkId],
+    ['[CLS]', clsId],
+    ['[SEP]', sepId],
+  ]);
+  if (Number.isInteger(vocabMap['[MASK]'])) specialIds.set('[MASK]', vocabMap['[MASK]']);
+  const specialPattern = new RegExp(
+    `(${[...specialIds.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')})`,
+    'g',
+  );
 
   function tokenize(text) {
-    const normed = normalize(text, normOpts);
-    const wpTokens = [];
-    for (const pt of preTokenize(normed)) {
-      const pieces = wordPiece(pt, vocab, wpPrefix, wpMaxChars);
-      if (pieces) wpTokens.push(...pieces);
-      else wpTokens.push(unkToken);
+    const content = [];
+    for (const part of splitSpecialTokens(String(text ?? ''), specialPattern, specialIds)) {
+      if (part.id !== null) {
+        content.push(part.id);
+        continue;
+      }
+      for (const pt of preTokenize(normalize(part.text, normOpts))) {
+        const pieces = wordPiece(pt, vocab, wpPrefix, wpMaxChars);
+        if (!pieces) content.push(unkId);
+        else for (const piece of pieces) content.push(vocabMap[piece] ?? unkId);
+      }
     }
-    const content = wpTokens.slice(0, maxLength - 2);
-    const ids = [clsId, ...content.map((t) => vocabMap[t] ?? unkId), sepId];
+    const ids = [clsId, ...content.slice(0, maxLength - 2), sepId];
     const input_ids = new Int32Array(maxLength).fill(padId);
     const attention_mask = new Int32Array(maxLength);
     const token_type_ids = new Int32Array(maxLength);

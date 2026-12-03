@@ -101,6 +101,12 @@ describe('tokenizer: normalisation', () => {
     assert.deepEqual(used(tokenizer.tokenize('x!==null')), [CLS, 1060, 999, 1027, 1027, 19701, SEP]);
   });
 
+  it('passes special tokens embedded in text through by id, as the reference does', () => {
+    // The reference splits on its special tokens before the basic tokenizer runs, so a
+    // comment that quotes `[CLS]` or `[SEP]` carries the id, not `[`, `cls`, `]`.
+    assert.deepEqual(used(tokenizer.tokenize('see [CLS] and [SEP].')), [CLS, 2156, 101, 1998, 102, 1012, SEP]);
+  });
+
   it('splits Han per character and keeps kana as one word', () => {
     // BertTokenizer._is_chinese_char covers Han only; kana reach WordPiece as a word,
     // so the second piece is a continuation rather than its own character.

@@ -555,6 +555,28 @@ test('R28: SQLite vector blobs, brute-force cosine similarity, and +10-point rec
   });
   assert.equal(withFlatEmbed.embedDelta, 0);
   assert.equal(withFlatEmbed.embedAccepted, false);
+  // A real arm reports what it read and what it queried beside the delta, so a measured
+  // +0 cannot be mistaken for an arm that never ran.
+  assert.equal(withFlatEmbed.embedVectors.total, storedVecs.length);
+  assert.equal(withFlatEmbed.embedVectors.withSignal, storedVecs.length);
+  assert.equal(withFlatEmbed.embedQueries.attempted, 1);
+  assert.equal(withFlatEmbed.embedQueries.embedded, 1);
+  assert.equal(withFlatEmbed.embedUnavailableReason, null);
+
+  // A zero-vector index is not a measurement of the dense channel: it ranks nothing, so
+  // the arm would report exactly 0 and read as "embeddings add nothing".
+  const zeroVectors = storedVecs.map((row) => ({ ...row, vec: new Float32Array(row.vec.length) }));
+  const overZeros = await measureRecall(root, {
+    vaultRoot: vault,
+    embeddings: zeroVectors,
+    taskVectors: { 't-sem': [1, 0, 0, 0] },
+  });
+  assert.equal(overZeros.embedDelta, null);
+  assert.equal(overZeros.embedRecall, null);
+  assert.equal(overZeros.embedVectors.withSignal, 0);
+  assert.match(overZeros.embedUnavailableReason, /zero/);
+  assert.match(formatRecall(overZeros), /embeddings unmeasured/);
+  assert.match(formatRecall(overZeros), /zero-vector index/);
   // The rejected branch reaches the same default by the same route; the reason travels
   // with the report so a reader is not left guessing why `off` sits beside a verdict.
   assert.equal(withFlatEmbed.embeddingsDefault, EMBEDDINGS_DEFAULT);

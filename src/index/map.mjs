@@ -11,7 +11,7 @@ import { join } from 'node:path';
 
 import { isTestPath } from '../testing/paths.mjs';
 import { resolveVaultDir } from '../testing/vault.mjs';
-import { embedTaskQuery, rankByCosine } from './vectors.mjs';
+import { embedTaskQuery, hasVectorSignal, rankByCosine } from './vectors.mjs';
 import {
   readEdges,
   readEmbeddings,
@@ -413,6 +413,22 @@ export async function measureRecall(root, opts = {}) {
   const storedEmbeddings =
     opts.embeddings ?? (opts.embed ? await readEmbeddings(root, opts) : []);
   const checkEmbed = storedEmbeddings.length > 0 || opts.embed === true;
+  const embedVectors = {
+    total: storedEmbeddings.length,
+    withSignal: storedEmbeddings.reduce((n, row) => n + (hasVectorSignal(row.vec) ? 1 : 0), 0),
+  };
+  // A dense arm over placeholder vectors cannot measure the channel: zero vectors rank
+  // nothing, so the arm scores exactly the base ranking and reports "no gain" for a
+  // channel that never ran. ADR-224 reads that number as a release gate, so it must be
+  // absent rather than zero.
+  const embedUnavailableReason = !checkEmbed
+    ? null
+    : embedVectors.withSignal === 0
+      ? embedVectors.total === 0
+        ? 'no stored vectors; run `simt index --embed`'
+        : 'every stored vector is zero (a zero-vector index)'
+      : null;
+  const embedQueries = { attempted: 0, embedded: 0 };
 
   const vault = opts.vaultRoot ?? resolveVaultDir(root);
   let sum = 0;
@@ -440,7 +456,8 @@ export async function measureRecall(root, opts = {}) {
     sum += recallAt10(ranked, gold);
     tasks += 1;
 
-    if (checkEmbed && storedEmbeddings.length > 0) {
+    if (checkEmbed && embedUnavailableReason === null && storedEmbeddings.length > 0) {
+      embedQueries.attempted += 1;
       const providedVec =
         opts.taskVectors instanceof Map
           ? opts.taskVectors.get(task.id)
@@ -465,6 +482,7 @@ export async function measureRecall(root, opts = {}) {
         });
         embedSum += recallAt10(embedRanked, gold);
         embedEvaluated += 1;
+        embedQueries.embedded += 1;
       } else {
         embedSum += recallAt10(ranked, gold);
       }
@@ -472,8 +490,15 @@ export async function measureRecall(root, opts = {}) {
   }
   if (tasks === 0) return { measured: false, reason: 'no gold patches', tasks: 0, missing, recall: null, tree };
   const baseRecall = sum / tasks;
-  const embedRecall = checkEmbed && embedEvaluated > 0 ? embedSum / tasks : null;
+  const embedRecall = checkEmbed && embedUnavailableReason === null && embedEvaluated > 0 ? embedSum / tasks : null;
   const embedDelta = embedRecall === null ? null : embedRecall - baseRecall;
+  // The arm can also be empty for a reason no vector count shows: every query embedding
+  // failed, so no task was ranked with one.
+  const denseUnavailableReason =
+    embedUnavailableReason ??
+    (checkEmbed && embedQueries.attempted > 0 && embedQueries.embedded === 0
+      ? 'no query vector was produced for any task'
+      : null);
   // The bar is a release gate, and `embedAccepted` reports it for the human deciding
   // whether to change the shipped default. It never flips it here: a verdict read from an
   // out-of-tree vault cannot be a default every machine agrees on (ADR-224).
@@ -490,6 +515,9 @@ export async function measureRecall(root, opts = {}) {
     embedRecall,
     embedDelta,
     embedAccepted,
+    embedVectors,
+    embedQueries,
+    embedUnavailableReason: denseUnavailableReason,
     embeddingsDefault: EMBEDDINGS_DEFAULT,
     embeddingsDefaultReason: EMBEDDINGS_DEFAULT_REASON,
     tree,
@@ -510,6 +538,11 @@ export function formatRecall(result) {
     return `recall@10 unmeasured (${result?.reason ?? 'not run'})${tree}`;
   }
   const line = `recall@10 ${(result.recall * 100).toFixed(1)}% of gold files, over ${result.tasks} mined tasks`;
+  // An arm that was asked for and could not run is a fact worth printing: silence here
+  // reads as "the dense channel adds nothing" when it never answered.
+  if (result.embedUnavailableReason) {
+    return `${line}\nembeddings unmeasured (${result.embedUnavailableReason}); ${EMBEDDINGS_DEFAULT_REASON}${tree}`;
+  }
   // Only an arm that was measured says anything about the switch. An unmeasured run has
   // no verdict to report, and a sentence about embeddings there would be an opinion.
   if (result.embedDelta === null || result.embedDelta === undefined) return `${line}${tree}`;

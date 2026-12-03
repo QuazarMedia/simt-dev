@@ -16,6 +16,7 @@ import { readLocalConfig } from '../local/config.mjs';
 import { executionAllowed, trustPolicy } from '../trust/policy.mjs';
 import { localEmbed } from '../local/client.mjs';
 import { embedBuiltinBatch } from './embed-builtin.mjs';
+import { hasVectorSignal } from './vectors.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { sourceLineFacts } from './source-lines.mjs';
 import { blobSizes, blobTexts } from './blobs.mjs';
@@ -491,14 +492,6 @@ function resolutionDigest(root, listed) {
   });
 }
 
-// A stored vector with no signal is a placeholder, not an answer: it ranks nothing and
-// must not satisfy the cache, or the dense channel stays dead until a blob changes.
-function hasSignal(vec) {
-  if (!vec || vec.length === 0) return false;
-  for (let i = 0; i < vec.length; i += 1) if (vec[i] !== 0) return true;
-  return false;
-}
-
 async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRemote, fetchImpl }) {
   if (!embed) return { state: 'off', rows: [], basis: null };
   const localCfg = await readLocalConfig(root, { allowRemote });
@@ -515,7 +508,9 @@ async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRe
   const missingEntries = [];
   for (const entry of listed) {
     const prev = embedByPath.get(entry.path);
-    if (prev && prev.blob === entry.blob && prev.model === localCfg.embed.model && hasSignal(prev.vec)) {
+    // A stored vector with no signal is a placeholder, not an answer: it must not
+    // satisfy the cache, or the dense channel stays dead until a blob changes.
+    if (prev && prev.blob === entry.blob && prev.model === localCfg.embed.model && hasVectorSignal(prev.vec)) {
       continue;
     }
     missingEntries.push(entry);

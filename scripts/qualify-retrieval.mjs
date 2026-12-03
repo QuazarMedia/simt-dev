@@ -1,6 +1,7 @@
 // Run with an isolated checkout of the baseline and an empty writable output directory.
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -24,7 +25,7 @@ import { readRankerState } from '../src/index/ranker.mjs';
 import {
   ALL_LEVERS, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS, isV4OrHigher, isV5,
 } from '../src/index/retrieval-mode.mjs';
-import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
+import { reindex, searchFtsBm25FBundle, SQLITE_FILE } from '../src/index/store.mjs';
 import { fingerprint } from '../src/resolve/fingerprint.mjs';
 import { run } from '../src/run.mjs';
 import { git, gitText } from '../src/sys/git.mjs';
@@ -173,6 +174,24 @@ async function addCommitHistory(root, commits = []) {
   }
 }
 
+/**
+ * A dense arm is a measurement only if the index it reads holds vectors. A missing
+ * adapter once answered with zero vectors, which rank nothing and report "+0.0" for a
+ * channel that never ran; fail the arm instead of publishing that number.
+ */
+function assertDenseIndex(root, label) {
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    const row = db.prepare(
+      'select count(*) as total, sum(case when vec = zeroblob(length(vec)) then 0 else 1 end) as signal from vectors',
+    ).get();
+    if (!row?.total) throw new Error(`${label}: embed was requested but the index holds no vectors`);
+    if (!row.signal) throw new Error(`${label}: embed was requested but every stored vector is zero`);
+  } finally {
+    db.close();
+  }
+}
+
 function armRetrievalMode(arm) {
   if (arm === 'full-v5' || arm.startsWith('full-v5-no-')) return 'v5';
   if (arm.startsWith('+') && V5_ONLY_SET.has(arm.slice(1))) return 'v5';
@@ -294,6 +313,7 @@ async function parallelShardEvaluation({
         await writeFile(join(fixtureTemplate, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
       }
       await reindex(fixtureTemplate, { fielded: true, embed: needsEmbed });
+      if (needsEmbed) assertDenseIndex(fixtureTemplate, 'fixture template');
     }
     const settled = await Promise.allSettled(activeBuckets.map(async (bucket, idx) => {
       const wDir = workerDirs[idx];
@@ -385,6 +405,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
       ...(needsLegacyCheckout ? [baseline.reindex(before)] : []),
       ...(fixtureReady ? [] : [reindex(after, { fielded: true, embed: needsEmbed })]),
     ]);
+    if (!fixtureReady && needsEmbed) assertDenseIndex(after, 'fixture site');
   }
 
   let current;
@@ -488,6 +509,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
         const effectiveRetrieval = isV4OrHigher(options.retrieval) && rankingLevers.length === 0 ? 'v3' : (options.retrieval ?? 'v2');
         const rankKey = `rank:${effectiveRetrieval}:${Boolean(options.unconditional)}:${rankingLevers.join(',')}:${Boolean(options.commitIr)}:${Boolean(options.conceptMap)}:${Boolean(options.qppFusion)}:${Boolean(options.sdm)}:${Boolean(options.hitsWalk)}:${options.feedbackEnabled ?? true}:${options.directional ?? true}:${options.coupling ?? true}`;
         return replay(rankKey, async () => {
+          if (graphNeedsEmbed) assertDenseIndex(fresh, `dense arm (${task.stratum})`);
           graph ??= await loadLiveGraph(fresh, {
             fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
             embed: graphNeedsEmbed,
@@ -580,6 +602,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
             for (const budget of budgets) packets[budget] = observation(result.items, pack(result.items, { budget }));
           } else {
             if (!compositePre) {
+              if (graphNeedsEmbed) assertDenseIndex(targetRoot, 'dense composite');
               graph ??= await loadLiveGraph(targetRoot, {
                 fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
                 embed: graphNeedsEmbed,

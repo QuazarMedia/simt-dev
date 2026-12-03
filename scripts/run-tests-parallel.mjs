@@ -6,14 +6,11 @@
 // the slowest lane after a fast failure.
 
 import { spawn } from 'node:child_process';
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
 
-const CONCURRENCY = 4;
-const testDir = new URL('../test', import.meta.url);
-const files = readdirSync(testDir, { withFileTypes: true })
-  .filter((e) => e.isFile() && e.name.endsWith('.test.mjs'))
-  .map((e) => join(testDir.pathname, e.name));
+import { files as tierFiles, GATE } from '../test/tier.mjs';
+
+const CONCURRENCY = 8;
+const files = await tierFiles(GATE);
 
 if (files.length === 0) {
   process.stderr.write('run-tests-parallel: no test files found\n');

@@ -211,7 +211,7 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { 
     const needsEmbed = process.env.SIMT_PREINDEX_EMBED === '1';
     for (let i = 0; i < shas.length; i += 1) {
       const sha = shas[i];
-      await git(workerDir, ['checkout', '-q', '--detach', sha]);
+      await git(workerDir, ['checkout', '-q', '-f', '--detach', sha]);
       if (needsEmbed) {
         await writeFile(join(workerDir, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
       }
@@ -428,7 +428,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
         if (task.base && task.base !== currentBase) {
           currentBase = task.base;
           await Promise.all(histories.map((path) =>
-            git(path, ['checkout', '-q', '--detach', task.base])));
+            git(path, ['checkout', '-q', '-f', '--detach', task.base])));
           if (needsLegacyCheckout) await baseline.reindex(lexicalBefore);
           const cachedSimt = join(simtCacheDir, task.base);
           const targetSimt = join(lexicalAfter, '.simt');

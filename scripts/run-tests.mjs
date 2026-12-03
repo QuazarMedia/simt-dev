@@ -1,8 +1,8 @@
-// Run one tier of the suite with concurrency, aborting all lanes on first failure.
+// Run the test suite with concurrency, aborting all lanes on first failure.
 //
-// `npm run test:unit` runs the files that never spawn the CLI. `npm test` is the pre-push
-// gate and runs the `gate` view: every file except benches and studio (ADR-259). The full
-// suite is `test:all` → `run-tests-parallel.mjs`.
+// Views: `unit` (no CLI spawns), `integration` (CLI spawns), `gate` (everything except
+// benches and studio, ADR-259), `all` (every test file). `npm test` runs `gate`;
+// `npm run test:all` runs `all`. The pre-push gate is `node scripts/run-tests.mjs gate`.
 //
 // Each test file gets its own `node --test` process. The moment any one exits non-zero,
 // all remaining children are killed and the process exits with that code. `--test-force-exit`
@@ -26,12 +26,12 @@ const which = args.find((arg) => !arg.startsWith('--'));
 const coverage = args.includes('--coverage');
 const unknown = args.filter((arg) => arg.startsWith('--') && arg !== '--coverage');
 
-// `gate` is a view over the tiers, not a tier: `tiers()` partitions the suite, and the
-// view overlaps both halves, so it is accepted here and not listed there (ADR-259).
-const accepted = [...tiers(), GATE];
+// `gate` and `all` are views over the tiers, not tiers themselves: `tiers()` partitions
+// the suite, and both views span both halves (ADR-259).
+const accepted = [...tiers(), GATE, 'all'];
 if (unknown.length > 0 || !accepted.includes(which)) {
   process.stderr.write(
-    `run-tests: expected ${tiers().join(' or ')} or gate, optionally with --coverage; got ${args.join(' ') || 'nothing'}\n`,
+    `run-tests: expected ${accepted.join(' or ')}, optionally with --coverage; got ${args.join(' ') || 'nothing'}\n`,
   );
   process.exit(2);
 }

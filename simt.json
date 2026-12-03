@@ -26,7 +26,7 @@
       "test"
     ],
     "commands": {
-      "test": "node scripts/run-tests-parallel.mjs gate"
+      "test": "node scripts/run-tests.mjs gate"
     },
     "prePushSkipTest": {
       "maxCommits": 5,

@@ -15,16 +15,6 @@ import { decodeVectorBlob } from './persist.mjs';
 import { cmp } from '../util/sort.mjs';
 
 /**
- * Whether a vector carries any signal. A zero vector is a placeholder, not an answer:
- * it scores 0 against everything, so a dense arm over it measures nothing.
- */
-export function hasVectorSignal(vec) {
-  if (!vec || vec.length === 0) return false;
-  for (let i = 0; i < vec.length; i += 1) if (vec[i] !== 0) return true;
-  return false;
-}
-
-/**
  * Brute-force cosine similarity between two numeric / Float32Array vectors.
  */
 export function cosineSimilarity(a, b) {

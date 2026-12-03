@@ -15,8 +15,7 @@ import { readManifest } from '../projection/manifest.mjs';
 import { readLocalConfig } from '../local/config.mjs';
 import { executionAllowed, trustPolicy } from '../trust/policy.mjs';
 import { localEmbed } from '../local/client.mjs';
-import { embedBuiltinBatch } from './embed-builtin.mjs';
-import { hasVectorSignal } from './vectors.mjs';
+import { builtinEmbedError, embedBuiltinBatch } from './embed-builtin.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { sourceLineFacts } from './source-lines.mjs';
 import { blobSizes, blobTexts } from './blobs.mjs';
@@ -51,6 +50,7 @@ import {
   digestOfText,
   encodeVectorBlob,
   gitIndexStamp,
+  hasVectorSignal,
   readBuildMeta,
   readSchema,
   readSqliteBatch,
@@ -433,6 +433,7 @@ export async function reindex(root, opts = {}) {
     edges: counts.edges,
     embeddings: counts.embeddings ?? 0,
     embedState: embedBuild.state,
+    embedError: embedBuild.error ?? null,
     embedBasis: embedBuild.basis ?? null,
     ...(persistResult?.learning ? { learning: persistResult.learning } : {}),
     parsers: adapter.state,
@@ -544,7 +545,7 @@ async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRe
       // reported as unavailable rather than answered with zero vectors, which the cache
       // cannot tell from a real embedding.
       vectors = await embedBuiltinBatch(localCfg.embed.model, inputs);
-      if (!vectors) return { state: 'unavailable', rows: [], basis: null };
+      if (!vectors) return { state: 'unavailable', rows: [], basis: null, error: builtinEmbedError() };
     } else {
       // HTTP mode (default): OpenAI-compatible server endpoint.
       const res = await localEmbed(localCfg.embed, { input: inputs, allowRemote, fetchImpl });

@@ -11,7 +11,8 @@ import { join } from 'node:path';
 
 import { isTestPath } from '../testing/paths.mjs';
 import { resolveVaultDir } from '../testing/vault.mjs';
-import { embedTaskQuery, hasVectorSignal, rankByCosine } from './vectors.mjs';
+import { embedTaskQuery, rankByCosine } from './vectors.mjs';
+import { hasVectorSignal } from './persist.mjs';
 import {
   readEdges,
   readEmbeddings,

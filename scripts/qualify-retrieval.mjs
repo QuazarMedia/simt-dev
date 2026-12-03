@@ -180,16 +180,23 @@ async function addCommitHistory(root, commits = []) {
  * channel that never ran; fail the arm instead of publishing that number.
  */
 function assertDenseIndex(root, label) {
-  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  const file = join(root, SQLITE_FILE);
+  // Opening a missing index creates an empty database as a side effect, and the next
+  // query then fails with "no such table: vectors" - the wrong sentence, plus an artefact.
+  if (!existsSync(file)) throw new Error(`${label}: embed was requested but the index does not exist`);
+  const db = new DatabaseSync(file);
+  let row;
   try {
-    const row = db.prepare(
+    row = db.prepare(
       'select count(*) as total, sum(case when vec = zeroblob(length(vec)) then 0 else 1 end) as signal from vectors',
     ).get();
-    if (!row?.total) throw new Error(`${label}: embed was requested but the index holds no vectors`);
-    if (!row.signal) throw new Error(`${label}: embed was requested but every stored vector is zero`);
+  } catch (error) {
+    throw new Error(`${label}: cannot read the stored vectors (${error.message})`);
   } finally {
     db.close();
   }
+  if (!row?.total) throw new Error(`${label}: embed was requested but the index holds no vectors`);
+  if (!row.signal) throw new Error(`${label}: embed was requested but every stored vector is zero`);
 }
 
 function armRetrievalMode(arm) {

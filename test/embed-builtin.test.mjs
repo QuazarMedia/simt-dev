@@ -19,7 +19,8 @@ import {
   setBuiltinAdapterLoader,
 } from '../src/index/embed-builtin.mjs';
 import { reindex, SQLITE_FILE } from '../src/index/store.mjs';
-import { git, tempDir } from './fixture.mjs';
+import { indexCommand } from '../src/commands/repoindex.mjs';
+import { capture, git, tempDir } from './fixture.mjs';
 
 const MODEL = 'simt-embed-v1-int8';
 
@@ -184,6 +185,7 @@ describe('index: builtin availability', () => {
       const unavailable = await reindex(root, { embed: true });
       assert.equal(unavailable.embedState, 'unavailable');
       assert.equal(unavailable.embeddings, 0);
+      assert.match(unavailable.embedError, /adapter missing/);
     } finally {
       setBuiltinAdapterLoader(null);
     }
@@ -196,6 +198,31 @@ describe('index: builtin availability', () => {
 
     const cached = await reindex(root, { embed: true });
     assert.equal(cached.embedState, 'cached');
+  });
+
+  it('fails the index command with the reason and a remedy, in text and JSON', async () => {
+    const root = await stageRepo({ local: { embed: { model: MODEL } } });
+    setBuiltinAdapterLoader(async () => {
+      throw new Error('adapter missing');
+    });
+    try {
+      const text = await capture(() => indexCommand([], { root, embed: true }));
+      const printed = `${text.stdout}${text.stderr}`;
+      assert.equal(text.code, 1);
+      assert.match(printed, /did not load \(adapter missing\)/);
+      assert.match(printed, /install @simt-dev\/embed/);
+      assert.match(printed, /local\.embed\.url/);
+
+      const json = await capture(() => indexCommand([], { root, embed: true, json: true }));
+      const payload = JSON.parse(json.stdout);
+      assert.equal(json.code, 1);
+      assert.equal(payload.ok, false);
+      assert.equal(payload.embedState, 'unavailable');
+      assert.match(payload.embedError, /adapter missing/);
+      assert.match(payload.remedy, /install @simt-dev\/embed/);
+    } finally {
+      setBuiltinAdapterLoader(null);
+    }
   });
 
   it('treats a stored zero vector as missing instead of cached', async () => {

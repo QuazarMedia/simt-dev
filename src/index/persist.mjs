@@ -302,6 +302,16 @@ export function decodeVectorBlob(blob) {
   return new Float32Array(copy.buffer);
 }
 
+/**
+ * Whether a stored vector carries any signal. A zero vector is a placeholder, not an
+ * answer: it scores 0 against everything, so a dense arm over it measures nothing.
+ */
+export function hasVectorSignal(vec) {
+  if (!vec || vec.length === 0) return false;
+  for (let i = 0; i < vec.length; i += 1) if (vec[i] !== 0) return true;
+  return false;
+}
+
 let tmpSeq = 0;
 
 /** A per-writer temp file: pid plus a sequence, so in-process concurrent writers meet on no shared path. */

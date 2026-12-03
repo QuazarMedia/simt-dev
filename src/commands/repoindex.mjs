@@ -3,7 +3,7 @@
 // rows (ADR-089).
 
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
-import { CLI } from '../name.mjs';
+import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { SQLITE_FILE, reindex } from '../index/store.mjs';
 import { isModernRetrieval, retrievalMode } from '../index/retrieval-mode.mjs';
 import { openIndex } from '../index/open.mjs';
@@ -105,7 +105,21 @@ export async function indexCommand(args, flags) {
   const file = SQLITE_FILE;
   const ignored = await isIgnored(root, file);
   const payload = { ok: true, command: 'index', root, file, ignored, ...result };
+  // `--embed` asked for a dense channel and got none: that is not a successful build
+  // with a footnote. ADR-292 ruling 2 says the state carries the reason, so the reason
+  // and the remedy travel to text, JSON and the exit code alike.
+  const embedFailure =
+    result.embedState === 'unavailable'
+      ? {
+        error: `--embed asked for the builtin model but it did not load (${result.embedError ?? 'unknown error'})`,
+        remedy: `install @simt-dev/embed beside simt-dev, or set \`local.embed.url\` for an HTTP endpoint in ${MANIFEST_FILE}, then rerun: ${CLI} index --embed`,
+      }
+      : null;
   if (isJson(flags)) {
+    if (embedFailure) {
+      emitJson({ ...payload, ok: false, ...embedFailure, exitCode: EXIT.FAIL });
+      return EXIT.FAIL;
+    }
     emitJson(payload);
     return EXIT.OK;
   }
@@ -125,9 +139,7 @@ export async function indexCommand(args, flags) {
     // that is the problem. `check` carries the finding's own words.
     lines.push('note     index.parsers was not run: the trust policy does not permit it; `simt check` names the reason');
   }
-  if (result.embedState === 'unavailable') {
-    lines.push('note     --embed asked for the builtin model but it did not load; no vectors were written');
-  } else if (result.embedState === 'failed') {
+  if (result.embedState === 'failed') {
     lines.push('note     --embed failed; the vectors already stored are unchanged');
   }
   if (result.learning) {
@@ -138,6 +150,7 @@ export async function indexCommand(args, flags) {
   }
   if (!ignored) lines.push(`note     ${file} is not gitignored, and the cache is not meant to be committed`);
   emit(lines.join('\n'));
+  if (embedFailure) return fail(embedFailure.error, EXIT.FAIL, embedFailure.remedy);
   return EXIT.OK;
 }
 

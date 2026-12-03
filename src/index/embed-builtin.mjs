@@ -85,7 +85,8 @@ async function ensureReady(modelDir) {
 }
 
 /**
- * @param {string} model Model name (metadata).
+ * @param {string} model Model name; it must be the one the adapter bundles, or the call
+ *   is refused rather than stamped onto vectors that came from a different model.
  * @param {string} text Text to embed.
  * @returns {Promise<Float32Array|null>} Normalized vector, or null if unavailable.
  */
@@ -100,7 +101,7 @@ export async function embedBuiltin(model, text) {
 }
 
 /**
- * @param {string} model Model name (metadata).
+ * @param {string} model Model name; compared with the adapter's MODEL_NAME.
  * @param {string[]} texts Array of texts to embed.
  * @returns {Promise<Float32Array[]|null>} Vectors in input order (empty strings yield
  *   zero vectors), or null when the adapter or model is unavailable.
@@ -118,7 +119,7 @@ export async function embedBuiltinBatch(model, texts) {
  * Whether the builtin channel can answer, and why not when it cannot. Runs one
  * real inference so an adapter that loads but cannot run is not reported ready.
  *
- * @param {string} model Model name (metadata).
+ * @param {string} model Model name; compared with the adapter's MODEL_NAME.
  * @returns {Promise<{ok: boolean, model: string, dimensions: number|null, error: string|null}>}
  */
 export async function probeBuiltinEmbed(model) {
@@ -132,6 +133,11 @@ export async function probeBuiltinEmbed(model) {
     };
   }
   return { ok: true, model, dimensions: vector.length, error: null };
+}
+
+/** Why the last load failed, or null. Read by the index command's failure and the doctor. */
+export function builtinEmbedError() {
+  return loadError;
 }
 
 /**

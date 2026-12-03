@@ -87,12 +87,12 @@ function parseEndpoint(role, entry, { allowRemote = false } = {}) {
   }
 
   // Builtin mode: simt-dev performs inference in-process using a bundled model file.
-  // No URL, no socket. `model` is a name looked up in the package's models folder
-  // (e.g. `simt-embed-v1-int8` → `<package>/models/simt-embed-v1-int8/`). The `url` field is ignored.
+  // No URL, no socket. `model` is a bare name resolved by the adapter package.
+  // The `url` field is ignored.
   if (mode === 'builtin') {
     const model = typeof entry.model === 'string' ? entry.model.trim() : '';
     if (!model) {
-      return { endpoint: null, finding: `\`local.${role}.model\` is required for builtin mode (name of the bundled model, e.g. \`simt-embed-v1-int8\`)` };
+      return { endpoint: null, finding: `\`local.${role}.model\` is required for builtin mode (name of the bundled model)` };
     }
     return {
       endpoint: {

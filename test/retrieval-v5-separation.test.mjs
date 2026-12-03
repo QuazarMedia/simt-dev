@@ -106,6 +106,7 @@ test('(a) retrieval-mode.mjs contract enforces v1..v5 predicates and clean v4/v5
 
   const v5Resolved = resolveRetrievalLevers('v5');
   assert.equal(v5Resolved.size, V5_DEFAULT_LEVERS.length);
+  assert.equal(v5Resolved.has('ccae'), false);
   for (const lever of V5_DEFAULT_LEVERS) assert.equal(v5Resolved.has(lever), true);
   for (const lever of V5_BASE_LEVERS) assert.equal(v5Resolved.has(lever), true);
   for (const lever of SUPERSEDED_V4_LEVERS) assert.equal(v5Resolved.has(lever), false, `v5 kept superseded ${lever}`);
@@ -188,7 +189,11 @@ test('(b) rankMapV2 isolates v4 from v5 CCAE/phase-fusion/code-lsa/hyper-walk an
     }
 
     const v5 = await rankMapV2(root, graph, query, { ...baseOpts, retrieval: 'v5' });
-    assert.equal(v5.feedback.reason, 'ccae');
+    assert.equal(v5.feedback.ccaeAnchors, undefined);
+    const withExpansion = await rankMapV2(root, graph, query, {
+      ...baseOpts, retrieval: 'v5', levers: [...V5_DEFAULT_LEVERS, 'ccae'],
+    });
+    assert.equal(withExpansion.feedback.reason, 'ccae');
     assert.equal(v5.feedback.selective, undefined, 'v5 must not invoke selective-expansion');
     assert.ok(v5.ranked.length > 0);
     assert.ok(v5.evidence.length > 0);
@@ -326,18 +331,20 @@ test('(f) V4_RETRIEVAL_ARMS and V5_RETRIEVAL_ARMS include clean arms without bro
     gold: { t1: { files: ['src/rate.mjs'] } },
     files: { 'src/rate.mjs': 'export const rate = 1;\n' },
     suite: 'v5',
-    selected: ['full-v3', 'full-v4', 'full-v5'],
+    selected: ['full-v3', 'full-v4', 'full-v5', 'full-v5+ccae', 'full-v5-no-ccae'],
     samples: 10,
     evaluate({ arm, features }) {
       seenFeatures.set(arm, [...features]);
       return { ranking: ['src/rate.mjs'] };
     },
   });
-  assert.deepEqual(report.arms.map((a) => a.name), ['full-v3', 'full-v4', 'full-v5']);
+  assert.deepEqual(report.arms.map((a) => a.name), ['full-v3', 'full-v4', 'full-v5', 'full-v5+ccae', 'full-v5-no-ccae']);
   for (const lever of V5_ONLY_LEVERS) {
     assert.equal(seenFeatures.get('full-v4').includes(lever), false);
-    assert.equal(seenFeatures.get('full-v5').includes(lever), true);
+    assert.equal(seenFeatures.get('full-v5+ccae').includes(lever), true);
   }
+  assert.deepEqual(seenFeatures.get('full-v5+ccae'), [...seenFeatures.get('full-v5'), 'ccae']);
+  assert.deepEqual(seenFeatures.get('full-v5-no-ccae'), seenFeatures.get('full-v5'));
   for (const lever of SUPERSEDED_V4_LEVERS) {
     assert.equal(seenFeatures.get('full-v5').includes(lever), false);
   }

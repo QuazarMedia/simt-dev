@@ -14,6 +14,7 @@ const CONSENSUS_ALPHA = 0.14;
 const FAMILY_RESIDUAL_WEIGHT = 0.50;
 const HIST_FAMILY_RESIDUAL_WEIGHT = 0.65;
 const LEX_FAMILY_RESIDUAL_WEIGHT = 1.0;
+const CCAE_RESIDUAL_WEIGHT = 0.35;
 const GRAPH_FAMILY_RESIDUAL_WEIGHT = 1.0;
 const LEX_MARGIN_ATTEN_THRESHOLD = 0.25;
 const DBSF_TOP_M = 30;
@@ -230,7 +231,9 @@ export function fusePhaseChannels(lists, {
     let baseEnergy = 0;
     let lexEnergy = 0;
     for (const [family, chMap] of famMap) {
-      const contribs = [...chMap.values()].sort((a, b) => b - a);
+      const expansion = family === 'F_lex' ? (chMap.get('ccae') ?? 0) : 0;
+      const contribs = expansion ? [...chMap].flatMap(([id, value]) => id === 'ccae' ? [] : [value]) : [...chMap.values()];
+      contribs.sort((a, b) => b - a);
       const residualW = family === 'F_lex'
         ? LEX_FAMILY_RESIDUAL_WEIGHT
         : (family === 'F_graph'
@@ -239,6 +242,13 @@ export function fusePhaseChannels(lists, {
       let famEnergy = contribs[0] ?? 0;
       for (let j = 1; j < contribs.length; j += 1) {
         famEnergy += residualW * contribs[j];
+      }
+      if (expansion) {
+        // Expansion uses terms discovered through lexical evidence. Count it as
+        // a residual when the candidate already has direct lexical evidence.
+        const pooled = contribs.length ? CCAE_RESIDUAL_WEIGHT * Math.min(expansion, contribs[0]) : expansion;
+        famEnergy += pooled;
+        docChannelExplain.get(path).ccae.contrib = round6(pooled);
       }
       baseEnergy += famEnergy;
       if (family === 'F_lex') lexEnergy += famEnergy;

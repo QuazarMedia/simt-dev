@@ -3,7 +3,7 @@ import { cmp } from '../util/sort.mjs';
 import {
   fieldQueryTokenRoles, fieldQueryTerms, scoreFieldRows,
 } from './bm25f.mjs';
-import { computeTop1Margin, runCcaeExpansionSync } from './ccae.mjs';
+import { computeTop1Margin } from './ccae.mjs';
 import { guardHistoricalHits } from './channels.mjs';
 import { buildCodeLsa, prepareCodeLsaBase, queryCodeLsa } from './code-lsa.mjs';
 import { buildCommitFtsRows, isUntangledCommit, scoreCommitRows } from './commit-ir.mjs';
@@ -35,7 +35,6 @@ export { buildStaticTrainingContext };
 
 const STAGE1_CAPS = Object.freeze({
   bm25f: 200,
-  ccae: 80,
   commit_ir: 80,
   commit_walk: 80,
   translation: 80,
@@ -529,33 +528,6 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         stems.slice(0, 5).some(({ path }) => topLexPaths.has(path))
         || fileGraph.resolver.slice(0, 5).some(({ path }) => topLexPaths.has(path))
       ));
-      const ccaeResult = !exactAnchor && !hasScope && !directLexMatch
-        ? runCcaeExpansionSync(query, {
-          bm25fHits: effectiveLexical,
-          entityHits: exact,
-          commitIrHits: commitHits,
-          commitWalkHits,
-          translationHits,
-          codeLsaHits,
-          allFtsRows: staticCtx.normalizedRows,
-          rowsByPath: staticCtx.ftsRowByPath,
-          precomputedTermDf: staticCtx.termDf,
-          stats: staticCtx.stats,
-          allowPath,
-          translationRows: checkpoint.translationModel,
-          exactAnchor,
-          hasScope,
-          directLexMatch,
-          intent,
-          isMeta,
-          scoreExpandedQuery: (expandedQuery, termWeightMap) => staticCtx.scoreFieldSubset(
-            fieldQueryTokenRoles(expandedQuery),
-            V3_FIELD_INDICES,
-            { allowedSet, termWeights: termWeightMap, limit: 200 },
-          ),
-        })
-        : { hits: [], weight: 0 };
-
       const v5Top1Margin = computeTop1Margin(effectiveLexical);
       const v5History = guardHistoricalHits({
         exactAnchor, directLexMatch, top1Margin: v5Top1Margin, tier1,
@@ -569,9 +541,6 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         ...(tier1.length ? [{ id: 'entity', qppId: 'entity', weight: 3, items: tier1 }] : []),
         ...(tier2.length ? [{ id: 'entity', qppId: tier1.length ? 'entity_tier2' : 'entity', weight: 0.35, items: tier2 }] : []),
         ...(effectiveLexical.length ? [{ id: 'bm25f', weight: 2.35, items: effectiveLexical }] : []),
-        ...(ccaeResult.hits.length && (ccaeResult.weight ?? 0) > 0
-          ? [{ id: 'ccae', weight: 0.70 * ccaeResult.weight, maxPhi: 1.0, items: ccaeResult.hits }]
-          : []),
         ...(stems.length ? [{ id: 'stem', weight: hasScope ? 1.6 : 0.70, maxPhi: 0.85, items: stems }] : []),
         ...(fileGraph.resolver.length ? [{ id: 'resolver', weight: 0.65, items: fileGraph.resolver }] : []),
         ...(fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
@@ -593,7 +562,6 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       const allChannels = {
         entity: [...tier1, ...tier2],
         bm25f: effectiveLexical,
-        ccae: ccaeResult.hits,
         stem: stems,
         resolver: fileGraph.resolver,
         pagerank: fileGraph.pagerank,

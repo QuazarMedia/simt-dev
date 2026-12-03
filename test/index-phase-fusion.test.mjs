@@ -246,3 +246,18 @@ test('LF09: tuneFamilyWeights evaluates candidate weights identically to fusePha
     assert.equal(direct[0].path, 'src/hist-gold.mjs');
   }
 });
+
+
+test('CCAE adds bounded energy to direct lexical evidence and can still introduce a file', () => {
+  const lexical = { id: 'bm25f', weight: 1, items: [{ path: 'src/current.mjs', score: 10 }] };
+  const expansion = { id: 'ccae', weight: 10, items: [
+    { path: 'src/current.mjs', score: 1 },
+    { path: 'src/discovered.mjs', score: 1 },
+  ] };
+  const baseline = fusePhaseChannels([lexical]);
+  const fused = fusePhaseChannels([lexical, expansion]);
+  const direct = baseline.phaseContribs.get('src/current.mjs').channels.bm25f.contrib;
+  const added = fused.phaseContribs.get('src/current.mjs').channels.ccae.contrib;
+  assert.ok(added > 0 && added <= direct * 0.35 + 1e-6);
+  assert.ok(fused.phaseContribs.get('src/discovered.mjs').channels.ccae.contrib > added);
+});

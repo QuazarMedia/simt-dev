@@ -40,7 +40,7 @@ export const V5_ONLY_LEVERS = Object.freeze([
   'anchor-pack',
 ]);
 
-export const V5_DEFAULT_LEVERS = Object.freeze([...V5_BASE_LEVERS, ...V5_ONLY_LEVERS]);
+export const V5_DEFAULT_LEVERS = Object.freeze([...V5_BASE_LEVERS, ...V5_ONLY_LEVERS.filter((lever) => lever !== 'ccae')]);
 
 export const ALL_LEVERS = Object.freeze([...V4_LEVERS, ...V5_ONLY_LEVERS]);
 

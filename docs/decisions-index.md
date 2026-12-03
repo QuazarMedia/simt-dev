@@ -299,3 +299,5 @@ in [architecture/history.md](architecture/history.md).
 | [289](decisions/ADR-289-retrieval-v5-opt-in-verdict-and-default-v3-retention.md) | Retrieval v5 opt-in verdict, default v3 retention, and zero-rebuild rollback | accepted · 2026-12-01 |
 | [290](decisions/ADR-290-mode-isolated-training-margin-preserving-fusion-directed-hyperwalk-and-recency-cord.md) | Mode-isolated v4/v5 training, margin-preserving fusion, directed HyperCodeWalk, and recency-recalibrated CORD | accepted · 2026-12-02 |
 | [291](decisions/ADR-291-retrieval-v4-and-v5-post-fix-qualification-verdict-and-default-v3-retention.md) | Retrieval v4 and v5 post-fix qualification verdict and default v3 retention | accepted · 2026-12-02 |
+| [292](decisions/ADR-292-builtin-embedding-is-a-bundled-model-channel.md) | builtin embedding is a bundled model channel, and the shipped build says when it is absent | accepted · 2026-12-03 |
+| [293](decisions/ADR-293-v5-keeps-ccae-opt-in-pending-paired-evidence.md) | V5 keeps CCAE opt-in pending paired evidence | accepted · 2026-12-03 |

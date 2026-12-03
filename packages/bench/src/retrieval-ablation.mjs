@@ -62,13 +62,15 @@ const v5Arms = new Map([
   ...V5_ONLY_LEVERS.map((lever) => [`+${lever}`, [...FEATURES, ...TRACK_A, ...TRACK_B, lever]]),
   ['full-v5', v5Features],
   ['full-v5+dense', [...v5Features, DENSE_FEATURE]],
+  ['full-v5+ccae', [...v5Features, 'ccae']],
+  ['full-v5-no-ccae', v5Features],
   ...V5_DEFAULT_LEVERS.map((lever) => [
     `full-v5-no-${lever}`,
     [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_DEFAULT_LEVERS.filter((l) => l !== lever)],
   ]),
 ]);
 export const V4_RETRIEVAL_ARMS = Object.freeze([...v4Arms.keys()].filter((name) => name !== 'full-v4-unconditional'));
-export const V5_RETRIEVAL_ARMS = Object.freeze([...v5Arms.keys()]);
+export const V5_RETRIEVAL_ARMS = Object.freeze([...v5Arms.keys()].filter((name) => name !== 'full-v5-no-ccae'));
 
 export function retrievalArmFeatures(suite, name) {
   const registry = suite === 'v5' ? v5Arms : suite === 'v4' ? v4Arms : arms;

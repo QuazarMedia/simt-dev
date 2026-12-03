@@ -41,10 +41,14 @@ export const V4_TARGETED_STRATA = Object.freeze([
 ]);
 const V4_TARGETED_SET = new Set(V4_TARGETED_STRATA);
 
+const v4Features = [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_DEFAULT_LEVERS];
+const v5Features = [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_DEFAULT_LEVERS];
+const DENSE_FEATURE = 'dense-calibrated';
 const v4Arms = new Map([
   ['full-v3', [...FEATURES, ...TRACK_A, ...TRACK_B]],
   ...V4_LEVERS.map((lever) => [`+${lever}`, [...FEATURES, ...TRACK_A, ...TRACK_B, lever]]),
-  ['full-v4', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_DEFAULT_LEVERS]],
+  ['full-v4', v4Features],
+  ['full-v4+dense', [...v4Features, DENSE_FEATURE]],
   ['full-v4-unconditional', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_DEFAULT_LEVERS]],
   ...V4_DEFAULT_LEVERS.map((lever) => [
     `full-v4-no-${lever}`,
@@ -53,9 +57,11 @@ const v4Arms = new Map([
 ]);
 const v5Arms = new Map([
   ['full-v3', [...FEATURES, ...TRACK_A, ...TRACK_B]],
-  ['full-v4', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_DEFAULT_LEVERS]],
+  ['full-v4', v4Features],
+  ['full-v4+dense', [...v4Features, DENSE_FEATURE]],
   ...V5_ONLY_LEVERS.map((lever) => [`+${lever}`, [...FEATURES, ...TRACK_A, ...TRACK_B, lever]]),
-  ['full-v5', [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_DEFAULT_LEVERS]],
+  ['full-v5', v5Features],
+  ['full-v5+dense', [...v5Features, DENSE_FEATURE]],
   ...V5_DEFAULT_LEVERS.map((lever) => [
     `full-v5-no-${lever}`,
     [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_DEFAULT_LEVERS.filter((l) => l !== lever)],
@@ -63,6 +69,12 @@ const v5Arms = new Map([
 ]);
 export const V4_RETRIEVAL_ARMS = Object.freeze([...v4Arms.keys()].filter((name) => name !== 'full-v4-unconditional'));
 export const V5_RETRIEVAL_ARMS = Object.freeze([...v5Arms.keys()]);
+
+export function retrievalArmFeatures(suite, name) {
+  const registry = suite === 'v5' ? v5Arms : suite === 'v4' ? v4Arms : arms;
+  if (!registry.has(name)) throw new Error(`unknown retrieval arm: ${name}`);
+  return [...registry.get(name)];
+}
 
 function createBootstrapRng(seed = DEFAULT_BOOTSTRAP_SEED) {
   let state = seed >>> 0;
@@ -508,10 +520,14 @@ export async function runRetrievalAblation({
     const rows = rowsByArm.get(name);
     const summary = summarizeRetrieval(rows);
     const isBase = name === baselineArm;
+    const denseByTask = Object.fromEntries(Object.entries(obsByArm.get(name))
+      .filter(([, value]) => value.dense)
+      .map(([id, value]) => [id, value.dense]));
     return {
       name,
       observed: rows.length,
       missing: taskOrder.length - rows.length,
+      ...(Object.keys(denseByTask).length ? { denseByTask } : {}),
       summary,
       comparisons: isBase ? [] : compareRetrieval(summary, baselineRows, rows, {
         samples, seed, taskCount: taskOrder.length, suite, margin, bhQ,

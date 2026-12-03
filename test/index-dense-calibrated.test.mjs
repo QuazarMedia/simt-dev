@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
+import { denseQueryReceipt } from '../scripts/qualify-dense.mjs';
 import { RANK_BIN_EDGES, fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
@@ -132,9 +133,10 @@ describe('index/dense-calibrated (R19)', () => {
 
     // Now start a local loopback embedding server and configure local.embed in .simt/local.json
     let requests = 0;
+    let status = 200;
     const server = http.createServer((req, res) => {
       requests += 1;
-      res.writeHead(200, { 'content-type': 'application/json' });
+      res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ data: [{ embedding: [0, 0.99, 0.05] }] }));
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -183,6 +185,16 @@ describe('index/dense-calibrated (R19)', () => {
       assert.equal(requests, 2);
       assert.equal(v5Dense.ranked[0].path, 'src/beta.mjs');
       assert.ok(v5Dense.evidence.find((e) => e.path === 'src/beta.mjs')?.channels?.embedding);
+
+      status = 503;
+      const observed = [];
+      await rankMapV2(root, graphWithVectors, 'abstract symptom with zero lexical overlap', {
+        retrieval: 'v5',
+        embed: true,
+        onDense: (query) => observed.push(query),
+      });
+      assert.deepEqual(observed, [{ attempted: true, dimensions: null, candidates: 0, contributions: [] }]);
+      assert.throws(() => denseQueryReceipt({ dimensions: 3 }, observed), /no compatible vector/);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

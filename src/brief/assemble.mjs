@@ -413,7 +413,7 @@ export async function assembleBrief({
   if (need(['FILES', 'TESTS', 'DECISIONS', 'LESSONS', 'FEDERATION', 'CAUTIONS'])) {
     const bm25 = !isV3 && searching ? await searchFtsBm25(root, task, { fts }) : [];
     const queryVector =
-      flags?.embed === true && embeddings.length > 0
+      !isV3 && flags?.embed === true && embeddings.length > 0
         ? await embedTaskQuery(root, task, {
             embed: true,
             allowRemote: flags?.allowRemote === true,
@@ -421,7 +421,9 @@ export async function assembleBrief({
         : null;
     const v3Result = isV3 && searching
       ? await (await import('../index/map-v2.mjs')).rankMapV2(root, graph, task, {
-        queryVector,
+        embed: flags?.embed === true,
+        allowRemote: flags?.allowRemote === true,
+        ...(flags?.onDense ? { onDense: flags.onDense, explain: true } : {}),
         preloadedBundle: graph.nativeLexical && preloadedBundle && !preloadedBundle.error ? preloadedBundle : null,
         commitIr: true,
         conceptMap: true,

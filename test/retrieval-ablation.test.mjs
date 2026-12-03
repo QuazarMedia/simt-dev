@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import { runRetrievalAblation } from '../packages/bench/src/ablate.mjs';
-import { RETRIEVAL_ARMS } from '../packages/bench/src/retrieval-ablation.mjs';
-import { simt, tempDir } from './fixture.mjs';
+import { git, gitText } from '../src/sys/git.mjs';
+import { formatV4Manifest, loadV4Corpus } from '../packages/bench/src/multitask-corpus.mjs';
+import { RETRIEVAL_ARMS, retrievalArmFeatures } from '../packages/bench/src/retrieval-ablation.mjs';
+import { ensureGit, simt, tempDir } from './fixture.mjs';
 
 function syntheticFixture() {
   const tasks = [];
@@ -138,4 +143,67 @@ test('bench ablate replays a synthetic corpus offline within five seconds', asyn
   assert.equal(payload.tasks, 30);
   assert.deepEqual(payload.arms.map(({ name }) => name), ['baseline-v1', '+bm25f-ident']);
   assert.equal(payload.arms[1].comparisons[0].verdict, 'inconclusive');
+});
+
+test('dense full-stack arms add exactly one feature', () => {
+  for (const [suite, mode] of [['v4', 'v4'], ['v5', 'v4'], ['v5', 'v5']]) {
+    const arm = `full-${mode}`;
+    assert.deepEqual(retrievalArmFeatures(suite, `${arm}+dense`),
+      [...retrievalArmFeatures(suite, arm), 'dense-calibrated']);
+  }
+});
+
+test('qualification replays pinned historical tasks with independent sparse and dense caches', async () => {
+  const repo = await tempDir('qualify-frozen-repo-');
+  const output = await tempDir('qualify-frozen-output-');
+  const manifest = join(output, 'frozen.json');
+  const idFile = join(output, 'ids.json');
+  await writeFile(join(repo, 'invoice.mjs'), 'export function reconcileInvoice() { return "customer payment"; }');
+  await writeFile(join(repo, 'session.mjs'), 'export function refreshSession() { return "expired account access"; }');
+  await writeFile(join(repo, 'simt.json'), '{"id":"fixture","local":{"chat":{"model":"unchanged"}}}');
+  await ensureGit(repo);
+  const base = await gitText(repo, ['rev-parse', 'HEAD']);
+  const frozen = await loadV4Corpus();
+  const selected = ['lexical-heldout', 'real-composite'].map((stratum) => frozen.tasks.find((task) => task.stratum === stratum));
+  selected[0].prompt = 'reconcile an invoice after a customer payment';
+  selected[1].prompt = 'Fix customer payment reconciliation and update expired account session handling';
+  for (const task of frozen.tasks) task.base = base;
+  await writeFile(manifest, formatV4Manifest({ ...frozen, baseline: base, trainingCutSha: base }));
+  await writeFile(idFile, JSON.stringify(selected.map(({ id }) => id)));
+  // HEAD moves after the panel is frozen. The evaluator must still check out the named base.
+  await git(repo, ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false',
+    '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'Advance HEAD']);
+  const checkout = fileURLToPath(new URL('../', import.meta.url));
+  const execute = promisify(execFile);
+  async function qualify(name, arms, cache) {
+    const dir = join(output, name);
+    await execute(process.execPath, [
+      join(checkout, 'scripts/qualify-retrieval.mjs'), checkout, dir, 'quality', '--suite', 'v5',
+      '--corpus-repo', repo, '--corpus-manifest', manifest, '--arms', arms, '--task-ids-file', idFile,
+    ], { cwd: checkout, env: { ...process.env, SIMT_CACHE_DIR: join(output, cache) } });
+    assert.equal(JSON.parse(await readFile(join(dir, 'corpus-manifest.json'), 'utf8')).baseline, base);
+    return JSON.parse(await readFile(join(dir, 'quality.json'), 'utf8'));
+  }
+  const sparse = await qualify('sparse', 'full-v4,full-v5', 'mixed-cache');
+  const arms = 'full-v4,full-v4+dense,full-v5,full-v5+dense';
+  const warm = await qualify('warm', arms, 'mixed-cache');
+  const cold = await qualify('cold', arms, 'empty-cache');
+  assert.deepEqual(warm.arms, cold.arms);
+  for (const arm of sparse.arms) assert.deepEqual(warm.arms.find(({ name }) => name === arm.name), arm);
+  for (const name of ['full-v4+dense', 'full-v5+dense']) {
+    const arm = warm.arms.find((row) => row.name === name);
+    assert.equal(arm.missing, 0);
+    for (const { id, stratum } of selected) {
+      const receipt = arm.denseByTask[id];
+      assert.equal(receipt.status, 'measured', stratum);
+      assert.equal(receipt.nonzero, receipt.eligible, stratum);
+      assert.ok(receipt.attempted > 0, stratum);
+      assert.equal(receipt.succeeded, receipt.attempted, stratum);
+      assert.ok(receipt.candidates > 0 && receipt.contributions.length > 0, stratum);
+    }
+  }
+  const workerManifest = JSON.parse(await readFile(join(output, 'warm', 'history-candidate', 'simt.json'), 'utf8'));
+  assert.equal(workerManifest.id, 'fixture');
+  assert.equal(workerManifest.local.chat.model, 'unchanged');
+  assert.equal(workerManifest.local.embed.mode, 'builtin');
 });

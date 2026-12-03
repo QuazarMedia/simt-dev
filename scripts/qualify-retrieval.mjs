@@ -212,6 +212,7 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { 
     for (let i = 0; i < shas.length; i += 1) {
       const sha = shas[i];
       await git(workerDir, ['checkout', '-q', '-f', '--detach', sha]);
+      await rm(join(workerDir, '.simt'), { recursive: true, force: true });
       if (needsEmbed) {
         await writeFile(join(workerDir, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
       }

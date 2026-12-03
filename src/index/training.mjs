@@ -18,6 +18,7 @@ export const LEARNING_STATE_DDL = `create table if not exists learning_state(
 export const MAX_TRAINING_COMMITS = 300;
 export const TRAIN_FRACTION = 0.7;
 export const REFIT_MIN_COMMITS = 25;
+export const LEARNING_VERSION = 2;
 export const TRAINING_POOL_LIMIT = 120;
 export const OOF_FOLD_COUNT = 5;
 
@@ -94,10 +95,14 @@ export function assignRollingOriginFolds(commits, {
 export function shouldRefitModels(lastState, commits, {
   minNewCommits = REFIT_MIN_COMMITS,
   force = false,
+  expectedVersion = null,
 } = {}) {
   const list = Array.isArray(commits) ? commits : [];
   if (force) return { refit: true, reason: 'forced', newCommits: list.length };
   if (!lastState?.head) return { refit: true, reason: 'cold', newCommits: list.length };
+  if (expectedVersion !== null && lastState.version !== expectedVersion) {
+    return { refit: true, reason: 'learning-version-changed', newCommits: list.length };
+  }
   const idx = list.findIndex((c) => c?.sha && c.sha === lastState.head);
   if (idx < 0) return { refit: true, reason: 'history-rewritten', newCommits: list.length };
   if (idx >= minNewCommits) return { refit: true, reason: 'threshold-reached', newCommits: idx };
@@ -332,12 +337,15 @@ export function buildTrainingSet({
 
   const head = commitRecords[0]?.sha ?? '';
   const state = {
+    version: LEARNING_VERSION,
     head,
     totalCommits: commitRecords.length,
     selectedCommits: folded.length,
     trainCount: folded.filter((c) => c.fold === 'train').length,
     holdoutCount: folded.filter((c) => c.fold === 'holdout').length,
     exampleCount: examples.length,
+    trainingViews: examples.filter((example) => example.fold === 'train').length,
+    holdoutViews: examples.filter((example) => example.fold === 'holdout').length,
   };
   return {
     reused: false,

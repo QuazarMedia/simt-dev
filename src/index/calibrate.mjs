@@ -4,6 +4,7 @@ import {
   fitCordAlphaT, fitPlattMarginLogistic, inferFamilyCount, logit, predictTop1Cord,
   recalibrateRecentBlock, round4, round6, sigmoid,
 } from './cord-calibrate.mjs';
+import { commitViewWeights, groupCommitViews, meanByCommit, temporalViews } from './learning-views.mjs';
 import { readSqliteRows } from './persist.mjs';
 import { computeQppMetrics, fuseQppChannels } from './qpp.mjs';
 import { pairedBootstrapLower95, recallAtK, reciprocalRank } from './ranker-guard.mjs';
@@ -148,45 +149,54 @@ export function fitMonotoneNonIncreasingPav(posCounts, totCounts, fallbackPrior 
   return out;
 }
 
-export function expectedCalibrationError(probs, labels, numBins = 10) {
+export function expectedCalibrationError(probs, labels, numBins = 10, weights = null) {
   const n = Math.min(probs.length, labels.length);
   if (n === 0) return 0;
   const binCount = Array.from({ length: numBins }, () => 0);
   const binProbSum = Array.from({ length: numBins }, () => 0);
   const binLabelSum = Array.from({ length: numBins }, () => 0);
+  let totalWeight = 0;
   for (let i = 0; i < n; i += 1) {
+    const weight = weights?.[i] ?? 1;
     const p = clampProb(probs[i]);
     const idx = Math.min(numBins - 1, Math.floor(p * numBins));
-    binCount[idx] += 1;
-    binProbSum[idx] += p;
-    binLabelSum[idx] += labels[i] ? 1 : 0;
+    binCount[idx] += weight;
+    binProbSum[idx] += weight * p;
+    if (labels[i]) binLabelSum[idx] += weight;
+    totalWeight += weight;
   }
   let ece = 0;
   for (let b = 0; b < numBins; b += 1) {
     if (binCount[b] === 0) continue;
-    ece += (binCount[b] / n) * Math.abs((binProbSum[b] / binCount[b]) - (binLabelSum[b] / binCount[b]));
+    ece += (binCount[b] / totalWeight) * Math.abs((binProbSum[b] / binCount[b]) - (binLabelSum[b] / binCount[b]));
   }
   return round6(ece);
 }
 
-export function binaryLogLoss(probs, labels) {
+export function binaryLogLoss(probs, labels, weights = null) {
   const n = Math.min(probs.length, labels.length);
   if (n === 0) return 0;
   let loss = 0;
+  let totalWeight = 0;
   for (let i = 0; i < n; i += 1) {
+    const weight = weights?.[i] ?? 1;
     const p = clampProb(probs[i]);
-    loss -= labels[i] ? Math.log(p) : Math.log(1 - p);
+    loss -= weight * (labels[i] ? Math.log(p) : Math.log(1 - p));
+    totalWeight += weight;
   }
-  return round6(loss / n);
+  return totalWeight > 0 ? round6(loss / totalWeight) : 0;
 }
 
 function fitPavCore(fitSet, valSet, channels) {
+  const fitWeights = commitViewWeights(groupCommitViews(fitSet));
+  const valWeights = commitViewWeights(groupCommitViews(valSet));
   let posTotal = 0;
   let candTotal = 0;
-  for (const ex of fitSet) {
+  for (const [i, ex] of fitSet.entries()) {
+    const weight = fitWeights[i];
     for (const c of ex.candidates ?? []) {
-      candTotal += 1;
-      if (c.label) posTotal += 1;
+      candTotal += weight;
+      if (c.label) posTotal += weight;
     }
   }
   const baseRate = round4(clampProb((posTotal + 1) / (candTotal + 2)));
@@ -199,25 +209,34 @@ function fitPavCore(fitSet, valSet, channels) {
 
   for (const ch of channels) {
     const phis = [];
-    for (const ex of fitSet) {
+    for (const [i, ex] of fitSet.entries()) {
       const phi = ex.channelQpp?.[ch]?.phi ?? 0;
-      if (phi > 0) phis.push(phi);
+      if (phi > 0) phis.push({ phi, weight: fitWeights[i] });
     }
     if (!phis.length) continue;
     activeChannels.push(ch);
-    const thresh = computeTertileThresholds(phis);
+    phis.sort((a, b) => a.phi - b.phi);
+    const totalPhiWeight = phis.reduce((sum, row) => sum + row.weight, 0);
+    const thresh = [1 / 3, 2 / 3].map((fraction) => {
+      let accumulated = 0;
+      for (const row of phis) {
+        accumulated += row.weight;
+        if (accumulated > fraction * totalPhiWeight) return round4(row.phi);
+      }
+      return round4(phis.at(-1).phi);
+    });
     thresholds[ch] = thresh;
 
     const bucketPos = [new Array(ABSENT_RANK_BIN + 1).fill(0), new Array(ABSENT_RANK_BIN + 1).fill(0), new Array(ABSENT_RANK_BIN + 1).fill(0)];
     const bucketTot = [new Array(ABSENT_RANK_BIN + 1).fill(0), new Array(ABSENT_RANK_BIN + 1).fill(0), new Array(ABSENT_RANK_BIN + 1).fill(0)];
 
-    for (const ex of fitSet) {
+    for (const [i, ex] of fitSet.entries()) {
       const phi = ex.channelQpp?.[ch]?.phi ?? 0;
       const b = qppBucketFor(phi, thresh);
       for (const cand of ex.candidates ?? []) {
         const bin = rankToBin(cand.channels?.[ch]?.rank ?? null);
-        bucketTot[b][bin] += 1;
-        if (cand.label) bucketPos[b][bin] += 1;
+        bucketTot[b][bin] += fitWeights[i];
+        if (cand.label) bucketPos[b][bin] += fitWeights[i];
       }
     }
 
@@ -239,16 +258,18 @@ function fitPavCore(fitSet, valSet, channels) {
   let totalVal = 0;
   for (const ex of valSet) totalVal += (ex.candidates ?? []).length;
   const flatLabels = new Uint8Array(totalVal);
+  const flatWeights = new Float64Array(totalVal);
   const flatDeltas = Object.fromEntries(activeChannels.map((ch) => [ch, new Float64Array(totalVal)]));
   const zSum = new Float64Array(totalVal);
   zSum.fill(baseLogit);
   let cursor = 0;
-  for (const ex of valSet) {
+  for (const [i, ex] of valSet.entries()) {
     const cands = ex.candidates ?? [];
     const chBuckets = activeChannels.map((ch) => qppBucketFor(ex.channelQpp?.[ch]?.phi ?? 0, thresholds[ch]));
     for (let j = 0; j < cands.length; j += 1) {
       const cand = cands[j];
       flatLabels[cursor] = cand.label ? 1 : 0;
+      flatWeights[cursor] = valWeights[i];
       for (let c = 0; c < activeChannels.length; c += 1) {
         const ch = activeChannels[c];
         const bin = rankToBin(cand.channels?.[ch]?.rank ?? null);
@@ -260,14 +281,15 @@ function fitPavCore(fitSet, valSet, channels) {
     }
   }
 
+  const validationWeight = flatWeights.reduce((sum, value) => sum + value, 0);
   const evalShiftedLoss = (dArr, dLam) => {
     if (totalVal === 0) return 0;
     let loss = 0;
     for (let i = 0; i < totalVal; i += 1) {
       const p = sigmoid(zSum[i] + dLam * dArr[i]);
-      loss -= flatLabels[i] ? Math.log(p) : Math.log(1 - p);
+      loss -= flatWeights[i] * (flatLabels[i] ? Math.log(p) : Math.log(1 - p));
     }
-    return round6(loss / totalVal);
+    return round6(loss / validationWeight);
   };
 
   for (let pass = 0; pass < 2; pass += 1) {
@@ -295,25 +317,40 @@ function fitPavCore(fitSet, valSet, channels) {
   return { baseRate, baseLogit, activeChannels, thresholds, curves, shrinkage };
 }
 
-function scoreExampleCandidates(ex, pav) {
-  const scored = (ex.candidates ?? []).map((cand) => {
-    let z = pav.baseLogit;
-    for (const ch of pav.activeChannels) {
-      const b = qppBucketFor(ex.channelQpp?.[ch]?.phi ?? 0, pav.thresholds[ch]);
-      const bin = rankToBin(cand.channels?.[ch]?.rank ?? null);
-      z += pav.shrinkage[ch] * (logit(pav.curves[ch][b][bin]) - pav.baseLogit);
+function fitTemporalPav(groups, channels) {
+  const fitSet = groups.flat();
+  const full = fitPavCore(fitSet, [], channels);
+  if (groups.length < 5) return full;
+  const cut = Math.floor(groups.length * 0.8);
+  const tuned = fitPavCore(groups.slice(0, cut).flat(), groups.slice(cut).flat(), channels);
+  for (const channel of full.activeChannels) {
+    if (tuned.shrinkage[channel] !== undefined) full.shrinkage[channel] = tuned.shrinkage[channel];
+  }
+  return full;
+}
+
+export function scoreExampleCandidates(ex, pav = null) {
+  const scored = (ex.candidates ?? []).filter((candidate) => candidate.inStage1 !== false).map((cand) => {
+    let score = cand.baseScore ?? cand.v3Score;
+    if (!Number.isFinite(score)) {
+      score = pav?.baseLogit ?? 0;
+      for (const ch of pav?.activeChannels ?? []) {
+        const bucket = qppBucketFor(ex.channelQpp?.[ch]?.phi ?? 0, pav.thresholds[ch]);
+        const bin = rankToBin(cand.channels?.[ch]?.rank ?? null);
+        score += pav.shrinkage[ch] * (logit(pav.curves[ch][bucket][bin]) - pav.baseLogit);
+      }
     }
-    const score = Number.isFinite(cand.baseScore) ? cand.baseScore : z;
     return {
       path: cand.path ?? '',
       score,
+      stage1Rank: cand.stage1Rank ?? Infinity,
       label: cand.label ? 1 : 0,
       channels: cand.channels,
       familyCount: cand.familyConsensusCount ?? inferFamilyCount(cand.channels),
       tier1Anchor: Boolean(cand.features?.tier1Anchor || (cand.channels?.entity?.rank === 1 && (cand.channels?.entity?.score ?? 0) >= 1)),
     };
   });
-  scored.sort((a, b) => b.score - a.score || cmp(a.path, b.path));
+  scored.sort((a, b) => a.stage1Rank - b.stage1Rank || b.score - a.score || cmp(a.path, b.path));
   return scored;
 }
 
@@ -323,35 +360,32 @@ function scoreExampleCandidates(ex, pav) {
  * and CORD prediction preservation (`TPCR === 0`).
  */
 export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS } = {}) {
-  const trainExamples = examples.filter((ex) => ex.fold === 'train');
-  const rawFitSet = trainExamples.length ? trainExamples : examples;
-  const fitSet = rawFitSet
-    .map((ex, idx) => ({ ex, sortKey: ex.chronoIdx ?? idx }))
-    .sort((a, b) => a.sortKey - b.sortKey)
-    .map((entry) => entry.ex);
-  const holdoutExamples = examples.filter((ex) => ex.fold === 'holdout');
-  const valSet = holdoutExamples.length ? holdoutExamples : fitSet;
-
-  // 5-fold chronological OOF rows inside fitSet (never touching valSet/holdout)
+  const groups = temporalViews(examples);
+  const holdoutGroups = groups.filter((group) => group.some((ex) => ex.fold === 'holdout'));
+  const trainGroups = groups.filter((group) => !group.some((ex) => ex.fold === 'holdout'));
+  const holdout = holdoutGroups.flat();
+  const fitSet = trainGroups.flat();
+  const foldIdx = trainGroups.map((group, i) => {
+    const declared = group.find((ex) => ex.oofFold != null)?.oofFold;
+    return declared ?? Math.floor(i * 5 / trainGroups.length);
+  });
   const oofRows = [];
-  if (fitSet.length >= 10) {
-    const foldIdx = fitSet.map((ex, i) => (ex.oofFold != null ? ex.oofFold : Math.floor((i * 5) / fitSet.length)));
-    const uniqueFolds = [...new Set(foldIdx)].sort((a, b) => a - b);
-    const nFit = fitSet.length;
-    for (const f of uniqueFolds) {
-      const tr = fitSet.filter((_, i) => foldIdx[i] !== f);
-      if (!tr.length) continue;
-      const foldPav = fitPavCore(tr, tr, channels);
-      for (let i = 0; i < nFit; i += 1) {
-        if (foldIdx[i] !== f) continue;
-        const sorted = scoreExampleCandidates(fitSet[i], foldPav);
+  for (const f of [...new Set(foldIdx)].sort((a, b) => a - b)) {
+    const earlier = trainGroups.filter((_, i) => foldIdx[i] < f);
+    if (!earlier.length) continue;
+    const foldPav = fitTemporalPav(earlier, channels);
+    for (const [i, group] of trainGroups.entries()) {
+      if (foldIdx[i] !== f) continue;
+      const age = trainGroups.length - 1 - i;
+      const weight = 2 ** (-age / 160) / group.length;
+      for (const ex of group) {
+        const sorted = scoreExampleCandidates(ex, foldPav);
         if (!sorted.length) continue;
-        const age = (nFit - 1) - i;
         oofRows.push({
-          sha: fitSet[i].sha ?? String(i),
+          sha: ex.sha ?? String(i),
           chronoRank: i,
           oofFold: f,
-          weight: round6(2 ** (-age / 160)),
+          weight,
           x: extractTop1Features(sorted),
           y: sorted[0].label,
           scores: sorted.map((s) => s.score),
@@ -359,69 +393,23 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
         });
       }
     }
-    oofRows.sort((a, b) => a.chronoRank - b.chronoRank);
   }
 
-  const pav = fitPavCore(fitSet, valSet, channels);
-  if (!oofRows.length) {
-    const nFit = fitSet.length;
-    for (let i = 0; i < nFit; i += 1) {
-      const sorted = scoreExampleCandidates(fitSet[i], pav);
-      if (!sorted.length) continue;
-      const age = (nFit - 1) - i;
-      oofRows.push({
-        sha: fitSet[i].sha ?? String(i),
-        chronoRank: i,
-        oofFold: fitSet[i].oofFold ?? null,
-        weight: round6(2 ** (-age / 160)),
-        x: extractTop1Features(sorted),
-        y: sorted[0].label,
-        scores: sorted.map((s) => s.score),
-        labels: sorted.map((s) => s.label),
-      });
-    }
-  }
-
-  // Gate regime-shift recalibration by statistical deviation (> 3.0 sigma on unique commits)
-  // on the newest OOF block: stationary repos keep variance-standardized L2=32 weights without
-  // chasing single-block commit-view variance.
-  const baseL2Weights = fitPlattMarginLogistic(oofRows, { l2: 32.0, maxIter: 40 });
-  const maxOofFold = oofRows.some((r) => r.oofFold != null) ? Math.max(...oofRows.map((r) => r.oofFold ?? -1)) : -1;
-  const recentCheck = maxOofFold >= 0
-    ? oofRows.filter((r) => r.oofFold === maxOofFold)
-    : oofRows.slice(Math.max(0, oofRows.length - Math.max(8, Math.floor(oofRows.length * 0.28))));
-  let shiftGate = 0;
-  if (recentCheck.length >= 6) {
-    const recMeanP = recentCheck.reduce((s, r) => s + predictTop1Cord(baseL2Weights, r.x), 0) / recentCheck.length;
-    const recMeanY = recentCheck.reduce((s, r) => s + (r.y ? 1 : 0), 0) / recentCheck.length;
-    const uniqueCommits = new Set(recentCheck.map((r) => r.sha)).size || recentCheck.length;
-    const se = Math.sqrt(Math.max(1e-4, recMeanP * (1 - recMeanP)) / uniqueCommits);
-    const zDiff = Math.abs(recMeanY - recMeanP) / se;
-    shiftGate = Math.max(0, Math.min(1, (zDiff - 3.0) / 0.5));
-  }
-  const shiftedOofRows = shiftGate > 0.25
-    ? oofRows.map((r, idx) => ({
-      ...r,
-      weight: round6(2 ** (-((oofRows.length - 1) - idx) / 120)),
-    }))
-    : oofRows;
-  const baseWeights = shiftGate > 0.25
-    ? fitPlattMarginLogistic(shiftedOofRows, { l2: 6.0, maxIter: 40 })
-    : baseL2Weights;
-  const recalRes = recalibrateRecentBlock(shiftedOofRows, baseWeights);
-  const cordWeights = shiftGate > 0.25 && recalRes.meta
-    ? baseWeights.map((val, idx) => {
-      const recVal = recalRes.weights[idx];
-      return round6(val + shiftGate * (recVal - val));
-    })
-    : baseWeights;
-  const recalibration = recalRes.meta
-    ? {
-      ...recalRes.meta,
-      shiftGate: round4(shiftGate),
-      ...(shiftGate <= 0.25 ? { deltaIntercept: 0, temp: 1 } : {}),
-    }
-    : null;
+  const pav = fitTemporalPav(trainGroups, channels);
+  const baseline = fitPlattMarginLogistic(oofRows, { l2: 32 });
+  const recentFit = recalibrateRecentBlock(oofRows, baseline);
+  const priorShare = recentFit.meta ? recentFit.meta.priorWeight / recentFit.meta.recentCount : 1;
+  const mostRecent = oofRows.at(-1)?.chronoRank ?? 0;
+  const recentWeighted = oofRows.map((row) => ({
+    ...row,
+    weight: row.weight * 2 ** (-((mostRecent - row.chronoRank) * (1 - priorShare)) / 480),
+  }));
+  const baseWeights = priorShare < 1
+    ? fitPlattMarginLogistic(recentWeighted, { l2: 6 + 26 * priorShare })
+    : baseline;
+  const recalRes = priorShare < 1 ? recalibrateRecentBlock(recentWeighted, baseWeights) : recentFit;
+  const cordWeights = recalRes.weights;
+  const recalibration = recalRes.meta;
   const recentRows = recalRes.recentRows;
   const alphaRows = recentRows?.length >= 12 ? recentRows : oofRows;
   const cordAlphaT = fitCordAlphaT(alphaRows, cordWeights);
@@ -431,15 +419,21 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
   const holdLabels = [];
   const top1Probs = [];
   const top1Labels = [];
-  for (const ex of valSet) {
+  const holdWeights = [];
+  const top1Weights = [];
+  const validation = holdout.length ? holdout : fitSet;
+  const validationWeights = commitViewWeights(groupCommitViews(validation));
+  for (const [index, ex] of validation.entries()) {
     const sorted = scoreExampleCandidates(ex, pav);
     if (!sorted.length) continue;
     const pTop1 = predictTop1Cord(cordWeights, extractTop1Features(sorted));
     const scaled = cordScaleProbabilities(sorted.map((s) => s.score), pTop1, cordAlphaT);
     top1Probs.push(scaled[0]);
+    top1Weights.push(validationWeights[index]);
     top1Labels.push(sorted[0].label);
     for (let i = 0; i < sorted.length; i += 1) {
       holdProbs.push(scaled[i]);
+      holdWeights.push(validationWeights[index]);
       holdLabels.push(sorted[i].label);
     }
   }
@@ -453,10 +447,14 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
     shrinkage: pav.shrinkage,
     cord,
     metrics: {
-      holdoutEce: expectedCalibrationError(holdProbs, holdLabels),
-      holdoutTop1Ece: expectedCalibrationError(top1Probs, top1Labels),
-      holdoutLogLoss: binaryLogLoss(holdProbs, holdLabels),
+      holdoutEce: expectedCalibrationError(holdProbs, holdLabels, 10, holdWeights),
+      holdoutTop1Ece: expectedCalibrationError(top1Probs, top1Labels, 10, top1Weights),
+      holdoutLogLoss: binaryLogLoss(holdProbs, holdLabels, holdWeights),
       tpcr: 0,
+      trainingCommits: trainGroups.length,
+      trainingViews: fitSet.length,
+      holdoutCommits: holdoutGroups.length,
+      holdoutViews: holdout.length,
     },
   };
 }
@@ -717,10 +715,12 @@ function listsFromExample(ex, allowedChannels) {
  */
 export function evaluateCalibrationAdoption(examples, calibration, { channels = null } = {}) {
   const holdout = (examples ?? []).filter((ex) => ex.fold === 'holdout');
-  if (holdout.length < 5 || !calibration?.curves) {
+  const groups = groupCommitViews(holdout);
+  if (groups.length < 5 || !calibration?.curves) {
     return {
       adopted: 0,
-      holdoutCount: holdout.length,
+      holdoutCount: groups.length,
+      holdoutViews: holdout.length,
       severeDropRate: 0,
       deltaMrrMean: 0,
       deltaMrrLower95: 0,
@@ -735,7 +735,7 @@ export function evaluateCalibrationAdoption(examples, calibration, { channels = 
     : new Set(V4_CALIBRATED_CHANNELS);
   const dMrr = [];
   const dR10 = [];
-  let drops = 0;
+  const drops = [];
 
   for (const ex of holdout) {
     const positives = ex.positives?.length
@@ -745,6 +745,7 @@ export function evaluateCalibrationAdoption(examples, calibration, { channels = 
     if (!lists.length) {
       dMrr.push(0);
       dR10.push(0);
+      drops.push(0);
       continue;
     }
     const qppOrder = fuseQppChannels(lists).ranked.map((r) => r.path);
@@ -753,20 +754,24 @@ export function evaluateCalibrationAdoption(examples, calibration, { channels = 
     const dr = recallAtK(calOrder, positives, 10) - recallAtK(qppOrder, positives, 10);
     dMrr.push(dm);
     dR10.push(dr);
-    if (dm <= -0.25) drops += 1;
+    drops.push(Number(dm <= -0.25));
   }
 
-  const n = holdout.length;
-  const severeDropRate = round6(drops / n);
-  const deltaMrrMean = round6(dMrr.reduce((a, b) => a + b, 0) / n);
-  const deltaMrrLower95 = pairedBootstrapLower95(dMrr);
-  const deltaR10Mean = round6(dR10.reduce((a, b) => a + b, 0) / n);
-  const deltaR10Lower95 = pairedBootstrapLower95(dR10);
+  const n = groups.length;
+  const mrrByCommit = meanByCommit(groups, dMrr);
+  const recallByCommit = meanByCommit(groups, dR10);
+  const average = (values) => round6(values.reduce((a, b) => a + b, 0) / n);
+  const severeDropRate = average(meanByCommit(groups, drops));
+  const deltaMrrMean = average(mrrByCommit);
+  const deltaMrrLower95 = pairedBootstrapLower95(mrrByCommit);
+  const deltaR10Mean = average(recallByCommit);
+  const deltaR10Lower95 = pairedBootstrapLower95(recallByCommit);
   const passed = severeDropRate <= 0.015 && deltaMrrLower95 >= -0.002 && deltaR10Lower95 >= 0;
 
   return {
     adopted: passed ? 1 : 0,
     holdoutCount: n,
+    holdoutViews: holdout.length,
     severeDropRate,
     deltaMrrMean,
     deltaMrrLower95,

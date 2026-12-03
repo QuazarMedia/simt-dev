@@ -130,3 +130,25 @@ test('LF12 recency-weighted 7x7 IRLS + post-OOF recalibration achieves holdoutTo
     `expected split-conformal coverage in [0.88, 0.94], got ${evalCov.coverage}`,
   );
 });
+
+
+test('holdout labels and duplicate commit views cannot change the fitted calibration', () => {
+  const examples = makeRegimeShiftExamples(120);
+  const fit = (rows) => fitChannelCalibration(rows, { channels: ['bm25f', 'commit_ir'] });
+  const original = fit(examples);
+  const mutated = fit(examples.flatMap((ex) => {
+    const row = ex.fold === 'holdout' ? {
+      ...ex, candidates: ex.candidates.map((candidate) => ({ ...candidate, label: Number(!candidate.label) })),
+    } : ex;
+    return [row, { ...row, view: 'body' }];
+  }));
+
+  assert.deepEqual(mutated.curves, original.curves);
+  assert.deepEqual(mutated.shrinkage, original.shrinkage);
+  assert.deepEqual(mutated.cord.weights, original.cord.weights);
+  assert.equal(mutated.metrics.trainingCommits, original.metrics.trainingCommits);
+  assert.equal(mutated.metrics.holdoutCommits, original.metrics.holdoutCommits);
+  assert.equal(mutated.metrics.trainingViews, original.metrics.trainingViews * 2);
+  assert.equal(mutated.metrics.holdoutViews, original.metrics.holdoutViews * 2);
+  assert.notEqual(mutated.metrics.holdoutTop1Ece, original.metrics.holdoutTop1Ece);
+});

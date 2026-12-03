@@ -59,6 +59,9 @@ test('shouldRefitModels enforces the >= 25 new commits gate', () => {
   });
   assert.deepEqual(shouldRefitModels({ head: 'missing-sha' }, commits).reason, 'history-rewritten');
   assert.deepEqual(shouldRefitModels({ head: 'sha-1' }, commits, { force: true }).reason, 'forced');
+  assert.equal(shouldRefitModels({ head: 'sha-1' }, commits, { expectedVersion: 2 }).reason, 'learning-version-changed');
+  assert.equal(shouldRefitModels({ head: 'sha-1', version: 2 }, commits, { expectedVersion: 2 }).reason, 'reused');
+
 });
 
 test('selectTrainingCommits caps at 300, skips tangled/test-only commits, and strips addedPaths', () => {

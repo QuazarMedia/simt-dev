@@ -1,4 +1,5 @@
 import { cmp } from '../util/sort.mjs';
+import { groupCommitViews, meanByCommit } from './learning-views.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
 import { openResolvedRead } from './sqlite-read.mjs';
 
@@ -67,7 +68,7 @@ export function recallAtK(order, positives, k = 10) {
 }
 
 /** Paired bootstrap lower bound (95% CI, B=500) over per-task metric deltas. */
-export function pairedBootstrapLower95(deltas, iterations = 500) {
+export function pairedBootstrapLower95(deltas, iterations = 500, lowerTail = 0.025) {
   const n = deltas.length;
   if (n === 0) return 0;
   let state = 0x51a70007;
@@ -84,7 +85,7 @@ export function pairedBootstrapLower95(deltas, iterations = 500) {
     means[b] = sum / n;
   }
   means.sort();
-  return round6(means[Math.floor(0.025 * iterations)]);
+  return round6(means[Math.floor(lowerTail * iterations)]);
 }
 
 function candidateFamilyVector(cand) {
@@ -249,12 +250,18 @@ export function tuneFamilyWeights(examples) {
  * Guarded tiered shrinkage adoption check on held-out fold (`eta in {0, 0.25, 0.5, 0.75, 1.0}`).
  */
 export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = SHRINKAGE_ETA } = {}) {
-  const n = holdout.length;
-  const meanV3Mrr = round6(prepped.reduce((a, p) => a + p.baseRR, 0) / n);
+  const groups = groupCommitViews(holdout);
+  const n = groups.length;
+  const clustered = (values) => meanByCommit(groups, values);
+  const average = (values) => round6(values.reduce((a, b) => a + b, 0) / n);
+  const meanV3Mrr = average(clustered(prepped.map((row) => row.baseRR)));
   const etas = eta !== null
     ? [eta]
     : [...etaGrid].filter((e) => e > 0).sort((a, b) => b - a);
 
+  // Either MRR or recall may establish a gain at each tier. The two-sided
+  // 95% lower tail already allocates 0.025 per endpoint.
+  const gainTail = 0.025 / Math.max(1, etas.length);
   const etaGridResults = [];
   let selected = null;
   let bestDiagnostic = null;
@@ -263,8 +270,8 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
     const dMrr = [];
     const dMrrV3 = [];
     const dR10 = [];
-    let sumGam = 0;
-    let drops = 0;
+    const gamRanks = [];
+    const drops = [];
     for (const item of prepped) {
       const ord = item.scoredZero
         .map((c) => ({ path: c.path, score: c.baseScore + e * c.residualDelta }))
@@ -276,28 +283,34 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
       dMrr.push(dm);
       dMrrV3.push(gamRR - item.v3RR);
       dR10.push(gamR10 - item.baseR10);
-      sumGam += gamRR;
-      if (dm <= -0.25) drops += 1;
+      gamRanks.push(gamRR);
+      drops.push(Number(dm <= -0.25));
     }
-    const deltaMrrMean = round6(dMrr.reduce((a, b) => a + b, 0) / n);
-    const deltaMrrLower95 = pairedBootstrapLower95(dMrr);
-    const deltaMrrVsV3Lower95 = pairedBootstrapLower95(dMrrV3);
-    const deltaR10Mean = round6(dR10.reduce((a, b) => a + b, 0) / n);
-    const deltaR10Lower95 = pairedBootstrapLower95(dR10);
-    const severeDropRate = round6(drops / n);
+    const mrrByCommit = clustered(dMrr);
+    const r10ByCommit = clustered(dR10);
+    const deltaMrrMean = average(mrrByCommit);
+    const deltaR10Mean = average(r10ByCommit);
+    const deltaMrrLower95 = pairedBootstrapLower95(mrrByCommit);
+    const deltaMrrVsV3Lower95 = pairedBootstrapLower95(clustered(dMrrV3));
+    const deltaR10Lower95 = pairedBootstrapLower95(r10ByCommit);
+    const adjustedMrrLower95 = pairedBootstrapLower95(mrrByCommit, 500, gainTail);
+    const adjustedR10Lower95 = pairedBootstrapLower95(r10ByCommit, 500, gainTail);
+    const severeDropRate = average(clustered(drops));
     const dropsOk = severeDropRate <= 0.015;
-    const gainOk = (deltaMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
-      || (deltaR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
+    const gainOk = (adjustedMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
+      || (adjustedR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
     const v3Ok = deltaMrrVsV3Lower95 >= -0.005;
     const passed = dropsOk && gainOk && v3Ok;
 
     const entry = {
       eta: e,
       passed,
-      meanGamMrr: round6(sumGam / n),
+      meanGamMrr: average(clustered(gamRanks)),
       deltaMrrMean,
       deltaMrrLower95,
       deltaMrrVsV3Lower95,
+      adjustedMrrLower95,
+      adjustedR10Lower95,
       deltaR10Mean,
       deltaR10Lower95,
       severeDropRate,
@@ -312,6 +325,8 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
     adopted: selected ? 1 : 0,
     eta: selected ? selected.eta : 0,
     holdoutCount: n,
+    holdoutViews: holdout.length,
+    gainTail,
     meanV3Mrr,
     meanGamMrr: selected ? selected.meanGamMrr : meanV3Mrr,
     deltaMrrMean: selected ? selected.deltaMrrMean : 0,

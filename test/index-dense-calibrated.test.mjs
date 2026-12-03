@@ -6,10 +6,12 @@ import { describe, it } from 'node:test';
 
 import { denseQueryReceipt } from '../scripts/qualify-dense.mjs';
 import { RANK_BIN_EDGES, fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
+import { describeEncoder, embeddingIdentity } from '../src/index/encoder.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { fusePhaseChannels } from '../src/index/phase-fusion.mjs';
 import { reindex } from '../src/index/store.mjs';
+import { readLocalConfig } from '../src/local/config.mjs';
 import { ensureGit, tempDir } from './fixture.mjs';
 
 function makeDenseTrainingExamples(count = 120) {
@@ -146,6 +148,13 @@ describe('index/dense-calibrated (R19)', () => {
         join(root, 'simt.json'),
         JSON.stringify({ local: { embed: { url: `http://127.0.0.1:${port}/v1`, model: 'test-embed' } } }),
       );
+
+      const { embed: endpoint } = await readLocalConfig(root);
+      const encoder = await describeEncoder(endpoint);
+      for (const row of graphWithVectors.embeddings) {
+        row.dims = row.vec.length;
+        row.encoder = embeddingIdentity(encoder, row.dims);
+      }
 
       // Even with local.embed configured in simt.json, embed: false makes ZERO HTTP calls
       await rankMapV2(root, graphWithVectors, 'abstract symptom with zero lexical overlap', {

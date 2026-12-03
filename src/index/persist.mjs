@@ -12,6 +12,8 @@ import { dirname, join, resolve } from 'node:path';
 import { parse as parseRegion } from '../projection/markers.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { cmp } from '../util/sort.mjs';
+import { writeEmbeddingRows } from './vector-store.mjs';
+export { decodeVectorBlob, encodeVectorBlob, hasVectorSignal } from './vector-values.mjs';
 import {
   asIndexError, BUSY_TIMEOUT_MS, canonicalForWrite, countSqlite,
   indexFileFor, readBuildMeta, readSchema, readSqliteBatch, readSqliteRows, SCHEMA_V,
@@ -219,7 +221,9 @@ create table if not exists vectors(
   node_id integer primary key,
   model text,
   dims integer,
-  vec blob
+  vec blob,
+  encoder_key text,
+  encoder text
 );
 create table if not exists meta(key text primary key, value text);
 `;
@@ -277,40 +281,6 @@ export function pathSuffixesFor(path) {
 }
 
 const SCHEMA = `${TABLES}\n${EDGES_DDL}\n`;
-
-export function encodeVectorBlob(vec) {
-  if (!Array.isArray(vec) && !(vec instanceof Float32Array)) return Buffer.alloc(0);
-  const f32 = vec instanceof Float32Array ? vec : Float32Array.from(vec, (v) => Number(v) || 0);
-  return Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
-}
-
-export function decodeVectorBlob(blob) {
-  if (!blob) return new Float32Array(0);
-  if (blob instanceof Float32Array) return blob;
-  if (Array.isArray(blob)) return Float32Array.from(blob, (v) => Number(v) || 0);
-  const buf = Buffer.isBuffer(blob)
-    ? blob
-    : blob instanceof Uint8Array
-      ? Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength)
-      : typeof blob === 'string'
-        ? Buffer.from(blob, 'base64')
-        : Buffer.alloc(0);
-  const count = Math.floor(buf.byteLength / 4);
-  if (count === 0) return new Float32Array(0);
-  const copy = new Uint8Array(count * 4);
-  copy.set(new Uint8Array(buf.buffer, buf.byteOffset, count * 4));
-  return new Float32Array(copy.buffer);
-}
-
-/**
- * Whether a stored vector carries any signal. A zero vector is a placeholder, not an
- * answer: it scores 0 against everything, so a dense arm over it measures nothing.
- */
-export function hasVectorSignal(vec) {
-  if (!vec || vec.length === 0) return false;
-  for (let i = 0; i < vec.length; i += 1) if (vec[i] !== 0) return true;
-  return false;
-}
 
 let tmpSeq = 0;
 
@@ -466,6 +436,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   let docLinksChanged = true;
   let symEdgesChanged = false;
   let hitsChanged = true;
+  let embedCommitted = false;
   try {
     db.exec('pragma journal_mode = WAL');
     db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT_MS}`);
@@ -587,8 +558,6 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     // language table moves. Its source row and nodes stay; only the edges it owns
     // are replaced.
     const dropEdgesByOwner = db.prepare('delete from edges where owner_source_id = ?');
-    const upsertVector = db.prepare(`insert into vectors(node_id, model, dims, vec) values (?, ?, ?, ?)
-      on conflict(node_id) do update set model = excluded.model, dims = excluded.dims, vec = excluded.vec`);
     for (const row of next) {
       const sourceId = sourceIdOf.get(row.path)?.id;
       if (sourceId !== undefined) removeDependents(sourceId);
@@ -626,10 +595,10 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     // The ids a changed file's rows hang off were just rebuilt; an unchanged
     // file's rows keep their old ids. One query maps every path to both.
     const ids = new Map();
-    for (const r of db.prepare(`select s.path, s.id as source_id, n.id as node_id
+    for (const r of db.prepare(`select s.path, s.revision, s.id as source_id, n.id as node_id
       from sources s join nodes n on n.source_id = s.id and n.kind = 'file'
       where s.kind = 'blob'`).all()) {
-      ids.set(r.path, { sourceId: r.source_id, nodeId: r.node_id });
+      ids.set(r.path, { sourceId: r.source_id, nodeId: r.node_id, blob: r.revision });
     }
     const hasSuffixes = db.prepare('select 1 as ok from path_suffixes limit 1').get();
     if (!hasSuffixes && ids.size > 0) {
@@ -675,13 +644,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
       }
     }
     lexical?.add(meta.fieldedRows ?? [], ids);
-    for (const row of embeddings) {
-      const entry = ids.get(row.path);
-      if (!entry) continue;
-      const vecBlob = Buffer.isBuffer(row.vec) || row.vec instanceof Uint8Array ? row.vec : encodeVectorBlob(row.vec);
-      const dims = Number.isInteger(row.dims) ? row.dims : Math.floor(vecBlob.byteLength / 4);
-      upsertVector.run(entry.nodeId, row.model ?? '', dims, vecBlob);
-    }
+    if (embeddings.length) embedCommitted = writeEmbeddingRows(db, ids, embeddings, meta.replaceEmbeddings);
     let bindingsChanged = true;
     let conceptSourcesChanged = true;
     if (trackSmallInc) {
@@ -839,7 +802,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     // The embedding exchange's basis, as JSON, or empty when this build did not embed.
     // Read back by `readBuildMeta`: the model, the endpoint and byte counts - never a
     // credential and never the content that was embedded (ADR-204).
-    upsertMeta.run('embed_basis', meta.embedBasis ? JSON.stringify(meta.embedBasis) : '');
+    upsertMeta.run('embed_basis', embedCommitted && meta.embedBasis ? JSON.stringify(meta.embedBasis) : '');
     db.exec('commit');
   } catch (error) {
     try { db.exec('rollback'); } catch { /* a failed begin has nothing to undo */ }
@@ -960,7 +923,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   if (hyperCsrBuffer) await writeHyperCsr(root, hyperCsrBuffer);
   if (codeLsaBuffer) await writeCodeLsa(root, codeLsaBuffer);
   if (bmwPlan) await flushBmwSync(root, bmwPlan);
-  return { learning };
+  return { learning, embedCommitted };
 }
 
 /** One digest spelling for an index input: JSON of the canonical value. */

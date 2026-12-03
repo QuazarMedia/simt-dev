@@ -14,6 +14,7 @@ import {
   resolveEndpointUrl,
 } from './config.mjs';
 import { probeBuiltinEmbed } from '../index/embed-builtin.mjs';
+import { hasVectorSignal } from '../index/vector-values.mjs';
 import { dataBasis, requestJson } from './transport.mjs';
 
 function guardEndpoint(endpoint, { allowRemote = false } = {}) {
@@ -260,19 +261,22 @@ export async function localEmbed(
     };
   }
 
-  const rawVectors = Array.isArray(res.data.data)
-    ? res.data.data.map((entry) => entry?.embedding)
+  const entries = res.data.data;
+  const indexed = Array.isArray(entries) && entries.some((entry) => entry?.index !== undefined);
+  const ordered = indexed ? [...entries].sort((a, b) => a?.index - b?.index) : entries;
+  const rawVectors = Array.isArray(ordered)
+    ? ordered.map((entry) => entry?.embedding)
     : Array.isArray(res.data.embeddings)
       ? res.data.embeddings
       : Array.isArray(res.data.embedding)
         ? [res.data.embedding]
         : [];
 
-  const validVectors = rawVectors.filter(
-    (vec) => Array.isArray(vec) && vec.length > 0 && vec.every((n) => typeof n === 'number' && Number.isFinite(n)),
-  );
-
-  if (validVectors.length === 0) {
+  const count = Array.isArray(input) ? input.length : 1;
+  const dimensions = rawVectors[0]?.length ?? 0;
+  if (!count || rawVectors.length !== count
+      || (indexed && !ordered.every((entry, index) => entry?.index === index))
+      || !rawVectors.every((vec) => hasVectorSignal(vec, dimensions))) {
     return {
       ok: false,
       embeddings: [],
@@ -287,8 +291,8 @@ export async function localEmbed(
 
   return {
     ok: true,
-    embeddings: validVectors,
-    dimensions: validVectors[0].length,
+    embeddings: rawVectors,
+    dimensions,
     model: typeof res.data.model === 'string' ? res.data.model : guard.model,
     usage: res.data.usage ?? null,
     error: null,

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 
 import { isTestPath } from '../testing/paths.mjs';
 import { resolveVaultDir } from '../testing/vault.mjs';
-import { embedTaskQuery, rankByCosine } from './vectors.mjs';
+import { compatibleQueryVector, embedTaskQuery, rankByCosine } from './vectors.mjs';
 import { hasVectorSignal } from './persist.mjs';
 import {
   readEdges,
@@ -470,7 +470,7 @@ export async function measureRecall(root, opts = {}) {
           allowRemote: opts.allowRemote === true,
           fetchImpl: opts.fetchImpl,
         }));
-      if (queryVector) {
+      if (compatibleQueryVector(storedEmbeddings, queryVector)) {
         const embedRanked = rankFiles({
           files,
           edges,

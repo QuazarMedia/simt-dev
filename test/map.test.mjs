@@ -441,6 +441,17 @@ test('R28: SQLite vector blobs, brute-force cosine similarity, and +10-point rec
   assert.ok(Math.abs(decoded[0] - 0.25) < 1e-6);
   assert.ok(Math.abs(cosineSimilarity(decoded, [0.25, -0.5, 0.75, 1.0]) - 1.0) < 1e-6);
   assert.equal(cosineSimilarity([1, 0], [0, 1]), 0);
+  for (const invalid of [[NaN, 1], [1, Infinity], [0, 0], [1e80, 1]]) {
+    assert.equal(encodeVectorBlob(invalid).length, 0);
+    assert.equal(cosineSimilarity(invalid, [1, 1]), 0);
+  }
+  assert.equal(cosineSimilarity([1], [1, 0]), 0);
+  assert.equal(decodeVectorBlob(Buffer.alloc(5)).length, 0);
+  const tagged = [{ path: 'src/match.mjs', vec: [1, 0], dims: 2, encoder: 'right' }];
+  assert.deepEqual(rankByCosine(tagged, { vec: [1, 0], encoder: 'wrong' }), []);
+  assert.deepEqual(rankByCosine(tagged, { vec: [1, 0, 0], encoder: 'right' }), []);
+  assert.deepEqual(rankByCosine([...tagged, { ...tagged[0], encoder: 'wrong' }],
+    { vec: [1, 0], encoder: 'right' }), []);
 
   const cosRanked = rankByCosine(
     [
@@ -551,7 +562,7 @@ test('R28: SQLite vector blobs, brute-force cosine similarity, and +10-point rec
   const withFlatEmbed = await measureRecall(root, {
     vaultRoot: vault,
     embeddings: storedVecs,
-    taskVectors: { 't-sem': [1, 0, 0, 0] },
+    taskVectors: { 't-sem': { vec: [1, 0, 0, 0], encoder: storedVecs[0].encoder } },
   });
   assert.equal(withFlatEmbed.embedDelta, 0);
   assert.equal(withFlatEmbed.embedAccepted, false);

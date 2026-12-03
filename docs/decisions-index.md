@@ -302,3 +302,4 @@ in [architecture/history.md](architecture/history.md).
 | [292](decisions/ADR-292-builtin-embedding-is-a-bundled-model-channel.md) | builtin embedding is a bundled model channel, and the shipped build says when it is absent | accepted · 2026-12-03 |
 | [293](decisions/ADR-293-v5-keeps-ccae-opt-in-pending-paired-evidence.md) | V5 keeps CCAE opt-in pending paired evidence | accepted · 2026-12-03 |
 | [294](decisions/ADR-294-require-causal-learning-evidence-for-retrieval-confidence.md) | Require causal learning evidence for retrieval confidence | accepted · 2026-12-03 |
+| [295](decisions/ADR-295-bind-dense-retrieval-vectors-to-a-validated-encoder-generation.md) | Bind dense retrieval vectors to a validated encoder generation | accepted · 2026-12-04 |

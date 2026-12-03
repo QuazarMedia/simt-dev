@@ -12,7 +12,7 @@ let loadError = null;
 // Why the load failed, so a caller can choose the remedy the cause needs instead of
 // telling a manifest with a model-name typo to install an adapter it already has.
 let loadCause = null;
-let loadedModelDir = null;
+let loadedKey = null;
 let loading = null;
 let generation = 0;
 
@@ -28,36 +28,47 @@ let loadAdapter = defaultAdapter;
  */
 export function setBuiltinAdapterLoader(loader) {
   loadAdapter = typeof loader === 'function' ? loader : defaultAdapter;
-  resetBuiltinEmbedder();
+  return resetBuiltinEmbedder();
 }
 
-async function resolveModelDir(model) {
+export async function describeBuiltinEncoder(model) {
+  let adapter;
   try {
-    const adapter = await loadAdapter();
-    const declared = adapter?.MODEL_NAME;
-    // The index records this name and re-embeds when it changes, so loading a different
-    // model than the manifest names would stamp the wrong identity on real vectors.
-    if (declared && model && declared !== model) {
-      loadError = `unknown builtin model "${model}"; this build bundles "${declared}"`;
-      loadCause = 'unknown-model';
-      return null;
-    }
-    return adapter?.MODEL_DIR ?? null;
+    adapter = await loadAdapter();
   } catch (err) {
     loadError = err?.message ?? String(err);
     loadCause = 'adapter';
     return null;
   }
+  if (adapter.MODEL_NAME && model && adapter.MODEL_NAME !== model) {
+    loadError = `unknown builtin model "${model}"; this build bundles "${adapter.MODEL_NAME}"`;
+    loadCause = 'unknown-model';
+    return null;
+  }
+  try {
+    const dir = adapter.MODEL_DIR;
+    const policy = await adapter.describeModel(dir);
+    return { adapter, dir, policy, key: JSON.stringify([dir, policy]) };
+  } catch (err) {
+    loadError = err?.message ?? String(err);
+    loadCause = 'load-failed';
+    return null;
+  }
 }
 
-async function loadSession(modelDir, generationAtStart) {
+async function loadSession({ adapter, dir, key, policy }, generationAtStart) {
   let next;
   try {
-    const { createTokenizer, createEmbedder } = await loadAdapter();
-    const tokenizer = createTokenizer(modelDir);
-    const embedder = await createEmbedder(modelDir, tokenizer.maxLength);
-    next = { tokenizer, ...embedder };
+    const tokenizer = adapter.createTokenizer(dir);
+    const embedder = await adapter.createEmbedder(dir, tokenizer.maxLength);
+    next = { tokenizer, ...embedder, inFlight: new Set() };
+    if (tokenizer.maxLength !== policy.sequenceLength
+        || (embedder.hiddenDim != null && embedder.hiddenDim !== policy.dimensions)
+        || JSON.stringify([dir, await adapter.describeModel(dir)]) !== key) {
+      throw new Error('the builtin encoder changed while its inference session loaded');
+    }
   } catch (err) {
+    if (typeof next?.release === 'function') await next.release().catch(() => {});
     if (generationAtStart === generation) {
       ready = null;
       loadError = err?.message ?? String(err);
@@ -77,18 +88,37 @@ async function loadSession(modelDir, generationAtStart) {
   return ready;
 }
 
-async function ensureReady(modelDir) {
-  if (ready && loadedModelDir === modelDir) return ready;
-  if (loadError && loadedModelDir === modelDir) return null;
+async function ensureReady(descriptor) {
+  if (ready && loadedKey === descriptor.key) return ready;
   // Two callers can race the first load (a brief and a map in one process); sharing the
   // in-flight promise keeps one native session instead of two and one leaked.
-  if (loading) return loading;
-
-  loadedModelDir = modelDir;
+  if (loading) {
+    if (loadedKey === descriptor.key) return loading;
+    await loading;
+    return ensureReady(descriptor);
+  }
+  if (ready) {
+    await resetBuiltinEmbedder();
+    return ensureReady(descriptor);
+  }
+  loadedKey = descriptor.key;
   const generationAtStart = generation;
-  loading = loadSession(modelDir, generationAtStart)
+  loading = loadSession(descriptor, generationAtStart)
     .finally(() => { if (generationAtStart === generation) loading = null; });
   return loading;
+}
+
+async function runWithBuiltin(descriptor, run) {
+  if (!descriptor) return null;
+  const current = await ensureReady(descriptor);
+  if (!current || current !== ready) return null;
+  const operation = run(current);
+  current.inFlight.add(operation);
+  try {
+    return await operation;
+  } finally {
+    current.inFlight.delete(operation);
+  }
 }
 
 /**
@@ -97,14 +127,10 @@ async function ensureReady(modelDir) {
  * @param {string} text Text to embed.
  * @returns {Promise<Float32Array|null>} Normalized vector, or null if unavailable.
  */
-export async function embedBuiltin(model, text) {
+export async function embedBuiltin(model, text, descriptor = undefined) {
   const clean = String(text ?? '').trim();
   if (!clean) return null;
-  const modelDir = await resolveModelDir(model);
-  if (!modelDir) return null;
-  const r = await ensureReady(modelDir);
-  if (!r) return null;
-  return r.embed(clean, r.tokenizer);
+  return runWithBuiltin(descriptor ?? await describeBuiltinEncoder(model), (r) => r.embed(clean, r.tokenizer));
 }
 
 /**
@@ -113,13 +139,9 @@ export async function embedBuiltin(model, text) {
  * @returns {Promise<Float32Array[]|null>} Vectors in input order (empty strings yield
  *   zero vectors), or null when the adapter or model is unavailable.
  */
-export async function embedBuiltinBatch(model, texts) {
+export async function embedBuiltinBatch(model, texts, descriptor = undefined) {
   const inputs = texts.map((t) => String(t ?? '').trim());
-  const modelDir = await resolveModelDir(model);
-  if (!modelDir) return null;
-  const r = await ensureReady(modelDir);
-  if (!r) return null;
-  return r.embedBatch(inputs, r.tokenizer);
+  return runWithBuiltin(descriptor ?? await describeBuiltinEncoder(model), (r) => r.embedBatch(inputs, r.tokenizer));
 }
 
 /**
@@ -131,7 +153,7 @@ export async function embedBuiltinBatch(model, texts) {
  */
 export async function probeBuiltinEmbed(model) {
   const vector = await embedBuiltin(model, 'ping');
-  if (!vector) {
+  if (!vector?.some((value) => value !== 0) || !vector.every(Number.isFinite)) {
     return {
       ok: false,
       model,
@@ -158,8 +180,8 @@ export function resetBuiltinEmbedder() {
   ready = null;
   loadError = null;
   loadCause = null;
-  loadedModelDir = null;
+  loadedKey = null;
   loading = null;
   if (typeof previous?.release !== 'function') return Promise.resolve();
-  return previous.release().catch(() => {});
+  return Promise.allSettled([...previous.inFlight]).then(() => previous.release()).catch(() => {});
 }

@@ -34,7 +34,7 @@ import { rerankWithSdm } from './sdm.mjs';
 import { searchBmwBm25F } from './bmw-index.mjs';
 import { nativeConceptualPartners, searchFtsBm25FBundle } from './store.mjs';
 import { searchTranslationChannel } from './translation.mjs';
-import { embedTaskQuery, rankByCosine } from './vectors.mjs';
+import { compatibleQueryVector, embedTaskQuery, rankByCosine } from './vectors.mjs';
 
 export {
   couplingHits, prepareMapStructure, prepareSeededStructure,
@@ -653,8 +653,7 @@ export async function rankMapV2(root, graph, task, {
   if (onDense) {
     onDense({
       attempted: Boolean(shouldEmbed && graph.embeddings?.length),
-      dimensions: effectiveQueryVector?.every(Number.isFinite) && effectiveQueryVector.some((value) => value !== 0)
-        ? effectiveQueryVector.length : null,
+      dimensions: compatibleQueryVector(graph.embeddings, effectiveQueryVector)?.length ?? null,
       candidates: lists.find(({ id }) => id === 'embedding')?.items.length ?? 0,
       contributions: evidence.slice(0, 10).flatMap(({ path, channels: rowChannels }) => {
         const channel = rowChannels.embedding;

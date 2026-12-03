@@ -54,8 +54,44 @@ export async function createEmbedder(modelDir, seqLen) {
 
   async function embedBatch(texts, tokenizer) {
     const results = new Array(texts.length);
+    const valid = [];
     for (let i = 0; i < texts.length; i++) {
-      results[i] = texts[i] ? await run(texts[i], tokenizer) : new Float32Array(hiddenDim);
+      if (texts[i]) valid.push(i);
+      else results[i] = new Float32Array(hiddenDim);
+    }
+    if (valid.length === 0) return results;
+
+    const CHUNK = 32;
+    for (let start = 0; start < valid.length; start += CHUNK) {
+      const slice = valid.slice(start, start + CHUNK);
+      const n = slice.length;
+      const tokenized = slice.map((idx) => tokenizer.tokenize(texts[idx]));
+
+      const inputIds = new BigInt64Array(n * seqLen);
+      const attentionMask = new BigInt64Array(n * seqLen);
+      const tokenTypeIds = new BigInt64Array(n * seqLen);
+      for (let i = 0; i < n; i++) {
+        const { input_ids, attention_mask, token_type_ids } = tokenized[i];
+        const off = i * seqLen;
+        for (let t = 0; t < seqLen; t++) {
+          inputIds[off + t] = BigInt(input_ids[t]);
+          attentionMask[off + t] = BigInt(attention_mask[t]);
+          tokenTypeIds[off + t] = BigInt(token_type_ids[t]);
+        }
+      }
+
+      const feeds = {
+        input_ids: new ort.Tensor('int64', inputIds, [n, seqLen]),
+        attention_mask: new ort.Tensor('int64', attentionMask, [n, seqLen]),
+        token_type_ids: new ort.Tensor('int64', tokenTypeIds, [n, seqLen]),
+      };
+      const out = await session.run(feeds);
+      const data = out.last_hidden_state.data;
+
+      for (let i = 0; i < n; i++) {
+        const off = i * seqLen * hiddenDim;
+        results[slice[i]] = poolNormalize(data.subarray(off, off + seqLen * hiddenDim), tokenized[i].attention_mask);
+      }
     }
     return results;
   }

@@ -446,6 +446,9 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
             await writeFile(join(cachedSimt, '.done'), '1\n');
             cachedBases.add(task.base);
           }
+          if (graphNeedsEmbed) {
+            await writeFile(join(lexicalAfter, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
+          }
           graph = null;
           basePreloaded = null;
           compositePre = null;

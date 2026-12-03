@@ -1,9 +1,18 @@
 // WordPiece tokenizer driven by tokenizer.json. Reads its configuration
 // (vocab, max_length, special tokens) from the file rather than hardcoding
 // model-specific constants.
+//
+// The special-token ids come from `post_processor.special_tokens[name].ids`, which
+// are ids. Looking one up in `vocabMap` (token text -> id) answers a different
+// question: bert-base-uncased has tokens literally named "101" and "102", so the
+// sequence was wrapped in their ids (7886 and 9402) instead of [CLS] and [SEP].
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+const MARK = /\p{M}/u;
+const CONTROL = /\p{C}/u;
+const PUNCTUATION = /\p{P}/u;
 
 function isCJK(cp) {
   return (cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0x3400 && cp <= 0x4dbf)
@@ -11,33 +20,78 @@ function isCJK(cp) {
     || (cp >= 0xac00 && cp <= 0xd7af);
 }
 
-function normalize(text, { lowercase = true, handle_chinese_chars = true } = {}) {
-  let out = '';
-  for (const ch of text) {
-    if (handle_chinese_chars && isCJK(ch.codePointAt(0))) {
-      out += ` ${ch} `;
-    } else {
-      out += ch;
-    }
-  }
-  out = out.normalize('NFC');
-  return lowercase ? out.toLowerCase() : out;
+function isWhitespace(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || /\p{Zs}/u.test(ch);
 }
 
+// BertNormalizer clean_text: whitespace becomes one space, and the control
+// characters a file can carry (tabs are already whitespace) are dropped before
+// they reach WordPiece and become [UNK] for no reason.
+function cleanText(text) {
+  let out = '';
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    if (cp === 0 || cp === 0xfffd) continue;
+    if (isWhitespace(ch)) out += ' ';
+    else if (!CONTROL.test(ch)) out += ch;
+  }
+  return out;
+}
+
+function spaceChinese(text) {
+  let out = '';
+  for (const ch of text) {
+    if (isCJK(ch.codePointAt(0))) out += ` ${ch} `;
+    else out += ch;
+  }
+  return out;
+}
+
+// BertNormalizer strips accents for uncased vocabularies (`strip_accents: null`
+// means "follow lowercase"), and the vocabulary proves it: bert-base-uncased has
+// no accented token, but it does hold `cafe`. Without this, `café` becomes
+// `caf` + [UNK] instead of the single token the model was trained on.
+function stripAccents(text) {
+  let out = '';
+  for (const ch of text.normalize('NFD')) {
+    if (!MARK.test(ch)) out += ch;
+  }
+  return out;
+}
+
+function normalize(text, { lowercase = true, strip_accents = null, handle_chinese_chars = true, clean_text = true } = {}) {
+  let out = String(text ?? '');
+  if (clean_text !== false) out = cleanText(out);
+  if (handle_chinese_chars !== false) out = spaceChinese(out);
+  if (lowercase) out = out.toLowerCase();
+  const strip = strip_accents === null || strip_accents === undefined ? Boolean(lowercase) : strip_accents === true;
+  return strip ? stripAccents(out) : out;
+}
+
+// BertBasicTokenizer: CJK characters stand alone, whitespace and punctuation
+// split, and everything else - letters and digits in any script - stays in the
+// word. The ASCII-only word class split `café` at the `é` and every non-Latin
+// token became a fragment.
 function preTokenize(text) {
   const tokens = [];
   let buf = '';
+  const flush = () => {
+    if (buf) { tokens.push(buf); buf = ''; }
+  };
   for (const ch of text) {
-    const cp = ch.codePointAt(0);
-    const isWord = (cp >= 0x61 && cp <= 0x7a) || (cp >= 0x30 && cp <= 0x39);
-    if (isWord) {
+    if (isCJK(ch.codePointAt(0))) {
+      flush();
+      tokens.push(ch);
+    } else if (isWhitespace(ch)) {
+      flush();
+    } else if (PUNCTUATION.test(ch)) {
+      flush();
+      tokens.push(ch);
+    } else if (!CONTROL.test(ch)) {
       buf += ch;
-    } else {
-      if (buf) { tokens.push(buf); buf = ''; }
-      if (ch !== ' ') tokens.push(ch);
     }
   }
-  if (buf) tokens.push(buf);
+  flush();
   return tokens;
 }
 
@@ -60,6 +114,14 @@ function wordPiece(word, vocab, prefix = '##', maxChars = 100) {
   return out;
 }
 
+function specialTokenId(cfg, vocabMap, name, fallback) {
+  const declared = cfg.post_processor?.special_tokens?.[name]?.ids?.[0];
+  if (Number.isInteger(declared)) return declared;
+  const byName = vocabMap[name];
+  if (Number.isInteger(byName)) return byName;
+  return fallback;
+}
+
 /**
  * @param {string} modelDir Path to a directory containing tokenizer.json.
  * @returns {{tokenize(text: string): {input_ids: Int32Array, attention_mask: Int32Array, token_type_ids: Int32Array}, maxLength: number}}
@@ -69,26 +131,22 @@ export function createTokenizer(modelDir) {
   const vocabMap = cfg.model.vocab;
   const vocab = new Set(Object.keys(vocabMap));
   const maxLength = cfg.truncation?.max_length ?? 128;
-  const unkId = vocabMap[cfg.model.unk_token] ?? 100;
-  const clsId = vocabMap[cfg.post_processor?.special_tokens?.[Object.keys(cfg.post_processor?.special_tokens ?? { '[CLS]': 1 })[0]]?.ids?.[0]] ?? 101;
-  const sepId = vocabMap[cfg.post_processor?.special_tokens?.[Object.keys(cfg.post_processor?.special_tokens ?? { '[SEP]': 1 })[1]]?.ids?.[0]] ?? 102;
-  const padId = cfg.padding?.pad_id ?? 0;
+  const unkToken = cfg.model.unk_token;
+  const unkId = vocabMap[unkToken] ?? 100;
+  const clsId = specialTokenId(cfg, vocabMap, '[CLS]', 101);
+  const sepId = specialTokenId(cfg, vocabMap, '[SEP]', 102);
+  const padId = Number.isInteger(cfg.padding?.pad_id) ? cfg.padding.pad_id : (vocabMap['[PAD]'] ?? 0);
   const wpPrefix = cfg.model.continuing_subword_prefix ?? '##';
   const wpMaxChars = cfg.model.max_input_chars_per_word ?? 100;
   const normOpts = cfg.normalizer ?? {};
 
   function tokenize(text) {
     const normed = normalize(text, normOpts);
-    const pre = preTokenize(normed);
     const wpTokens = [];
-    for (const pt of pre) {
-      if (pt.length === 1 && !/[a-z0-9]/.test(pt)) {
-        wpTokens.push(vocab.has(pt) ? pt : cfg.model.unk_token);
-      } else {
-        const pieces = wordPiece(pt, vocab, wpPrefix, wpMaxChars);
-        if (pieces) wpTokens.push(...pieces);
-        else wpTokens.push(cfg.model.unk_token);
-      }
+    for (const pt of preTokenize(normed)) {
+      const pieces = wordPiece(pt, vocab, wpPrefix, wpMaxChars);
+      if (pieces) wpTokens.push(...pieces);
+      else wpTokens.push(unkToken);
     }
     const content = wpTokens.slice(0, maxLength - 2);
     const ids = [clsId, ...content.map((t) => vocabMap[t] ?? unkId), sepId];

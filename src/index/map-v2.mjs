@@ -60,7 +60,7 @@ export async function rankMapV2(root, graph, task, {
   qppFusion = false, sdm = false, hitsWalk = false,
   retrieval = null, channels = null, outputLimit = null, top1Probability = null,
   grammarRows = null, calibration = undefined, ranker = undefined,
-  embed = false, allowRemote = false, levers = null, v4Levers = null,
+  embed = false, allowRemote = false, levers = null, v4Levers = null, onDense = null,
 } = {}) {
   const twoStage = isV4OrHigher(retrieval);
   const explicitLevers = levers ?? v4Levers;
@@ -413,8 +413,10 @@ export async function rankMapV2(root, graph, task, {
   const couplingList = coupling
     ? couplingHits(fts ?? overlayRows, changes, couplingAnchors, paths, nativePartners, stage1Limit('coupling'))
     : [];
+  const shouldEmbed = (explicitLevers === null
+    ? twoStage || retrieval === 'v3' : leverOn('dense-calibrated')) && embed;
   const effectiveQueryVector = queryVector ?? (
-    (explicitLevers === null ? twoStage : leverOn('dense-calibrated')) && embed && graph.embeddings?.length > 0
+    shouldEmbed && graph.embeddings?.length > 0
       ? await embedTaskQuery(root, task, { embed: true, allowRemote })
       : null
   );
@@ -642,6 +644,18 @@ export async function rankMapV2(root, graph, task, {
       const comp = byPath.get(entry.path);
       if (comp) entry.channels.change_grammar = comp;
     }
+  }
+  if (onDense) {
+    onDense({
+      attempted: Boolean(shouldEmbed && graph.embeddings?.length),
+      dimensions: effectiveQueryVector?.every(Number.isFinite) && effectiveQueryVector.some((value) => value !== 0)
+        ? effectiveQueryVector.length : null,
+      candidates: lists.find(({ id }) => id === 'embedding')?.items.length ?? 0,
+      contributions: evidence.slice(0, 10).flatMap(({ path, channels: rowChannels }) => {
+        const channel = rowChannels.embedding;
+        return channel ? [{ path, score: channel.nats ?? channel.contrib ?? channel.score ?? null }] : [];
+      }),
+    });
   }
   return {
     ranked,

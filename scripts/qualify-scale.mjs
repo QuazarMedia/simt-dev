@@ -32,7 +32,7 @@ function scaleFiles(count) {
 export async function hookEvaluation(count, prior, next, baseline, prompt, { suite = 'v2', latencySamples = 20 } = {}) {
   const roots = prior ? [prior, next] : [next];
   for (const root of roots) {
-    const candidateConfig = suite === 'v5' ? { brief: { retrieval: 'v5' } } : { brief: { retrieval: 'v2' } };
+    const candidateConfig = { brief: { retrieval: suite === 'v4' || suite === 'v5' ? suite : 'v2' } };
     const baselineConfig = suite === 'v5' || suite === 'v4' ? { brief: { retrieval: 'v3' } } : { brief: {} };
     await writeFile(join(root, 'simt.json'), JSON.stringify(root === next ? candidateConfig : baselineConfig));
   }

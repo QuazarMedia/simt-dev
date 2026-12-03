@@ -7,7 +7,7 @@ import { scopeHits } from '../index/govern.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { rankMapV2 } from '../index/map-v2.mjs';
 import { namedSource, testEdges, testsFor } from '../index/tests.mjs';
-import { isV3OrHigher, isV4OrHigher, resolveRetrievalLevers } from '../index/retrieval-mode.mjs';
+import { isV3OrHigher, resolveRetrievalLevers } from '../index/retrieval-mode.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { commandCard } from '../kernel/card.mjs';
 import { readCachedFingerprint } from '../resolve/fingerprint-cache.mjs';
@@ -483,7 +483,7 @@ function deduplicateSubtaskHubs(subtasks, metaByIndex, root) {
   }
 }
 
-async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, levers = null, v4Levers = null, filePaths = null } = {}) {
+async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, levers = null, v4Levers = null, filePaths = null, onDense = null } = {}) {
   const queries = new Map();
   const explicitLevers = levers ?? v4Levers ?? null;
   const activeLevers = resolveRetrievalLevers(retrieval, explicitLevers);
@@ -499,7 +499,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       hitsWalk: true,
       ...(retrieval ? { retrieval } : {}),
       ...(explicitLevers ? { levers: explicitLevers } : {}),
-      ...(isV4OrHigher(retrieval) && embed ? { embed: true, allowRemote } : {}),
+      ...(embed ? { embed: true, allowRemote, onDense } : {}),
     }
     : {};
   const metaByIndex = [];
@@ -632,6 +632,7 @@ export async function assembleCompositeBrief({
     retrieval,
     embed: flags?.embed === true,
     allowRemote: flags?.allowRemote === true,
+    onDense: flags?.onDense ?? null,
     levers: explicitLevers,
     filePaths,
   });

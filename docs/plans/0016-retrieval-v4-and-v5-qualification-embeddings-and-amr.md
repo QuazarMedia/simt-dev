@@ -44,7 +44,7 @@ S01 freezes the replay and proves dense arm execution. After S01, three independ
 
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| S01 | Freeze replay inputs and prove dense arm execution | qualification | M | — | Queued | — |
+| S01 | Freeze replay inputs and prove dense arm execution | qualification | M | — | Complete | 155ac0417e69e3c3909b10b236aa152afa8e1974 · test: node --test test/retrieval-ablation.test.mjs test/index-dense-calibrated.test.mjs test/retrieval-v3-freeze.test.mjs |
 | S02 | Protect high-confidence lexical hits in v4 | ranking | M | S01 | Queued | — |
 | S03 | Gate CCAE expansion in v5 | ranking | M | S02 | Queued | — |
 | S04 | Qualify historical calibration and ranker adoption | learning | L | S03 | Queued | — |

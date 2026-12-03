@@ -722,12 +722,12 @@ export function validateV4Corpus(corpus, { requireLegacy = false } = {}) {
   return Object.fromEntries(counts);
 }
 
-export async function loadV4Corpus({ corpusRepo = null, strata = null, manifestUrl = V4_TASK_MANIFEST_URL } = {}) {
+export async function loadV4Corpus({ corpusRepo = null, strata = null, manifestUrl = null } = {}) {
   let corpus;
-  if (corpusRepo) {
+  if (corpusRepo && !manifestUrl) {
     corpus = await mineV4Corpus(corpusRepo, { includeLegacy: false });
   } else {
-    const raw = JSON.parse(await readFile(manifestUrl, 'utf8'));
+    const raw = JSON.parse(await readFile(manifestUrl ?? V4_TASK_MANIFEST_URL, 'utf8'));
     if (Array.isArray(raw.tasks) && !raw.gold) {
       const gold = {};
       const tasks = raw.tasks.map(({ gold: rowGold, ...task }) => {
@@ -740,6 +740,12 @@ export async function loadV4Corpus({ corpusRepo = null, strata = null, manifestU
     }
   }
   validateV4Corpus(corpus, { requireLegacy: !corpusRepo });
+  if (corpusRepo && manifestUrl) {
+    if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(corpus.baseline ?? '')) {
+      throw new Error('frozen retrieval corpus requires a baseline commit');
+    }
+    await gitText(corpusRepo, ['cat-file', '-e', `${corpus.baseline}^{commit}`]);
+  }
   if (!strata?.length) return corpus;
   const allow = new Set(strata);
   const tasks = corpus.tasks.filter((t) => allow.has(t.stratum));

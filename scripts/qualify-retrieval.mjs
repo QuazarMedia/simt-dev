@@ -1,11 +1,11 @@
 // Run with an isolated checkout of the baseline and an empty writable output directory.
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -25,17 +25,18 @@ import { readRankerState } from '../src/index/ranker.mjs';
 import {
   ALL_LEVERS, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS, isV4OrHigher, isV5,
 } from '../src/index/retrieval-mode.mjs';
-import { reindex, searchFtsBm25FBundle, SQLITE_FILE } from '../src/index/store.mjs';
+import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
 import { fingerprint } from '../src/resolve/fingerprint.mjs';
 import { run } from '../src/run.mjs';
 import { git, gitText } from '../src/sys/git.mjs';
 import { runForensics } from '../packages/bench/src/forensics.mjs';
 import {
-  buildRetrievalCorpus, loadV4Corpus,
+  buildRetrievalCorpus, formatV4Manifest, loadV4Corpus,
 } from '../packages/bench/src/multitask-corpus.mjs';
 import {
-  V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, runRetrievalAblation,
-} from '../packages/bench/src/ablate.mjs';
+  V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, retrievalArmFeatures, runRetrievalAblation,
+} from '../packages/bench/src/retrieval-ablation.mjs';
+import { configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder } from './qualify-dense.mjs';
 import { hookEvaluation, scaleEvaluation } from './qualify-scale.mjs';
 
 const fixtureCommit = ['-c', 'gc.auto=0', '-c', 'commit.gpgsign=false', '-c', 'user.name=Retrieval Qualification',
@@ -58,6 +59,9 @@ const V4_LEVER_SET = new Set(V4_LEVERS);
 const V5_ONLY_SET = new Set(V5_ONLY_LEVERS);
 const NON_RANKING_LEVERS = new Set(['conformal-brief', 'exact-pack', 'role-projection', 'anchor-pack']);
 const V4_RANKING_LEVERS = new Set(ALL_LEVERS.filter((l) => !NON_RANKING_LEVERS.has(l)));
+const DENSE_FEATURE = 'dense-calibrated';
+const hasDense = (features) => features.includes(DENSE_FEATURE);
+const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const lexOptions = {
   '+bm25f-ident': { feedbackEnabled: false, directional: false, coupling: false },
   '+guarded-prf': { directional: false, coupling: false },
@@ -76,44 +80,17 @@ const lexOptions = {
   'full-v5': { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v5' },
 };
 
-function rankingOptionsForArm(arm, features = []) {
-  if (lexOptions[arm]) {
-    if (arm === 'full-v4' || arm === 'full-v4-unconditional') {
-      const v4Levers = Array.isArray(features) ? features.filter((f) => V4_LEVER_SET.has(f)) : [];
-      if (v4Levers.length > 0) return { ...lexOptions[arm], v4Levers };
-    }
-    if (arm === 'full-v5') {
-      const v4Levers = Array.isArray(features) ? features.filter((f) => ALL_LEVER_NAMES.has(f)) : [];
-      if (v4Levers.length > 0) return { ...lexOptions[arm], v4Levers };
-    }
-    return lexOptions[arm];
-  }
-  if (arm.startsWith('full-v5-no-') || (arm.startsWith('+') && V5_ONLY_SET.has(arm.slice(1)))) {
-    const v4Levers = features.filter((f) => ALL_LEVER_NAMES.has(f));
+function rankingOptionsForArm(arm, features) {
+  const retrieval = armRetrievalMode(arm);
+  if (isV4OrHigher(retrieval)) {
     return {
-      commitIr: true,
-      conceptMap: true,
-      qppFusion: true,
-      sdm: true,
-      hitsWalk: true,
-      retrieval: 'v5',
-      v4Levers,
-      embed: v4Levers.includes('dense-calibrated'),
+      ...lexOptions[isV5(retrieval) ? 'full-v5' : 'full-v4'],
+      ...(arm === 'full-v4-unconditional' ? { unconditional: true } : {}),
+      v4Levers: features.filter((feature) => (isV5(retrieval) ? ALL_LEVER_NAMES : V4_LEVER_SET).has(feature)),
+      embed: hasDense(features),
     };
   }
-  if (arm.startsWith('full-v4-no-') || (arm.startsWith('+') && V4_LEVER_SET.has(arm.slice(1)))) {
-    const v4Levers = features.filter((f) => V4_LEVER_SET.has(f));
-    return {
-      commitIr: true,
-      conceptMap: true,
-      qppFusion: true,
-      sdm: true,
-      hitsWalk: true,
-      retrieval: 'v4',
-      v4Levers,
-      embed: v4Levers.includes('dense-calibrated'),
-    };
-  }
+  if (lexOptions[arm]) return lexOptions[arm];
   if (arm.startsWith('+')) {
     return { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v3' };
   }
@@ -174,38 +151,42 @@ async function addCommitHistory(root, commits = []) {
   }
 }
 
-/**
- * A dense arm is a measurement only if the index it reads holds vectors. A missing
- * adapter once answered with zero vectors, which rank nothing and report "+0.0" for a
- * channel that never ran; fail the arm instead of publishing that number.
- */
-function assertDenseIndex(root, label) {
-  const file = join(root, SQLITE_FILE);
-  // Opening a missing index creates an empty database as a side effect, and the next
-  // query then fails with "no such table: vectors" - the wrong sentence, plus an artefact.
-  if (!existsSync(file)) throw new Error(`${label}: embed was requested but the index does not exist`);
-  const db = new DatabaseSync(file);
-  let row;
-  try {
-    row = db.prepare(
-      'select count(*) as total, sum(case when vec = zeroblob(length(vec)) then 0 else 1 end) as signal from vectors',
-    ).get();
-  } catch (error) {
-    throw new Error(`${label}: cannot read the stored vectors (${error.message})`);
-  } finally {
-    db.close();
+export async function buildQualificationIndex(root, embed) {
+  if (embed) await configureQualificationEmbedding(root);
+  const result = await reindex(root, { fielded: true, embed });
+  if (embed) {
+    if (!['embedded', 'cached'].includes(result.embedState)) {
+      throw new Error(`dense qualification index build ${result.embedState}: ${result.embedError ?? root}`);
+    }
+    denseIndexReceipt(root);
   }
-  if (!row?.total) throw new Error(`${label}: embed was requested but the index holds no vectors`);
-  if (!row.signal) throw new Error(`${label}: embed was requested but every stored vector is zero`);
 }
 
 function armRetrievalMode(arm) {
-  if (arm === 'full-v5' || arm.startsWith('full-v5-no-')) return 'v5';
+  if (arm === 'full-v5' || arm === 'full-v5+dense' || arm.startsWith('full-v5-no-')) return 'v5';
   if (arm.startsWith('+') && V5_ONLY_SET.has(arm.slice(1))) return 'v5';
-  if (arm === 'full-v4' || arm === 'full-v4-unconditional' || arm.startsWith('full-v4-no-')) return 'v4';
+  if (arm === 'full-v4' || arm === 'full-v4+dense' || arm === 'full-v4-unconditional' || arm.startsWith('full-v4-no-')) return 'v4';
   if (arm.startsWith('+') && V4_LEVER_SET.has(arm.slice(1))) return 'v4';
   if (arm === 'full-v3') return 'v3';
   return 'v2';
+}
+
+export async function saveQualificationIndex(root, dest) {
+  if (existsSync(join(dest, '.done'))) return;
+  const parent = dirname(dest);
+  await mkdir(parent, { recursive: true });
+  const staging = await mkdtemp(join(parent, '.index-'));
+  try {
+    await cp(join(root, '.simt'), staging, { recursive: true });
+    await writeFile(join(staging, '.done'), '1\n');
+    try {
+      await rename(staging, dest);
+    } catch (error) {
+      if (!existsSync(join(dest, '.done'))) throw error;
+    }
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
 async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { needsEmbed = false } = {}) {
@@ -226,28 +207,21 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { 
   const chunkSize = Math.ceil(ordered.length / workerCount);
   const buckets = Array.from({ length: workerCount }, (_, idx) => ordered.slice(idx * chunkSize, (idx + 1) * chunkSize))
     .filter((b) => b.length > 0);
-  const storeUrl = pathToFileURL(resolve(dirname(new URL(import.meta.url).pathname), '../src/index/store.mjs')).href;
+  const qualifierUrl = import.meta.url;
   const gitUrl = pathToFileURL(resolve(dirname(new URL(import.meta.url).pathname), '../src/sys/git.mjs')).href;
   const workerScript = `
-    import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+    import { rm } from 'node:fs/promises';
     import { join } from 'node:path';
-    import { reindex } from ${JSON.stringify(storeUrl)};
+    import { buildQualificationIndex, saveQualificationIndex } from ${JSON.stringify(qualifierUrl)};
     import { git } from ${JSON.stringify(gitUrl)};
     const [workerDir, cacheDir, workerIdx, ...shas] = process.argv.slice(1);
-    const needsEmbed = process.env.SIMT_PREINDEX_EMBED === '1';
+    const embed = process.env.SIMT_PREINDEX_EMBED === '1';
     for (let i = 0; i < shas.length; i += 1) {
       const sha = shas[i];
       await git(workerDir, ['checkout', '-q', '-f', '--detach', sha]);
       await rm(join(workerDir, '.simt'), { recursive: true, force: true });
-      if (needsEmbed) {
-        await writeFile(join(workerDir, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
-      }
-      await reindex(workerDir, { fielded: true, embed: needsEmbed });
-      const dest = join(cacheDir, sha);
-      await rm(dest, { recursive: true, force: true });
-      await mkdir(dest, { recursive: true });
-      await cp(join(workerDir, '.simt'), dest, { recursive: true });
-      await writeFile(join(dest, '.done'), '1\\n');
+      await buildQualificationIndex(workerDir, embed);
+      await saveQualificationIndex(workerDir, join(cacheDir, sha));
       if ((i + 1) % 5 === 0 || i + 1 === shas.length) {
         process.stderr.write(\`preindex w\${workerIdx}: \${i + 1}/\${shas.length} (\${sha.slice(0, 8)})\\n\`);
       }
@@ -273,7 +247,7 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { 
 }
 
 async function parallelShardEvaluation({
-  baselinePath, corpusRepo, directory, corpus, selected, suite, simtCacheDir, mode,
+  baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed,
 }) {
   const workerCount = Math.min(Math.max(1, cpus().length - 2), 8, corpus.tasks.length);
   const byBase = new Map();
@@ -308,7 +282,6 @@ async function parallelShardEvaluation({
   const workerDirs = activeBuckets.map((_, idx) => join(directory, `eval-worker-${idx}`));
   const { files, cochanges, commits = [] } = corpus.fixture;
   const hasFixture = Object.keys(files).length > 0 && corpus.tasks.some((t) => !t.base);
-  const needsEmbed = selected.some((arm) => arm.includes('dense-calibrated'));
   const fixtureTemplate = join(directory, 'fixture-template');
   try {
     if (hasFixture) {
@@ -316,11 +289,7 @@ async function parallelShardEvaluation({
       await stage(fixtureTemplate, files);
       await addCochangeHistory(fixtureTemplate, cochanges);
       if (commits.length) await addCommitHistory(fixtureTemplate, commits);
-      if (needsEmbed) {
-        await writeFile(join(fixtureTemplate, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
-      }
-      await reindex(fixtureTemplate, { fielded: true, embed: needsEmbed });
-      if (needsEmbed) assertDenseIndex(fixtureTemplate, 'fixture template');
+      await buildQualificationIndex(fixtureTemplate, needsEmbed);
     }
     const settled = await Promise.allSettled(activeBuckets.map(async (bucket, idx) => {
       const wDir = workerDirs[idx];
@@ -339,10 +308,10 @@ async function parallelShardEvaluation({
         '--arms', selected.join(','),
         '--task-ids-file', idsFile,
         '--observations-out', obsFile,
-        ...(corpusRepo ? ['--corpus-repo', corpusRepo] : []),
+        ...(corpusRepo ? ['--corpus-repo', corpusRepo, '--corpus-manifest', corpusManifest] : []),
       ];
       await execFileAsync(process.execPath, args, {
-        env: { ...process.env, SIMT_CACHE_DIR: simtCacheDir },
+        env: { ...process.env, SIMT_CACHE_DIR: cacheRoot },
         maxBuffer: 64 * 1024 * 1024,
       });
     }));
@@ -369,16 +338,21 @@ async function parallelShardEvaluation({
 }
 
 async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
-  selected, suite = 'v2', corpusRepo = null, mode = 'quality', observationsOut = null,
+  selected, suite = 'v2', corpusRepo = null, corpusManifest = null, mode = 'quality', observationsOut = null, receipts,
 } = {}) {
   const isV4Suite = suite === 'v4' || suite === 'v5';
-  const simtCacheDir = process.env.SIMT_CACHE_DIR ? resolve(process.env.SIMT_CACHE_DIR) : join(directory, 'simt-cache');
+  const needsEmbed = selected?.some((arm) => hasDense(retrievalArmFeatures(isV4Suite ? suite : 'v2', arm))) ?? false;
+  const cacheRoot = process.env.SIMT_CACHE_DIR ? resolve(process.env.SIMT_CACHE_DIR) : join(directory, 'simt-cache');
+  const encoder = needsEmbed ? digest(receipts.encoder) : null;
+  const simtCacheDir = join(cacheRoot, digest({
+    corpus: receipts.corpus, evaluator: receipts.evaluator, fielded: true, encoder,
+  }));
   const preindexedBases = corpus.tasks.some(({ base }) => base) && isV4Suite
-    ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed: selected.some((arm) => arm.includes('dense-calibrated')) })
+    ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed })
     : new Set();
   if (!observationsOut && isV4Suite && corpus.tasks.length >= 64) {
     return parallelShardEvaluation({
-      baselinePath, corpusRepo, directory, corpus, selected, suite, simtCacheDir, mode,
+      baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed,
     });
   }
   const before = join(directory, 'fixture-baseline');
@@ -400,27 +374,21 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
     ...histories.map((path) => git(directory, ['clone', '-q', '--shared', '--no-checkout', corpusRepo ?? baselinePath, path])),
   ]);
   if (hasFixture && (!fixtureReady || needsLegacyCheckout)) {
-    const needsEmbed = selected.some((arm) => arm.includes('dense-calibrated'));
     if (!fixtureReady) {
       await addCochangeHistory(after, cochanges);
       if (commits.length) await addCommitHistory(after, commits);
-      if (needsEmbed) {
-        await writeFile(join(after, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
-      }
     }
     await Promise.all([
       ...(needsLegacyCheckout ? [baseline.reindex(before)] : []),
-      ...(fixtureReady ? [] : [reindex(after, { fielded: true, embed: needsEmbed })]),
+      ...(fixtureReady ? [] : [buildQualificationIndex(after, needsEmbed)]),
     ]);
-    if (!fixtureReady && needsEmbed) assertDenseIndex(after, 'fixture site');
   }
 
   let current;
   let currentBase = null;
-  const graphNeedsEmbed = selected.some((arm) => arm.includes('dense-calibrated'));
-  let graph;
-  let basePreloaded = null;
-  let compositePre = null;
+  const graphs = new Map();
+  const compositeInputs = new Map();
+  const indexReceipts = new Map();
   let cachedBundleV3 = null;
   let cachedBundleV4 = null;
   const reusable = new Map();
@@ -449,6 +417,16 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   }
   return report;
 
+  function graphFor(root, embed) {
+    if (!graphs.has(embed)) {
+      if (embed) indexReceipts.set(root, denseIndexReceipt(root));
+      graphs.set(embed, loadLiveGraph(root, {
+        fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true, embed,
+      }));
+    }
+    return graphs.get(embed);
+  }
+
   async function evaluateInner({ task, arm, features, budgets }) {
       if (current !== task.id) {
         current = task.id;
@@ -462,29 +440,25 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
           if (needsLegacyCheckout) await baseline.reindex(lexicalBefore);
           const cachedSimt = join(simtCacheDir, task.base);
           const targetSimt = join(lexicalAfter, '.simt');
+          await rm(targetSimt, { recursive: true, force: true });
           if (cachedBases.has(task.base) || existsSync(join(cachedSimt, '.done'))) {
-            await rm(targetSimt, { recursive: true, force: true });
             await cp(cachedSimt, targetSimt, { recursive: true });
             await rm(join(targetSimt, '.done'), { force: true });
             cachedBases.add(task.base);
           } else {
-            await reindex(lexicalAfter, { fielded: true });
-            await mkdir(cachedSimt, { recursive: true });
-            await cp(targetSimt, cachedSimt, { recursive: true });
-            await writeFile(join(cachedSimt, '.done'), '1\n');
+            await buildQualificationIndex(lexicalAfter, needsEmbed);
+            await saveQualificationIndex(lexicalAfter, cachedSimt);
             cachedBases.add(task.base);
           }
-          if (graphNeedsEmbed) {
-            await writeFile(join(lexicalAfter, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
-          }
-          graph = null;
-          basePreloaded = null;
-          compositePre = null;
+          if (needsEmbed) await configureQualificationEmbedding(lexicalAfter);
+          graphs.clear();
+          compositeInputs.clear();
+          indexReceipts.clear();
         } else if (!task.base) {
           if (currentBase !== null) {
-            graph = null;
-            basePreloaded = null;
-            compositePre = null;
+            graphs.clear();
+            compositeInputs.clear();
+            indexReceipts.clear();
           }
           currentBase = null;
         }
@@ -514,13 +488,10 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
             ? V5_DEFAULT_LEVERS.filter((l) => V4_RANKING_LEVERS.has(l))
             : (options.retrieval === 'v4' ? V4_DEFAULT_LEVERS.filter((l) => V4_RANKING_LEVERS.has(l)) : []));
         const effectiveRetrieval = isV4OrHigher(options.retrieval) && rankingLevers.length === 0 ? 'v3' : (options.retrieval ?? 'v2');
-        const rankKey = `rank:${effectiveRetrieval}:${Boolean(options.unconditional)}:${rankingLevers.join(',')}:${Boolean(options.commitIr)}:${Boolean(options.conceptMap)}:${Boolean(options.qppFusion)}:${Boolean(options.sdm)}:${Boolean(options.hitsWalk)}:${options.feedbackEnabled ?? true}:${options.directional ?? true}:${options.coupling ?? true}`;
+        const embed = hasDense(features);
+        const rankKey = `rank:${embed ? encoder : 'off'}:${effectiveRetrieval}:${Boolean(options.unconditional)}:${rankingLevers.join(',')}:${Boolean(options.commitIr)}:${Boolean(options.conceptMap)}:${Boolean(options.qppFusion)}:${Boolean(options.sdm)}:${Boolean(options.hitsWalk)}:${options.feedbackEnabled ?? true}:${options.directional ?? true}:${options.coupling ?? true}`;
         return replay(rankKey, async () => {
-          if (graphNeedsEmbed) assertDenseIndex(fresh, `dense arm (${task.stratum})`);
-          graph ??= await loadLiveGraph(fresh, {
-            fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
-            embed: graphNeedsEmbed,
-          });
+          const graph = await graphFor(fresh, embed);
           const stateMode = isV5(effectiveRetrieval) ? 'v5' : 'v4';
           const cacheKey = `${task.base ?? 'fixture'}:${stateMode}`;
           let meta = cachedBaseMeta.get(cacheKey);
@@ -533,7 +504,6 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
             meta = { calibration, ranker, grammarRows };
             cachedBaseMeta.set(cacheKey, meta);
           }
-          basePreloaded = meta;
           const useV4Fields = isV4OrHigher(effectiveRetrieval) && rankingLevers.includes('doc-expansion');
           const preloadedBundle = useV4Fields
             ? (cachedBundleV4 ??= await searchFtsBm25FBundle(fresh, task.prompt, { fields: BM25F_FIELDS }))
@@ -541,19 +511,21 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
           const effectiveOpts = effectiveRetrieval === 'v3' && isV4OrHigher(options.retrieval)
             ? { ...options, retrieval: 'v3', v4Levers: null }
             : options;
-          const calArg = options.unconditional && basePreloaded.calibration
-            ? { ...basePreloaded.calibration, adopted: true }
-            : basePreloaded.calibration;
-          const rankerArg = options.unconditional && basePreloaded.ranker
-            ? { ...basePreloaded.ranker, adopted: true }
-            : basePreloaded.ranker;
+          const calArg = options.unconditional && meta.calibration
+            ? { ...meta.calibration, adopted: true }
+            : meta.calibration;
+          const rankerArg = options.unconditional && meta.ranker
+            ? { ...meta.ranker, adopted: true }
+            : meta.ranker;
+          const denseQueries = [];
           const mapRes = await rankMapV2(fresh, graph, task.prompt, {
             ...effectiveOpts,
             preloadedBundle,
             calibration: calArg,
             ranker: rankerArg,
-            grammarRows: basePreloaded.grammarRows,
+            grammarRows: meta.grammarRows,
             ...(isV4Suite ? { explain: true } : {}),
+            ...(embed ? { onDense: (query) => denseQueries.push(query) } : {}),
           });
           const ranking = mapRes.ranked.map(({ path }) => path);
           if (!isV4Suite) return { ranking };
@@ -567,7 +539,9 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
             }
             channelLogOdds[entry.path] = ch;
           }
-          return { ranking, channelLogOdds };
+          const dense = embed ? denseQueryReceipt(indexReceipts.get(fresh), denseQueries) : null;
+          if (dense && !dense.attempted) throw new Error(`dense qualification ranking bypassed query embedding for ${task.id}`);
+          return { ranking, channelLogOdds, ...(dense ? { dense } : {}) };
         });
       }
 
@@ -593,38 +567,33 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
           ? features.filter((f) => (isV5(retrieval) ? ALL_LEVER_NAMES.has(f) : V4_LEVER_SET.has(f)))
           : null;
         const defaultCompLevers = isV5(retrieval) ? V5_DEFAULT_LEVERS : V4_DEFAULT_LEVERS;
-        const activeCompLevers = v4Levers
-          ? v4Levers.filter((l) => l !== 'dense-calibrated')
-          : (isV4OrHigher(retrieval) ? defaultCompLevers.filter((l) => l !== 'dense-calibrated') : []);
+        const activeCompLevers = v4Levers ?? (isV4OrHigher(retrieval) ? defaultCompLevers : []);
         const effectiveCompRetrieval = isV4OrHigher(retrieval) && activeCompLevers.length === 0 ? 'v3' : retrieval;
         const useExactPack = isV4OrHigher(effectiveCompRetrieval) && (!v4Levers || v4Levers.includes('exact-pack') || v4Levers.includes('anchor-pack'));
-        const embed = features.includes('dense-calibrated');
-        const compositeKey = `composite:${task.base ?? 'fixture'}:${effectiveCompRetrieval}:${activeCompLevers.join(',')}:${split}:${repack}:${nash}:${scopeSpans}:${embed}`;
+        const embed = hasDense(features);
+        const compositeKey = `composite:${effectiveCompRetrieval}:${activeCompLevers.join(',')}:${split}:${repack}:${nash}:${scopeSpans}:${embed ? encoder : 'off'}`;
         return replay(compositeKey, async () => {
           const packets = {};
+          const denseQueries = [];
           if (repack) {
             const args = { root: split ? targetRoot : before, task: task.prompt, budget: 0, build: false, federate: false, recordSeen: false };
             const result = split ? await assembleBrief({ ...args, retrieval: effectiveCompRetrieval }) : await baseline.assembleBrief(args);
             const pack = split ? buildPacket : buildCompactPacket;
             for (const budget of budgets) packets[budget] = observation(result.items, pack(result.items, { budget }));
           } else {
-            if (!compositePre) {
-              if (graphNeedsEmbed) assertDenseIndex(targetRoot, 'dense composite');
-              graph ??= await loadLiveGraph(targetRoot, {
-                fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
-                embed: graphNeedsEmbed,
-              });
-              const [repo, registry, lessons] = await Promise.all([
+            if (!compositeInputs.has(embed)) {
+              const [graph, repo, registry, lessons] = await Promise.all([
+                graphFor(targetRoot, embed),
                 fingerprint(targetRoot),
                 loadRegistry(null, { root: targetRoot }),
                 lessonScopes(targetRoot),
               ]);
-              compositePre = { graph, repo, registry, lessons };
+              compositeInputs.set(embed, { graph, repo, registry, lessons });
             }
             const flags = {
               ...(v4Levers ? { v4Levers } : {}),
-              ...(embed ? { embed: true } : {}),
-              _preloaded: compositePre,
+              ...(embed ? { embed: true, onDense: (query) => denseQueries.push(query) } : {}),
+              _preloaded: compositeInputs.get(embed),
             };
             const firstResult = await assembleBrief({
               root: targetRoot,
@@ -665,7 +634,8 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
               }
             }
           }
-          return { packets };
+          const dense = embed ? denseQueryReceipt(indexReceipts.get(targetRoot), denseQueries) : null;
+          return { packets, ...(dense ? { dense } : {}) };
         });
       }
 
@@ -697,6 +667,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
 async function main(argv) {
   let suite = 'v2';
   let corpusRepo = null;
+  let corpusManifest = null;
   let strataArg = null;
   let armsArg = null;
   let taskIdsFile = null;
@@ -713,6 +684,11 @@ async function main(argv) {
       i += 1;
     } else if (argv[i].startsWith('--corpus-repo=')) {
       corpusRepo = resolve(argv[i].slice('--corpus-repo='.length));
+    } else if (argv[i] === '--corpus-manifest' && argv[i + 1]) {
+      corpusManifest = resolve(argv[i + 1]);
+      i += 1;
+    } else if (argv[i].startsWith('--corpus-manifest=')) {
+      corpusManifest = resolve(argv[i].slice('--corpus-manifest='.length));
     } else if (argv[i] === '--strata' && argv[i + 1]) {
       strataArg = argv[i + 1].split(',').map((s) => s.trim()).filter(Boolean);
       i += 1;
@@ -735,7 +711,10 @@ async function main(argv) {
   }
   const [baselinePath, directory, mode = 'all'] = positional;
   if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4', 'v5'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path>] [--strata <csv>] [--arms <csv>]');
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>]');
+  }
+  if (corpusManifest && (!corpusRepo || (suite !== 'v4' && suite !== 'v5'))) {
+    throw new Error('--corpus-manifest requires --corpus-repo and a v4 or v5 suite');
   }
   const baselineRoot = resolve(baselinePath);
   const output = resolve(directory);
@@ -745,7 +724,7 @@ async function main(argv) {
     const targetRepo = corpusRepo ?? baselineRoot;
     const defaultStrata = corpusRepo ? ['lexical-heldout'] : ['lexical-legacy-30', 'lexical-120'];
     const strata = strataArg ?? defaultStrata;
-    const corpus = await loadV4Corpus({ corpusRepo, strata });
+    const corpus = await loadV4Corpus({ corpusRepo, strata, manifestUrl: corpusManifest });
     const rankingTasks = corpus.tasks.filter((t) => t.stratum !== 'real-composite');
     const workdir = join(output, 'forensics-worktree');
     await git(output, ['clone', '-q', '--shared', '--no-checkout', targetRepo, workdir]);
@@ -775,6 +754,8 @@ async function main(argv) {
     baseline: await gitText(baselineRoot, ['rev-parse', 'HEAD']),
     node: process.version,
     platform: process.platform,
+    arch: process.arch,
+    evaluator: await gitText(dirname(fileURLToPath(import.meta.url)), ['rev-parse', 'HEAD']),
     suite,
     ...(corpusRepo ? { corpusRepo } : {}),
   };
@@ -794,7 +775,10 @@ async function main(argv) {
   if (['all', 'quality', 'structure'].includes(mode)) {
     let corpus;
     if (isV4OrV5) {
-      const v4 = await loadV4Corpus({ corpusRepo });
+      const v4 = await loadV4Corpus({ corpusRepo, manifestUrl: corpusManifest });
+      const frozen = join(output, 'corpus-manifest.json');
+      await writeFile(frozen, formatV4Manifest(v4));
+      if (corpusRepo) corpusManifest = frozen;
       if (corpusRepo) {
         corpus = { tasks: v4.tasks, gold: v4.gold, fixture: { files: {}, cochanges: [] } };
       } else {
@@ -810,6 +794,7 @@ async function main(argv) {
     } else {
       corpus = await buildRetrievalCorpus(baselineRoot, { includeV3: suite === 'v3' });
     }
+    const corpusDigest = digest(corpus);
     if (mode === 'structure') corpus.tasks = corpus.tasks.filter(({ stratum }) => stratum === 'impact-governance');
     if (strataArg?.length) {
       const allowStrata = new Set(strataArg);
@@ -826,12 +811,18 @@ async function main(argv) {
         : suite === 'v3'
           ? ['baseline-v1', 'full-v2', 'v2-candidate', '+commit-ir', '+pmi-thesaurus', '+qpp-fusion', '+sdm-constructs', '+hits-walk', '+nash-pack', 'full-v3']
           : undefined);
+    const receipts = {
+      corpus: corpusDigest,
+      evaluator: basis.evaluator,
+      encoder: selected?.some((arm) => hasDense(retrievalArmFeatures(isV4OrV5 ? suite : 'v2', arm)))
+        ? await qualificationEncoder() : null,
+    };
     const report = await corpusEvaluation(baseline, baselineRoot, output, corpus, {
-      selected, suite, corpusRepo, mode, observationsOut,
+      selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts,
     });
     if (!observationsOut) {
       await writeFile(join(output, 'quality.json'),
-        JSON.stringify({ ...basis, ...report, gates: evaluateRetrievalGates(report, scaleRows) }, null, 2) + '\n');
+        JSON.stringify({ ...basis, inputs: receipts, ...report, gates: evaluateRetrievalGates(report, scaleRows) }, null, 2) + '\n');
     }
   }
   if (mode === 'hooks') {

@@ -470,6 +470,10 @@ export async function briefIndexFixture() {
   return root;
 }
 
+/** The bundled model's [CLS] and [SEP] ids; every sequence is wrapped in them. */
+export const CLS_ID = 101;
+export const SEP_ID = 102;
+
 /**
  * The ids a tokenizer call actually used. `tokenize` pads to the model's max length, and
  * an id assertion wants the attention-mask prefix, not the padding.

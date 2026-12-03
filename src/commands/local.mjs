@@ -55,7 +55,7 @@ function remedyFor(result) {
     return `fix the \`local\` configuration in ${MANIFEST_FILE}`;
   }
   if (result.status === 'unavailable') {
-    return `the builtin embed model did not load: ${embedRemedy(result.cause)}, then rerun: ${CLI} local doctor`;
+    return `the builtin embed model did not load: ${embedRemedy(result.embed?.cause)}, then rerun: ${CLI} local doctor`;
   }
   if (result.status === 'unreachable') {
     if ([result.chat, result.embed].some(isAuthFailure)) {

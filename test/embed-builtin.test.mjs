@@ -236,6 +236,18 @@ describe('index: builtin availability', () => {
     assert.doesNotMatch(printed, /install @simt-dev\/embed/);
   });
 
+  it('records the endpoint error on a failed HTTP arm', async () => {
+    const root = await stageRepo({ local: { embed: { url: 'http://127.0.0.1:9/v1', model: 'nomic-embed' } } });
+    const failed = await reindex(root, {
+      embed: true,
+      fetchImpl: async () => {
+        throw new Error('socket closed early');
+      },
+    });
+    assert.equal(failed.embedState, 'failed');
+    assert.match(failed.embedError, /socket closed early/);
+  });
+
   it('treats a stored zero vector as missing instead of cached', async () => {
     const root = await stageRepo({ local: { embed: { model: MODEL } } });
     const first = await reindex(root, { embed: true });

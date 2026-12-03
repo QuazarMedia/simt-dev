@@ -115,7 +115,12 @@ export async function indexCommand(args, flags) {
         error: `--embed asked for the builtin model but it did not load (${result.embedError ?? 'unknown error'})`,
         remedy: `${embedRemedy(result.embedCause)}, then rerun: ${CLI} index --embed`,
       }
-      : null;
+      : result.embedState === 'failed'
+        ? {
+          error: `--embed failed (${result.embedError ?? 'no reason given'})`,
+          remedy: `run: ${CLI} local doctor to probe the endpoint, then rerun: ${CLI} index --embed`,
+        }
+        : null;
   if (isJson(flags)) {
     if (embedFailure) {
       emitJson({ ...payload, ok: false, ...embedFailure, exitCode: EXIT.FAIL });
@@ -139,9 +144,6 @@ export async function indexCommand(args, flags) {
     // missing entry would send a repository with `trust: []` to add a line to a value
     // that is the problem. `check` carries the finding's own words.
     lines.push('note     index.parsers was not run: the trust policy does not permit it; `simt check` names the reason');
-  }
-  if (result.embedState === 'failed') {
-    lines.push(`note     --embed failed (${result.embedError ?? 'no reason given'}); the vectors already stored are unchanged`);
   }
   if (result.learning) {
     const l = result.learning;

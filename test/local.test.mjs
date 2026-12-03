@@ -420,6 +420,22 @@ test('builtin: an absent adapter is unavailable, not unreachable, and opens no s
   }
 });
 
+test('builtin: a model-name typo names local.embed.model, not the adapter', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-local-builtin-model-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, 'simt.json'),
+    `${JSON.stringify({ id: 'builtin-repo', local: { embed: { model: 'nomic-embed-code' } } }, null, 2)}\n`,
+  );
+
+  const { code, stdout, stderr } = await capture(() => localDoctorCommand([], { root }));
+  assert.equal(code, 1);
+  const printed = `${stdout}${stderr}`;
+  assert.match(printed, /unknown builtin model "nomic-embed-code"/);
+  assert.match(printed, /local\.embed\.model/);
+  assert.doesNotMatch(printed, /install @simt-dev\/embed/);
+});
+
 test('R37: malformed config and unreachable servers report clear remedies', async (t) => {
   const broken = parseLocalConfig({
     local: {

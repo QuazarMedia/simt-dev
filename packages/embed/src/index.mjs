@@ -12,3 +12,4 @@ export const MODEL_NAME = 'simt-embed-v1-int8';
 
 export { createTokenizer } from './tokenizer.mjs';
 export { createEmbedder } from './inference.mjs';
+export { describeModel } from './identity.mjs';

@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { parseLocalConfig } from '../src/local/config.mjs';
+import { describeModel } from '../packages/embed/src/identity.mjs';
 import {
   embedBuiltin,
   embedBuiltinBatch,
@@ -18,7 +19,8 @@ import {
   resetBuiltinEmbedder,
   setBuiltinAdapterLoader,
 } from '../src/index/embed-builtin.mjs';
-import { reindex, SQLITE_FILE } from '../src/index/store.mjs';
+import { readEmbeddings, reindex, SQLITE_FILE } from '../src/index/store.mjs';
+import { embedTaskQuery, rankByCosine } from '../src/index/vectors.mjs';
 import { indexCommand } from '../src/commands/repoindex.mjs';
 import { capture, git, tempDir } from './fixture.mjs';
 
@@ -175,6 +177,103 @@ describe('embedBuiltin: unavailable adapter', () => {
 });
 
 describe('index: builtin availability', () => {
+  it('rebuilds under the same name when tokenizer or model bytes change', async () => {
+    const root = await stageRepo({ local: { embed: { model: MODEL } } });
+    const dir = await tempDir('embed-model-identity-');
+    await mkdir(join(dir, 'onnx'));
+    await writeFile(join(dir, 'config.json'), '{"hidden_size":2}');
+    await writeFile(join(dir, 'tokenizer.json'), '{"truncation":{"max_length":128}}');
+    await writeFile(join(dir, 'tokenizer_config.json'), '{}');
+    await writeFile(join(dir, 'onnx/model_int8.onnx'), 'one');
+    let sessions = 0;
+    let releases = 0;
+    await setBuiltinAdapterLoader(async () => ({
+      MODEL_NAME: MODEL, MODEL_DIR: dir, describeModel,
+      createTokenizer: () => ({ maxLength: 128 }),
+      createEmbedder: async () => {
+        sessions += 1;
+        const vector = () => new Float32Array([1, 0]);
+        return {
+          embed: vector,
+          embedBatch: async (inputs) => inputs.map(vector),
+          release: async () => { releases += 1; },
+        };
+      },
+    }));
+    try {
+      const build = () => reindex(root, { embed: true });
+      assert.equal((await build()).embedState, 'embedded');
+      const first = (await readEmbeddings(root))[0].encoder;
+      assert.equal((await build()).embedState, 'cached');
+      assert.equal(sessions, 1);
+      await writeFile(join(dir, 'tokenizer_config.json'), '{"clean_up_tokenization_spaces":false}');
+      const stale = await readEmbeddings(root);
+      assert.deepEqual(rankByCosine(stale, await embedTaskQuery(root, 'alpha', { embed: true })), []);
+      assert.equal((await build()).embedState, 'embedded');
+      assert.notEqual((await readEmbeddings(root))[0].encoder, first);
+      const second = (await readEmbeddings(root))[0].encoder;
+      await writeFile(join(dir, 'onnx/model_int8.onnx'), 'two');
+      assert.equal((await build()).embedState, 'embedded');
+      assert.notEqual((await readEmbeddings(root))[0].encoder, second);
+      assert.equal(sessions, 3);
+      assert.equal(releases, 2);
+
+      const builtinRows = await readEmbeddings(root);
+      await writeFile(join(root, 'simt.json'), JSON.stringify({
+        local: { embed: { url: 'http://127.0.0.1:11434/v1', model: MODEL } },
+      }));
+      const http = await reindex(root, { embed: true, fetchImpl: (_, { body }) => Response.json({
+        model: MODEL, data: JSON.parse(body).input.map(() => ({ embedding: [0, 1] })),
+      }) });
+      assert.equal(http.embedState, 'embedded');
+      assert.notEqual((await readEmbeddings(root))[0].encoder, builtinRows[0].encoder);
+    } finally {
+      await setBuiltinAdapterLoader(null);
+    }
+  });
+
+  it('keeps the prior generation on a failed HTTP rebuild and replaces it on retry', async () => {
+    const endpoint = { url: 'http://127.0.0.1:11434/v1', model: MODEL };
+    const manifest = (revision) => ({ local: { embed: { ...endpoint, revision } } });
+    const root = await stageRepo(manifest('one'));
+    for (let index = 0; index < 34; index += 1) {
+      await writeFile(join(root, 'src', `chunk-${index}.mjs`), 'export const chunk = 42;\n');
+    }
+    await git(['-C', root, 'add', '-A']);
+    const response = ({ body }) => Response.json({
+      model: MODEL, data: JSON.parse(body).input.map(() => ({ embedding: [1, 0] })),
+    });
+    const build = (fetchImpl) => reindex(root, { embed: true, fetchImpl });
+    assert.equal((await build((_, opts) => response(opts))).embedState, 'embedded');
+    const prior = await readEmbeddings(root);
+    assert.equal(prior.length, 36);
+
+    await writeFile(join(root, 'simt.json'), JSON.stringify(manifest('two')));
+    let requests = 0;
+    const failed = await build((_, opts) => {
+      requests += 1;
+      return requests === 1 ? response(opts) : new Response('interrupted', { status: 503 });
+    });
+    assert.equal(failed.embedState, 'failed');
+    assert.equal(requests, 2);
+    assert.deepEqual(await readEmbeddings(root), prior);
+    assert.equal((await build((_, opts) => response(opts))).embedState, 'embedded');
+    const rebuilt = await readEmbeddings(root);
+    assert.equal(rebuilt.length, prior.length);
+    assert.notEqual(rebuilt[0].encoder, prior[0].encoder);
+    assert.ok(rebuilt.every((row) => row.encoder === rebuilt[0].encoder));
+
+    const db = new DatabaseSync(join(root, SQLITE_FILE));
+    try {
+      db.exec("update vectors set encoder = null where node_id = (select min(node_id) from vectors)");
+    } finally {
+      db.close();
+    }
+    assert.deepEqual(await readEmbeddings(root), []);
+    assert.equal((await build((_, opts) => response(opts))).embedState, 'embedded');
+    assert.equal((await readEmbeddings(root)).length, prior.length);
+  });
+
   it('writes no vectors when the adapter is missing, then embeds once it is back', async () => {
     const root = await stageRepo({ local: { embed: { model: MODEL } } });
 

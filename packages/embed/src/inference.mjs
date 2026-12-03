@@ -5,13 +5,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ort from 'onnxruntime-node';
 
+export const MODEL_FILE = 'onnx/model_int8.onnx';
+export const INFERENCE_BATCH_SIZE = 32;
+
 /**
  * @param {string} modelDir Path to a directory containing onnx/model_int8.onnx and config.json.
  * @param {number} seqLen Sequence length (from the tokenizer's maxLength).
  * @returns {Promise<{embed(text, tokenizer): Float32Array, embedBatch(texts, tokenizer): Float32Array[], hiddenDim: number}>}
  */
 export async function createEmbedder(modelDir, seqLen) {
-  const modelPath = join(modelDir, 'onnx', 'model_int8.onnx');
+  const modelPath = join(modelDir, MODEL_FILE);
   const session = await ort.InferenceSession.create(modelPath);
   const config = JSON.parse(readFileSync(join(modelDir, 'config.json'), 'utf8'));
   const hiddenDim = config.hidden_size;
@@ -61,9 +64,8 @@ export async function createEmbedder(modelDir, seqLen) {
     }
     if (valid.length === 0) return results;
 
-    const CHUNK = 32;
-    for (let start = 0; start < valid.length; start += CHUNK) {
-      const slice = valid.slice(start, start + CHUNK);
+    for (let start = 0; start < valid.length; start += INFERENCE_BATCH_SIZE) {
+      const slice = valid.slice(start, start + INFERENCE_BATCH_SIZE);
       const n = slice.length;
       const tokenized = slice.map((idx) => tokenizer.tokenize(texts[idx]));
 

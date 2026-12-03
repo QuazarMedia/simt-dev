@@ -32,6 +32,11 @@ without it. Two modes exist behind `local.embed` in `simt.json`:
 `simt index --embed` on a build that cannot provide the channel exits 1 and prints the
 cause and the remedy. It does not write placeholder vectors or report success.
 
+Run `simt index --embed` after changing an encoder. When an HTTP server changes
+weights or preprocessing behind a stable model name, set `local.embed.revision`
+to the new deployment revision before rebuilding. Dense search uses sparse
+ranking until the query and stored vectors have a compatible encoder identity.
+
 Builtin vectors cover at most 128 tokens (`tokenizer.json` `truncation`), so a long file is
 represented by its first ~90 words. The INT8 session is not batch-invariant: the same text
 can differ by about 0.6% cosine when a row of a different length shares the batch, so a

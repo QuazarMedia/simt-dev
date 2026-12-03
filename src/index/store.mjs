@@ -16,6 +16,8 @@ import { readLocalConfig } from '../local/config.mjs';
 import { executionAllowed, trustPolicy } from '../trust/policy.mjs';
 import { localEmbed } from '../local/client.mjs';
 import { builtinEmbedFailure, embedBuiltinBatch } from './embed-builtin.mjs';
+import { describeEncoder, EMBED_BATCH_SIZE, embeddingIdentity, embeddingInput } from './encoder.mjs';
+import { sameEncoder, validEmbeddingRow } from './vector-store.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { sourceLineFacts } from './source-lines.mjs';
 import { blobSizes, blobTexts } from './blobs.mjs';
@@ -50,7 +52,6 @@ import {
   digestOfText,
   encodeVectorBlob,
   gitIndexStamp,
-  hasVectorSignal,
   readBuildMeta,
   readSchema,
   readSqliteBatch,
@@ -386,6 +387,7 @@ export async function reindex(root, opts = {}) {
   // can compare digests instead of re-reading blobs.
   const embedBuild = await buildEmbeddings(root, listed, fts, {
     force,
+    changedPaths: opts.embed === true ? new Set(next.map((entry) => entry.path)) : null,
     embed: opts.embed === true,
     allowRemote: opts.allowRemote === true,
     fetchImpl: opts.fetchImpl,
@@ -422,8 +424,10 @@ export async function reindex(root, opts = {}) {
     signalsStat: sigStat ?? null,
     governanceSignals: governance?.signals ?? null,
     embedBasis: embedBuild.basis ?? null,
+    replaceEmbeddings: embedBuild.replace,
   });
   const counts = await countSqlite(root);
+  const embeddingConflict = embedBuild.rows.length > 0 && !persistResult.embedCommitted;
   return {
     files: listed.length,
     updated: next.length,
@@ -432,10 +436,10 @@ export async function reindex(root, opts = {}) {
     symbols: counts.symbols,
     edges: counts.edges,
     embeddings: counts.embeddings ?? 0,
-    embedState: embedBuild.state,
-    embedError: embedBuild.error ?? null,
+    embedState: embeddingConflict ? 'failed' : embedBuild.state,
+    embedError: embeddingConflict ? 'the index changed during embedding; retry the build' : embedBuild.error ?? null,
     embedCause: embedBuild.cause ?? null,
-    embedBasis: embedBuild.basis ?? null,
+    embedBasis: persistResult.embedCommitted ? embedBuild.basis ?? null : null,
     ...(persistResult?.learning ? { learning: persistResult.learning } : {}),
     parsers: adapter.state,
     inputs,
@@ -494,85 +498,79 @@ function resolutionDigest(root, listed) {
   });
 }
 
-async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRemote, fetchImpl }) {
+async function buildEmbeddings(root, listed, changedFts, { force, changedPaths, embed, allowRemote, fetchImpl }) {
   if (!embed) return { state: 'off', rows: [], basis: null };
-  const localCfg = await readLocalConfig(root, { allowRemote });
-  if (!localCfg.embed) return { state: 'off', rows: [], basis: null };
-  if (localCfg.embed.blocked) return { state: 'refused-remote', rows: [], basis: null };
+  const { embed: endpoint } = await readLocalConfig(root, { allowRemote });
+  if (!endpoint) return { state: 'off', rows: [], basis: null };
+  if (endpoint.blocked) return { state: 'refused-remote', rows: [], basis: null };
 
-  const existingEmbeds = force ? [] : await readEmbeddings(root);
-  const embedByPath = new Map(existingEmbeds.map((row) => [row.path, row]));
-  // Sections share a ref; the embedding input is the file's first section.
+  const encoder = await describeEncoder(endpoint);
+  const unavailable = () => ({ state: 'unavailable', rows: [], basis: null, ...builtinEmbedFailure() });
+  if (!encoder) return unavailable();
+  const prior = force ? [] : await readEmbeddings(root);
+  const compatible = prior[0]?.encoderKey === encoder.key ? prior : [];
+  const byPath = new Map(compatible.map((row) => [row.path, row.blob]));
+  const missing = listed.filter((entry) => changedPaths.has(entry.path) || byPath.get(entry.path) !== entry.blob);
+  if (!missing.length) return { state: 'cached', rows: [], basis: null };
+
+  // Sections share a ref; only the first section enters the embedding text.
   const ftsByPath = new Map();
   for (const row of changedFts) {
     if (!ftsByPath.has(row.ref)) ftsByPath.set(row.ref, row.body);
   }
-  const missingEntries = [];
-  for (const entry of listed) {
-    const prev = embedByPath.get(entry.path);
-    // A stored vector with no signal is a placeholder, not an answer: it must not
-    // satisfy the cache, or the dense channel stays dead until a blob changes.
-    if (prev && prev.blob === entry.blob && prev.model === localCfg.embed.model && hasVectorSignal(prev.vec)) {
-      continue;
-    }
-    missingEntries.push(entry);
-  }
-  if (missingEntries.length === 0) return { state: 'cached', rows: [], basis: null };
-
-  // Ensure FTS summaries are available for any entry that did not change in this pass.
-  const needFts = missingEntries.some((entry) => !ftsByPath.has(entry.path));
-  if (needFts) {
-    const storedFts = await readFts(root);
-    for (const row of storedFts) {
+  const fillStoredSummaries = async () => {
+    for (const row of await readFts(root)) {
       if (!ftsByPath.has(row.ref)) ftsByPath.set(row.ref, row.body);
     }
-  }
+  };
+  if (missing.some((entry) => !ftsByPath.has(entry.path))) await fillStoredSummaries();
 
-  const rows = [];
-  // The exchange's basis, recorded once beside the rows: which model answered, where,
-  // and how much crossed the socket. No content and no credential (ADR-204).
-  let basis = null;
-  const batchSize = 32;
-  for (let i = 0; i < missingEntries.length; i += batchSize) {
-    const slice = missingEntries.slice(i, i + batchSize);
-    const inputs = slice.map((entry) => {
-      const summary = ftsByPath.get(entry.path) ?? entry.path;
-      return `${entry.path}\n${summary}`.slice(0, 4096);
-    });
-
-    let vectors;
-    if (localCfg.embed.mode === 'builtin') {
-      // Builtin mode: in-process ONNX inference, no socket opened. A missing adapter is
-      // reported as unavailable rather than answered with zero vectors, which the cache
-      // cannot tell from a real embedding.
-      vectors = await embedBuiltinBatch(localCfg.embed.model, inputs);
-      if (!vectors) {
-        const failure = builtinEmbedFailure();
-        return { state: 'unavailable', rows: [], basis: null, error: failure.error, cause: failure.cause };
+  const failed = (error) => ({ state: 'failed', rows: [], basis: null, error });
+  const build = async (entries) => {
+    const rows = [];
+    let basis = null;
+    for (let i = 0; i < entries.length; i += EMBED_BATCH_SIZE) {
+      const batch = entries.slice(i, i + EMBED_BATCH_SIZE);
+      const inputs = batch.map(({ path }) => embeddingInput(path, ftsByPath.get(path)));
+      let vectors;
+      let responseModel = encoder.model;
+      try {
+        if (encoder.mode === 'builtin') {
+          vectors = await embedBuiltinBatch(encoder.model, inputs, encoder.session);
+          if (!vectors) return unavailable();
+        } else {
+          const result = await localEmbed(endpoint, { input: inputs, allowRemote, fetchImpl });
+          if (!result.ok) return failed(result.error ?? 'the embedding endpoint did not answer');
+          vectors = result.embeddings;
+          responseModel = result.model;
+          basis = result.basis ?? basis;
+        }
+      } catch (error) {
+        return failed(error.message);
       }
-    } else {
-      // HTTP mode (default): OpenAI-compatible server endpoint.
-      const res = await localEmbed(localCfg.embed, { input: inputs, allowRemote, fetchImpl });
-      if (!res.ok) return { state: 'failed', rows, basis, error: res.error ?? 'the embedding endpoint did not answer' };
-      vectors = res.embeddings;
-      basis = res.basis ?? basis;
-    }
 
-    if (vectors.length !== slice.length) {
-      return { state: 'failed', rows, basis, error: 'the embedding endpoint returned a different number of vectors' };
+      if (!Array.isArray(vectors) || vectors.length !== batch.length) {
+        return failed('the embedding adapter returned an incompatible batch');
+      }
+      const dims = encoder.dimensions ?? vectors[0]?.length;
+      const identity = embeddingIdentity(encoder, dims, responseModel);
+      if (rows.length && rows[0].encoder !== identity) {
+        return failed('the embedding adapter returned an incompatible batch');
+      }
+      for (const [index, vec] of vectors.entries()) {
+        const blob = encodeVectorBlob(vec);
+        if (!blob.length || vec.length !== dims) return failed('the embedding adapter returned an invalid vector');
+        rows.push({ ...batch[index], model: encoder.model, dims, vec: blob, encoder: identity, encoderKey: encoder.key });
+      }
     }
-    for (let j = 0; j < slice.length; j += 1) {
-      const vec = vectors[j];
-      rows.push({
-        path: slice[j].path,
-        blob: slice[j].blob,
-        model: localCfg.embed.model,
-        dims: vec.length,
-        vec: encodeVectorBlob(vec),
-      });
-    }
-  }
-  return { state: 'embedded', rows, basis };
+    return { state: 'embedded', rows, basis, replace: entries.length === listed.length };
+  };
+  const result = await build(missing);
+  if (!result.rows.length || result.replace || sameEncoder(result.rows[0], compatible[0])) return result;
+
+  // A server can change its reported model or dimensions under the same endpoint.
+  await fillStoredSummaries();
+  return build(listed);
 }
 
 /**
@@ -741,23 +739,16 @@ export async function searchFtsBm25F(root, task, {
 
 /** Stored vector embeddings, decoded as Float32Array per path. */
 export async function readEmbeddings(root) {
-  const { rows: raw, error } = await readSqliteRows(
+  const { rows, error } = await readSqliteRows(
     root,
-    `select substr(n.key, 6) as path, s.revision as blob, v.model as model, v.dims as dims, v.vec as vec
-      from vectors v join nodes n on n.id = v.node_id
+    `select substr(n.key, 6) as path, s.revision as blob, v.model, v.dims, v.vec, v.encoder, v.encoder_key as encoderKey
+      from vectors v join nodes n on n.id = v.node_id and n.kind = 'file'
       join sources s on s.id = n.source_id and s.kind = 'blob' order by path`,
   );
-  const rows = raw.map((row) => {
-    const vec = decodeVectorBlob(row.vec);
-    return {
-      path: row.path,
-      blob: row.blob ?? '',
-      model: row.model ?? '',
-      dims: Number.isInteger(row.dims) ? row.dims : vec.length,
-      vec,
-    };
-  });
-  return withReadError(rows, error);
+  if (error && /no such column: v\.encoder/.test(error.message)) return [];
+  if (error) return withReadError([], error);
+  const decoded = rows.map((row) => ({ ...row, vec: decodeVectorBlob(row.vec) }));
+  return decoded.every((row) => sameEncoder(row, decoded[0]) && validEmbeddingRow(row)) ? decoded : [];
 }
 
 /** Result rows per query branch: many sections share a path. */

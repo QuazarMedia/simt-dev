@@ -174,6 +174,11 @@ function parseEndpoint(role, entry, { allowRemote = false } = {}) {
     apiKey = entry.apiKey;
   }
 
+  const revision = entry.revision;
+  if (role === 'embed' && revision !== undefined && (typeof revision !== 'string' || !revision.trim())) {
+    return { endpoint: null, finding: '`local.embed.revision` must be a non-empty string when set' };
+  }
+  const embedRevision = role === 'embed' && revision !== undefined ? { revision: revision.trim() } : {};
   const loopback = isLoopbackHost(parsedUrl.hostname);
   const baseUrl = resolveEndpointUrl(rawUrl, '');
   const blocked = !loopback && !allowRemote;
@@ -188,6 +193,7 @@ function parseEndpoint(role, entry, { allowRemote = false } = {}) {
         model,
         timeoutMs,
         apiKey,
+        ...embedRevision,
         loopback: false,
         blocked: true,
       },
@@ -205,6 +211,7 @@ function parseEndpoint(role, entry, { allowRemote = false } = {}) {
       model,
       timeoutMs,
       apiKey,
+      ...embedRevision,
       loopback,
       blocked: false,
     },

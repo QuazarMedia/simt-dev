@@ -14,7 +14,9 @@
       "exclude": [
         "graph/skills.graph.json",
         "package-lock.json",
-        "landing/package-lock.json"
+        "landing/package-lock.json",
+        "packages/embed/models/simt-embed-v1-int8/tokenizer.json",
+        "test/fixtures/embed-tokenizer-parity.json"
       ]
     }
   },

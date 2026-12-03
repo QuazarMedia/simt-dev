@@ -1,26 +1,20 @@
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { cmp } from '../src/util/sort.mjs';
 import { manifestPath, readManifest } from '../src/projection/manifest.mjs';
 import { SQLITE_FILE } from '../src/index/store.mjs';
+import { describeEncoder, embeddingIdentity } from '../src/index/encoder.mjs';
 
 const MODEL = 'simt-embed-v1-int8';
-const MODEL_DIR = new URL(`../packages/embed/models/${MODEL}/`, import.meta.url);
 
 export async function qualificationEncoder() {
-  const files = ['config.json', 'tokenizer.json', 'onnx/model_int8.onnx'];
-  const digests = Object.fromEntries(await Promise.all(files.map(async (file) => [
-    file, createHash('sha256').update(await readFile(new URL(file, MODEL_DIR))).digest('hex'),
-  ])));
-  // Include the checkout's input builder and inference policy until vectors carry their own identity.
-  for (const file of ['src/index/store.mjs', 'packages/embed/src/inference.mjs', 'packages/embed/src/tokenizer.mjs']) {
-    digests[file] = createHash('sha256').update(await readFile(new URL(`../${file}`, import.meta.url))).digest('hex');
-  }
-  return { model: MODEL, digests };
+  const encoder = await describeEncoder({ mode: 'builtin', model: MODEL });
+  if (!encoder) throw new Error('the builtin encoder is unavailable for qualification');
+  const { key, model, dimensions, inputPolicy, builtin } = encoder;
+  return { key, model, dimensions, inputPolicy, builtin, identity: embeddingIdentity(encoder, dimensions) };
 }
 
 export async function configureQualificationEmbedding(root) {
@@ -37,12 +31,12 @@ export function denseIndexReceipt(root) {
   try {
     const { eligible } = db.prepare("select count(*) as eligible from nodes where kind = 'file'").get();
     const rows = db.prepare(`
-      select model, dims as dimensions, count(*) as indexed,
+      select model, encoder as identity, dims as dimensions, count(*) as indexed,
              sum(case when length(vec) = dims * 4 and vec != zeroblob(length(vec)) then 1 else 0 end) as nonzero
       from vectors
-      group by model, dims`).all();
+      group by model, dims, encoder`).all();
     const [row] = rows;
-    if (rows.length !== 1 || row.model !== MODEL || row.dimensions < 1 || !row.nonzero) {
+    if (rows.length !== 1 || row.model !== MODEL || !row.identity || row.dimensions < 1 || row.nonzero !== eligible) {
       throw new Error('dense qualification index has no compatible vectors with signal');
     }
     return { eligible, ...row };

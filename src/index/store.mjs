@@ -15,6 +15,7 @@ import { readManifest } from '../projection/manifest.mjs';
 import { readLocalConfig } from '../local/config.mjs';
 import { executionAllowed, trustPolicy } from '../trust/policy.mjs';
 import { localEmbed } from '../local/client.mjs';
+import { embedBuiltinBatch } from './embed-builtin.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { sourceLineFacts } from './source-lines.mjs';
 import { blobSizes, blobTexts } from './blobs.mjs';
@@ -533,17 +534,28 @@ async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRe
       const summary = ftsByPath.get(entry.path) ?? entry.path;
       return `${entry.path}\n${summary}`.slice(0, 4096);
     });
-    const res = await localEmbed(localCfg.embed, { input: inputs, allowRemote, fetchImpl });
-    if (!res.ok || res.embeddings.length !== slice.length) {
+
+    let vectors;
+    if (localCfg.embed.mode === 'builtin') {
+      // Builtin mode: in-process ONNX inference, no socket opened.
+      vectors = await embedBuiltinBatch(localCfg.embed.model, inputs);
+    } else {
+      // HTTP mode (default): OpenAI-compatible server endpoint.
+      const res = await localEmbed(localCfg.embed, { input: inputs, allowRemote, fetchImpl });
+      if (!res.ok) return { state: 'failed', rows, basis };
+      vectors = res.embeddings;
+      basis = res.basis ?? basis;
+    }
+
+    if (vectors.length !== slice.length) {
       return { state: 'failed', rows, basis };
     }
-    basis = res.basis ?? basis;
     for (let j = 0; j < slice.length; j += 1) {
-      const vec = res.embeddings[j];
+      const vec = vectors[j];
       rows.push({
         path: slice[j].path,
         blob: slice[j].blob,
-        model: res.model ?? localCfg.embed.model,
+        model: localCfg.embed.model,
         dims: vec.length,
         vec: encodeVectorBlob(vec),
       });

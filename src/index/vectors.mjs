@@ -10,6 +10,7 @@
 
 import { readLocalConfig } from '../local/config.mjs';
 import { localEmbed } from '../local/client.mjs';
+import { embedBuiltin } from './embed-builtin.mjs';
 import { decodeVectorBlob } from './persist.mjs';
 import { cmp } from '../util/sort.mjs';
 
@@ -66,6 +67,13 @@ export async function embedTaskQuery(root, task, { embed = false, allowRemote = 
   if (!embed || String(task ?? '').trim().length === 0) return null;
   const localCfg = await readLocalConfig(root, { allowRemote });
   if (!localCfg.embed || localCfg.embed.blocked) return null;
+
+  // Builtin mode: in-process ONNX inference, no socket opened.
+  if (localCfg.embed.mode === 'builtin') {
+    return embedBuiltin(localCfg.embed.model, String(task).slice(0, 4096));
+  }
+
+  // HTTP mode (default): OpenAI-compatible server endpoint.
   const res = await localEmbed(localCfg.embed, {
     input: String(task).slice(0, 4096),
     allowRemote,

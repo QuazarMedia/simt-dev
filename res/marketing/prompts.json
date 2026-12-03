@@ -33,7 +33,7 @@
       "sources": [
         "docs/architecture/pipeline.md",
         "docs/guides/agent-playbook.md",
-        "docs/plans/0013-plan-slice-engine-and-agent-workflow.md"
+        "docs/plans/archive/0013-plan-slice-engine-and-agent-workflow.md"
       ],
       "prompt": "Ultra-clean modern dark-mode developer-tool architectural diagram in three horizontal stages connected by glowing circuit conduits. Left stage 'ISOLATED WORKTREES': parallel dark-glass tracks 'SLICE A' (cyan lock) and 'SLICE B' (violet lock). Center stage 'DUAL CHECKPOINTS': luminous hexagonal SIMT emblem framed by stacked 'AGENT HOOK' ('BLOCK + REMEDY', ember orange shield) and 'GIT GATE' ('LINT • TEST', mint shield). Right stage 'TREE-SHA LEDGER': glowing emerald verified receipt card 'VERIFIED TREE' with curved bypass arc 'SKIP RE-RUN'."
     },

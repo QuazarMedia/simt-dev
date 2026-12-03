@@ -1,0 +1,16 @@
+{
+  "name": "@simt-dev/embed",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The optional embedding adapter for simt-dev: ships the INT8 model and its runtime dependencies. Install alongside simt-dev to enable builtin embed mode.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "src/index.mjs",
+  "files": [
+    "src",
+    "models"
+  ],
+  "dependencies": {
+    "@huggingface/transformers": "^3.5.0"
+  }
+}

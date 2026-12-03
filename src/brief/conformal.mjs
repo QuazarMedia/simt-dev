@@ -3,11 +3,13 @@ import {
   extractTop1Features,
   predictTop1Cord,
 } from '../index/calibrate.mjs';
+import { groupCommitViews } from '../index/learning-views.mjs';
 import { readSqliteRows } from '../index/persist.mjs';
 import { cmp } from '../util/sort.mjs';
 
 export const CONFORMAL_STATE_KEY = 'conformal_v4';
 export const CONFORMAL_V5_STATE_KEY = 'conformal_v5';
+export const CONFORMAL_EVIDENCE_VERSION = 3;
 export const DEFAULT_CONFORMAL_ALPHA = 0.1;
 
 export function conformalKeyForMode(mode = 'v4') {
@@ -29,18 +31,19 @@ export function fitConformalThreshold(holdoutExamples, {
   top1Ece = null,
   cord = null,
 } = {}) {
-  const scores = [];
-  for (const ex of holdoutExamples ?? []) {
-    const posSet = new Set(ex.positives ?? []);
-    if (!posSet.size) continue;
+  const eligible = (holdoutExamples ?? []).filter((ex) => ex.positives?.length);
+  const views = eligible.map((ex) => {
+    const positives = new Set(ex.positives);
     let bestGold = 0;
     for (const cand of ex.candidates ?? []) {
-      if (!posSet.has(cand.path)) continue;
+      if (cand.inStage1 === false || !positives.has(cand.path)) continue;
       const p = getCandidateProb ? getCandidateProb(cand, ex) : (cand.prob ?? 0);
       if (p > bestGold) bestGold = p;
     }
-    scores.push(round6(clamp01(1 - bestGold)));
-  }
+    return round6(clamp01(1 - bestGold));
+  });
+  // The threshold covers all recorded views of one commit jointly.
+  const scores = groupCommitViews(eligible).map((group) => Math.max(...group.map((index) => views[index])));
   const n = scores.length;
   if (n === 0) {
     return {
@@ -73,20 +76,16 @@ export function fitConformalThreshold(holdoutExamples, {
 
 /** Measure empirical split-conformal coverage on an evaluation fold. */
 export function evaluateConformalCoverage(examples, tau, getCandidateProb = null) {
-  let total = 0;
-  let covered = 0;
   const threshold = clamp01(1 - tau);
-  for (const ex of examples ?? []) {
-    const posSet = new Set(ex.positives ?? []);
-    if (!posSet.size) continue;
-    total += 1;
-    const hit = (ex.candidates ?? []).some((cand) => {
-      if (!posSet.has(cand.path)) return false;
-      const p = getCandidateProb ? getCandidateProb(cand, ex) : (cand.prob ?? 0);
-      return p >= threshold - 1e-12;
-    });
-    if (hit) covered += 1;
-  }
+  const eligible = (examples ?? []).filter((ex) => ex.positives?.length);
+  const group = groupCommitViews(eligible);
+  const total = group.length;
+  const hits = eligible.map((ex) => {
+    const positives = new Set(ex.positives);
+    return (ex.candidates ?? []).some((cand) => cand.inStage1 !== false && positives.has(cand.path)
+      && (getCandidateProb ? getCandidateProb(cand, ex) : (cand.prob ?? 0)) >= threshold - 1e-12);
+  });
+  const covered = group.filter((indices) => indices.every((index) => hits[index])).length;
   return {
     total,
     covered,
@@ -102,6 +101,15 @@ function calibratedProbForRow(row, maxScore) {
   const s = typeof row?.rank === 'number' ? row.rank : (row?.score ?? 0);
   if (!(maxScore > 0)) return 0;
   return clamp01(s / maxScore);
+}
+
+export function hasConformalEvidence(state) {
+  return state?.sampleCount >= 10
+    && state.empirical?.total >= 10
+    && state.empirical.coverage >= 0.88
+    && state.empirical.coverage <= 0.94
+    && typeof state.top1Ece === 'number' && state.top1Ece >= 0 && state.top1Ece <= 0.040
+    && typeof state.candidateEce === 'number' && state.candidateEce >= 0 && state.candidateEce <= 0.025;
 }
 
 /**
@@ -155,8 +163,7 @@ export function conformalPredictionSet(ranked, conformalState) {
 }
 
 /**
- * Load persisted split-conformal state decoupled from GAM adoption (`eta = 0` still
- * supplies valid CORD conformal sets when `sampleCount >= 10` and `top1Ece <= 0.05`).
+ * Load persisted split-conformal state independently of GAM adoption.
  * Reads `conformal_v5` for `mode: 'v5'` (falling back to `conformal_v4` on older caches)
  * and `conformal_v4` strictly for `mode: 'v4'`.
  */
@@ -181,6 +188,7 @@ export async function readConformalState(root, { mode = 'v4' } = {}) {
   try {
     const conf = JSON.parse(rawConf);
     if (!((conf?.sampleCount ?? 0) >= 10)) return null;
+    if (conf.version >= CONFORMAL_EVIDENCE_VERSION) return hasConformalEvidence(conf) ? conf : null;
     if ((conf.version ?? 1) >= 2) {
       if (conf.top1Ece != null && conf.top1Ece > 0.05) return null;
       return conf;

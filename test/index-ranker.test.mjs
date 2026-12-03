@@ -387,3 +387,19 @@ test('X09 simplex family weight tuner boosts rich-history family without severe 
   assert.ok(tuned.alphaMix > 0);
   assert.ok(tuned.familyWeights.F_hist > tuned.familyWeights.F_lex);
 });
+
+
+test('historical precision uses only earlier commits and weights both views once', () => {
+  const example = (sha, oofFold, relevant) => ({
+    sha, oofFold, stage1Order: ['a.mjs'], positives: relevant ? ['a.mjs'] : [],
+  });
+  const first = example('older', 0, true);
+  const current = example('current', 1, false);
+  const future = example('future', 2, false);
+  assert.deepEqual(computeHistoricalPrecisionPriors([first, first, current, future], {
+    beforeOofFold: 1,
+  }), { 'a.mjs': 0.6 });
+  assert.deepEqual(computeHistoricalPrecisionPriors([first, current, future], {
+    beforeOofFold: 0,
+  }), {});
+});

@@ -1,3 +1,4 @@
+import { groupCommitViews, meanByCommit } from './learning-views.mjs';
 const PROB_MIN = 1e-4;
 const PROB_MAX = 1 - 1e-4;
 
@@ -226,34 +227,35 @@ export function predictTop1Cord(weights, features) {
 }
 
 export function recalibrateRecentBlock(oofRows, baseWeights) {
-  if (!oofRows?.length || oofRows.length < 10) return { weights: baseWeights, meta: null };
-  const hasFolds = oofRows.some((r) => r.oofFold != null);
-  const maxFold = hasFolds ? Math.max(...oofRows.map((r) => r.oofFold ?? -1)) : -1;
-  let recentRows = hasFolds ? oofRows.filter((r) => r.oofFold === maxFold) : [];
-  if (recentRows.length < 6) {
-    const start = Math.max(0, oofRows.length - Math.max(8, Math.floor(oofRows.length * 0.28)));
-    recentRows = oofRows.slice(start);
-  }
-  if (recentRows.length < 6) return { weights: baseWeights, meta: null };
+  const groups = groupCommitViews(oofRows ?? []);
+  if (groups.length < 10) return { weights: baseWeights, meta: null };
+  const latest = Math.max(...oofRows.map((row) => row.oofFold ?? -1));
+  const recent = latest >= 0 ? groups.filter((group) => oofRows[group[0]].oofFold === latest)
+    : groups.slice(-Math.max(6, Math.ceil(groups.length * 0.28)));
+  if (recent.length < 6 || recent.length === groups.length) return { weights: baseWeights, meta: null };
 
-  let wPos = 0;
-  let wTot = 0;
-  for (const r of oofRows) {
-    const rw = r.weight ?? 1;
-    wTot += rw;
-    if (r.y) wPos += rw;
-  }
-  const priorHitRate = wTot > 0 ? wPos / wTot : 0.5;
-  const zs = recentRows.map((r) => evalCordLogit(baseWeights, r.x));
-  const zMean = zs.reduce((s, z) => s + z, 0) / zs.length;
+  const recentSet = new Set(recent.flat());
+  const recentRows = oofRows.filter((_, i) => recentSet.has(i));
+  const priorRows = oofRows.filter((_, i) => !recentSet.has(i));
+  const priorHitRates = meanByCommit(groupCommitViews(priorRows), priorRows.map((row) => Number(row.y)));
+  const priorHitRate = (priorHitRates.reduce((sum, value) => sum + value, 0) + 1) / (priorHitRates.length + 2);
+  const zs = recentRows.map((row) => evalCordLogit(baseWeights, row.x));
+  const weights = recentRows.map((row) => row.weight ?? 1);
+  const totalWeight = weights.reduce((sum, value) => sum + value, 0);
+  const zMean = zs.reduce((sum, z, index) => sum + z * weights[index], 0) / totalWeight;
+  const recentHits = meanByCommit(recent, oofRows.map((row) => Number(row.y)));
+  const recentHitRate = recentHits.reduce((sum, value) => sum + value, 0) / recent.length;
+  const recentMeanPrediction = meanByCommit(recent, oofRows.map((row) => predictTop1Cord(baseWeights, row.x)))
+    .reduce((sum, value) => sum + value, 0) / recent.length;
+  const priorVariance = Math.max(0.01, priorHitRate * (1 - priorHitRate));
+  const samplingVariance = priorVariance / recent.length;
+  const drift = (recentHitRate - recentMeanPrediction) ** 2;
+  const priorWeight = recent.length / (1 + (drift / samplingVariance) ** 2);
 
-  // Empirical-Bayes recent-block recalibration: fit deltaIntercept + temp on recent OOF rows
-  // with light shrinkage toward priorHitRate only when recentCount < 20.
   let a = 0;
   let b = 1;
-  const ebWeight = recentRows.length < 20 ? 1.5 : 0.25;
   const l2A = 0.15;
-  const l2B = 2.0;
+  const l2B = 2;
   for (let iter = 0; iter < 15; iter += 1) {
     let g0 = l2A * a;
     let g1 = l2B * (b - 1);
@@ -264,22 +266,24 @@ export function recalibrateRecentBlock(oofRows, baseWeights) {
       const z = zs[i];
       const y = recentRows[i].y ? 1 : 0;
       const p = sigmoid(a + b * z);
-      const err = p - y;
-      const wt = Math.max(1e-6, p * (1 - p));
+      const err = weights[i] * (p - y);
+      const wt = weights[i] * Math.max(1e-6, p * (1 - p));
       g0 += err;
       g1 += err * z;
       h00 += wt;
       h01 += wt * z;
       h11 += wt * z * z;
     }
-    const pEb = sigmoid(a + b * zMean);
-    const errEb = ebWeight * (pEb - priorHitRate);
-    const wtEb = ebWeight * Math.max(1e-6, pEb * (1 - pEb));
-    g0 += errEb;
-    g1 += errEb * zMean;
-    h00 += wtEb;
-    h01 += wtEb * zMean;
-    h11 += wtEb * zMean * zMean;
+    // With little evidence of drift the earlier blocks contribute more
+    // pseudo-observations. A clear shift leaves the recent labels dominant.
+    const pPrior = sigmoid(a + b * zMean);
+    const errPrior = priorWeight * (pPrior - priorHitRate);
+    const wtPrior = priorWeight * Math.max(1e-6, pPrior * (1 - pPrior));
+    g0 += errPrior;
+    g1 += errPrior * zMean;
+    h00 += wtPrior;
+    h01 += wtPrior * zMean;
+    h11 += wtPrior * zMean * zMean;
 
     const det = h00 * h11 - h01 * h01;
     if (Math.abs(det) < 1e-12) break;
@@ -290,16 +294,17 @@ export function recalibrateRecentBlock(oofRows, baseWeights) {
     if (Math.abs(da) < 1e-6 && Math.abs(db) < 1e-6) break;
   }
 
-  const out = baseWeights.map((val, idx) => (idx === 0 ? round6(a + b * val) : round6(b * val)));
-  const recentHits = recentRows.reduce((s, r) => s + (r.y ? 1 : 0), 0);
   return {
-    weights: out,
+    weights: baseWeights.map((value, index) => round6(b * value + (index === 0 ? a : 0))),
     recentRows,
     meta: {
       deltaIntercept: round6(a),
       temp: round6(b),
-      recentHitRate: round4(recentHits / recentRows.length),
-      recentCount: recentRows.length,
+      priorHitRate: round4(priorHitRate),
+      priorWeight: round4(priorWeight),
+      recentHitRate: round4(recentHitRate),
+      recentCount: recent.length,
+      recentViews: recentRows.length,
     },
   };
 }

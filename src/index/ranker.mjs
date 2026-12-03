@@ -1,5 +1,6 @@
 import {
-  CONFORMAL_STATE_KEY, CONFORMAL_V5_STATE_KEY, fitConformalThreshold,
+  CONFORMAL_EVIDENCE_VERSION, CONFORMAL_STATE_KEY, CONFORMAL_V5_STATE_KEY,
+  evaluateConformalCoverage, fitConformalThreshold, hasConformalEvidence,
 } from '../brief/conformal.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
@@ -9,9 +10,10 @@ import {
   CALIBRATION_V5_ADOPTION_KEY, CALIBRATION_V5_STATE_KEY,
   RANKER_ADOPTION_KEY, RANKER_V5_ADOPTION_KEY,
   cordScaleProbabilities, evaluateCalibrationAdoption, extractTop1Features, fitChannelCalibration,
-  fuseCalibratedChannels, predictTop1Cord,
+  fuseCalibratedChannels, predictTop1Cord, scoreExampleCandidates,
 } from './calibrate.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
+import { commitViewWeights, groupCommitViews, temporalViews } from './learning-views.mjs';
 import { readSqliteRows } from './persist.mjs';
 import {
   DEFAULT_FAMILY_WEIGHTS,
@@ -25,7 +27,7 @@ import {
   tuneFamilyWeights,
 } from './ranker-guard.mjs';
 import {
-  REFIT_MIN_COMMITS, buildTrainingSet, readLearningState, shouldRefitModels, writeLearningState,
+  LEARNING_VERSION, REFIT_MIN_COMMITS, buildTrainingSet, readLearningState, shouldRefitModels, writeLearningState,
 } from './training.mjs';
 
 export const RANKER_STATE_KEY = 'ranker_v4';
@@ -182,16 +184,18 @@ function projectMonotone(values, weights, dir) {
  * Beta(2, 2)-smoothed per-file historical precision prior over training folds:
  * how often a file that hit rank 1 was actually gold.
  */
-export function computeHistoricalPrecisionPriors(trainExamples, { excludeOofFold = null } = {}) {
+export function computeHistoricalPrecisionPriors(trainExamples, { beforeOofFold = null } = {}) {
+  const examples = (trainExamples ?? []).filter((ex) => beforeOofFold === null
+    || (ex.oofFold != null && ex.oofFold < beforeOofFold));
+  const weights = commitViewWeights(groupCommitViews(examples));
   const rank1Total = new Map();
   const rank1Gold = new Map();
-  for (const ex of trainExamples ?? []) {
-    if (excludeOofFold !== null && ex.oofFold === excludeOofFold) continue;
+  for (const [index, ex] of examples.entries()) {
     const topPath = ex.stage1Order?.[0] ?? ex.v3Order?.[0];
     if (!topPath) continue;
-    rank1Total.set(topPath, (rank1Total.get(topPath) ?? 0) + 1);
+    rank1Total.set(topPath, (rank1Total.get(topPath) ?? 0) + weights[index]);
     if (ex.positives?.includes(topPath)) {
-      rank1Gold.set(topPath, (rank1Gold.get(topPath) ?? 0) + 1);
+      rank1Gold.set(topPath, (rank1Gold.get(topPath) ?? 0) + weights[index]);
     }
   }
   const priors = {};
@@ -283,13 +287,13 @@ export function fitMonotoneGam(examples, _calibration = null, {
   const fitExamples = trainExamples.length ? trainExamples : examples;
   const precisionPriors = computeHistoricalPrecisionPriors(fitExamples);
 
-  // Use strictly out-of-fold precision priors per training block when oofFold labels are present
+  // Build each block's precision prior from completed blocks only.
   const hasOof = fitExamples.some((ex) => ex.oofFold !== null && ex.oofFold !== undefined);
   const foldPriors = new Map();
   if (hasOof) {
     for (const ex of fitExamples) {
       if (ex.oofFold != null && !foldPriors.has(ex.oofFold)) {
-        foldPriors.set(ex.oofFold, computeHistoricalPrecisionPriors(fitExamples, { excludeOofFold: ex.oofFold }));
+        foldPriors.set(ex.oofFold, computeHistoricalPrecisionPriors(fitExamples, { beforeOofFold: ex.oofFold }));
       }
     }
   }
@@ -317,7 +321,8 @@ export function fitMonotoneGam(examples, _calibration = null, {
   const candQuery = [];
   const queries = [];
 
-  for (const ex of fitExamples) {
+  const fitWeights = commitViewWeights(groupCommitViews(fitExamples));
+  for (const [index, ex] of fitExamples.entries()) {
     const cands = ex.candidates ?? [];
     if (!cands.length) continue;
     let hasPos = false;
@@ -356,7 +361,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
     for (const p of posCids) {
       for (const n of negCids) pairs.push([p, n]);
     }
-    queries.push({ cIds, posCids, rrBase, deltaMax: pStats.deltaMax, pairs });
+    queries.push({ cIds, posCids, rrBase, deltaMax: pStats.deltaMax, pairs, weight: fitWeights[index] });
   }
 
   const numCands = candBins.length;
@@ -394,7 +399,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
         if (rrCur === 0 && candIsPos[cid]) rrCur = 1 / (r + 1);
       }
       const rhoRisk = 1 + 3.0 * Math.max(0, q.rrBase - rrCur);
-      const normP = rhoRisk / Math.max(1, q.posCids.length);
+      const normP = q.weight * rhoRisk / Math.max(1, q.posCids.length);
       const pw = queryPairWeights[qi];
       for (let k = 0; k < q.pairs.length; k += 1) {
         const [p, n] = q.pairs[k];
@@ -408,7 +413,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
   };
 
   if (queries.length > 0) {
-    const effL2 = l2 * Math.max(1, queries.length / 20);
+    const effL2 = l2 * Math.max(1, queries.reduce((sum, query) => sum + query.weight, 0) / 20);
     for (let round = 0; round < rounds; round += 1) {
       if (round % 5 === 0) recomputeLambdaWeights();
       for (let j = 0; j < F; j += 1) {
@@ -507,11 +512,13 @@ export function evaluateGamAdoption(examples, model, _calibration = null, {
   etaGrid = SHRINKAGE_ETA,
 } = {}) {
   const holdout = examples.filter((ex) => ex.fold === 'holdout');
-  if (holdout.length < 5) {
+  const holdoutCommits = groupCommitViews(holdout).length;
+  if (holdoutCommits < 5) {
     return {
       adopted: 0,
       eta: 0,
-      holdoutCount: holdout.length,
+      holdoutCount: holdoutCommits,
+      holdoutViews: holdout.length,
       meanV3Mrr: 0,
       meanGamMrr: 0,
       deltaMrrMean: 0,
@@ -595,30 +602,31 @@ function fitModeLearning(examples, { mode = 'v4' } = {}) {
     familyWeights: familyTune.familyWeights,
   };
   const adoption = evaluateGamAdoption(examples, ranker, calibration);
-  const holdoutEx = examples.filter((ex) => ex.fold === 'holdout');
-  const confEx = holdoutEx.length ? holdoutEx : examples;
+  const holdoutGroups = temporalViews(examples.filter((ex) => ex.fold === 'holdout'));
+  const split = Math.ceil(holdoutGroups.length / 2);
+  const fitConformal = holdoutGroups.slice(0, split).flat();
+  const evaluateConformal = holdoutGroups.slice(split).flat();
   const cordProbCache = new WeakMap();
-  const conformal = fitConformalThreshold(confEx, {
+  const getCandidateProb = (cand, ex) => {
+    let map = cordProbCache.get(ex);
+    if (!map) {
+      const sorted = scoreExampleCandidates(ex);
+      const p1 = predictTop1Cord(calibration.cord?.weights, extractTop1Features(sorted));
+      const probs = cordScaleProbabilities(sorted.map((s) => s.score), p1, calibration.cord?.alphaT ?? 1);
+      map = new Map(sorted.map((s, idx) => [s.path, probs[idx]]));
+      cordProbCache.set(ex, map);
+    }
+    return map.get(cand.path) ?? 0;
+  };
+  const conformal = fitConformalThreshold(fitConformal, {
     top1Ece: calibration.metrics.holdoutTop1Ece,
     cord: calibration.cord,
-    getCandidateProb: (cand, ex) => {
-      let map = cordProbCache.get(ex);
-      if (!map) {
-        const sorted = [...(ex.candidates ?? [])].map((c) => ({
-          path: c.path,
-          score: Number(c.baseScore ?? c.v3Score ?? 0),
-          familyCount: c.familyConsensusCount ?? inferFamilyCount(c.channels),
-          tier1Anchor: Boolean(c.features?.tier1Anchor || (c.channels?.entity?.rank === 1 && (c.channels?.entity?.score ?? 0) >= 1)),
-          channels: c.channels,
-        })).sort((a, b) => b.score - a.score || cmp(a.path, b.path));
-        const p1 = predictTop1Cord(calibration.cord?.weights, extractTop1Features(sorted));
-        const probs = cordScaleProbabilities(sorted.map((s) => s.score), p1, calibration.cord?.alphaT ?? 1);
-        map = new Map(sorted.map((s, idx) => [s.path, probs[idx]]));
-        cordProbCache.set(ex, map);
-      }
-      return map.get(cand.path) ?? 0;
-    },
+    getCandidateProb,
   });
+  const empirical = evaluateConformalCoverage(evaluateConformal, conformal.tau, getCandidateProb);
+  conformal.version = CONFORMAL_EVIDENCE_VERSION;
+  conformal.candidateEce = calibration.metrics.holdoutEce;
+  conformal.empirical = empirical.total > 0 ? empirical : null;
   const summary = {
     ...adoption,
     calAdopted: calAdoption.adopted,
@@ -627,7 +635,10 @@ function fitModeLearning(examples, { mode = 'v4' } = {}) {
     holdoutEce: calibration.metrics.holdoutEce,
     holdoutTop1Ece: calibration.metrics.holdoutTop1Ece,
     conformalTau: conformal.tau,
-    conformalCoverage: conformal.coverage,
+    conformalCoverage: conformal.empirical?.coverage ?? null,
+    conformalActive: hasConformalEvidence(conformal),
+    conformalEvaluationCommits: conformal.empirical?.total ?? 0,
+    conformalCalibrationCommits: conformal.sampleCount,
   };
   return { calibration, calAdoption, ranker, conformal, summary };
 }
@@ -649,7 +660,9 @@ export function fitAndPersistLearning(db, {
   force = false,
 } = {}) {
   const lastMeta = readLearningState(db, 'training_meta');
-  const gate = shouldRefitModels(lastMeta, commitRecords, { minNewCommits, force });
+  const gate = shouldRefitModels(lastMeta, commitRecords, {
+    minNewCommits, force, expectedVersion: LEARNING_VERSION,
+  });
   if (!gate.refit) {
     const prevAdoptV5 = readLearningState(db, RANKER_V5_ADOPTION_KEY);
     const prevAdopt = prevAdoptV5 ?? readLearningState(db, RANKER_ADOPTION_KEY);
@@ -834,7 +847,9 @@ export function syncLearningFromDb(db, {
   if (!Array.isArray(records) || records.length < 8) return null;
 
   const lastMeta = readLearningState(db, 'training_meta');
-  const gate = shouldRefitModels(lastMeta, records, { minNewCommits, force });
+  const gate = shouldRefitModels(lastMeta, records, {
+    minNewCommits, force, expectedVersion: LEARNING_VERSION,
+  });
   if (!gate.refit) {
     const prevAdopt = readLearningState(db, RANKER_V5_ADOPTION_KEY) ?? readLearningState(db, RANKER_ADOPTION_KEY);
     return prevAdopt ? { reused: true, reason: gate.reason, ...prevAdopt } : null;

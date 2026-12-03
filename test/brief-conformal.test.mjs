@@ -7,16 +7,18 @@ import { describe, it } from 'node:test';
 
 import { assembleBrief } from '../src/brief/assemble.mjs';
 import {
+  CONFORMAL_EVIDENCE_VERSION,
   CONFORMAL_STATE_KEY,
   CONFORMAL_V5_STATE_KEY,
   conformalPredictionSet,
   evaluateConformalCoverage,
   fitConformalThreshold,
+  hasConformalEvidence,
   readConformalState,
 } from '../src/brief/conformal.mjs';
 import { assembleCompositeBrief } from '../src/brief/multi.mjs';
 import { decomposePrompt } from '../src/brief/decompose.mjs';
-import { SQLITE_FILE } from '../src/index/persist.mjs';
+import { SCHEMA_V, SQLITE_FILE } from '../src/index/persist.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
 import { BIN, ensureGit, simt, tempDir } from './fixture.mjs';
@@ -198,4 +200,50 @@ describe('brief/conformal (R14)', () => {
     const keptPaths = new Set(multiAnchorBrief.items.filter((i) => i.section === 'FILES').map((i) => i.path));
     assert.ok(keptPaths.has('src/widget-0.mjs') && keptPaths.has('src/widget-1.mjs'), 'deep mode preserves secondary resolver anchor');
   });
+});
+
+it('measures joint subject and body coverage once per commit', () => {
+  const view = (sha, prob) => ({ sha, positives: ['a.mjs'], candidates: [{ path: 'a.mjs', prob }] });
+  const views = [view('one', 0.9), view('one', 0.4), view('two', 0.8)];
+  const fitted = fitConformalThreshold(views, { alpha: 0.5 });
+  assert.equal(fitted.sampleCount, 2);
+  assert.equal(fitted.tau, 0.6);
+  assert.deepEqual(evaluateConformalCoverage(views, 0.5), { covered: 1, total: 2, coverage: 0.5 });
+});
+
+it('conformal coverage excludes a gold file that retrieval did not return', () => {
+  const examples = [{
+    sha: 'commit',
+    positives: ['gold'],
+    candidates: [{ path: 'gold', prob: 0, inStage1: false }, { path: 'other', prob: 0.6 }],
+  }];
+
+  assert.equal(fitConformalThreshold(examples).tau, 1);
+  assert.deepEqual(evaluateConformalCoverage(examples, 1), { covered: 0, total: 1, coverage: 0 });
+});
+
+it('requires independent calibration and coverage evidence for new conformal state', async () => {
+  const root = await tempDir('conformal-evidence-');
+  await mkdir(join(root, '.simt/local'), { recursive: true });
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  const qualified = {
+    version: CONFORMAL_EVIDENCE_VERSION, sampleCount: 20, top1Ece: 0.040,
+    candidateEce: 0.025, empirical: { total: 20, coverage: 0.9 },
+  };
+  try {
+    db.exec(`pragma user_version = ${Number(SCHEMA_V)}`);
+    for (const patch of [
+      { empirical: null }, { empirical: { total: 9, coverage: 0.9 } },
+      { empirical: { total: 20, coverage: 0.95 } }, { top1Ece: 0.041 },
+      { candidateEce: 0.026 },
+    ]) {
+      writeLearningState(db, CONFORMAL_STATE_KEY, { ...qualified, ...patch });
+      assert.equal(await readConformalState(root), null);
+    }
+    assert.equal(hasConformalEvidence(qualified), true);
+    writeLearningState(db, CONFORMAL_STATE_KEY, qualified);
+    assert.deepEqual(await readConformalState(root), qualified);
+  } finally {
+    db.close();
+  }
 });

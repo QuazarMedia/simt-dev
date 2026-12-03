@@ -33,11 +33,8 @@ export function computeTop1Margin(bm25fHits) {
   return Math.max(0, Math.min(1, (s1 - Math.max(0, s2)) / (s1 + 1e-9)));
 }
 
-/**
- * Select top-5 cross-channel consensus anchors:
- *  - Case A: files appearing in top-15 of >= 2 orthogonal families ({lex}, {hist}, {sem})
- *  - Case B: when lexical confidence is weak (vocab gap), seed from {hist, sem} top-4.
- */
+// Rank only anchors corroborated by multiple evidence families. One agreed
+// anchor can still seed a genuine vocabulary gap, with a smaller expansion.
 export function selectConsensusAnchors({
   bm25fHits = [],
   entityHits = [],
@@ -88,31 +85,12 @@ export function selectConsensusAnchors({
     .slice(0, MAX_ANCHORS)
     .map((r) => r.path);
 
-  if (agreed.length >= 2) return { anchors: agreed, mode: 'consensus' };
-
   const margin = top1Margin ?? computeTop1Margin(bm25fHits);
-  const weakLex = !bm25fHits.length || margin < 0.15 || (matchedQueryTermCount !== null && matchedQueryTermCount < 2);
-  if (!weakLex) return { anchors: agreed, mode: agreed.length ? 'consensus' : 'none' };
+  const weakLex = !bm25fHits.length || (margin < 0.15 && (matchedQueryTermCount ?? 0) < 2);
+  const mode = agreed.length === 0 ? 'none'
+    : agreed.length === 1 && weakLex ? 'vocab-gap-seed' : 'consensus';
+  return { anchors: agreed, mode };
 
-  const nonLexCounts = new Map();
-  for (const list of [commitWalkHits, commitIrHits, translationHits, codeLsaHits]) {
-    for (let i = 0; i < Math.min(8, list?.length ?? 0); i += 1) {
-      const path = list[i]?.path;
-      if (!path || (excludeMeta && metaCheck(path))) continue;
-      const cur = nonLexCounts.get(path) ?? { path, score: 0, bestRank: i + 1 };
-      cur.score += 1 / (i + 1);
-      if (i + 1 < cur.bestRank) cur.bestRank = i + 1;
-      nonLexCounts.set(path, cur);
-    }
-  }
-  const seeded = [...new Set([
-    ...agreed,
-    ...[...nonLexCounts.values()]
-      .sort((a, b) => b.score - a.score || a.bestRank - b.bestRank || cmp(a.path, b.path))
-      .map((r) => r.path),
-  ])].slice(0, 4);
-
-  return { anchors: seeded, mode: seeded.length ? 'vocab-gap-seed' : 'none' };
 }
 
 function extractCandidateTermsFromRows(anchorRows, querySet, { termDf = null, N = 0 } = {}) {
@@ -152,12 +130,12 @@ function prepareCcaeQuery(task, {
   const queryTerms = fieldQueryTerms(task);
   const querySet = new Set(queryTerms);
   if (!queryTerms.length || exactAnchor || hasScope || directLexMatch) {
-    return { empty: true, result: { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0, mode: 'none' } };
+    return { empty: true, result: { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0, mode: 'none', blocked: 'lexical-anchors' } };
   }
 
   const top1Margin = computeTop1Margin(bm25fHits);
   const cLex = Math.min(1, Math.max(0, top1Margin * 2.0));
-  const wCcae = top1Margin >= 0.25 ? 0 : round6(1 - cLex);
+
 
   let matchedQueryTermCount = null;
   const resolvedTopRow = top1Row ?? (Array.isArray(allFtsRows) && bm25fHits[0]?.path
@@ -182,12 +160,14 @@ function prepareCcaeQuery(task, {
     intent,
     isMeta,
   });
-  if (!anchors.length || wCcae <= 0) {
+  if (!anchors.length || top1Margin >= 0.25) {
+    const blocked = top1Margin >= 0.25 ? 'lexical-margin' : 'no-cross-family-anchor';
     return {
       empty: true,
-      result: { hits: [], ccaeAnchors: anchors, ccaeTerms: [], cLex: round6(cLex), weight: wCcae, mode },
+      result: { hits: [], ccaeAnchors: anchors, ccaeTerms: [], cLex: round6(cLex), weight: 0, mode, blocked },
     };
   }
+  const wCcae = round6((mode === 'vocab-gap-seed' ? 0.5 : 1) * (1 - cLex));
   return { empty: false, queryTerms, querySet, anchors, mode, cLex, wCcae };
 }
 

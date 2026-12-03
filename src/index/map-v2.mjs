@@ -442,7 +442,7 @@ export async function rankMapV2(root, graph, task, {
         intent,
         isMeta,
       })
-      : { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0, mode: 'none' })
+      : { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0, mode: 'none', blocked: 'lexical-anchors' })
     : null;
   const top1Margin = computeTop1Margin(effectiveLexical);
   const historical = twoStage
@@ -674,7 +674,13 @@ export async function rankMapV2(root, graph, task, {
       conceptExpansions: effectiveFeedback.conceptExpansions,
       ...(expansionSchedule ? { selective: expansionSchedule } : {}),
       ...(queryWeightInfo?.distillation ? { queryDistillation: queryWeightInfo.distillation } : {}),
-      ...(ccaeResult ? { ccaeAnchors: ccaeResult.ccaeAnchors, ccaeTerms: ccaeResult.ccaeTerms } : {}),
+      ...(ccaeResult ? {
+        ccaeAnchors: ccaeResult.ccaeAnchors,
+        ccaeTerms: ccaeResult.ccaeTerms,
+        ccaeMode: ccaeResult.mode,
+        ccaeWeight: ccaeResult.hits.length ? ccaeResult.weight : 0,
+        ...(ccaeResult.blocked ? { ccaeBlocked: ccaeResult.blocked } : {}),
+      } : {}),
       ...(completionResult.applied.length ? { setCompletion: completionResult.applied } : {}),
     },
   };

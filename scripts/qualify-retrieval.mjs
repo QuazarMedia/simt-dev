@@ -163,7 +163,7 @@ export async function buildQualificationIndex(root, embed) {
 }
 
 function armRetrievalMode(arm) {
-  if (arm === 'full-v5' || arm === 'full-v5+dense' || arm.startsWith('full-v5-no-')) return 'v5';
+  if (arm === 'full-v5' || arm.startsWith('full-v5+') || arm.startsWith('full-v5-no-')) return 'v5';
   if (arm.startsWith('+') && V5_ONLY_SET.has(arm.slice(1))) return 'v5';
   if (arm === 'full-v4' || arm === 'full-v4+dense' || arm === 'full-v4-unconditional' || arm.startsWith('full-v4-no-')) return 'v4';
   if (arm.startsWith('+') && V4_LEVER_SET.has(arm.slice(1))) return 'v4';

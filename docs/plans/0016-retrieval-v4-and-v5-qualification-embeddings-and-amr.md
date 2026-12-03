@@ -46,7 +46,7 @@ S01 freezes the replay and proves dense arm execution. After S01, three independ
 | --- | --- | --- | --- | --- | --- | --- |
 | S01 | Freeze replay inputs and prove dense arm execution | qualification | M | — | Complete | 155ac0417e69e3c3909b10b236aa152afa8e1974 · test: node --test test/retrieval-ablation.test.mjs test/index-dense-calibrated.test.mjs test/retrieval-v3-freeze.test.mjs |
 | S02 | Protect high-confidence lexical hits in v4 | ranking | M | S01 | Complete | ef38792c2a9f2464ec0a1e4eade992cb2d793a25 · test: node --test test/index-translation.test.mjs test/index-commit-ir.test.mjs test/index-training.test.mjs test/retrieval-v4-regressions.test.mjs test/retrieval-v3-freeze.test.mjs |
-| S03 | Gate CCAE expansion in v5 | ranking | M | S02 | Queued | — |
+| S03 | Gate CCAE expansion in v5 | ranking | M | S02 | Complete | 6c40ea833a5aad7481acc01fc69c01cafa58bab0 · test: node --test test/index-ccae.test.mjs test/index-phase-fusion.test.mjs test/retrieval-v5-separation.test.mjs test/retrieval-v5-determinism.test.mjs test/retrieval-v3-freeze.test.mjs test/index-training.test.mjs test/retrieval-lever-diagnostics.test.mjs |
 | S04 | Qualify historical calibration and ranker adoption | learning | L | S03 | Queued | — |
 | S05 | Identify and validate stored and query embeddings | embed | M | S01 | Queued | — |
 | S06 | Extend WordPiece parity and bound truncation work | tokenizer | M | S05 | Queued | — |

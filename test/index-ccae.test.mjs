@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { runCcaeExpansion, runCcaeExpansionSync, selectConsensusAnchors } from '../src/index/ccae.mjs';
 import { buildV4ChannelRegistry } from '../src/index/channels.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
+import { V5_DEFAULT_LEVERS } from '../src/index/retrieval-mode.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
@@ -27,7 +28,16 @@ test('selectConsensusAnchors finds cross-family agreement and vocab-gap fallback
     top1Margin: 0,
   });
   assert.equal(gap.mode, 'vocab-gap-seed');
-  assert.equal(gap.anchors[0], 'src/target.mjs');
+  assert.deepEqual(gap.anchors, ['src/target.mjs']);
+
+  const unsupported = runCcaeExpansionSync('prevent burst spike', {
+    commitWalkHits: [{ path: 'src/incident.mjs', score: 1 }],
+    commitIrHits: [{ path: 'src/incident.mjs', score: 1 }],
+    allFtsRows: [{ ref: 'src/incident.mjs', symbol_names: 'unrelatedIncident' }],
+  });
+  assert.equal(unsupported.blocked, 'no-cross-family-anchor');
+  assert.deepEqual(unsupported.hits, []);
+  assert.equal(unsupported.weight, 0);
 });
 
 test('CCAE lifts zero-lexical-overlap vocabulary-gap target via non-lexical anchor terms', async () => {
@@ -76,6 +86,7 @@ test('CCAE lifts zero-lexical-overlap vocabulary-gap target via non-lexical anch
   });
   assert.ok(ccae.ccaeAnchors.includes('src/throttler.mjs'));
   assert.ok(ccae.ccaeTerms.includes('quota'));
+  assert.equal(ccae.weight, 0.5);
   assert.ok(ccae.hits.some((h) => h.path === 'src/enforcer.mjs'), 'expected CCAE to pull src/enforcer.mjs via shared anchor symbol');
 });
 
@@ -106,6 +117,7 @@ test('CCAE zero-drift test leaves confident rank-1 untouched and emits explain m
     sdm: true,
     hitsWalk: true,
     retrieval: 'v5',
+    levers: [...V5_DEFAULT_LEVERS, 'ccae'],
     explain: true,
   });
   assert.equal(res.ranked[0].path, 'src/exact.mjs');

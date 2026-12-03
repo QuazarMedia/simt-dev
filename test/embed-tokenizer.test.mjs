@@ -12,6 +12,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { createTokenizer } from '../packages/embed/src/tokenizer.mjs';
+import { usedIds as used } from './fixture.mjs';
 
 const MODEL_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'embed', 'models', 'simt-embed-v1-int8');
 const tokenizer = createTokenizer(MODEL_DIR);
@@ -19,11 +20,6 @@ const tokenizer = createTokenizer(MODEL_DIR);
 const CLS = 101;
 const SEP = 102;
 const PAD = 0;
-
-function used({ input_ids, attention_mask }) {
-  const n = attention_mask.reduce((sum, bit) => sum + bit, 0);
-  return Array.from(input_ids.slice(0, n));
-}
 
 async function stageTokenizer(t, { postProcessor = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'simt-tokenizer-'));

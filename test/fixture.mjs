@@ -469,3 +469,13 @@ export async function briefIndexFixture() {
   if (code !== 0) throw new Error(`could not index the brief fixture: ${stderr}`);
   return root;
 }
+
+/**
+ * The ids a tokenizer call actually used. `tokenize` pads to the model's max length, and
+ * an id assertion wants the attention-mask prefix, not the padding.
+ */
+export function usedIds({ input_ids, attention_mask }) {
+  let used = 0;
+  for (const bit of attention_mask) used += bit;
+  return Array.from(input_ids.slice(0, used));
+}

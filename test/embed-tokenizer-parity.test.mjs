@@ -14,6 +14,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { createTokenizer } from '../packages/embed/src/tokenizer.mjs';
+import { usedIds } from './fixture.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MODEL_DIR = resolve(HERE, '..', 'packages', 'embed', 'models', 'simt-embed-v1-int8');
@@ -39,10 +40,7 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
     const tokenizer = createTokenizer(MODEL_DIR);
     const mismatches = [];
     for (const { text, ids } of FIXTURE.cases) {
-      const result = tokenizer.tokenize(text);
-      let used = 0;
-      for (const bit of result.attention_mask) used += bit;
-      const got = Array.from(result.input_ids.slice(0, used));
+      const got = usedIds(tokenizer.tokenize(text));
       if (got.length !== ids.length || got.some((id, index) => id !== ids[index])) {
         mismatches.push({ text, expected: ids, got });
       }

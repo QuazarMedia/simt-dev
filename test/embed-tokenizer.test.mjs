@@ -97,10 +97,18 @@ describe('tokenizer: normalisation', () => {
     assert.deepEqual(used(tokenizer.tokenize('x!==null')), [CLS, 1060, 999, 1027, 1027, 19701, SEP]);
   });
 
-  it('passes special tokens embedded in text through by id, as the reference does', () => {
-    // The reference splits on its special tokens before the basic tokenizer runs, so a
+  it('passes added tokens embedded in text through by id, as the reference does', () => {
+    // The reference splits on its added tokens before the basic tokenizer runs, so a
     // comment that quotes `[CLS]` or `[SEP]` carries the id, not `[`, `cls`, `]`.
     assert.deepEqual(used(tokenizer.tokenize('see [CLS] and [SEP].')), [CLS, 2156, 101, 1998, 102, 1012, SEP]);
+    assert.deepEqual(used(tokenizer.tokenize('[PAD] [MASK]')), [CLS, PAD, 103, SEP]);
+    // Adjacency survives because the split happens before the word is tokenized.
+    assert.deepEqual(used(tokenizer.tokenize('a[MASK]b')), [CLS, 1037, 103, 1038, SEP]);
+  });
+
+  it('splits added tokens through the fallback when the file lists none', async (t) => {
+    const staged = await stageTokenizer(t, { postProcessor: false });
+    assert.deepEqual(Array.from(staged.tokenize('a [CLS] b').input_ids.slice(0, 5)), [5, 2, 5, 3, 6]);
   });
 
   it('splits Han per character and keeps kana as one word', () => {

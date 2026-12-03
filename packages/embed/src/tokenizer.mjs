@@ -130,11 +130,11 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// PreTrainedTokenizer.tokenize splits on every added/special token before the basic
-// tokenizer runs, and passes each one through by id. Without this, a source line that
-// quotes `[CLS]` or `[SEP]` (this repository's own comments do) became `[`, `cls`, `]`
-// instead of the single id the reference produces.
-function splitSpecialTokens(text, pattern, ids) {
+// PreTrainedTokenizer.tokenize splits on every added token before the basic tokenizer
+// runs, and passes each one through by id. Without this, a source line that quotes
+// `[CLS]` or `[SEP]` (this repository's own comments do) became `[`, `cls`, `]` instead
+// of the single id the reference produces.
+function splitAddedTokens(text, pattern, ids) {
   const parts = [];
   let last = 0;
   for (const match of text.matchAll(pattern)) {
@@ -175,22 +175,22 @@ export function createTokenizer(modelDir) {
   // added-token map, not only the special ones), so the file's list is the source of
   // truth. A tokenizer.json without one still needs the BERT names it wraps sequences
   // in; those ids come from the same places as the endpoints above.
-  const specialIds = new Map();
+  const addedTokenIds = new Map();
   for (const token of cfg.added_tokens ?? []) {
-    if (typeof token?.content === 'string' && Number.isInteger(token.id)) specialIds.set(token.content, token.id);
+    if (typeof token?.content === 'string' && Number.isInteger(token.id)) addedTokenIds.set(token.content, token.id);
   }
   for (const [name, id] of [['[PAD]', padId], ['[UNK]', unkId], ['[CLS]', clsId], ['[SEP]', sepId]]) {
-    if (!specialIds.has(name) && Number.isInteger(id)) specialIds.set(name, id);
+    if (!addedTokenIds.has(name) && Number.isInteger(id)) addedTokenIds.set(name, id);
   }
-  if (!specialIds.has('[MASK]') && Number.isInteger(vocabMap['[MASK]'])) specialIds.set('[MASK]', vocabMap['[MASK]']);
-  const specialPattern = new RegExp(
-    `(${[...specialIds.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')})`,
+  if (!addedTokenIds.has('[MASK]') && Number.isInteger(vocabMap['[MASK]'])) addedTokenIds.set('[MASK]', vocabMap['[MASK]']);
+  const addedTokenPattern = new RegExp(
+    `(${[...addedTokenIds.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')})`,
     'g',
   );
 
   function tokenize(text) {
     const content = [];
-    for (const part of splitSpecialTokens(String(text ?? ''), specialPattern, specialIds)) {
+    for (const part of splitAddedTokens(String(text ?? ''), addedTokenPattern, addedTokenIds)) {
       if (part.id !== null) {
         content.push(part.id);
         continue;

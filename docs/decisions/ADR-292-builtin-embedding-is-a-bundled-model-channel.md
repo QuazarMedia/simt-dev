@@ -1,5 +1,5 @@
 ---
-simt-affects: ["packages/embed/package.json", "src/index/embed-builtin.mjs", "src/index/store.mjs", "src/index/map.mjs", "src/local/client.mjs", "docs/guides/retrieval.md", "docs/guides/workspace-shapes.md", "CHANGELOG.md"]
+simt-affects: ["packages/embed/package.json", "src/index/embed-builtin.mjs", "src/index/store.mjs", "src/index/map.mjs", "src/index/persist.mjs", "src/local/client.mjs", "src/local/config.mjs", "src/commands/local.mjs", "src/commands/repoindex.mjs", "scripts/qualify-retrieval.mjs", "docs/guides/retrieval.md", "docs/guides/workspace-shapes.md", "CHANGELOG.md"]
 simt-supersedes: []
 ---
 # ADR-292 — builtin embedding is a bundled model channel, and the shipped build says when it is absent
@@ -30,10 +30,11 @@ at the time, with zero vectors that the index cached as answers.
    current size.
 
 2. **An absent adapter is reported, never substituted.** Every call answers `null` (or a
-   build state of `unavailable`) with the reason, the index writes no vector, `simt local
-   doctor` reports `unavailable` with a remedy that names the install and the HTTP
-   alternative, and a manifest naming a model this build does not bundle is refused by name.
-   A zero vector is not an answer and must never satisfy the embedding cache.
+   build state of `unavailable`) with the reason and its cause, the index writes no vector,
+   `simt index --embed` fails with that reason and a remedy chosen for the cause, `simt local
+   doctor` reports `unavailable` with the same remedy, and a manifest naming a model this
+   build does not bundle is refused by name. A zero vector is not an answer and must never
+   satisfy the embedding cache.
 
 3. **The model's configuration is the model's identity.** Special-token ids, truncation
    length and vocabulary come from `tokenizer.json`; `config.json` supplies the hidden size.

@@ -9,6 +9,9 @@
 
 let ready = null;
 let loadError = null;
+// Why the load failed, so a caller can choose the remedy the cause needs instead of
+// telling a manifest with a model-name typo to install an adapter it already has.
+let loadCause = null;
 let loadedModelDir = null;
 let loading = null;
 let generation = 0;
@@ -36,11 +39,13 @@ async function resolveModelDir(model) {
     // model than the manifest names would stamp the wrong identity on real vectors.
     if (declared && model && declared !== model) {
       loadError = `unknown builtin model "${model}"; this build bundles "${declared}"`;
+      loadCause = 'unknown-model';
       return null;
     }
     return adapter?.MODEL_DIR ?? null;
   } catch (err) {
     loadError = err?.message ?? String(err);
+    loadCause = 'adapter';
     return null;
   }
 }
@@ -56,6 +61,7 @@ async function loadSession(modelDir, generationAtStart) {
     if (generationAtStart === generation) {
       ready = null;
       loadError = err?.message ?? String(err);
+      loadCause = 'load-failed';
     }
     return null;
   }
@@ -67,6 +73,7 @@ async function loadSession(modelDir, generationAtStart) {
   }
   ready = next;
   loadError = null;
+  loadCause = null;
   return ready;
 }
 
@@ -120,7 +127,7 @@ export async function embedBuiltinBatch(model, texts) {
  * real inference so an adapter that loads but cannot run is not reported ready.
  *
  * @param {string} model Model name; compared with the adapter's MODEL_NAME.
- * @returns {Promise<{ok: boolean, model: string, dimensions: number|null, error: string|null}>}
+ * @returns {Promise<{ok: boolean, model: string, dimensions: number|null, error: string|null, cause: string|null}>}
  */
 export async function probeBuiltinEmbed(model) {
   const vector = await embedBuiltin(model, 'ping');
@@ -130,14 +137,15 @@ export async function probeBuiltinEmbed(model) {
       model,
       dimensions: null,
       error: loadError ?? 'the @simt-dev/embed adapter is not installed',
+      cause: loadCause,
     };
   }
-  return { ok: true, model, dimensions: vector.length, error: null };
+  return { ok: true, model, dimensions: vector.length, error: null, cause: null };
 }
 
-/** Why the last load failed, or null. Read by the index command's failure and the doctor. */
-export function builtinEmbedError() {
-  return loadError;
+/** Why the last load failed and what kind of failure it was, for the index and doctor. */
+export function builtinEmbedFailure() {
+  return { error: loadError, cause: loadCause };
 }
 
 /**
@@ -149,6 +157,7 @@ export function resetBuiltinEmbedder() {
   generation += 1;
   ready = null;
   loadError = null;
+  loadCause = null;
   loadedModelDir = null;
   loading = null;
   if (typeof previous?.release !== 'function') return Promise.resolve();

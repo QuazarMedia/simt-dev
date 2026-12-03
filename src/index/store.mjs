@@ -15,7 +15,7 @@ import { readManifest } from '../projection/manifest.mjs';
 import { readLocalConfig } from '../local/config.mjs';
 import { executionAllowed, trustPolicy } from '../trust/policy.mjs';
 import { localEmbed } from '../local/client.mjs';
-import { builtinEmbedError, embedBuiltinBatch } from './embed-builtin.mjs';
+import { builtinEmbedFailure, embedBuiltinBatch } from './embed-builtin.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { sourceLineFacts } from './source-lines.mjs';
 import { blobSizes, blobTexts } from './blobs.mjs';
@@ -434,6 +434,7 @@ export async function reindex(root, opts = {}) {
     embeddings: counts.embeddings ?? 0,
     embedState: embedBuild.state,
     embedError: embedBuild.error ?? null,
+    embedCause: embedBuild.cause ?? null,
     embedBasis: embedBuild.basis ?? null,
     ...(persistResult?.learning ? { learning: persistResult.learning } : {}),
     parsers: adapter.state,
@@ -545,17 +546,20 @@ async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRe
       // reported as unavailable rather than answered with zero vectors, which the cache
       // cannot tell from a real embedding.
       vectors = await embedBuiltinBatch(localCfg.embed.model, inputs);
-      if (!vectors) return { state: 'unavailable', rows: [], basis: null, error: builtinEmbedError() };
+      if (!vectors) {
+        const failure = builtinEmbedFailure();
+        return { state: 'unavailable', rows: [], basis: null, error: failure.error, cause: failure.cause };
+      }
     } else {
       // HTTP mode (default): OpenAI-compatible server endpoint.
       const res = await localEmbed(localCfg.embed, { input: inputs, allowRemote, fetchImpl });
-      if (!res.ok) return { state: 'failed', rows, basis };
+      if (!res.ok) return { state: 'failed', rows, basis, error: res.error ?? 'the embedding endpoint did not answer' };
       vectors = res.embeddings;
       basis = res.basis ?? basis;
     }
 
     if (vectors.length !== slice.length) {
-      return { state: 'failed', rows, basis };
+      return { state: 'failed', rows, basis, error: 'the embedding endpoint returned a different number of vectors' };
     }
     for (let j = 0; j < slice.length; j += 1) {
       const vec = vectors[j];

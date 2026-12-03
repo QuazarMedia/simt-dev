@@ -3,11 +3,12 @@
 // rows (ADR-089).
 
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
-import { CLI, MANIFEST_FILE } from '../name.mjs';
+import { CLI } from '../name.mjs';
 import { SQLITE_FILE, reindex } from '../index/store.mjs';
 import { isModernRetrieval, retrievalMode } from '../index/retrieval-mode.mjs';
 import { openIndex } from '../index/open.mjs';
 import { commandRoot } from '../repo-root.mjs';
+import { embedRemedy } from '../local/config.mjs';
 import { git } from '../sys/git.mjs';
 
 export async function indexCommand(args, flags) {
@@ -112,7 +113,7 @@ export async function indexCommand(args, flags) {
     result.embedState === 'unavailable'
       ? {
         error: `--embed asked for the builtin model but it did not load (${result.embedError ?? 'unknown error'})`,
-        remedy: `install @simt-dev/embed beside simt-dev, or set \`local.embed.url\` for an HTTP endpoint in ${MANIFEST_FILE}, then rerun: ${CLI} index --embed`,
+        remedy: `${embedRemedy(result.embedCause)}, then rerun: ${CLI} index --embed`,
       }
       : null;
   if (isJson(flags)) {
@@ -140,7 +141,7 @@ export async function indexCommand(args, flags) {
     lines.push('note     index.parsers was not run: the trust policy does not permit it; `simt check` names the reason');
   }
   if (result.embedState === 'failed') {
-    lines.push('note     --embed failed; the vectors already stored are unchanged');
+    lines.push(`note     --embed failed (${result.embedError ?? 'no reason given'}); the vectors already stored are unchanged`);
   }
   if (result.learning) {
     const l = result.learning;

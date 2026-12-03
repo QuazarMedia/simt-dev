@@ -101,6 +101,13 @@ describe('tokenizer: normalisation', () => {
     assert.deepEqual(used(tokenizer.tokenize('x!==null')), [CLS, 1060, 999, 1027, 1027, 19701, SEP]);
   });
 
+  it('splits Han per character and keeps kana as one word', () => {
+    // BertTokenizer._is_chinese_char covers Han only; kana reach WordPiece as a word,
+    // so the second piece is a continuation rather than its own character.
+    assert.deepEqual(used(tokenizer.tokenize('日本')), [CLS, 1864, 1876, SEP]);
+    assert.deepEqual(used(tokenizer.tokenize('あい')), [CLS, 1646, 30173, SEP]);
+  });
+
   it('keeps an ASCII path whole and splits only its punctuation', () => {
     const ids = used(tokenizer.tokenize('src/index/store.mjs'));
     assert.equal(ids[0], CLS);

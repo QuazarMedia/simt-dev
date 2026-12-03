@@ -225,6 +225,17 @@ describe('index: builtin availability', () => {
     }
   });
 
+  it('points a model-name typo at the model, not at the adapter', async () => {
+    const root = await stageRepo({ local: { embed: { model: 'nomic-embed-code' } } });
+    const result = await capture(() => indexCommand([], { root, embed: true }));
+    const printed = `${result.stdout}${result.stderr}`;
+    assert.equal(result.code, 1);
+    assert.match(printed, /unknown builtin model "nomic-embed-code"/);
+    assert.match(printed, /simt-embed-v1-int8/);
+    assert.match(printed, /local\.embed\.model/);
+    assert.doesNotMatch(printed, /install @simt-dev\/embed/);
+  });
+
   it('treats a stored zero vector as missing instead of cached', async () => {
     const root = await stageRepo({ local: { embed: { model: MODEL } } });
     const first = await reindex(root, { embed: true });

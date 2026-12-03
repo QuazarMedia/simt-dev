@@ -14,16 +14,18 @@ const MARK = /\p{M}/u;
 const CONTROL = /\p{C}/u;
 const PUNCTUATION = /\p{P}/u;
 
+// BertTokenizer._is_chinese_char: Han ranges only. Kana and Hangul are not CJK to the
+// reference tokenizer, so they stay in one word and WordPiece answers [UNK] for the run.
+const CJK = /[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF\u{20000}-\u{2A6DF}\u{2A700}-\u{2B73F}\u{2B740}-\u{2B81F}\u{2B920}-\u{2CEAF}\u{2F800}-\u{2FA1F}]/u;
+
 function isCJK(cp) {
-  return (cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0x3400 && cp <= 0x4dbf)
-    || (cp >= 0x20000 && cp <= 0x2a6df) || (cp >= 0x3000 && cp <= 0x30ff)
-    || (cp >= 0xac00 && cp <= 0xd7af);
+  return CJK.test(String.fromCodePoint(cp));
 }
 
 // BertTokenizer._is_punctuation: the ASCII symbol ranges are punctuation even though
-// Unicode files `$ + < = > ^ ` | ~` under S*, not P*. Left inside the word they became a
-// continuation piece (`a`,`##=`,`##b`), so operator-dense code tokenized as fragments
-// instead of the tokens the model was trained on.
+// Unicode classes them as symbols (S*) rather than punctuation (P*). Left inside the
+// word they became a continuation piece (`a`, `##=`, `##b`), so operator-dense code
+// tokenized as fragments instead of the tokens the model was trained on.
 function isPunctuation(ch) {
   const cp = ch.codePointAt(0);
   if ((cp >= 33 && cp <= 47) || (cp >= 58 && cp <= 64) || (cp >= 91 && cp <= 96) || (cp >= 123 && cp <= 126)) return true;

@@ -18,6 +18,18 @@ import { EXIT, fail } from '../output/index.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
 import { readManifest } from '../projection/manifest.mjs';
 
+/**
+ * The remedy for an unavailable builtin channel, chosen by cause: a refused model name
+ * wants the name fixed, and everything else wants the adapter or a URL. One sentence,
+ * because `simt index` and `simt local doctor` must not drift apart.
+ */
+export function embedRemedy(cause) {
+  if (cause === 'unknown-model') {
+    return `set \`local.embed.model\` in ${MANIFEST_FILE} to the model the error names`;
+  }
+  return `install @simt-dev/embed beside simt-dev, or set \`local.embed.url\` for an HTTP endpoint in ${MANIFEST_FILE}`;
+}
+
 /** Default per-request timeout for local model probes and requests, in milliseconds. */
 export const DEFAULT_LOCAL_TIMEOUT_MS = 5000;
 

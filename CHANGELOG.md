@@ -33,7 +33,7 @@ All notable changes to this package are recorded here. The format follows
 
 - Retrieval v4/v5 fixes: decoupled the GAM fallback cliff, isolated R09 preload, wired qualification suite v5, and broke a circular `V4_METADATA` initialization.
 - Git test fixtures (`test/fixture.mjs`, `test/isolate.mjs`) strip inherited `GIT_DIR`/`GIT_WORK_TREE` selectors and require `ensureGit` to create repository-local ownership rather than adopting an ancestor repository (`ADR-031`).
-- Builtin embeddings: `[CLS]`/`[SEP]` resolved as the ids of the tokens named "101"/"102", accented text tokenized to `[UNK]`, an unavailable adapter stored zero vectors the cache accepted as answers, `simt local doctor` reported builtin mode as an unreachable server, and `map --recall` reported an empty dense arm as a +0.0 delta (`ADR-292`).
+- Builtin embeddings: `[CLS]`/`[SEP]` resolved as the ids of the tokens named "101"/"102", accented text tokenized to `[UNK]`, an unavailable adapter stored zero vectors the cache accepted as answers, `simt local doctor` reported builtin mode as an unreachable server, and `map --recall` reported an empty dense arm as a +0.0 delta (`ADR-292`). `simt index --embed` now exits 1 with the cause and a remedy when the builtin model cannot load, and a model name this build does not bundle is named as such rather than reported as a missing adapter.
 
 ## [0.15.0] — 2026-11-29
 

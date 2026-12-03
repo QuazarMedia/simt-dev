@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { probeLocal } from '../local/client.mjs';
+import { embedRemedy } from '../local/config.mjs';
 import { commandRoot } from '../repo-root.mjs';
 
 function formatRoleLine(role, report) {
@@ -54,7 +55,7 @@ function remedyFor(result) {
     return `fix the \`local\` configuration in ${MANIFEST_FILE}`;
   }
   if (result.status === 'unavailable') {
-    return `the builtin embed model did not load: install @simt-dev/embed beside simt-dev, or set \`local.embed.url\` for an HTTP endpoint in ${MANIFEST_FILE}, then rerun: ${CLI} local doctor`;
+    return `the builtin embed model did not load: ${embedRemedy(result.cause)}, then rerun: ${CLI} local doctor`;
   }
   if (result.status === 'unreachable') {
     if ([result.chat, result.embed].some(isAuthFailure)) {

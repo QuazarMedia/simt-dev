@@ -432,6 +432,7 @@ export async function probeLocal(
         models: [],
         dimensions: builtin.dimensions,
         error: builtin.ok ? null : builtin.error,
+        cause: builtin.cause ?? null,
       };
     } else {
       const modelsRes = await localModels(config.embed, { allowRemote, fetchImpl });

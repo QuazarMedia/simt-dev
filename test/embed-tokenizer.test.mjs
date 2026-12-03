@@ -19,12 +19,12 @@ const tokenizer = createTokenizer(MODEL_DIR);
 
 const PAD = 0;
 
-async function stageTokenizer(t, { postProcessor = true } = {}) {
+async function stageTokenizer(t, { postProcessor = true, maxLength = 8, extraVocab = {} } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'simt-tokenizer-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const config = {
     version: '1.0',
-    truncation: { max_length: 8 },
+    truncation: { max_length: maxLength },
     padding: { pad_id: PAD },
     normalizer: { lowercase: true, strip_accents: null, handle_chinese_chars: true, clean_text: true },
     model: {
@@ -32,7 +32,7 @@ async function stageTokenizer(t, { postProcessor = true } = {}) {
       unk_token: '[UNK]',
       continuing_subword_prefix: '##',
       max_input_chars_per_word: 100,
-      vocab: { '[PAD]': PAD, '[UNK]': 1, a: 2, b: 3, '[CLS]': 5, '[SEP]': 6 },
+      vocab: { '[PAD]': PAD, '[UNK]': 1, a: 2, b: 3, '[CLS]': 5, '[SEP]': 6, ...extraVocab },
     },
     ...(postProcessor
       ? { post_processor: { type: 'TemplateProcessing', special_tokens: { '[CLS]': { ids: [5] }, '[SEP]': { ids: [6] } } } }
@@ -134,6 +134,16 @@ describe('tokenizer: normalisation', () => {
 
   it('emits [UNK] for a word longer than max_input_chars_per_word', () => {
     assert.deepEqual(used(tokenizer.tokenize('a'.repeat(101))), [CLS, 100, SEP]);
+  });
+
+  it('counts and slices astral characters as code points in WordPiece', async (t) => {
+    const letter = '𐐨';
+    const staged = await stageTokenizer(t, {
+      maxLength: 128,
+      extraVocab: { [letter]: 7, [`##${letter}`]: 8 },
+    });
+    assert.deepEqual(used(staged.tokenize(letter.repeat(100))), [5, 7, ...Array(99).fill(8), 6]);
+    assert.deepEqual(used(staged.tokenize(letter.repeat(101))), [5, 1, 6]);
   });
 });
 

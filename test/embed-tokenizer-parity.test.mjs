@@ -1,5 +1,5 @@
-// Broader tokenizer parity: every case is real content from this repository, encoded by
-// Hugging Face's reference BertTokenizer (slow) with the bundled model's own vocabulary.
+// Source samples and edge cases encoded by the slow reference BertTokenizer
+// with the bundled model's own vocabulary.
 // `cases` are short lines; `full` carries the max-length shape for padding, the exact
 // fit/truncate boundary, and inputs past the window. The fixture is a snapshot - it
 // does not follow later edits to the sampled files - so a tokenizer change is checked
@@ -15,16 +15,19 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { createTokenizer } from '../packages/embed/src/tokenizer.mjs';
-import { CLS_ID as CLS, SEP_ID as SEP, usedIds } from './fixture.mjs';
+import { CLS_ID as CLS, SEP_ID as SEP } from './fixture.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MODEL_DIR = resolve(HERE, '..', 'packages', 'embed', 'models', 'simt-embed-v1-int8');
 const FIXTURE = JSON.parse(readFileSync(join(HERE, 'fixtures', 'embed-tokenizer-parity.json'), 'utf8'));
 const tokenizer = createTokenizer(MODEL_DIR);
+const TENSORS = ['input_ids', 'attention_mask', 'token_type_ids'];
 
 describe('tokenizer parity with the reference BertTokenizer', () => {
   it('is a reference snapshot for this model and this truncation length', () => {
     assert.match(FIXTURE.reference.tokenizer, /^transformers\.BertTokenizer/);
+    assert.equal(FIXTURE.reference.transformers, '4.44.2');
+    assert.equal(FIXTURE.reference.unicode_version, '13.0.0');
     assert.equal(FIXTURE.reference.do_lower_case, true);
     assert.equal(FIXTURE.reference.strip_accents, true);
     assert.ok(FIXTURE.cases.length >= 200, `expected a broad fixture, got ${FIXTURE.cases.length}`);
@@ -43,9 +46,9 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
     const paddingLengths = new Set();
     let truncated = 0;
     let boundaries = 0;
-    for (const { text, kind, input_ids: ids, attention_mask: mask, untruncated_tokens: before } of full) {
+    for (const entry of full) {
+      const { text, kind, untruncated_tokens: before } = entry;
       const result = tokenizer.tokenize(text);
-      const gotIds = Array.from(result.input_ids);
       const gotMask = Array.from(result.attention_mask);
       const used = gotMask.reduce((sum, bit) => sum + bit, 0);
       const expectedKind = before > window ? 'truncation' : before === window ? 'boundary' : 'padding';
@@ -63,15 +66,13 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
         if (used !== before) mismatches.push({ text, why: `expected ${before} tokens, got ${used}` });
         if (firstPad !== before) mismatches.push({ text, why: `first pad at ${firstPad}, expected ${before}` });
       }
-      const idAt = gotIds.findIndex((id, index) => id !== ids[index]);
-      if (gotIds.length !== ids.length || idAt !== -1) {
-        const at = idAt === -1 ? gotIds.length : idAt;
-        mismatches.push({ text, why: `input_ids[${at}] ${gotIds[at] ?? 'end'} != ${ids[at] ?? 'end'}` });
-      }
-      const maskAt = gotMask.findIndex((bit, index) => bit !== mask[index]);
-      if (gotMask.length !== mask.length || maskAt !== -1) {
-        const at = maskAt === -1 ? gotMask.length : maskAt;
-        mismatches.push({ text, why: `attention_mask[${at}] ${gotMask[at] ?? 'end'} != ${mask[at] ?? 'end'}` });
+      for (const field of TENSORS) {
+        const actual = result[field];
+        const expected = entry[field];
+        const at = actual.findIndex((value, index) => value !== expected[index]);
+        if (actual.length !== expected.length || at !== -1) {
+          mismatches.push({ text, why: `${field} differs at ${at === -1 ? actual.length : at}` });
+        }
       }
     }
     assert.ok(truncated >= 3, `fixture must contain inputs past the window, got ${truncated}`);
@@ -82,10 +83,16 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
 
   it('tokenizes every sampled source line exactly as the reference does', () => {
     const mismatches = [];
-    for (const { text, ids } of FIXTURE.cases) {
-      const got = usedIds(tokenizer.tokenize(text));
-      if (got.length !== ids.length || got.some((id, index) => id !== ids[index])) {
-        mismatches.push({ text, expected: ids, got });
+    for (const { text, ids, attention_mask: mask, token_type_ids: types } of FIXTURE.cases) {
+      const result = tokenizer.tokenize(text);
+      const pad = tokenizer.maxLength - ids.length;
+      const zeros = Array(pad).fill(0);
+      const expected = { input_ids: [...ids, ...zeros], attention_mask: [...mask, ...zeros], token_type_ids: [...types, ...zeros] };
+      for (const field of TENSORS) {
+        if (result[field].length !== expected[field].length
+            || result[field].some((value, index) => value !== expected[field][index])) {
+          mismatches.push({ text, field, expected: expected[field], got: Array.from(result[field]) });
+        }
       }
     }
     assert.deepEqual(
@@ -93,5 +100,12 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
       [],
       `${mismatches.length} of ${FIXTURE.cases.length} lines diverge from the reference`,
     );
+  });
+
+  it('matches every tensor on Unicode, operator and added-token boundaries', () => {
+    for (const entry of FIXTURE.edge_cases) {
+      const got = tokenizer.tokenize(entry.text);
+      for (const field of TENSORS) assert.deepEqual(Array.from(got[field]), entry[field], `${entry.name} ${field}`);
+    }
   });
 });

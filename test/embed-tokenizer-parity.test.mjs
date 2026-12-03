@@ -1,7 +1,7 @@
 // Broader tokenizer parity: every case is real content from this repository, encoded by
 // Hugging Face's reference BertTokenizer (slow) with the bundled model's own vocabulary.
-// `cases` are short lines; `padded` carries the full max-length shape for padding, the
-// exact fit/truncate boundary, and inputs past the window. The fixture is a snapshot - it
+// `cases` are short lines; `full` carries the max-length shape for padding, the exact
+// fit/truncate boundary, and inputs past the window. The fixture is a snapshot - it
 // does not follow later edits to the sampled files - so a tokenizer change is checked
 // against the reference, not only against the golden ids already thought of.
 //
@@ -36,14 +36,14 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
   });
 
   it('pads short inputs and truncates long ones exactly as the reference does', () => {
-    const padded = FIXTURE.padded;
-    assert.ok(Array.isArray(padded) && padded.length >= 10, `expected padded cases, got ${padded?.length}`);
+    const full = FIXTURE.full;
+    assert.ok(Array.isArray(full) && full.length >= 10, `expected full-shape cases, got ${full?.length}`);
     const window = FIXTURE.reference.max_length;
     const mismatches = [];
     const paddingLengths = new Set();
     let truncated = 0;
     let boundaries = 0;
-    for (const { text, kind, input_ids: ids, attention_mask: mask, untruncated_tokens: before } of padded) {
+    for (const { text, kind, input_ids: ids, attention_mask: mask, untruncated_tokens: before } of full) {
       const result = tokenizer.tokenize(text);
       const gotIds = Array.from(result.input_ids);
       const gotMask = Array.from(result.attention_mask);
@@ -77,7 +77,7 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
     assert.ok(truncated >= 3, `fixture must contain inputs past the window, got ${truncated}`);
     assert.ok(boundaries >= 1, `fixture must contain a window of exactly ${window} tokens, got ${boundaries}`);
     assert.ok(paddingLengths.size >= 2, `padding must be checked at more than one offset, got ${[...paddingLengths]}`);
-    assert.deepEqual(mismatches.slice(0, 5), [], `${mismatches.length} padded cases diverge from the reference`);
+    assert.deepEqual(mismatches.slice(0, 5), [], `${mismatches.length} full-shape cases diverge from the reference`);
   });
 
   it('tokenizes every sampled source line exactly as the reference does', () => {

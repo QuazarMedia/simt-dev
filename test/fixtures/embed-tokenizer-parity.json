@@ -9,9 +9,9 @@
   "strip_accents": true,
   "max_length": 128,
   "ids": "cases: input_ids including [CLS] and [SEP], padding trimmed",
-  "padded": "padded: max_length input_ids and attention_mask with padding='max_length'; kind is truncation, boundary or padding",
+  "full": "full: max_length input_ids and attention_mask with padding='max_length'; kind is truncation, boundary or padding",
   "sampling": "every 7th non-empty line, first 25 distinct lines per file",
-  "padded_selection": "3 distinct sampled lines of 4-8, 12-20 and 28-60 reference tokens, then the first consecutive-line window of exactly max_length tokens",
+  "full_selection": "3 distinct sampled lines of 4-8, 12-20 and 28-60 reference tokens, then the first window of exactly max_length tokens, then up to 2 windows per file past max_length (cap 12)",
   "windows": "consecutive non-empty lines joined with a newline until past max_length, first 2 per file, cap 12",
   "source_commit": "94e2b4fb845bda04aca3c8945d2dc0ec84a956de",
   "files": [
@@ -6120,7 +6120,7 @@
    ]
   }
  ],
- "padded": [
+ "full": [
   {
    "text": "  SQLITE_FILE,",
    "kind": "padding",

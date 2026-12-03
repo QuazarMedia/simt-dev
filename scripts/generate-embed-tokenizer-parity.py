@@ -20,13 +20,13 @@ The reference is the *slow* Python tokenizer, the implementation whose rules the
 tokenizer mirrors. The vocabulary is the bundled model's own `model.vocab`, written back
 to a vocab file in id order so the reference reads exactly the ids the model uses.
 
-`cases` are short single lines with the padding trimmed. `padded` is the full shape: three
-sampled lines of increasing length in distinct token bands (padding visible at different
-offsets), one window of exactly max_length tokens (the fit/truncate boundary), and
-multi-line windows built from consecutive non-empty lines until the input is past the
-window (truncation visible). Each is encoded with `padding='max_length'` so `input_ids`
-and `attention_mask` both have max_length entries, and carries `kind` (`truncation`,
-`boundary` or `padding`) so the fixture says what it exercises.
+`cases` are short single lines with the padding trimmed. `full` holds the max-length
+shape: three sampled lines of increasing length in distinct token bands (padding visible
+at different offsets), one window of exactly max_length tokens (the fit/truncate
+boundary), and multi-line windows built from consecutive non-empty lines until the input
+is past the window (truncation visible). Each is encoded with `padding='max_length'` so
+`input_ids` and `attention_mask` both have max_length entries, and carries `kind`
+(`truncation`, `boundary` or `padding`) so the fixture says what it exercises.
 """
 
 import argparse
@@ -90,7 +90,7 @@ def untruncated(tokenizer, text):
     return len(tokenizer(text, truncation=False, padding=False)["input_ids"])
 
 
-def padded_case(tokenizer, text, before=None):
+def full_case(tokenizer, text, before=None):
     before = untruncated(tokenizer, text) if before is None else before
     encoded = tokenizer(text, truncation=True, max_length=MAX_LENGTH, padding="max_length")
     if before > MAX_LENGTH:
@@ -108,23 +108,32 @@ def padded_case(tokenizer, text, before=None):
     }
 
 
-def boundary_window(tokenizer, text, starts=200):
-    """The first consecutive-line window with exactly max_length reference tokens: 128
-    fits and 129 truncates, so the boundary is pinned from both sides."""
+def walk_windows(tokenizer, text):
+    """(start line, end line, text, reference token count) for every run of consecutive
+    non-empty lines, extended until it passes the window."""
     lines = [line for line in text.splitlines() if line.strip()]
-    for start in range(min(len(lines), starts)):
+    for start in range(len(lines)):
         chunk = ""
         for index in range(start, len(lines)):
             chunk = lines[index] if not chunk else f"{chunk}\n{lines[index]}"
             count = untruncated(tokenizer, chunk)
-            if count == MAX_LENGTH:
-                return chunk, count
+            yield start, index + 1, chunk, count
             if count > MAX_LENGTH:
                 break
+
+
+def boundary_window(tokenizer, text, starts=200):
+    """The first consecutive-line window with exactly max_length reference tokens: 128
+    fits and 129 truncates, so the boundary is pinned from both sides."""
+    for start, _, chunk, count in walk_windows(tokenizer, text):
+        if start >= starts:
+            return None, None
+        if count == MAX_LENGTH:
+            return chunk, count
     return None, None
 
 
-def short_padded(tokenizer, cases):
+def padding_lines(tokenizer, cases):
     """Three distinct sampled lines in increasing token bands: padding after one token is
     not evidence that the pad boundary is right."""
     chosen = []
@@ -140,23 +149,17 @@ def short_padded(tokenizer, cases):
 
 
 def long_windows(tokenizer, text, take):
-    """Real content past the window: consecutive non-empty lines joined until the input
-    exceeds max_length. Returns (text, reference token count) so the caller does not
-    encode the same window again."""
-    lines = [line for line in text.splitlines() if line.strip()]
+    """Real content past the window, one per starting line, skipping runs that begin
+    inside the previous window. Returns (text, reference token count)."""
     windows = []
-    start = 0
-    while start < len(lines) and len(windows) < take:
-        chunk = ""
-        index = start
-        while index < len(lines):
-            chunk = lines[index] if not chunk else f"{chunk}\n{lines[index]}"
-            index += 1
-            count = untruncated(tokenizer, chunk)
-            if count > MAX_LENGTH:
-                windows.append((chunk, count))
-                break
-        start = index
+    next_start = 0
+    for start, end, chunk, count in walk_windows(tokenizer, text):
+        if start < next_start or count <= MAX_LENGTH:
+            continue
+        windows.append((chunk, count))
+        next_start = end
+        if len(windows) >= take:
+            break
     return windows
 
 
@@ -208,10 +211,10 @@ def main():
         boundary = boundary_window(tokenizer, read_at(root, commit, rel))
         if boundary[0] is not None:
             break
-    padded = [padded_case(tokenizer, text) for text in short_padded(tokenizer, cases)]
+    full = [full_case(tokenizer, text) for text in padding_lines(tokenizer, cases)]
     if boundary[0] is not None:
-        padded.append(padded_case(tokenizer, boundary[0], boundary[1]))
-    padded += [padded_case(tokenizer, text, count) for text, count in windows]
+        full.append(full_case(tokenizer, boundary[0], boundary[1]))
+    full += [full_case(tokenizer, text, count) for text, count in windows]
 
     payload = {
         "reference": {
@@ -224,18 +227,18 @@ def main():
             "strip_accents": True,
             "max_length": MAX_LENGTH,
             "ids": "cases: input_ids including [CLS] and [SEP], padding trimmed",
-            "padded": "padded: max_length input_ids and attention_mask with padding='max_length'; kind is truncation, boundary or padding",
+            "full": "full: max_length input_ids and attention_mask with padding='max_length'; kind is truncation, boundary or padding",
             "sampling": "every 7th non-empty line, first 25 distinct lines per file",
-            "padded_selection": "3 distinct sampled lines of 4-8, 12-20 and 28-60 reference tokens, then the first consecutive-line window of exactly max_length tokens",
+            "full_selection": "3 distinct sampled lines of 4-8, 12-20 and 28-60 reference tokens, then the first window of exactly max_length tokens, then up to 2 windows per file past max_length (cap 12)",
             "windows": "consecutive non-empty lines joined with a newline until past max_length, first 2 per file, cap 12",
             "source_commit": commit,
             "files": FILES,
         },
         "cases": cases,
-        "padded": padded,
+        "full": full,
     }
     output.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(f"{len(payload['cases'])} cases, {len(padded)} padded -> {output}")
+    print(f"{len(payload['cases'])} cases, {len(full)} full -> {output}")
 
 
 if __name__ == "__main__":

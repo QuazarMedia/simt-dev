@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 
 import { files as tierFiles, GATE } from '../test/tier.mjs';
 
-const CONCURRENCY = 8;
+const CONCURRENCY = 4;
 const files = await tierFiles(GATE);
 
 if (files.length === 0) {

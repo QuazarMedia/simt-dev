@@ -26,7 +26,7 @@
       "test"
     ],
     "commands": {
-      "test": "node scripts/run-tests-parallel.mjs"
+      "test": "npm test"
     },
     "prePushSkipTest": {
       "maxCommits": 5,

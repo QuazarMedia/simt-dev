@@ -37,6 +37,37 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
     }
   });
 
+  it('pads short inputs and truncates long ones exactly as the reference does', () => {
+    const padded = FIXTURE.padded;
+    assert.ok(Array.isArray(padded) && padded.length >= 10, `expected padded cases, got ${padded?.length}`);
+    const window = FIXTURE.reference.max_length;
+    const mismatches = [];
+    let truncated = 0;
+    let padding = 0;
+    for (const { text, input_ids: ids, attention_mask: mask, untruncated_tokens: before } of padded) {
+      const result = tokenizer.tokenize(text);
+      const gotIds = Array.from(result.input_ids);
+      const gotMask = Array.from(result.attention_mask);
+      const used = gotMask.reduce((sum, bit) => sum + bit, 0);
+      if (before > window) {
+        truncated += 1;
+        if (used !== window) mismatches.push({ text, why: `expected a full window, got ${used} tokens` });
+      } else {
+        padding += 1;
+        if (used !== before) mismatches.push({ text, why: `expected ${before} tokens, got ${used}` });
+      }
+      if (gotIds.length !== ids.length || gotIds.some((id, index) => id !== ids[index])) {
+        mismatches.push({ text, why: 'input_ids differ' });
+      }
+      if (gotMask.length !== mask.length || gotMask.some((bit, index) => bit !== mask[index])) {
+        mismatches.push({ text, why: 'attention_mask differs' });
+      }
+    }
+    assert.ok(truncated >= 3, `fixture must contain inputs past the window, got ${truncated}`);
+    assert.ok(padding >= 1, `fixture must contain a padded short input, got ${padding}`);
+    assert.deepEqual(mismatches.slice(0, 5), [], `${mismatches.length} padded cases diverge from the reference`);
+  });
+
   it('tokenizes every sampled source line exactly as the reference does', () => {
     const mismatches = [];
     for (const { text, ids } of FIXTURE.cases) {

@@ -19,6 +19,11 @@ is newer than the commit the fixture records, so reproduce with the same `--comm
 The reference is the *slow* Python tokenizer, the implementation whose rules the mjs
 tokenizer mirrors. The vocabulary is the bundled model's own `model.vocab`, written back
 to a vocab file in id order so the reference reads exactly the ids the model uses.
+
+`cases` are short single lines with the padding trimmed. `padded` is the full shape: the
+first few short lines (padding visible) and multi-line windows built from consecutive
+non-empty lines until the input is past the window (truncation visible), each encoded with
+`padding='max_length'` so `input_ids` and `attention_mask` both have max_length entries.
 """
 
 import argparse
@@ -78,6 +83,39 @@ def reference_tokenizer(root, commit):
         Path(handle.name).unlink(missing_ok=True)
 
 
+def untruncated(tokenizer, text):
+    return len(tokenizer(text, truncation=False, padding=False)["input_ids"])
+
+
+def padded_case(tokenizer, text):
+    encoded = tokenizer(text, truncation=True, max_length=MAX_LENGTH, padding="max_length")
+    return {
+        "text": text,
+        "input_ids": encoded["input_ids"],
+        "attention_mask": encoded["attention_mask"],
+        "untruncated_tokens": untruncated(tokenizer, text),
+    }
+
+
+def long_windows(tokenizer, text, take):
+    """Real content past the window: consecutive non-empty lines joined until the input
+    exceeds max_length."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    windows = []
+    start = 0
+    while start < len(lines) and len(windows) < take:
+        chunk = ""
+        index = start
+        while index < len(lines):
+            chunk = lines[index] if not chunk else f"{chunk}\n{lines[index]}"
+            index += 1
+            if untruncated(tokenizer, chunk) > MAX_LENGTH:
+                windows.append(chunk)
+                break
+        start = index
+    return windows
+
+
 def sample(root, commit, tokenizer):
     cases = []
     seen = set()
@@ -115,6 +153,16 @@ def main():
         sys.exit(f"cannot resolve {args.commit!r} in {root}")
 
     tokenizer = reference_tokenizer(root, commit)
+    cases = sample(root, commit, tokenizer)
+    short = sorted(cases, key=lambda case: len(case["ids"]))[:3]
+    windows = []
+    for rel in FILES:
+        if len(windows) >= 12:
+            break
+        windows.extend(long_windows(tokenizer, read_at(root, commit, rel), 2))
+    padded = [padded_case(tokenizer, text) for text in [case["text"] for case in short]]
+    padded += [padded_case(tokenizer, window) for window in windows[:12]]
+
     payload = {
         "reference": {
             "tokenizer": "transformers.BertTokenizer (slow)",
@@ -125,15 +173,18 @@ def main():
             "do_lower_case": True,
             "strip_accents": True,
             "max_length": MAX_LENGTH,
-            "ids": "input_ids including [CLS] and [SEP], padding trimmed",
+            "ids": "cases: input_ids including [CLS] and [SEP], padding trimmed",
+            "padded": "padded: max_length input_ids and attention_mask with padding='max_length'",
             "sampling": "every 7th non-empty line, first 25 distinct lines per file",
+            "windows": "consecutive non-empty lines joined with a newline until past max_length, first 2 per file",
             "source_commit": commit,
             "files": FILES,
         },
-        "cases": sample(root, commit, tokenizer),
+        "cases": cases,
+        "padded": padded,
     }
     output.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(f"{len(payload['cases'])} cases -> {output}")
+    print(f"{len(payload['cases'])} cases, {len(padded)} padded -> {output}")
 
 
 if __name__ == "__main__":

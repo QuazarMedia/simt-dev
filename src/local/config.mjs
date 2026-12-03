@@ -74,11 +74,44 @@ export function resolveEndpointUrl(baseUrl, endpointPath = '') {
   return cleanPath ? `${baseWithV1}/${cleanPath}` : baseWithV1;
 }
 
+const EMBED_MODES = ['http', 'builtin'];
+
 function parseEndpoint(role, entry, { allowRemote = false } = {}) {
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
     return { endpoint: null, finding: `\`local.${role}\` must be an object with \`url\` and \`model\`` };
   }
 
+  const mode = entry.mode === undefined ? (entry.url !== undefined ? 'http' : 'builtin') : entry.mode;
+  if (!EMBED_MODES.includes(mode)) {
+    return { endpoint: null, finding: `\`local.${role}.mode\` must be one of: ${EMBED_MODES.join(', ')}` };
+  }
+
+  // Builtin mode: simt-dev performs inference in-process using a bundled model file.
+  // No URL, no socket. `model` is a name looked up in the package's models folder
+  // (e.g. `simt-embed-v1-int8` → `<package>/models/simt-embed-v1-int8/`). The `url` field is ignored.
+  if (mode === 'builtin') {
+    const model = typeof entry.model === 'string' ? entry.model.trim() : '';
+    if (!model) {
+      return { endpoint: null, finding: `\`local.${role}.model\` is required for builtin mode (name of the bundled model, e.g. \`simt-embed-v1-int8\`)` };
+    }
+    return {
+      endpoint: {
+        role,
+        mode: 'builtin',
+        model,
+        url: '',
+        baseUrl: '',
+        timeoutMs: DEFAULT_LOCAL_TIMEOUT_MS,
+        apiKey: '',
+        loopback: true,
+        blocked: false,
+      },
+      remoteBlocked: false,
+      finding: null,
+    };
+  }
+
+  // HTTP mode (default): OpenAI-compatible server endpoint.
   const rawUrl = typeof entry.url === 'string' ? entry.url.trim() : '';
   if (!rawUrl) {
     return { endpoint: null, finding: `\`local.${role}.url\` is required` };
@@ -137,6 +170,7 @@ function parseEndpoint(role, entry, { allowRemote = false } = {}) {
     return {
       endpoint: {
         role,
+        mode: 'http',
         url: rawUrl,
         baseUrl,
         model,
@@ -153,6 +187,7 @@ function parseEndpoint(role, entry, { allowRemote = false } = {}) {
   return {
     endpoint: {
       role,
+      mode: 'http',
       url: rawUrl,
       baseUrl,
       model,

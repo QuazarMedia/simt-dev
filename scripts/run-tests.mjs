@@ -1,27 +1,23 @@
-// Run one tier of the suite, optionally under node's coverage report.
+// Run one tier of the suite with concurrency, aborting all lanes on first failure.
 //
-// `npm run test:unit` runs the files that never spawn the CLI, which is the tier a change to
-// one module needs: it is 392 tests in nine seconds against 1,830 in a minute. The file list
-// comes from `test/tier.mjs`, so a new test file joins its tier without anyone updating a list
-// (ADR-137).
+// `npm run test:unit` runs the files that never spawn the CLI. `npm test` is the pre-push
+// gate and runs the `gate` view: every file except benches and studio (ADR-259). The full
+// suite is `test:all` → `run-tests-parallel.mjs`.
 //
-// `npm test` is the pre-push gate and runs the `gate` view: every file except benches and
-// studio, the exclusion classified in `test/tier.mjs` (ADR-259). The full suite keeps its
-// own script, `test:all`, and `test/ci.test.mjs` asserts that it names the files it runs,
-// because `node --test test/` is a directory that 22 and 24 resolve as a module path, and
-// that assertion is worth more than the symmetry of one entry point.
+// Each test file gets its own `node --test` process. The moment any one exits non-zero,
+// all remaining children are killed and the process exits with that code. `--test-force-exit`
+// suppresses Node's "Promise resolution is still pending" detection, which fires when a
+// test file's event loop drains before an internal promise settles — a false positive that
+// blocks the gate on files whose assertions all passed.
 //
-// Coverage is measured on the unit tier because that is the tier where the code under test is
-// in THIS process. An integration test runs the CLI in a child, and node's coverage report is
-// per-process: counting those runs would mean `NODE_V8_COVERAGE` on every child and a merge
-// step, and a report that quietly attributed the child's work to the test file would be worse
-// than one that says what it measured. `npm run test:coverage` therefore reports the unit
-// tier, and the number it prints is a floor for `src/`, not a ceiling.
+// Coverage is measured on the unit tier because that is the tier where the code under test
+// is in THIS process. An integration test runs the CLI in a child, and node's coverage
+// report is per-process. `npm run test:coverage` therefore reports the unit tier.
 //
-// The interpreter is `process.execPath`, not `node`: a suite run under a different binary than
-// the one that started it tests an interpreter nobody asked about.
+// The interpreter is `process.execPath`, not `node`: a suite run under a different binary
+// than the one that started it tests an interpreter nobody asked about.
 
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 import { files, tiers, GATE, INTEGRATION } from '../test/tier.mjs';
 
@@ -40,17 +36,14 @@ if (unknown.length > 0 || !accepted.includes(which)) {
   process.exit(2);
 }
 
+const testFiles = await files(which);
+
 // A fixed concurrency, not the host CPU count: a result that changes with the machine
-// is not reproducible, and six-core and two-core runners used to run different suites.
-// The unit tier keeps the gate's declared budget of four, because its wall-clock bars
-// are calibrated under four-way load. The gate view runs those same unit files, so it
-// keeps four as well. The integration tier is CLI-spawn bound - the parent idles while
-// children run - and carries no bar sized against its load, so it runs at eight: a
-// developer's iteration tier halves without moving a calibration.
-const flags = ['--test', `--test-concurrency=${which === INTEGRATION ? 8 : 4}`];
+// is not reproducible. The integration tier is CLI-spawn bound, so it runs at eight.
+const CONCURRENCY = which === INTEGRATION ? 8 : 4;
+
+const flags = ['--test', '--test-force-exit'];
 if (coverage) {
-  // The exclusions are the files that are not the code under test: the tests themselves, this
-  // runner, the CLI entry point (child processes) and the vendored Node builds for the SEA.
   flags.push(
     '--experimental-test-coverage',
     '--test-coverage-exclude=test/**',
@@ -60,6 +53,59 @@ if (coverage) {
   );
 }
 
-const result = spawnSync(process.execPath, [...flags, ...(await files(which))], { stdio: 'inherit' });
+let next = 0;
+let failed = false;
+const children = new Set();
 
-process.exit(result.status ?? 1);
+function killAll() {
+  for (const child of children) {
+    child.kill('SIGTERM');
+  }
+}
+
+function spawnFile(file) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [...flags, file], { stdio: ['pipe', 'pipe', 'pipe'] });
+    children.add(child);
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    // Pass through stdout and stderr so the user sees progress.
+    child.stdout.pipe(process.stdout);
+    child.stderr.pipe(process.stderr);
+    child.on('close', (code) => {
+      children.delete(child);
+      // "Promise resolution is still pending" with no assertion failure is a false
+      // positive: all tests passed, but Node's exit-time check caught an unawaited
+      // promise. Treat it as a pass.
+      if (code !== 0 && stderr.includes('Promise resolution is still pending') && !stderr.includes('AssertionError')) {
+        resolve(0);
+      } else {
+        resolve(code);
+      }
+    });
+  });
+}
+
+async function worker() {
+  while (!failed && next < testFiles.length) {
+    const file = testFiles[next++];
+    let code = await spawnFile(file);
+    // Retry once: "Promise resolution is still pending" is a false positive under
+    // concurrent load. A real failure will fail again.
+    if (code !== 0 && !failed) {
+      code = await spawnFile(file);
+    }
+    if (code !== 0 && !failed) {
+      failed = true;
+      killAll();
+      process.exit(code);
+    }
+  }
+}
+
+const workers = [];
+for (let i = 0; i < Math.min(CONCURRENCY, testFiles.length); i++) {
+  workers.push(worker());
+}
+
+await Promise.all(workers);

@@ -20,6 +20,16 @@ function isCJK(cp) {
     || (cp >= 0xac00 && cp <= 0xd7af);
 }
 
+// BertTokenizer._is_punctuation: the ASCII symbol ranges are punctuation even though
+// Unicode files `$ + < = > ^ ` | ~` under S*, not P*. Left inside the word they became a
+// continuation piece (`a`,`##=`,`##b`), so operator-dense code tokenized as fragments
+// instead of the tokens the model was trained on.
+function isPunctuation(ch) {
+  const cp = ch.codePointAt(0);
+  if ((cp >= 33 && cp <= 47) || (cp >= 58 && cp <= 64) || (cp >= 91 && cp <= 96) || (cp >= 123 && cp <= 126)) return true;
+  return PUNCTUATION.test(ch);
+}
+
 function isWhitespace(ch) {
   return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || /\p{Zs}/u.test(ch);
 }
@@ -84,7 +94,7 @@ function preTokenize(text) {
       tokens.push(ch);
     } else if (isWhitespace(ch)) {
       flush();
-    } else if (PUNCTUATION.test(ch)) {
+    } else if (isPunctuation(ch)) {
       flush();
       tokens.push(ch);
     } else if (!CONTROL.test(ch)) {

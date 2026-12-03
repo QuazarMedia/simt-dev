@@ -91,6 +91,16 @@ describe('tokenizer: normalisation', () => {
     assert.deepEqual(used(tokenizer.tokenize('Ölçüm')), [CLS, 19330, 24894, SEP]);
   });
 
+  it('splits ASCII symbols as punctuation, not as continuation pieces', () => {
+    // `+ < = > | ~ ^ $` are Unicode symbols, not punctuation; left in the word they
+    // became `##=`-style continuations and the letter after them lost its word start.
+    assert.deepEqual(used(tokenizer.tokenize('a+b')), [CLS, 1037, 1009, 1038, SEP]);
+    assert.deepEqual(used(tokenizer.tokenize('x=1')), [CLS, 1060, 1027, 1015, SEP]);
+    assert.deepEqual(used(tokenizer.tokenize('a===b')), [CLS, 1037, 1027, 1027, 1027, 1038, SEP]);
+    assert.deepEqual(used(tokenizer.tokenize('a||b')), [CLS, 1037, 1064, 1064, 1038, SEP]);
+    assert.deepEqual(used(tokenizer.tokenize('x!==null')), [CLS, 1060, 999, 1027, 1027, 19701, SEP]);
+  });
+
   it('keeps an ASCII path whole and splits only its punctuation', () => {
     const ids = used(tokenizer.tokenize('src/index/store.mjs'));
     assert.equal(ids[0], CLS);

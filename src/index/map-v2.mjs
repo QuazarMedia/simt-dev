@@ -7,7 +7,7 @@ import {
 } from './calibrate.mjs';
 import { applyGamRanker } from './ranker.mjs';
 import { readRankerSupportBatch } from './ranker-guard.mjs';
-import { STAGE1_CAPS, buildV4ChannelRegistry } from './channels.mjs';
+import { STAGE1_CAPS, buildV4ChannelRegistry, guardHistoricalHits } from './channels.mjs';
 import { diversifyRankedList, diversifyXquad } from './diversify.mjs';
 import { applySetCompletion, completeChangeSet } from './change-grammar.mjs';
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
@@ -444,6 +444,12 @@ export async function rankMapV2(root, graph, task, {
       })
       : { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0, mode: 'none' })
     : null;
+  const top1Margin = computeTop1Margin(effectiveLexical);
+  const historical = twoStage
+    ? guardHistoricalHits({
+      exactAnchor, directLexMatch, top1Margin, tier1, lexical: effectiveLexical, commitHits, translationHits, intent,
+    })
+    : { commitHits, translationHits };
   const stemWeight = hasScope ? 1.6 : 0.70;
   let lists;
   let stage1Count = null;
@@ -457,7 +463,7 @@ export async function rankMapV2(root, graph, task, {
       hasScope,
       exactAnchor,
       directLexMatch,
-      top1Margin: computeTop1Margin(effectiveLexical),
+      top1Margin,
       tier1,
       tier2,
       exact,
@@ -468,9 +474,8 @@ export async function rankMapV2(root, graph, task, {
       fileGraph,
       directional,
       directionalHits,
-      commitHits,
+      ...historical,
       commitWalkHits,
-      translationHits,
       codeLsaHits,
       couplingHits: couplingList,
       embeddingHits,
@@ -495,7 +500,7 @@ export async function rankMapV2(root, graph, task, {
         maxPhi: 1.0,
         items: directionalHits,
       },
-      ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
+      ...(historical.commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: historical.commitHits }] : []),
       { id: 'coupling', weight: 0.15, maxPhi: 1.0, items: couplingList },
     ];
     if (embeddingHits.length) {

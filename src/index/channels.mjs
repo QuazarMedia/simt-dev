@@ -4,6 +4,8 @@
 // Later v4 slices register additional channels (translation, commit_walk, dense) here
 // instead of editing the fusion list in map-v2.mjs.
 
+import { isDocPath } from '../brief/kind.mjs';
+
 export const STAGE1_CAPS = Object.freeze({
   bm25f: 200,
   ccae: 80,
@@ -58,6 +60,23 @@ export function createChannelRegistry(initial = []) {
   };
   for (const channel of initial) registry.register(channel);
   return registry;
+}
+
+export function guardHistoricalHits({ exactAnchor, directLexMatch, top1Margin, tier1, lexical, commitHits, translationHits, intent }) {
+  const confident = !exactAnchor && directLexMatch && top1Margin >= 0.30;
+  const [commitHead] = commitHits;
+  const docFromOneCommit = intent !== 'docs' && lexical.length > 0 && !isDocPath(lexical[0].path)
+    && commitHead?.commits?.length === 1 && isDocPath(commitHead.path);
+  if (!confident && !docFromOneCommit) return { commitHits, translationHits: exactAnchor ? [] : translationHits };
+  const corroborated = new Set((exactAnchor ? tier1 : lexical.slice(0, 5)).map(({ path }) => path));
+  // One commit can seed both commit channels. Require current evidence when
+  // that commit's documentation would otherwise displace a code result.
+  const guardDocs = docFromOneCommit && !corroborated.has(commitHead.path);
+  return {
+    translationHits: exactAnchor ? []
+      : confident ? translationHits.filter(({ path }) => corroborated.has(path)) : translationHits,
+    commitHits: commitHits.filter(({ path }) => corroborated.has(path) || (!confident && (!guardDocs || !isDocPath(path)))),
+  };
 }
 
 export const CORE_V4_CHANNELS = Object.freeze([

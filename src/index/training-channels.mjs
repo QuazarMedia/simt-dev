@@ -4,6 +4,7 @@ import {
   fieldQueryTokenRoles, fieldQueryTerms, scoreFieldRows,
 } from './bm25f.mjs';
 import { computeTop1Margin, runCcaeExpansionSync } from './ccae.mjs';
+import { guardHistoricalHits } from './channels.mjs';
 import { buildCodeLsa, prepareCodeLsaBase, queryCodeLsa } from './code-lsa.mjs';
 import { buildCommitFtsRows, isUntangledCommit, scoreCommitRows } from './commit-ir.mjs';
 import { buildCommitCsr, buildCommitGraphRows, runCommitWalk } from './commit-walk.mjs';
@@ -556,6 +557,10 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         : { hits: [], weight: 0 };
 
       const v5Top1Margin = computeTop1Margin(effectiveLexical);
+      const v5History = guardHistoricalHits({
+        exactAnchor, directLexMatch, top1Margin: v5Top1Margin, tier1,
+        lexical: effectiveLexical, commitHits, translationHits, intent,
+      });
       const v5Confident = exactAnchor || (directLexMatch && v5Top1Margin >= 0.30);
       const commitWalkWeight = v5Confident ? 0.25 : 0.65;
       const transWeight = exactAnchor ? 0.0 : (directLexMatch && v5Top1Margin >= 0.30 ? 0.15 : 0.40);
@@ -571,9 +576,9 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         ...(fileGraph.resolver.length ? [{ id: 'resolver', weight: 0.65, items: fileGraph.resolver }] : []),
         ...(fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
         ...(sharedStructural.directionalHits.length ? [{ id: 'directional', weight: 0.9, maxPhi: 1.0, items: sharedStructural.directionalHits }] : []),
-        ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
+        ...(v5History.commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: v5History.commitHits }] : []),
         ...(commitWalkHits.length ? [{ id: 'commit_walk', weight: commitWalkWeight, maxPhi: 1.25, items: commitWalkHits }] : []),
-        ...(translationHits.length && transWeight > 0 ? [{ id: 'translation', weight: transWeight, maxPhi: 0.90, items: translationHits }] : []),
+        ...(v5History.translationHits.length && transWeight > 0 ? [{ id: 'translation', weight: transWeight, maxPhi: 0.90, items: v5History.translationHits }] : []),
         ...(codeLsaHits.length ? [{ id: 'code_lsa', weight: codeLsaWeight, maxPhi: 1.25, items: codeLsaHits }] : []),
         ...(sharedStructural.couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: sharedStructural.couplingList }] : []),
       ];
@@ -593,9 +598,9 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         resolver: fileGraph.resolver,
         pagerank: fileGraph.pagerank,
         directional: sharedStructural.directionalHits,
-        commit_ir: commitHits,
+        commit_ir: v5History.commitHits,
         commit_walk: commitWalkHits,
-        translation: translationHits,
+        translation: v5History.translationHits,
         code_lsa: codeLsaHits,
         coupling: sharedStructural.couplingList,
       };
@@ -673,6 +678,10 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         ? runCommitWalk(checkpoint.commitCsr, commitSeeds, { allowPath, limit: STAGE1_CAPS.commit_walk })
         : [];
       const v4Top1Margin = computeTop1Margin(v4EffectiveLexical);
+      const v4History = guardHistoricalHits({
+        exactAnchor, directLexMatch: v4DirectLexMatch, top1Margin: v4Top1Margin, tier1,
+        lexical: v4EffectiveLexical, commitHits, translationHits, intent,
+      });
       const v4CommitWalkWeight = (exactAnchor || (v4DirectLexMatch && v4Top1Margin >= 0.30)) ? 0.25 : 0.65;
       const v4TransWeight = exactAnchor ? 0.0 : (v4DirectLexMatch && v4Top1Margin >= 0.30 ? 0.15 : 0.40);
       const v4Lists = [
@@ -683,9 +692,9 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         ...(fileGraph.resolver.length ? [{ id: 'resolver', weight: 0.65, items: fileGraph.resolver }] : []),
         ...(fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
         ...(v4Structural.directionalHits.length ? [{ id: 'directional', weight: 0.9, maxPhi: 1.0, items: v4Structural.directionalHits }] : []),
-        ...(commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: commitHits }] : []),
+        ...(v4History.commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: v4History.commitHits }] : []),
         ...(v4CommitWalkHits.length ? [{ id: 'commit_walk', weight: v4CommitWalkWeight, maxPhi: 1.25, items: v4CommitWalkHits }] : []),
-        ...(translationHits.length && v4TransWeight > 0 ? [{ id: 'translation', weight: v4TransWeight, maxPhi: 0.90, items: translationHits }] : []),
+        ...(v4History.translationHits.length && v4TransWeight > 0 ? [{ id: 'translation', weight: v4TransWeight, maxPhi: 0.90, items: v4History.translationHits }] : []),
         ...(v4Structural.couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: v4Structural.couplingList }] : []),
       ];
       if (v4Lists.every((c) => c.items.length === 0)) {
@@ -703,9 +712,9 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         resolver: fileGraph.resolver,
         pagerank: fileGraph.pagerank,
         directional: v4Structural.directionalHits,
-        commit_ir: commitHits,
+        commit_ir: v4History.commitHits,
         commit_walk: v4CommitWalkHits,
-        translation: translationHits,
+        translation: v4History.translationHits,
         coupling: v4Structural.couplingList,
       };
       v4Result = {

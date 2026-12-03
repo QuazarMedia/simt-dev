@@ -361,3 +361,53 @@ test('LF08: v4 calibrated-fusion honors independent cal_adoption_v4 and preserve
   assert.ok(typeof res.ranked[0].score === 'number' && res.ranked[0].score > 0);
   assert.ok(res.evidence[0].natsExplain.includes('nats'));
 });
+
+test('v4 and v5 corroborate history at a lexical lead and keep translation for vocabulary gaps', async () => {
+  const root = await tempDir('historical-evidence-');
+  const target = 'invoice.mjs';
+  const stale = 'legacy.mjs';
+  const notes = 'docs/history.md';
+  await mkdir(join(root, 'docs'));
+  await writeFile(join(root, notes), '# Old instructions\n');
+  await writeFile(join(root, target), 'export function invoice() { return "invoice reconciliation"; }\n');
+  await writeFile(join(root, stale), 'export function refundHandler() { return "deprecated"; }\n');
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    const insert = db.prepare('insert into translation_model(prose_term, code_term, p, support) values (?, ?, ?, ?)');
+    insert.run('reconciliation', 'refund', 0.9, 10);
+    insert.run('chargeback', 'refund', 0.9, 10);
+  } finally {
+    db.close();
+  }
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true });
+  const commitRows = [{ sha: 'history', age: 0, fileCount: 2, files: [stale, notes], subject: 'invoice reconciliation' }];
+  for (const retrieval of ['v4', 'v5']) {
+    const opts = {
+      retrieval, commitIr: true, commitRows, explain: true,
+      levers: ['two-stage', 'translation'], calibration: null, ranker: null,
+    };
+    const decisive = await rankMapV2(root, graph, 'invoice reconciliation', opts);
+    assert.equal(decisive.ranked[0].path, target);
+    assert.equal(decisive.evidence.find(({ path }) => path === stale)?.channels.translation, undefined);
+    assert.equal(decisive.evidence.find(({ path }) => path === stale)?.channels.commit_ir, undefined);
+    const codeQuery = await rankMapV2(root, graph, 'reconciliation ledger', opts);
+    assert.equal(codeQuery.ranked[0].path, target);
+    assert.equal(codeQuery.evidence.find(({ path }) => path === notes)?.channels.commit_ir, undefined);
+    const docsQuery = await rankMapV2(root, graph, 'guide for reconciliation ledger', opts);
+    assert.ok(docsQuery.evidence.find(({ path }) => path === notes)?.channels.commit_ir);
+    const independentHistory = await rankMapV2(root, graph, 'reconciliation ledger', {
+      ...opts,
+      commitRows: [...commitRows, { sha: 'another', age: 1, fileCount: 1, files: [notes], subject: 'reconciliation ledger' }],
+    });
+    assert.equal(independentHistory.evidence.find(({ path }) => path === notes)?.channels.commit_ir.commits.length, 2);
+    const gap = await rankMapV2(root, graph, 'chargeback', opts);
+    assert.equal(gap.ranked[0].path, stale);
+    assert.ok(gap.evidence[0].channels.translation);
+  }
+  const frozen = await rankMapV2(root, graph, 'invoice reconciliation', {
+    retrieval: 'v3', commitIr: true, commitRows, explain: true,
+  });
+  assert.ok(frozen.evidence.find(({ path }) => path === stale)?.channels.commit_ir);
+});

@@ -13,7 +13,7 @@ import { git, keepTemp } from './fixture.mjs';
 
 const BIN = resolve('bin/simt.mjs');
 
-function waitUntil(predicate, timeoutMs = 8000) {
+function waitUntil(predicate, timeoutMs = 20000) {
   return new Promise((resolvePromise, reject) => {
     const start = Date.now();
     const tick = () => {

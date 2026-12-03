@@ -102,7 +102,7 @@ Turn every session into durable repository intelligence you can inspect and meas
   measure context and retrieval choices on your codebase — uplift is **measured on your
   repo**, never assumed. Optional local models are strictly opt-in (`--local`, `--embed`).
 
-[Research & measurement plan →](docs/research/0003-intelligence-amplifier-research-plan.md)
+[Research & measurement plan →](docs/research/archive/0003-intelligence-amplifier-research-plan.md)
 
 ## Go deeper
 

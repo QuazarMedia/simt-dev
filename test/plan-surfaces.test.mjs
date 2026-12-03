@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { SPEC_PATHS } from '../src/commands/spec.mjs';
 
-const PLAN = new URL('../docs/research/0004-knowledge-and-remote-work-intelligence-plan.md', import.meta.url);
+const PLAN = new URL('../docs/research/archive/0004-knowledge-and-remote-work-intelligence-plan.md', import.meta.url);
 
 test('every command plan 4 names dispatches', async () => {
   const text = await readFile(PLAN, 'utf8');
@@ -42,7 +42,7 @@ test('every command plan 13 names dispatches (PS16)', async () => {
     ...SPEC_PATHS.map((p) => p.split(' ')[0]),
   ]);
   const text = await readFile(
-    new URL('../docs/plans/0013-plan-slice-engine-and-agent-workflow.md', import.meta.url),
+    new URL('../docs/plans/archive/0013-plan-slice-engine-and-agent-workflow.md', import.meta.url),
     'utf8',
   );
   const named = new Set();

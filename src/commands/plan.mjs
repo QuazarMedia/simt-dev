@@ -336,6 +336,13 @@ async function runArchive(root, id, flags) {
   } else {
     lines.push(`archived ${result.from} -> ${result.to}`);
     lines.push(`status   ${result.status}`);
+    if (result.references && result.references.length > 0) {
+      lines.push('');
+      lines.push(`stale refs ${result.references.length} file(s) still reference ${result.from}:`);
+      for (const ref of result.references) {
+        lines.push(`  ${ref.file}:${ref.line}  → use ${result.to}`);
+      }
+    }
   }
   emit(lines.join('\n'));
   return EXIT.OK;

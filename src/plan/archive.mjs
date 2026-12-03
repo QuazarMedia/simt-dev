@@ -5,6 +5,8 @@
 // document counted, which is a different thing from being unfinished. Moving it via
 // `plan archive` updates its status line atomically under the repository write lock.
 
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 
@@ -22,6 +24,73 @@ function rel(root, path) {
 
 function exists(path) {
   return readFile(path, 'utf8').then(() => true, () => false);
+}
+
+/** Common text extensions always scanned for path references. */
+const COMMON_EXTENSIONS = new Set(['.md', '.txt']);
+/** Stack-specific extensions, keyed by the stack name in simt.json. */
+const STACK_EXTENSIONS = {
+  node: ['.mjs', '.js', '.ts', '.json'],
+  python: ['.py', '.toml'],
+};
+
+/**
+ * Get the set of file extensions to scan, based on the repo's declared stack.
+ */
+function scanExtensions(root) {
+  const exts = new Set(COMMON_EXTENSIONS);
+  try {
+    const manifest = JSON.parse(readFileSync(join(root, 'simt.json'), 'utf8'));
+    const stacks = Array.isArray(manifest.stack) ? manifest.stack : [];
+    for (const stack of stacks) {
+      for (const ext of STACK_EXTENSIONS[stack] ?? []) exts.add(ext);
+    }
+  } catch {
+    // no simt.json or unparseable: common extensions only
+  }
+  return exts;
+}
+
+function extname(name) {
+  const idx = name.lastIndexOf('.');
+  return idx > 0 ? name.slice(idx) : '';
+}
+
+/**
+ * Get all tracked files from git (respects .gitignore).
+ * Returns an array of repo-relative paths.
+ */
+function trackedFiles(root) {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
+    return out.split('\0').filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Scan tracked files for references to a given path (relative to root).
+ * Returns an array of `{ file, line }` for each reference found.
+ */
+async function findPathReferences(root, oldRelPath) {
+  const exts = scanExtensions(root);
+  const files = trackedFiles(root).filter((f) => exts.has(extname(f)));
+  const refs = [];
+  for (const fileRel of files) {
+    try {
+      const text = await readFile(join(root, fileRel), 'utf8');
+      const lines = text.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].includes(oldRelPath)) {
+          refs.push({ file: fileRel, line: i + 1 });
+        }
+      }
+    } catch {
+      // unreadable file, skip
+    }
+  }
+  return refs;
 }
 
 function today(at) {
@@ -226,12 +295,31 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
 
   const docOpt = docFilter ? ` --doc ${JSON.stringify(docFilter)}` : '';
   const forceOpt = force ? ' --force' : '';
+  const fromRel = rel(root, targetDoc.path);
+  const toRel = rel(root, target);
+
+  // After archiving, scan for files that still reference the old path.
+  let references = null;
+  if (!dryRun) {
+    references = await findPathReferences(root, fromRel);
+  }
+
+  let remedy;
+  if (dryRun) {
+    remedy = `run: ${CLI} plan archive ${id}${docOpt}${forceOpt} --yes`;
+  } else if (references && references.length > 0) {
+    const fileList = references.map((r) => `  ${r.file}:${r.line}`).join('\n');
+    remedy = `${references.length} file(s) still reference the old path ${fromRel}. Update them to use ${toRel}:\n${fileList}`;
+  } else {
+    remedy = null;
+  }
+
   return {
     root,
     id,
     doc: targetDoc.name,
-    from: rel(root, targetDoc.path),
-    to: rel(root, target),
+    from: fromRel,
+    to: toRel,
     rows: finalRowCount,
     counts: Object.fromEntries([...finalPlan.summary.counts].map(([state, count]) => [state, count])),
     unfinished: finalPlan.unfinished,
@@ -239,6 +327,7 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
     statusInserted: finalPlan.rewritten.inserted,
     dryRun,
     changed: !dryRun,
-    remedy: dryRun ? `run: ${CLI} plan archive ${id}${docOpt}${forceOpt} --yes` : null,
+    references,
+    remedy,
   };
 }

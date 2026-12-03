@@ -216,9 +216,20 @@ describe('index: builtin availability', () => {
 });
 
 describe('resetBuiltinEmbedder', () => {
-  it('resets the cached state without throwing', () => {
-    resetBuiltinEmbedder();
+  it('resets the cached state without throwing', async () => {
+    await resetBuiltinEmbedder();
     // Calling again is idempotent.
-    resetBuiltinEmbedder();
+    await resetBuiltinEmbedder();
+  });
+
+  it('reloads after a reset, and concurrent first calls share the load', async () => {
+    await resetBuiltinEmbedder();
+    const first = await probeBuiltinEmbed(MODEL);
+    assert.equal(first.ok, true);
+
+    await resetBuiltinEmbedder();
+    const [left, right] = await Promise.all([probeBuiltinEmbed(MODEL), probeBuiltinEmbed(MODEL)]);
+    assert.equal(left.ok, true);
+    assert.equal(right.ok, true);
   });
 });

@@ -96,5 +96,11 @@ export async function createEmbedder(modelDir, seqLen) {
     return results;
   }
 
-  return { embed, embedBatch, hiddenDim };
+  // The native session holds the model and its arena for the process lifetime until it
+  // is released; a caller that swaps models (or a test that resets) must not leak one.
+  async function release() {
+    if (typeof session.release === 'function') await session.release();
+  }
+
+  return { embed, embedBatch, hiddenDim, release };
 }

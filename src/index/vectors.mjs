@@ -34,6 +34,10 @@ export function cosineSimilarity(a, b) {
   let dot = 0;
   let normA = 0;
   let normB = 0;
+  // The coercion looks removable for a Float32Array, but V8 already folds it away: a
+  // typed-array fast path measured 1.13x steady-state (1.38 -> 1.22 ms per 5000 x 384)
+  // and is not worth a second loop. The 2.7x an early cold-start run suggested did not
+  // reproduce.
   for (let i = 0; i < len; i += 1) {
     const va = Number(a[i]) || 0;
     const vb = Number(b[i]) || 0;

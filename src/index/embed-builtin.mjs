@@ -10,6 +10,8 @@
 let ready = null;
 let loadError = null;
 let loadedModelDir = null;
+let loading = null;
+let generation = 0;
 
 async function defaultAdapter() {
   return import('@simt-dev/embed');
@@ -43,23 +45,43 @@ async function resolveModelDir(model) {
   }
 }
 
-async function ensureReady(modelDir) {
-  if (ready && loadedModelDir === modelDir) return ready;
-  if (loadError && loadedModelDir === modelDir) return null;
-
-  loadedModelDir = modelDir;
+async function loadSession(modelDir, generationAtStart) {
+  let next;
   try {
     const { createTokenizer, createEmbedder } = await loadAdapter();
     const tokenizer = createTokenizer(modelDir);
     const embedder = await createEmbedder(modelDir, tokenizer.maxLength);
-    ready = { tokenizer, ...embedder };
-    loadError = null;
-    return ready;
+    next = { tokenizer, ...embedder };
   } catch (err) {
-    ready = null;
-    loadError = err?.message ?? String(err);
+    if (generationAtStart === generation) {
+      ready = null;
+      loadError = err?.message ?? String(err);
+    }
     return null;
   }
+  // A reset while the load ran must win: publish nothing, and do not leave the native
+  // session behind for a cache entry nobody owns.
+  if (generationAtStart !== generation) {
+    if (typeof next.release === 'function') await next.release().catch(() => {});
+    return null;
+  }
+  ready = next;
+  loadError = null;
+  return ready;
+}
+
+async function ensureReady(modelDir) {
+  if (ready && loadedModelDir === modelDir) return ready;
+  if (loadError && loadedModelDir === modelDir) return null;
+  // Two callers can race the first load (a brief and a map in one process); sharing the
+  // in-flight promise keeps one native session instead of two and one leaked.
+  if (loading) return loading;
+
+  loadedModelDir = modelDir;
+  const generationAtStart = generation;
+  loading = loadSession(modelDir, generationAtStart)
+    .finally(() => { if (generationAtStart === generation) loading = null; });
+  return loading;
 }
 
 /**
@@ -112,8 +134,17 @@ export async function probeBuiltinEmbed(model) {
   return { ok: true, model, dimensions: vector.length, error: null };
 }
 
+/**
+ * Drop the cached session. Answers the release promise so a caller that wants the native
+ * memory back before continuing can await it; an ignored promise still releases.
+ */
 export function resetBuiltinEmbedder() {
+  const previous = ready;
+  generation += 1;
   ready = null;
   loadError = null;
   loadedModelDir = null;
+  loading = null;
+  if (typeof previous?.release !== 'function') return Promise.resolve();
+  return previous.release().catch(() => {});
 }

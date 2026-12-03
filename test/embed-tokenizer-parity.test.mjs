@@ -19,6 +19,7 @@ import { usedIds } from './fixture.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MODEL_DIR = resolve(HERE, '..', 'packages', 'embed', 'models', 'simt-embed-v1-int8');
 const FIXTURE = JSON.parse(readFileSync(join(HERE, 'fixtures', 'embed-tokenizer-parity.json'), 'utf8'));
+const tokenizer = createTokenizer(MODEL_DIR);
 
 const CLS = 101;
 const SEP = 102;
@@ -29,7 +30,7 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
     assert.equal(FIXTURE.reference.do_lower_case, true);
     assert.equal(FIXTURE.reference.strip_accents, true);
     assert.ok(FIXTURE.cases.length >= 200, `expected a broad fixture, got ${FIXTURE.cases.length}`);
-    assert.equal(createTokenizer(MODEL_DIR).maxLength, FIXTURE.reference.max_length);
+    assert.equal(tokenizer.maxLength, FIXTURE.reference.max_length);
     for (const { text, ids } of FIXTURE.cases) {
       assert.equal(ids[0], CLS, `case does not start with [CLS]: ${text}`);
       assert.equal(ids[ids.length - 1], SEP, `case does not end with [SEP]: ${text}`);
@@ -37,7 +38,6 @@ describe('tokenizer parity with the reference BertTokenizer', () => {
   });
 
   it('tokenizes every sampled source line exactly as the reference does', () => {
-    const tokenizer = createTokenizer(MODEL_DIR);
     const mismatches = [];
     for (const { text, ids } of FIXTURE.cases) {
       const got = usedIds(tokenizer.tokenize(text));

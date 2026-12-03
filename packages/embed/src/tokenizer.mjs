@@ -171,13 +171,18 @@ export function createTokenizer(modelDir) {
   const wpPrefix = cfg.model.continuing_subword_prefix ?? '##';
   const wpMaxChars = cfg.model.max_input_chars_per_word ?? 100;
   const normOpts = cfg.normalizer ?? {};
-  const specialIds = new Map([
-    ['[PAD]', padId],
-    ['[UNK]', unkId],
-    ['[CLS]', clsId],
-    ['[SEP]', sepId],
-  ]);
-  if (Number.isInteger(vocabMap['[MASK]'])) specialIds.set('[MASK]', vocabMap['[MASK]']);
+  // PreTrainedTokenizer splits on every added token (`no_split_token` is the whole
+  // added-token map, not only the special ones), so the file's list is the source of
+  // truth. A tokenizer.json without one still needs the BERT names it wraps sequences
+  // in; those ids come from the same places as the endpoints above.
+  const specialIds = new Map();
+  for (const token of cfg.added_tokens ?? []) {
+    if (typeof token?.content === 'string' && Number.isInteger(token.id)) specialIds.set(token.content, token.id);
+  }
+  for (const [name, id] of [['[PAD]', padId], ['[UNK]', unkId], ['[CLS]', clsId], ['[SEP]', sepId]]) {
+    if (!specialIds.has(name) && Number.isInteger(id)) specialIds.set(name, id);
+  }
+  if (!specialIds.has('[MASK]') && Number.isInteger(vocabMap['[MASK]'])) specialIds.set('[MASK]', vocabMap['[MASK]']);
   const specialPattern = new RegExp(
     `(${[...specialIds.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')})`,
     'g',

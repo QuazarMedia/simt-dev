@@ -11,9 +11,10 @@ fixture, and commit the result together with the code change that motivated it.
         test/fixtures/embed-tokenizer-parity.json --commit <sha>
 
 Files are read from the commit, never from the working tree, so a dirty checkout cannot
-be stamped with a clean `source_commit` and the fixture reproduces exactly:
+be stamped with a clean `source_commit` and the fixture reproduces exactly. The generator
+is newer than the commit the fixture records, so reproduce with the same `--commit`:
 
-    ... --commit <sha> > /tmp/again.json && diff /tmp/again.json <fixture>
+    ... . /tmp/again.json --commit <sha> && diff /tmp/again.json <fixture>
 
 The reference is the *slow* Python tokenizer, the implementation whose rules the mjs
 tokenizer mirrors. The vocabulary is the bundled model's own `model.vocab`, written back
@@ -108,7 +109,10 @@ def main():
 
     root = Path(args.root).resolve()
     output = Path(args.output).resolve()
-    commit = git(root, "rev-parse", args.commit)
+    try:
+        commit = git(root, "rev-parse", args.commit)
+    except subprocess.CalledProcessError:
+        sys.exit(f"cannot resolve {args.commit!r} in {root}")
 
     tokenizer = reference_tokenizer(root, commit)
     payload = {

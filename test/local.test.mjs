@@ -27,6 +27,9 @@ import {
   resolveEndpointUrl,
 } from '../src/local/config.mjs';
 import { localChat, localEmbed, localModels, probeLocal } from '../src/local/client.mjs';
+import { setBuiltinAdapterLoader } from '../src/index/embed-builtin.mjs';
+import { localDoctorCommand } from '../src/commands/local.mjs';
+import { capture } from './fixture.mjs';
 import { MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, redactSecrets } from '../src/local/transport.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -355,6 +358,66 @@ test('R37: local client and `simt local doctor` pass against a stub OpenAI-compa
   assert.equal(payload.embed.ok, true);
   assert.equal(payload.embed.dimensions, 4);
   assert.equal(payload.embed.modelListed, true);
+});
+
+test('builtin: `local doctor` probes the model in-process and opens no socket', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-local-builtin-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, 'simt.json'),
+    `${JSON.stringify({ id: 'builtin-repo', local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2)}\n`,
+  );
+
+  const text = await runCli(['local', 'doctor', '--root', root]);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /local\s+ok/);
+  assert.match(text.stdout, /embed\s+ok\s+simt-embed-v1-int8.*dimensions=384/);
+  assert.match(text.stdout, /sockets\s+0/);
+
+  const json = await runCli(['local', 'doctor', '--root', root, '--json']);
+  assert.equal(json.code, 0, json.stderr);
+  const payload = JSON.parse(json.stdout);
+  assert.equal(payload.status, 'ok');
+  assert.equal(payload.socketsOpened, 0);
+  assert.equal(payload.embed.mode, 'builtin');
+  assert.equal(payload.embed.ok, true);
+  assert.equal(payload.embed.dimensions, 384);
+});
+
+test('builtin: an absent adapter is unavailable, not unreachable, and opens no socket', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-local-builtin-missing-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, 'simt.json'),
+    `${JSON.stringify({ id: 'builtin-repo', local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2)}\n`,
+  );
+
+  setBuiltinAdapterLoader(async () => {
+    throw new Error('adapter missing');
+  });
+  try {
+    await withNoSocketAllowed(async () => {
+      const probe = await probeLocal(root, {
+        fetchImpl: () => {
+          throw new Error('fetch must not be called for a builtin model');
+        },
+      });
+      assert.equal(probe.ok, false);
+      assert.equal(probe.status, 'unavailable');
+      assert.equal(probe.socketsOpened, 0);
+      assert.equal(probe.embed.status, 'unavailable');
+      assert.match(probe.findings.join('\n'), /adapter missing/);
+    });
+
+    const { code, stdout, stderr } = await capture(() => localDoctorCommand([], { root }));
+    assert.equal(code, 1);
+    const printed = `${stdout}${stderr}`;
+    assert.match(printed, /embed\s+unavailable\s+simt-embed-v1-int8\s+builtin/);
+    assert.match(printed, /the builtin embed model did not load/);
+    assert.match(printed, /local\.embed\.url/);
+  } finally {
+    setBuiltinAdapterLoader(null);
+  }
 });
 
 test('R37: malformed config and unreachable servers report clear remedies', async (t) => {

@@ -2,18 +2,36 @@
 //
 // Opens no socket: the model is read from disk once, held in a module-level
 // singleton, and reused for every subsequent call. When the @simt-dev/embed
-// adapter is not installed, every call returns null — the core tool works
-// without it, the builtin embed feature is simply unavailable.
+// adapter is not installed, every call returns null and the caller reports the
+// channel unavailable. It must not substitute zero vectors: the cache cannot tell
+// one from a real embedding, so they were stored as if they were answers and
+// never retried.
 
 let ready = null;
 let loadError = null;
 let loadedModelDir = null;
 
+async function defaultAdapter() {
+  return import('@simt-dev/embed');
+}
+
+let loadAdapter = defaultAdapter;
+
+/**
+ * The seam the tests use to exercise "adapter absent" without touching
+ * node_modules. Passing null restores the real dynamic import.
+ */
+export function setBuiltinAdapterLoader(loader) {
+  loadAdapter = typeof loader === 'function' ? loader : defaultAdapter;
+  resetBuiltinEmbedder();
+}
+
 async function resolveModelDir() {
   try {
-    const adapter = await import('@simt-dev/embed');
-    return adapter.MODEL_DIR;
-  } catch {
+    const adapter = await loadAdapter();
+    return adapter?.MODEL_DIR ?? null;
+  } catch (err) {
+    loadError = err?.message ?? String(err);
     return null;
   }
 }
@@ -24,7 +42,7 @@ async function ensureReady(modelDir) {
 
   loadedModelDir = modelDir;
   try {
-    const { createTokenizer, createEmbedder } = await import('@simt-dev/embed');
+    const { createTokenizer, createEmbedder } = await loadAdapter();
     const tokenizer = createTokenizer(modelDir);
     const embedder = await createEmbedder(modelDir, tokenizer.maxLength);
     ready = { tokenizer, ...embedder };
@@ -55,15 +73,36 @@ export async function embedBuiltin(model, text) {
 /**
  * @param {string} model Model name (metadata).
  * @param {string[]} texts Array of texts to embed.
- * @returns {Promise<Float32Array[]>} Vectors in input order; empty strings yield zero vectors.
+ * @returns {Promise<Float32Array[]|null>} Vectors in input order (empty strings yield
+ *   zero vectors), or null when the adapter or model is unavailable.
  */
 export async function embedBuiltinBatch(model, texts) {
   const inputs = texts.map((t) => String(t ?? '').trim());
   const modelDir = await resolveModelDir();
-  if (!modelDir) return inputs.map(() => new Float32Array(384));
+  if (!modelDir) return null;
   const r = await ensureReady(modelDir);
-  if (!r) return inputs.map(() => new Float32Array(r?.hiddenDim ?? 384));
+  if (!r) return null;
   return r.embedBatch(inputs, r.tokenizer);
+}
+
+/**
+ * Whether the builtin channel can answer, and why not when it cannot. Runs one
+ * real inference so an adapter that loads but cannot run is not reported ready.
+ *
+ * @param {string} model Model name (metadata).
+ * @returns {Promise<{ok: boolean, model: string, dimensions: number|null, error: string|null}>}
+ */
+export async function probeBuiltinEmbed(model) {
+  const vector = await embedBuiltin(model, 'ping');
+  if (!vector) {
+    return {
+      ok: false,
+      model,
+      dimensions: null,
+      error: loadError ?? 'the @simt-dev/embed adapter is not installed',
+    };
+  }
+  return { ok: true, model, dimensions: vector.length, error: null };
 }
 
 export function resetBuiltinEmbedder() {

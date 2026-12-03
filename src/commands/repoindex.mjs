@@ -125,6 +125,11 @@ export async function indexCommand(args, flags) {
     // that is the problem. `check` carries the finding's own words.
     lines.push('note     index.parsers was not run: the trust policy does not permit it; `simt check` names the reason');
   }
+  if (result.embedState === 'unavailable') {
+    lines.push('note     --embed asked for the builtin model but it did not load; no vectors were written');
+  } else if (result.embedState === 'failed') {
+    lines.push('note     --embed failed; the vectors already stored are unchanged');
+  }
   if (result.learning) {
     const l = result.learning;
     lines.push(

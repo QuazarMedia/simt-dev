@@ -13,6 +13,7 @@ import {
   readLocalConfig,
   resolveEndpointUrl,
 } from './config.mjs';
+import { probeBuiltinEmbed } from '../index/embed-builtin.mjs';
 import { dataBasis, requestJson } from './transport.mjs';
 
 function guardEndpoint(endpoint, { allowRemote = false } = {}) {
@@ -412,41 +413,66 @@ export async function probeLocal(
   }
 
   if (config.embed) {
-    const modelsRes = await localModels(config.embed, { allowRemote, fetchImpl });
-    if (modelsRes.socketOpened) socketsOpened += 1;
-    const embedRes = await localEmbed(config.embed, {
-      input: 'ping',
-      allowRemote,
-      fetchImpl,
-    });
-    if (embedRes.socketOpened) socketsOpened += 1;
+    if (config.embed.mode === 'builtin') {
+      // Builtin has no URL and no server: probing it is one in-process inference, and
+      // a failure is the adapter's absence, not an unreachable endpoint.
+      const builtin = await probeBuiltinEmbed(config.embed.model);
+      if (!builtin.ok) findings.push(`embed probe failed: ${builtin.error}`);
+      embedReport = {
+        role: 'embed',
+        mode: 'builtin',
+        configured: true,
+        ok: builtin.ok,
+        status: builtin.ok ? 'ok' : 'unavailable',
+        url: '',
+        model: config.embed.model,
+        responseModel: builtin.ok ? config.embed.model : null,
+        loopback: true,
+        modelListed: null,
+        models: [],
+        dimensions: builtin.dimensions,
+        error: builtin.ok ? null : builtin.error,
+      };
+    } else {
+      const modelsRes = await localModels(config.embed, { allowRemote, fetchImpl });
+      if (modelsRes.socketOpened) socketsOpened += 1;
+      const embedRes = await localEmbed(config.embed, {
+        input: 'ping',
+        allowRemote,
+        fetchImpl,
+      });
+      if (embedRes.socketOpened) socketsOpened += 1;
 
-    if (!embedRes.ok) findings.push(`embed probe failed: ${embedRes.error}`);
+      if (!embedRes.ok) findings.push(`embed probe failed: ${embedRes.error}`);
 
-    embedReport = {
-      role: 'embed',
-      configured: true,
-      ok: embedRes.ok,
-      status: embedRes.ok ? 'ok' : 'unreachable',
-      url: config.embed.baseUrl,
-      model: config.embed.model,
-      responseModel: embedRes.ok ? embedRes.model : null,
-      loopback: config.embed.loopback,
-      modelListed: modelsRes.ok ? modelsRes.models.includes(config.embed.model) : null,
-      models: modelsRes.ok ? modelsRes.models : [],
-      dimensions: embedRes.ok ? embedRes.dimensions : null,
-      error: embedRes.ok ? null : embedRes.error,
-    };
+      embedReport = {
+        role: 'embed',
+        configured: true,
+        ok: embedRes.ok,
+        status: embedRes.ok ? 'ok' : 'unreachable',
+        url: config.embed.baseUrl,
+        model: config.embed.model,
+        responseModel: embedRes.ok ? embedRes.model : null,
+        loopback: config.embed.loopback,
+        modelListed: modelsRes.ok ? modelsRes.models.includes(config.embed.model) : null,
+        models: modelsRes.ok ? modelsRes.models : [],
+        dimensions: embedRes.ok ? embedRes.dimensions : null,
+        error: embedRes.ok ? null : embedRes.error,
+      };
+    }
   }
 
   const ok =
     (chatReport === null || chatReport.ok) &&
     (embedReport === null || embedReport.ok);
+  // A builtin model that cannot load is not an unreachable server, and the remedy for
+  // each sends the reader somewhere different.
+  const unavailable = !ok && [chatReport, embedReport].some((report) => report?.status === 'unavailable');
 
   return {
     ok,
     configured: true,
-    status: ok ? 'ok' : 'unreachable',
+    status: ok ? 'ok' : unavailable ? 'unavailable' : 'unreachable',
     allowRemote,
     remoteBlocked: false,
     socketsOpened,

@@ -491,6 +491,14 @@ function resolutionDigest(root, listed) {
   });
 }
 
+// A stored vector with no signal is a placeholder, not an answer: it ranks nothing and
+// must not satisfy the cache, or the dense channel stays dead until a blob changes.
+function hasSignal(vec) {
+  if (!vec || vec.length === 0) return false;
+  for (let i = 0; i < vec.length; i += 1) if (vec[i] !== 0) return true;
+  return false;
+}
+
 async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRemote, fetchImpl }) {
   if (!embed) return { state: 'off', rows: [], basis: null };
   const localCfg = await readLocalConfig(root, { allowRemote });
@@ -507,7 +515,7 @@ async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRe
   const missingEntries = [];
   for (const entry of listed) {
     const prev = embedByPath.get(entry.path);
-    if (prev && prev.blob === entry.blob && prev.model === localCfg.embed.model && prev.vec.length > 0) {
+    if (prev && prev.blob === entry.blob && prev.model === localCfg.embed.model && hasSignal(prev.vec)) {
       continue;
     }
     missingEntries.push(entry);
@@ -537,8 +545,11 @@ async function buildEmbeddings(root, listed, changedFts, { force, embed, allowRe
 
     let vectors;
     if (localCfg.embed.mode === 'builtin') {
-      // Builtin mode: in-process ONNX inference, no socket opened.
+      // Builtin mode: in-process ONNX inference, no socket opened. A missing adapter is
+      // reported as unavailable rather than answered with zero vectors, which the cache
+      // cannot tell from a real embedding.
       vectors = await embedBuiltinBatch(localCfg.embed.model, inputs);
+      if (!vectors) return { state: 'unavailable', rows: [], basis: null };
     } else {
       // HTTP mode (default): OpenAI-compatible server endpoint.
       const res = await localEmbed(localCfg.embed, { input: inputs, allowRemote, fetchImpl });

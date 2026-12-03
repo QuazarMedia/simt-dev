@@ -12,6 +12,13 @@ import { commandRoot } from '../repo-root.mjs';
 
 function formatRoleLine(role, report) {
   if (!report) return `${role.padEnd(8)} (unset)`;
+  // Builtin has no URL to print and no server to reach: the model name, the word
+  // `builtin` and the measured dimension are the whole report.
+  if (report.mode === 'builtin') {
+    const dims = Number.isInteger(report.dimensions) ? `  dimensions=${report.dimensions}` : '';
+    const state = report.ok ? 'ok' : report.status;
+    return `${role.padEnd(8)} ${state}  ${report.model}  builtin${dims}${report.ok ? '' : ` (${report.error})`}`;
+  }
   if (report.status === 'refused-remote') {
     return `${role.padEnd(8)} refused-remote  ${report.model} @ ${report.url}`;
   }
@@ -45,6 +52,9 @@ function remedyFor(result) {
   }
   if (result.status === 'invalid-config' || result.status === 'invalid-manifest') {
     return `fix the \`local\` configuration in ${MANIFEST_FILE}`;
+  }
+  if (result.status === 'unavailable') {
+    return `the builtin embed model did not load: install @simt-dev/embed beside simt-dev, or set \`local.embed.url\` for an HTTP endpoint in ${MANIFEST_FILE}, then rerun: ${CLI} local doctor`;
   }
   if (result.status === 'unreachable') {
     if ([result.chat, result.embed].some(isAuthFailure)) {

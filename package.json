@@ -119,8 +119,14 @@
     "./src/work/assurance.mjs": "./src/work/assurance.mjs"
   },
   "devDependencies": {
+    "@simt-dev/embed": "file:packages/embed",
     "eslint": "^10.15.0",
     "eslint-plugin-unused-imports": "^4.4.1"
   },
-  "packageManager": "npm@12.0.2"
+  "packageManager": "npm@12.0.2",
+  "allowScripts": {
+    "onnxruntime-node@1.21.0": true,
+    "sharp@0.34.5": true,
+    "protobufjs@7.6.6": true
+  }
 }

@@ -182,7 +182,7 @@ function armRetrievalMode(arm) {
   return 'v2';
 }
 
-async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases) {
+async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { needsEmbed = false } = {}) {
   const unique = [...new Set(bases.filter(Boolean))].sort();
   const missing = unique.filter((sha) => !existsSync(join(simtCacheDir, sha, '.done')));
   if (!missing.length) return new Set(unique);
@@ -208,10 +208,14 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases) {
     import { reindex } from ${JSON.stringify(storeUrl)};
     import { git } from ${JSON.stringify(gitUrl)};
     const [workerDir, cacheDir, workerIdx, ...shas] = process.argv.slice(1);
+    const needsEmbed = process.env.SIMT_PREINDEX_EMBED === '1';
     for (let i = 0; i < shas.length; i += 1) {
       const sha = shas[i];
       await git(workerDir, ['checkout', '-q', '--detach', sha]);
-      await reindex(workerDir, { fielded: true });
+      if (needsEmbed) {
+        await writeFile(join(workerDir, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
+      }
+      await reindex(workerDir, { fielded: true, embed: needsEmbed });
       const dest = join(cacheDir, sha);
       await rm(dest, { recursive: true, force: true });
       await mkdir(dest, { recursive: true });
@@ -230,7 +234,7 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases) {
       const child = execFile(
         process.execPath,
         ['--input-type=module', '-e', workerScript, worker, simtCacheDir, String(idx), ...buckets[idx]],
-        { maxBuffer: 16 * 1024 * 1024 },
+        { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, SIMT_PREINDEX_EMBED: needsEmbed ? '1' : '0' } },
         (err) => (err ? rejectDone(err) : resolveDone()),
       );
       child.stderr?.pipe(process.stderr);
@@ -277,6 +281,7 @@ async function parallelShardEvaluation({
   const workerDirs = activeBuckets.map((_, idx) => join(directory, `eval-worker-${idx}`));
   const { files, cochanges, commits = [] } = corpus.fixture;
   const hasFixture = Object.keys(files).length > 0 && corpus.tasks.some((t) => !t.base);
+  const needsEmbed = selected.some((arm) => arm.includes('dense-calibrated'));
   const fixtureTemplate = join(directory, 'fixture-template');
   try {
     if (hasFixture) {
@@ -284,7 +289,10 @@ async function parallelShardEvaluation({
       await stage(fixtureTemplate, files);
       await addCochangeHistory(fixtureTemplate, cochanges);
       if (commits.length) await addCommitHistory(fixtureTemplate, commits);
-      await reindex(fixtureTemplate, { fielded: true });
+      if (needsEmbed) {
+        await writeFile(join(fixtureTemplate, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
+      }
+      await reindex(fixtureTemplate, { fielded: true, embed: needsEmbed });
     }
     const settled = await Promise.allSettled(activeBuckets.map(async (bucket, idx) => {
       const wDir = workerDirs[idx];
@@ -338,7 +346,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   const isV4Suite = suite === 'v4' || suite === 'v5';
   const simtCacheDir = process.env.SIMT_CACHE_DIR ? resolve(process.env.SIMT_CACHE_DIR) : join(directory, 'simt-cache');
   const preindexedBases = corpus.tasks.some(({ base }) => base) && isV4Suite
-    ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base))
+    ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed: selected.some((arm) => arm.includes('dense-calibrated')) })
     : new Set();
   if (!observationsOut && isV4Suite && corpus.tasks.length >= 64) {
     return parallelShardEvaluation({
@@ -364,13 +372,17 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
     ...histories.map((path) => git(directory, ['clone', '-q', '--shared', '--no-checkout', corpusRepo ?? baselinePath, path])),
   ]);
   if (hasFixture && (!fixtureReady || needsLegacyCheckout)) {
+    const needsEmbed = selected.some((arm) => arm.includes('dense-calibrated'));
     if (!fixtureReady) {
       await addCochangeHistory(after, cochanges);
       if (commits.length) await addCommitHistory(after, commits);
+      if (needsEmbed) {
+        await writeFile(join(after, 'simt.json'), JSON.stringify({ local: { embed: { model: 'simt-embed-v1-int8' } } }, null, 2));
+      }
     }
     await Promise.all([
       ...(needsLegacyCheckout ? [baseline.reindex(before)] : []),
-      ...(fixtureReady ? [] : [reindex(after, { fielded: true })]),
+      ...(fixtureReady ? [] : [reindex(after, { fielded: true, embed: needsEmbed })]),
     ]);
   }
 

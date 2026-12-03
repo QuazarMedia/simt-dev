@@ -11,6 +11,6 @@
     "models"
   ],
   "dependencies": {
-    "@huggingface/transformers": "^3.5.0"
+    "onnxruntime-node": "^1.20.0"
   }
 }

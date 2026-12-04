@@ -42,9 +42,15 @@ export function fitConformalThreshold(holdoutExamples, {
     }
     return round6(clamp01(1 - bestGold));
   });
-  // The threshold covers all recorded views of one commit jointly.
-  const scores = groupCommitViews(eligible).map((group) => Math.max(...group.map((index) => views[index])));
-  const n = scores.length;
+  // Weight each view by 1 / viewsInCommit so every commit contributes unit mass
+  // while stage-1 unreachable views still count honestly as score = 1 (miss).
+  const groups = groupCommitViews(eligible);
+  const entries = [];
+  for (const group of groups) {
+    const weight = 1 / group.length;
+    for (const index of group) entries.push({ score: views[index], weight });
+  }
+  const n = groups.length;
   if (n === 0) {
     return {
       version: 2,
@@ -57,10 +63,21 @@ export function fitConformalThreshold(holdoutExamples, {
       ...(cord !== null ? { cord } : {}),
     };
   }
-  scores.sort((a, b) => a - b);
-  const rank = Math.min(n, Math.max(1, Math.ceil((n + 1) * (1 - alpha))));
-  const tau = round6(scores[rank - 1]);
-  const covered = scores.filter((s) => s <= tau).length;
+  entries.sort((a, b) => a.score - b.score || a.weight - b.weight);
+  const target = Math.min(n, Math.max(1, Math.ceil((n + 1) * (1 - alpha))));
+  let acc = 0;
+  let tau = 1;
+  for (const entry of entries) {
+    acc += entry.weight;
+    if (acc >= target - 1e-9) {
+      tau = round6(entry.score);
+      break;
+    }
+  }
+  let covered = 0;
+  for (const entry of entries) {
+    if (entry.score <= tau + 1e-12) covered += entry.weight;
+  }
 
   return {
     version: 2,
@@ -85,10 +102,17 @@ export function evaluateConformalCoverage(examples, tau, getCandidateProb = null
     return (ex.candidates ?? []).some((cand) => cand.inStage1 !== false && positives.has(cand.path)
       && (getCandidateProb ? getCandidateProb(cand, ex) : (cand.prob ?? 0)) >= threshold - 1e-12);
   });
-  const covered = group.filter((indices) => indices.every((index) => hits[index])).length;
+  let covered = 0;
+  for (const indices of group) {
+    let groupHits = 0;
+    for (const index of indices) {
+      if (hits[index]) groupHits += 1;
+    }
+    covered += groupHits / indices.length;
+  }
   return {
     total,
-    covered,
+    covered: round4(covered),
     coverage: total > 0 ? round4(covered / total) : 1,
   };
 }

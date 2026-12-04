@@ -11,6 +11,10 @@ import {
   fitChannelCalibration,
   predictTop1Cord,
 } from '../src/index/calibrate.mjs';
+import {
+  fitPlattMarginLogistic,
+  recalibrateRecentBlock,
+} from '../src/index/cord-calibrate.mjs';
 
 function makeRegimeShiftExamples(count = 600, seed = 29) {
   let rng = seed >>> 0;
@@ -151,4 +155,45 @@ test('holdout labels and duplicate commit views cannot change the fitted calibra
   assert.equal(mutated.metrics.trainingViews, original.metrics.trainingViews * 2);
   assert.equal(mutated.metrics.holdoutViews, original.metrics.holdoutViews * 2);
   assert.notEqual(mutated.metrics.holdoutTop1Ece, original.metrics.holdoutTop1Ece);
+});
+
+test('Q04: rolling OOF L2 preserves margin slope and recent-block prior shrinks toward base prediction without 1.35 ceiling', () => {
+  // 1. Causal L2 avoids slope crushing when margin_1_2 carries genuine signal across 5 chronological folds
+  const oofRows = [];
+  for (let i = 0; i < 150; i += 1) {
+    const fold = Math.min(4, Math.floor((i * 5) / 150));
+    const margin = (i % 10) * 0.4;
+    const p = 1 / (1 + Math.exp(-(-1.2 + 0.95 * margin)));
+    const y = ((i * 37) % 100) / 100 < p ? 1 : 0;
+    oofRows.push({ sha: `r-${i}`, oofFold: fold, weight: 1, x: [margin, 0.5, 0.5, 0, 0.2, 0.5], y });
+  }
+  const wCausal = fitPlattMarginLogistic(oofRows, { l2: null });
+  const wHeavy = fitPlattMarginLogistic(oofRows, { l2: 32 });
+  assert.ok(wCausal[1] > wHeavy[1] * 1.5, `expected causal margin weight ${wCausal[1]} >> heavy l2=32 weight ${wHeavy[1]}`);
+
+  // 2. Prior-weight inversion check: upward hit-rate shift aligned with base prediction does NOT pull deltaIntercept negative
+  const shiftRows = [];
+  for (let i = 0; i < 150; i += 1) {
+    const fold = Math.min(4, Math.floor((i * 5) / 150));
+    const margin = fold === 4 ? 2.5 : 0.4;
+    const p = 1 / (1 + Math.exp(-(-0.8 + 0.8 * margin)));
+    const y = ((i * 29) % 100) / 100 < p ? 1 : 0;
+    shiftRows.push({ sha: `s-${i}`, oofFold: fold, weight: 1, x: [margin, 0.5, 0.5, 0, 0.2, 0.5], y });
+  }
+  const base = [-0.8, 0.8, 0, 0, 0, 0, 0];
+  const recal = recalibrateRecentBlock(shiftRows, base);
+  assert.ok(recal.meta.recentHitRate > recal.meta.priorHitRate + 0.15);
+  assert.ok(recal.meta.deltaIntercept >= -0.08, `expected no negative prior-inversion pull, got ${recal.meta.deltaIntercept}`);
+
+  // 3. Temperature ceiling relaxed beyond 1.35 when recent fold has steeper under-confident slope
+  const steepRows = [];
+  for (let i = 0; i < 150; i += 1) {
+    const fold = Math.min(4, Math.floor((i * 5) / 150));
+    const high = i % 2 === 0;
+    const margin = high ? 3.0 : -1.0;
+    const y = fold === 4 ? (high ? 1 : 0) : (i % 3 === 0 ? 1 : 0);
+    steepRows.push({ sha: `t-${i}`, oofFold: fold, weight: 1, x: [margin, 0, 0, 0, 0, 0], y });
+  }
+  const recalSteep = recalibrateRecentBlock(steepRows, [-0.5, 0.8, 0, 0, 0, 0, 0]);
+  assert.ok(recalSteep.meta.temp > 1.35, `expected temp > 1.35 without artificial cap, got ${recalSteep.meta.temp}`);
 });

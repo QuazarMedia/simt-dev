@@ -67,8 +67,8 @@ export function recallAtK(order, positives, k = 10) {
   return hits / posSet.size;
 }
 
-/** Paired bootstrap lower bound (95% CI, B=500) over per-task metric deltas. */
-export function pairedBootstrapLower95(deltas, iterations = 500, lowerTail = 0.025) {
+/** Paired bootstrap lower bound (95% CI, default B=2000) over per-task metric deltas. */
+export function pairedBootstrapLower95(deltas, iterations = 2000, lowerTail = 0.025) {
   const n = deltas.length;
   if (n === 0) return 0;
   let state = 0x51a70007;
@@ -259,20 +259,33 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
     ? [eta]
     : [...etaGrid].filter((e) => e > 0).sort((a, b) => b - a);
 
-  // Either MRR or recall may establish a gain at each tier. The two-sided
-  // 95% lower tail already allocates 0.025 per endpoint.
-  const gainTail = 0.025 / Math.max(1, etas.length);
+  const preppedWithZero = prepped.map((item) => {
+    const zeroOrder = item.scoredZero
+      .map((c) => ({ path: c.path, score: c.baseScore }))
+      .sort((a, b) => b.score - a.score || cmp(a.path, b.path))
+      .map((r) => r.path);
+    return {
+      ...item,
+      zeroRR: reciprocalRank(zeroOrder, item.ex.positives),
+      zeroR10: recallAtK(zeroOrder, item.ex.positives, 10),
+    };
+  });
+
+  // Two endpoints (MRR and Recall@10) across `etas.length` shrinkage tiers.
+  const gainTail = 0.025 / Math.max(1, etas.length * 2);
   const etaGridResults = [];
   let selected = null;
   let bestDiagnostic = null;
 
   for (const e of etas) {
     const dMrr = [];
+    const dMrrZero = [];
     const dMrrV3 = [];
     const dR10 = [];
+    const dR10Zero = [];
     const gamRanks = [];
     const drops = [];
-    for (const item of prepped) {
+    for (const item of preppedWithZero) {
       const ord = item.scoredZero
         .map((c) => ({ path: c.path, score: c.baseScore + e * c.residualDelta }))
         .sort((a, b) => b.score - a.score || cmp(a.path, b.path))
@@ -281,24 +294,30 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
       const gamR10 = recallAtK(ord, item.ex.positives, 10);
       const dm = gamRR - item.baseRR;
       dMrr.push(dm);
+      dMrrZero.push(gamRR - item.zeroRR);
       dMrrV3.push(gamRR - item.v3RR);
       dR10.push(gamR10 - item.baseR10);
+      dR10Zero.push(gamR10 - item.zeroR10);
       gamRanks.push(gamRR);
       drops.push(Number(dm <= -0.25));
     }
     const mrrByCommit = clustered(dMrr);
+    const mrrZeroByCommit = clustered(dMrrZero);
     const r10ByCommit = clustered(dR10);
+    const r10ZeroByCommit = clustered(dR10Zero);
     const deltaMrrMean = average(mrrByCommit);
     const deltaR10Mean = average(r10ByCommit);
-    const deltaMrrLower95 = pairedBootstrapLower95(mrrByCommit);
-    const deltaMrrVsV3Lower95 = pairedBootstrapLower95(clustered(dMrrV3));
-    const deltaR10Lower95 = pairedBootstrapLower95(r10ByCommit);
-    const adjustedMrrLower95 = pairedBootstrapLower95(mrrByCommit, 500, gainTail);
-    const adjustedR10Lower95 = pairedBootstrapLower95(r10ByCommit, 500, gainTail);
+    const deltaMrrLower95 = pairedBootstrapLower95(mrrByCommit, 2000);
+    const deltaMrrVsV3Lower95 = pairedBootstrapLower95(clustered(dMrrV3), 2000);
+    const deltaR10Lower95 = pairedBootstrapLower95(r10ByCommit, 2000);
+    const adjustedMrrLower95 = pairedBootstrapLower95(mrrByCommit, 2000, gainTail);
+    const adjustedR10Lower95 = pairedBootstrapLower95(r10ByCommit, 2000, gainTail);
+    const adjustedZeroMrrLower95 = pairedBootstrapLower95(mrrZeroByCommit, 2000, gainTail);
+    const adjustedZeroR10Lower95 = pairedBootstrapLower95(r10ZeroByCommit, 2000, gainTail);
     const severeDropRate = average(clustered(drops));
     const dropsOk = severeDropRate <= 0.015;
-    const gainOk = (adjustedMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
-      || (adjustedR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
+    const gainOk = (adjustedMrrLower95 > 0 && adjustedZeroMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
+      || (adjustedR10Lower95 > 0 && adjustedZeroR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
     const v3Ok = deltaMrrVsV3Lower95 >= -0.005;
     const passed = dropsOk && gainOk && v3Ok;
 
@@ -311,6 +330,8 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
       deltaMrrVsV3Lower95,
       adjustedMrrLower95,
       adjustedR10Lower95,
+      adjustedZeroMrrLower95,
+      adjustedZeroR10Lower95,
       deltaR10Mean,
       deltaR10Lower95,
       severeDropRate,

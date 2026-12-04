@@ -6,11 +6,13 @@ import { describe, it } from 'node:test';
 
 import { denseQueryReceipt } from '../scripts/qualify-dense.mjs';
 import { RANK_BIN_EDGES, fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
-import { describeEncoder, embeddingIdentity } from '../src/index/encoder.mjs';
+import { embedBuiltin, embedBuiltinBatch, resetBuiltinEmbedder } from '../src/index/embed-builtin.mjs';
+import { describeEncoder, EMBED_BATCH_SIZE, embeddingIdentity, embeddingInput } from '../src/index/encoder.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { fusePhaseChannels } from '../src/index/phase-fusion.mjs';
-import { reindex } from '../src/index/store.mjs';
+import { readEmbeddings, reindex } from '../src/index/store.mjs';
+import { cosineSimilarity } from '../src/index/vectors.mjs';
 import { readLocalConfig } from '../src/local/config.mjs';
 import { ensureGit, tempDir } from './fixture.mjs';
 
@@ -247,5 +249,54 @@ describe('index/dense-calibrated (R19)', () => {
     ]);
     assert.equal(phase.ranked[0].path, 'src/strong.mjs');
     assert.ok(phase.ranked[0].rank > phase.ranked[1].rank * 1.2);
+  });
+
+  it('retains baseline Rep 1 encoder identity and keeps ordinary reindex free of vector writes', async () => {
+    const encoder = await describeEncoder({ mode: 'builtin', model: 'simt-embed-v1-int8' });
+    assert.ok(encoder);
+    assert.equal(encoder.inputPolicy.document, 'path+first-legacy-fts-section-v1');
+    assert.equal(encoder.inputPolicy.documentBatchSize, EMBED_BATCH_SIZE);
+    assert.equal(EMBED_BATCH_SIZE, 32);
+    assert.equal(embeddingInput('src/a.mjs', 'alpha beta'), 'src/a.mjs\nalpha beta');
+    assert.equal(embeddingInput('src/a.mjs', 'x'.repeat(5000)).length, encoder.inputPolicy.maxCodeUnits);
+
+    const root = await tempDir('dense-optin-s07-');
+    await mkdir(join(root, 'src'), { recursive: true });
+    await writeFile(join(root, 'src/alpha.mjs'), 'export function processOrderAlpha(x) { return x + 1; }\n');
+    await writeFile(join(root, 'simt.json'), JSON.stringify({ local: { embed: { mode: 'builtin', model: 'simt-embed-v1-int8' } } }));
+    await ensureGit(root);
+
+    // Ordinary reindex without embed: true must write zero vectors
+    const sparse = await reindex(root, { fielded: true });
+    assert.equal(sparse.embedState, 'off');
+    assert.equal((await readEmbeddings(root)).length, 0);
+
+    // Explicit embed: true writes validated vectors bound to encoder identity
+    const dense = await reindex(root, { fielded: true, embed: true });
+    assert.equal(dense.embedState, 'embedded');
+    const rows = await readEmbeddings(root);
+    assert.equal(rows.length, sparse.files);
+    assert.equal(rows[0].encoderKey, encoder.key);
+  });
+
+  it('exhibits deterministic same-batch INT8 embeddings and bounded cross-batch drift (ADR-292)', async () => {
+    try {
+      const target = 'src/index/store.mjs\nbuildembeddings reindex sqlite vectors';
+      const singletonA = await embedBuiltin('simt-embed-v1-int8', target);
+      const singletonB = await embedBuiltin('simt-embed-v1-int8', target);
+      assert.ok(singletonA instanceof Float32Array);
+      assert.equal(singletonA.length, 384);
+      assert.ok(Math.abs(cosineSimilarity(singletonA, singletonB) - 1) < 1e-6);
+
+      const longNeighbor = `src/long.mjs\n${'token '.repeat(120)}`;
+      const batchA = await embedBuiltinBatch('simt-embed-v1-int8', [target, longNeighbor]);
+      const batchB = await embedBuiltinBatch('simt-embed-v1-int8', [target, longNeighbor]);
+      assert.ok(Math.abs(cosineSimilarity(batchA[0], batchB[0]) - 1) < 1e-6);
+
+      const crossBatchCos = cosineSimilarity(singletonA, batchA[0]);
+      assert.ok(crossBatchCos >= 0.95 && crossBatchCos <= 1.000001, `unexpected INT8 batch cosine ${crossBatchCos}`);
+    } finally {
+      await resetBuiltinEmbedder();
+    }
   });
 });

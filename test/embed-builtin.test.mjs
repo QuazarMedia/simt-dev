@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 
 import { parseLocalConfig } from '../src/local/config.mjs';
 import { describeModel } from '../packages/embed/src/identity.mjs';
@@ -142,7 +142,7 @@ describe('embedBuiltinBatch: contract', () => {
 
 describe('embedBuiltin: unavailable adapter', () => {
   it('returns null, not zero vectors, when the adapter cannot load', async () => {
-    setBuiltinAdapterLoader(async () => {
+    await setBuiltinAdapterLoader(async () => {
       throw new Error('adapter missing');
     });
     try {
@@ -153,7 +153,7 @@ describe('embedBuiltin: unavailable adapter', () => {
       assert.equal(probe.dimensions, null);
       assert.match(probe.error, /adapter missing/);
     } finally {
-      setBuiltinAdapterLoader(null);
+      await setBuiltinAdapterLoader(null);
     }
   });
 
@@ -277,7 +277,7 @@ describe('index: builtin availability', () => {
   it('writes no vectors when the adapter is missing, then embeds once it is back', async () => {
     const root = await stageRepo({ local: { embed: { model: MODEL } } });
 
-    setBuiltinAdapterLoader(async () => {
+    await setBuiltinAdapterLoader(async () => {
       throw new Error('adapter missing');
     });
     try {
@@ -286,7 +286,7 @@ describe('index: builtin availability', () => {
       assert.equal(unavailable.embeddings, 0);
       assert.match(unavailable.embedError, /adapter missing/);
     } finally {
-      setBuiltinAdapterLoader(null);
+      await setBuiltinAdapterLoader(null);
     }
 
     // The failed run stored nothing, so the next run has to embed rather than trust a
@@ -301,7 +301,7 @@ describe('index: builtin availability', () => {
 
   it('fails the index command with the reason and a remedy, in text and JSON', async () => {
     const root = await stageRepo({ local: { embed: { model: MODEL } } });
-    setBuiltinAdapterLoader(async () => {
+    await setBuiltinAdapterLoader(async () => {
       throw new Error('adapter missing');
     });
     try {
@@ -320,7 +320,7 @@ describe('index: builtin availability', () => {
       assert.match(payload.embedError, /adapter missing/);
       assert.match(payload.remedy, /install @simt-dev\/embed/);
     } finally {
-      setBuiltinAdapterLoader(null);
+      await setBuiltinAdapterLoader(null);
     }
   });
 
@@ -382,3 +382,5 @@ describe('resetBuiltinEmbedder', () => {
     assert.equal(right.ok, true);
   });
 });
+
+after(() => resetBuiltinEmbedder());

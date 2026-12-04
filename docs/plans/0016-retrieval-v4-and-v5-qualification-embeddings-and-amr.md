@@ -38,7 +38,7 @@ Frozen v3 is the default and rollback control (`ADR-252`, `ADR-268`, `ADR-273`).
 
 ## 3. Sequence
 
-S01 freezes the replay and proves dense arm execution. S02 and S03 repair ranking before S04 lands causal learning and fallback. Q04 retains the historical qualification gate for the repaired sparse controls. S05, S06 and S08 can land in order while Q04 is open. S07 waits for Q04 and S06 before measuring paired dense arms. S09 consumes Q04 and S07 to requalify each mode and record separate verdicts.
+S01 freezes the replay and proves dense arm execution. S02 and S03 repair ranking before S04 lands causal learning and fallback. Q04 retains the historical calibration qualification gate for the repaired sparse controls while S05, S06 and S08 land in order. S07 waits for S04 and S06 (running in parallel with Q04 on the S04 sparse controls, where `conformal-brief` stays safely gated under `ADR-294`) before measuring paired dense arms. S09 consumes Q04 and S07 to requalify each mode and record separate verdicts.
 
 ## 4. Tracker
 
@@ -50,10 +50,10 @@ S01 freezes the replay and proves dense arm execution. S02 and S03 repair rankin
 | S04 | Repair historical calibration and ranker adoption | learning | L | S03 | Complete | ed78fbe84547c1beecefff63ecec2bd4da022f5f · test: node --test test/index-cord-calib.test.mjs test/index-calibrate.test.mjs test/index-ranker.test.mjs test/index-res-lambda-gam.test.mjs test/index-training.test.mjs test/brief-conformal.test.mjs test/retrieval-v3-freeze.test.mjs test/decisions-index.test.mjs |
 | S05 | Identify and validate stored and query embeddings | embed | M | S01 | Complete | aa2fcbe1d42021cdca38ab391316233c90e4c1ab · test: node --test test/embed-builtin.test.mjs test/index-dense-calibrated.test.mjs test/map.test.mjs test/local.test.mjs test/retrieval-v3-freeze.test.mjs test/decisions-index.test.mjs test/retrieval-ablation.test.mjs |
 | S06 | Extend WordPiece parity and bound truncation work | tokenizer | M | S05 | Complete | 4d5d3aa12a133b457db4394d884fc99d3a54d58c · test: node --test test/embed-tokenizer.test.mjs test/embed-tokenizer-parity.test.mjs test/embed-builtin.test.mjs test/retrieval-v3-freeze.test.mjs |
-| S07 | Measure file coverage and inference cost with paired dense arms | embed | L | Q04,S06 | Queued | — |
+| S07 | Measure file coverage and inference cost with paired dense arms | embed | L | S04,S06 | Queued | — |
 | S08 | Study AMR for role-sensitive retrieval queries | research | M | S01 | Complete | 8abea2eac6937403f45b7dcc2f7fbb2a1595b4e0 · test: node --test test/brief-anchors.test.mjs test/brief-constraints.test.mjs test/brief-intent-projection.test.mjs test/brief-role-projection.test.mjs test/brief-multitask.test.mjs test/bench-multitask-corpus.test.mjs |
 | S09 | Requalify each retrieval mode and record separate verdicts | qualification | L | Q04,S07 | Queued | — |
-| Q04 | Qualify historical calibration on both corpora | learning | L | S04 | Blocked | blocked: Eight-base replay and rolling-origin model controls miss historical calibration. See docs/research/evidence/0016-s04-historical-calibration.md. |
+| Q04 | Qualify historical calibration on both corpora | learning | L | S04 | Queued | — |
 
 ### S01 — Freeze replay inputs and prove dense arm execution
 
@@ -132,7 +132,7 @@ Check reference discrepancies before changing normalization. Then compare an ear
 
 - **Files**: `src/index/store.mjs`, `src/index/persist.mjs`, `src/index/vectors.mjs`, `packages/embed/src/inference.mjs`, `test/index-dense-calibrated.test.mjs`.
 
-Use the repaired sparse modes (`full-v4` and `full-v5`) after Q04 qualifies them, with `S05` identity validation and `S06` tokenizer parity in place. Compare three file representations while holding fusion weights fixed first (noting that `buildTrainingSet()` currently omits `embedding`, so `v4` `calibrated-fusion` scores dense hits via `fallbackDenseCurve` and `v5` `phase-fusion` uses `weight: 1.5, maxPhi: 1.25` in `F_sem`; keep any weight or curve calibration change in a separate ablation so representation gain is not confounded):
+Use the repaired sparse modes (`full-v4` and `full-v5`) after S04 lands causal learning and fallback (`ADR-294`), with `S05` identity validation and `S06` tokenizer parity in place. Compare three file representations while holding fusion weights fixed first (noting that `buildTrainingSet()` currently omits `embedding`, so `v4` `calibrated-fusion` scores dense hits via `fallbackDenseCurve` and `v5` `phase-fusion` uses `weight: 1.5, maxPhi: 1.25` in `F_sem`; keep any weight or curve calibration change in a separate ablation so representation gain is not confounded):
 1. Current baseline: path + `buildFtsBodies` row 0 (pre-tokenized lowercase with duplicated symbol names + signatures).
 2. Structured 126-piece input: raw/minimally formatted path + exported symbols + signatures, reserving explicit token budget before section body text.
 3. Capped set of symbol/section windows with per-file max/top-k aggregation and one result per file (keeping the `vectors` schema rollback-safe if multi-window does not win).
@@ -174,6 +174,11 @@ node scripts/qualify-retrieval.mjs "$baseline" "$out/scale-v5" scale --suite v5
 
 ### Q04 — Qualify historical calibration on both corpora
 
-Start from the [eight-base S04 evidence](../research/evidence/0016-s04-historical-calibration.md). Use earlier chronological blocks to select any new model or ranker changes. Refit on the frozen historical bases and verify the final choice on a fresh chronological block before using it as a qualification control.
+- **Files**: `src/index/calibrate.mjs`, `src/index/cord-calibrate.mjs`, `src/brief/conformal.mjs`, `src/index/ranker-guard.mjs`, `docs/research/evidence/0016-s04-historical-calibration.md`, `test/index-cord-calib.test.mjs`, `test/index-calibrate.test.mjs`, `test/brief-conformal.test.mjs`.
+
+Start from the [eight-base S04 evidence](../research/evidence/0016-s04-historical-calibration.md) and address the three verified mechanisms behind the S04 miss before re-evaluating on earlier chronological blocks and a fresh chronological block:
+- **Slope over-regularization and temperature cap (`calibrate.mjs`, `cord-calibrate.mjs`):** `fitPlattMarginLogistic(oofRows, { l2: 32 })` penalizes feature variances heavier than the ~115-commit OOF data Hessian, crushing `margin_1_2` weights (`0.08–0.12`), underpredicting high-margin queries, and slamming `recalibrateRecentBlock` into its `temp = 1.35` ceiling on both `v4` and `v5`.
+- **Prior-weight inversion on regime shifts (`cord-calibrate.mjs`):** `recalibrateRecentBlock` attaches `priorWeight` pseudo-observations targeting `priorHitRate` at the recent block's `zMean`, which pulls `deltaIntercept` negative even when `recentHitRate` rose `+9.5–11.1` points over `priorHitRate`.
+- **Conformal stage-1 recall floor and permutation tail (`conformal.mjs`, `ranker-guard.mjs`):** `fitConformalThreshold` / `evaluateConformalCoverage` take `Math.max` nonconformity across all views (`subject` + `body`) and require `every` view to be covered, pushing `tau` to `0.98–1.0` and causing `0.7556–1.0000` coverage swings whenever verbose `body` views miss stage-1 recall. Also investigate the `8/20` permuted-label GAM adoptions on `internal b5c9ad154` (500-draw `gainTail = 0.005` uses the 3rd-smallest bootstrap draw).
 
 **Accept.** Publish each refit's commit and view denominator, top-1 and candidate ECE, adoption reason, `conformal-brief` active rate and conformal coverage for each repo and mode. Require historical mean top-1 ECE ≤0.040, candidate ECE ≤0.025, `TPCR = 0` and coverage in `[0.88, 0.94]`. Report real adoption against 75%, synthetic noise against 0/20 and real-label permutations separately. Retain fallback for inadequate evidence. Run the S04 focused tests and include the dated historical replay evidence.

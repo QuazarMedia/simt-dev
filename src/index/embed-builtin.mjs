@@ -15,6 +15,17 @@ let loadCause = null;
 let loadedKey = null;
 let loading = null;
 let generation = 0;
+let exitHookRegistered = false;
+
+function registerExitRelease() {
+  if (exitHookRegistered) return;
+  exitHookRegistered = true;
+  // Release the native ONNX session while the event loop is still alive; leaving it open
+  // until process exit races with C++ static destructors on macOS (libc++abi EINVAL).
+  process.on('beforeExit', () => {
+    if (ready) void resetBuiltinEmbedder();
+  });
+}
 
 async function defaultAdapter() {
   return import('@simt-dev/embed');
@@ -85,6 +96,7 @@ async function loadSession({ adapter, dir, key, policy }, generationAtStart) {
   ready = next;
   loadError = null;
   loadCause = null;
+  registerExitRelease();
   return ready;
 }
 

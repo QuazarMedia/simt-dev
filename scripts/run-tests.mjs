@@ -18,6 +18,7 @@
 // than the one that started it tests an interpreter nobody asked about.
 
 import { spawn } from 'node:child_process';
+import { basename } from 'node:path';
 
 import { files, tiers, GATE, INTEGRATION } from '../test/tier.mjs';
 
@@ -63,9 +64,17 @@ function killAll() {
   }
 }
 
+// Native ONNX Runtime holds a process-global thread pool whose C++ static destructors
+// abort with `libc++abi: mutex lock failed: Invalid argument` on macOS when Node's
+// `--test-force-exit` calls `process.exit()` before N-API teardown joins its threads.
+const NATIVE_TEARDOWN_FILES = new Set(['embed-builtin.test.mjs']);
+
 function spawnFile(file) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [...flags, file], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const fileFlags = NATIVE_TEARDOWN_FILES.has(basename(file))
+      ? flags.filter((flag) => flag !== '--test-force-exit')
+      : flags;
+    const child = spawn(process.execPath, [...fileFlags, file], { stdio: ['pipe', 'pipe', 'pipe'] });
     children.add(child);
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr += chunk; });

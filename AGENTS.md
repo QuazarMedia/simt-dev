@@ -297,7 +297,7 @@ along with its effective status and replacement chain (ADR-269, ADR-270).
 
 Commands for this repository:
 
-- test: `npm run test`
+- test: `node scripts/run-tests.mjs gate`
 - lint: `npm run lint`
 - focused test (Python): `pytest {file}::{test}`
 - focused test (Node): `node --test {file}`

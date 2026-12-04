@@ -51,6 +51,9 @@ function interactive(stream, env) {
  * @param {object} [options]
  * @param {boolean} [options.enabled=true] the caller's gate (`--json` and `SIMT_PROGRESS=off` turn it off)
  * @param {NodeJS.WritableStream} [options.stream=process.stderr] where the indicator goes
+ * @param {NodeJS.WritableStream} [options.output=process.stdout] the command's own output stream, whose first
+ *   write ends the indicator so the command's text starts on a clean line, not at the
+ *   end of the frame text
  * @param {NodeJS.ProcessEnv} [options.env=process.env] the environment the guards read
  * @param {number} [options.delayMs] how long a command may run before the animation starts
  * @param {number} [options.intervalMs] the animation's redraw period
@@ -59,6 +62,7 @@ export function startProgress(message, options = {}) {
   const {
     enabled = true,
     stream = process.stderr,
+    output = process.stdout,
     env = process.env,
     delayMs = DEFAULT_DELAY_MS,
     intervalMs = DEFAULT_INTERVAL_MS,
@@ -78,6 +82,33 @@ export function startProgress(message, options = {}) {
   let step = 0;
   let drawn = false;
   let timer = null;
+
+  // The frame is drawn without a trailing newline, and the command's own output is
+  // emitted while the frame is still up: on a terminal both streams share the line, so
+  // the output would land at the end of the frame text, and the erase at stop() would
+  // then wipe the output instead of the frame. The first write to the output stream
+  // therefore ends the indicator itself - erase, unhook, and let the write proceed from
+  // column zero. The hook is on `output` only; the frame writes go to `stream`, so the
+  // two never trigger each other.
+  const originalWrite = output.write;
+  let hooked = output !== stream && typeof originalWrite === 'function';
+  let ended = false;
+  const finish = (erase) => {
+    if (ended) return;
+    ended = true;
+    clearTimeout(delay);
+    if (timer !== null) clearInterval(timer);
+    if (hooked && output.write === wrapped) output.write = originalWrite;
+    hooked = false;
+    if (erase && drawn) stream.write('\r\x1b[2K');
+    drawn = false;
+  };
+  function wrapped(...args) {
+    finish(true);
+    return originalWrite.apply(output, args);
+  }
+  if (hooked) output.write = wrapped;
+
   const delay = setTimeout(() => {
     const write = () => {
       drawn = true;
@@ -95,10 +126,10 @@ export function startProgress(message, options = {}) {
 
   const stop = () => {
     active.delete(stop);
-    clearTimeout(delay);
-    if (timer !== null) clearInterval(timer);
-    if (drawn) stream.write('\r\x1b[2K');
-    drawn = false;
+    // No command output arrived: the frame is still the last thing on the line, so it
+    // is erased here. Output did arrive: the frame was already erased by the hook, and
+    // erasing again would wipe the command's first line instead.
+    finish(true);
   };
   if (!exitRegistered) {
     exitRegistered = true;

@@ -26,6 +26,7 @@ import { help } from './help.mjs';
 import { ALIASES, GROUP_DEFAULTS, SPEC, SPEC_PATHS } from './spec.mjs';
 import { parse, rawJsonFlag } from '../argv.mjs';
 import { finaliseJson } from '../output/envelope.mjs';
+import { startProgress } from '../output/progress.mjs';
 import { maxBytesExceeded } from '../output/index.mjs';
 import { packageVersion } from '../package-version.mjs';
 
@@ -660,6 +661,23 @@ async function dispatchInState(argv) {
   }
   const load = IMPLEMENTED[path];
   if (!load) return fail(`unknown command \`${path}\``, EXIT.USAGE);
+
+  // The loading indicator: one wiring point for every command, because a spinner added
+  // per command is a spinner that misses the command someone adds next. `--json` is the
+  // machine-reading mode and gets nothing; the message itself comes from the spec row, so
+  // a fast command declares no `progress` field and stays exactly as quiet as before.
+  const progressRow = SPEC.find((row) => row.path === path);
+  const stopProgress = startProgress(progressRow?.progress, {
+    enabled: !isJson(flags) && process.env.SIMT_PROGRESS !== 'off',
+  });
+  try {
+    return await runCommand(load, path, args, flags, renamed);
+  } finally {
+    stopProgress();
+  }
+}
+
+async function runCommand(load, path, args, flags, renamed) {
   // Import only the module the matched path needs. The registry used to pull every
   // command's module graph - detection, projection, the bench corpus - before dispatch
   // began, which cost 36.5 ms on a `status --line` that reads one file.

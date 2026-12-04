@@ -23,6 +23,9 @@
  * @property {string} [defaultFor] the group whose bare form resolves to this row
  * @property {string[]} [aliases] spellings that resolve to this row, never listed in help
  * @property {string} [mcp] the MCP tool name that answers this row, when one does
+ * @property {string} [progress] the line the loading indicator shows while this row runs.
+ *   A row without it is fast and stays silent; the text is for a reader deciding whether
+ *   the command is alive, so it names the work, not the mechanism.
  */
 
 /** @type {SpecRow[]} */
@@ -41,22 +44,22 @@ export const SPEC = [
   // A group like `agent-hooks`: `install` writes the agent file into each harness's own
   // directory and `status` reports what a harness carries. The default is the read.
   { path: 'agents status', summary: 'what each harness carries, and what is not installed yet', defaultFor: 'agents', flags: ["diff","harness"], },
-  { path: 'bench ablate', usage: '[--yes] [--input <file>]', summary: 'measure rule ablations or replay retrieval observations', flags: ["all","arm","compare","cross-group","harness","input","labels","model","regrade","replace","reps","task"], },
-  { path: 'bench critic', summary: 'score the review critic against the labelled bench set', flags: ["all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task"], },
+  { path: 'bench ablate', usage: '[--yes] [--input <file>]', summary: 'measure rule ablations or replay retrieval observations', progress: 'running bench ablations — this can take a while', flags: ["all","arm","compare","cross-group","harness","input","labels","model","regrade","replace","reps","task"], },
+  { path: 'bench critic', summary: 'score the review critic against the labelled bench set', progress: 'scoring the review critic against the bench set — this can take a while', flags: ["all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task"], },
   { path: 'bench export', usage: '--yes', summary: 'write the sealed bench corpus as one signed document', writes: 'repo', flags: ["yes","all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task"], },
   { path: 'bench import', summary: 'verify a sealed corpus and load it into the vault', flags: ["all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task"], },
-  { path: 'bench mine', usage: '--yes', summary: 'mine tasks out of a repository history', writes: 'repo', flags: ["yes","all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task"], },
+  { path: 'bench mine', usage: '--yes', summary: 'mine tasks out of a repository history', progress: 'mining tasks out of repository history — this can take a while', writes: 'repo', flags: ["yes","all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task"], },
   { path: 'bench probes', usage: '--yes', summary: 'run the deterministic probes against a workspace', flags: ["all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task","yes"], writes: 'repo' },
   { path: 'bench report', usage: '[--compare a b]', summary: 'summarise the runs recorded in the vault', defaultFor: 'bench', flags: ["all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task"], },
-  { path: 'bench run', usage: '--yes', summary: 'run agents against the mined tasks', flags: ["all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task","yes"], writes: 'repo' },
-  { path: 'brief', usage: '"<task>" [--only <section>] [--scope <id>] [--retrieval v1|v2|v3|v4|v5] [--subtask <n>] [--scopes] [--nash] [--seen <paths|ledger>]', mcp: { name: 'brief', flags: ['budget', 'nash', 'only', 'paths', 'retrieval', 'scopes', 'seen', 'subtask', 'task'] }, summary: 'the packet for a task: rules, skills and the files it names, within a budget', flags: ["budget","explain","nash","only","paths","proof","task","scope","scopes","retrieval","seen","subtask"], values: { retrieval: ['v1', 'v2', 'v3', 'v4', 'v5'] }, },
+  { path: 'bench run', usage: '--yes', summary: 'run agents against the mined tasks', progress: 'running agents against the mined tasks — this can take a while', flags: ["all","arm","compare","cross-group","harness","labels","model","regrade","replace","reps","task","yes"], writes: 'repo' },
+  { path: 'brief', usage: '"<task>" [--only <section>] [--scope <id>] [--retrieval v1|v2|v3|v4|v5] [--subtask <n>] [--scopes] [--nash] [--seen <paths|ledger>]', mcp: { name: 'brief', flags: ['budget', 'nash', 'only', 'paths', 'retrieval', 'scopes', 'seen', 'subtask', 'task'] }, summary: 'the packet for a task: rules, skills and the files it names, within a budget', progress: 'assembling brief — index, decisions, and file map', flags: ["budget","explain","nash","only","paths","proof","task","scope","scopes","retrieval","seen","subtask"], values: { retrieval: ['v1', 'v2', 'v3', 'v4', 'v5'] }, },
   { path: 'check', usage: '[--changed]', mcp: { name: 'check', flags: ['changed'] }, summary: 'report stale or missing generated regions and every check finding', flags: ["changed","check","diff","dry-run","frozen","surfaces"], },
   { path: 'work inspect', mcp: { name: 'work_inspect', flags: [] }, summary: "what this repository's work consists of, and which validations are actually available", flags: [], },
   // The write the read above proposes: one scope, named explicitly, previewed before it
   // lands. It refuses an id or path it did not write, so a re-run is a no-op rather than a
   // second opinion about the same declaration.
   { path: 'work setup', usage: '--scope <id> --path <dir> [--kind <kind>] [--validator "<command>"]', summary: 'declare one work scope in the manifest, previewed before it writes', writes: 'repo', flags: ["yes","diff","scope","path","kind","validator"], },
-  { path: 'workspace compare', mcp: { name: 'compare', flags: [] }, summary: 'the adoption and drift matrix across every sibling repository', aliases: ['compare'], flags: ["learn","concurrency"], },
+  { path: 'workspace compare', mcp: { name: 'compare', flags: [] }, summary: 'the adoption and drift matrix across every sibling repository', progress: 'comparing sibling repositories', aliases: ['compare'], flags: ["learn","concurrency"], },
   { path: 'completions', usage: '<bash|zsh|fish>', summary: 'print a bash, zsh or fish completion script generated from this spec', flags: [], },
   { path: 'conf show', usage: '[key]', summary: 'show typed decision and plan settings, origins and resolved sources', defaultFor: 'conf', flags: [], },
   { path: 'conf set', usage: '<key> <value> [--yes]', summary: 'set one typed decision or plan setting, previewed before it writes', writes: 'repo', flags: ["yes","diff","dry-run"], },
@@ -69,16 +72,16 @@ export const SPEC = [
   { path: 'decide new', usage: '"<title>" [--source <id>] --yes', summary: 'scaffold a numbered decision record with its frontmatter', writes: 'repo', defaultFor: 'decide', flags: ["yes","check","diff","dry-run","paths","source","supersedes","task"], },
   { path: 'distill', usage: '<skill|doc>', summary: 'turn a repository into a skill or rule proposal', flags: ["local"], },
   { path: 'docs commands', summary: 'render the command reference, reference pages and command skill from the spec', writes: 'repo', defaultFor: 'docs', flags: ["yes","diff","dry-run"], },
-  { path: 'doctor', usage: '[--fix]', mcp: { name: 'doctor', flags: [] }, summary: 'report what is wrong with this installation', writes: 'repo', flags: ["yes","diff","fix","workspace"], },
+  { path: 'doctor', usage: '[--fix]', mcp: { name: 'doctor', flags: [] }, summary: 'report what is wrong with this installation', progress: 'diagnosing the installation', writes: 'repo', flags: ["yes","diff","fix","workspace"], },
   { path: 'evidence', summary: 'the runs recorded against the tree on disk', aliases: ['evidence show'], flags: [], },
   { path: 'evidence check', usage: '<msg-file>', summary: 'a commit message claiming a run this tree does not have', flags: [], },
   { path: 'explain', usage: '<CODE>', summary: 'what one check finding code means, and how to fix it', flags: [], },
-  { path: 'gate', usage: '--changed [--precise | --conservative]', summary: 'the tests a change reaches over the import closure, and only those', flags: ['changed', 'conservative', 'precise', 'strict'], },
+  { path: 'gate', usage: '--changed [--precise | --conservative]', summary: 'the tests a change reaches over the import closure, and only those', progress: 'running focused tests — this can take a while', flags: ['changed', 'conservative', 'precise', 'strict'], },
   { path: 'graph lint', usage: '[--spec agentskills]', summary: 'check the skill registry against the skills on disk', defaultFor: 'graph', aliases: ['skills lint'], flags: ["spec","workspace"], },
   { path: 'harness detect', usage: '[--user]', summary: 'which harness is installed, and what it carries', defaultFor: 'harness', flags: ["at","reader","table","user"], },
   { path: 'harness loaders', usage: '[--table]', summary: 'the instruction files each harness loads, and what they cost', flags: ["at","reader","table","user"], },
   { path: 'hooks install', usage: '--yes', summary: 'install the shared dispatcher; --agent writes each harness hooks file', writes: 'repo', flags: ["yes","agent","diff","dry-run"], },
-  { path: 'hooks run', usage: '<event>', summary: "run one git event's gates now, as git would", writes: 'repo', flags: ["yes","diff","dry-run","agent","profile","fail-fast"], },
+  { path: 'hooks run', usage: '<event>', summary: "run one git event's gates now, as git would", progress: 'running the gates for this event', writes: 'repo', flags: ["yes","diff","dry-run","agent","profile","fail-fast"], },
   { path: 'hooks status', summary: 'what each git event routes to; --agent reports each harness instead', defaultFor: 'hooks', flags: ["agent","diff","dry-run"], },
   { path: 'hooks timing', usage: '[--run]', mcp: { name: 'gate_timing', flags: [] }, summary: 'summarise gate timings, skip hits, parallel speedup, and optimization tips', aliases: ['hooks bench'], flags: ['run'], },
   { path: 'ignore', usage: '[--yes] [--diff]', summary: 'render the one ignore list into every harness ignore file', flags: ["diff","yes"], writes: 'repo' },
@@ -86,11 +89,11 @@ export const SPEC = [
   // in src/commands/impact.mjs, which this file cannot import without pulling the command's
   // whole graph into the registry (spec.test.mjs refuses that for index.mjs).
   { path: 'impact', usage: '<file|symbol|file#symbol>... | --changed | --task "<prompt>" [--only <section>] [--max-hops <n>]', mcp: { name: 'impact', flags: ['all', 'changed', 'max-hops', 'only', 'retrieval', 'task', 'with-knowledge'] }, summary: 'trace the import closure, tests and related evidence for a change', flags: ['all', 'changed', 'max-hops', 'only', 'retrieval', 'task', 'with-knowledge'], values: { retrieval: ['v1', 'v2', 'v3', 'v4', 'v5'], only: ['importers', 'tests', 'cochange', 'conceptual', 'governs', 'owners', 'consumers'] }, },
-  { path: 'index', usage: '[--open] [--search <task>] [--embed] [--retrieval v1|v2|v3|v4|v5]', summary: 'rebuild the index, or ask the open cache for rows and ranks', flags: ["allow-remote","embed","limit","open","rank","retrieval","search"], values: { retrieval: ["v1", "v2", "v3", "v4", "v5"] }, },
+  { path: 'index', usage: '[--open] [--search <task>] [--embed] [--retrieval v1|v2|v3|v4|v5]', summary: 'rebuild the index, or ask the open cache for rows and ranks', progress: 'rebuilding the index', flags: ["allow-remote","embed","limit","open","rank","retrieval","search"], values: { retrieval: ["v1", "v2", "v3", "v4", "v5"] }, },
   // "hooks" used to be in this sentence and `init` never installed one: the promise and the
   // effect disagreed, and a reader who trusted the help believed their commits were gated
   // Git hooks are a separate, explicit install.
-  { path: 'init', usage: '[path]', summary: 'adopt this repository: manifest, region, agents, agent-hooks; git hooks install separately', writes: 'repo', flags: ["yes","accept-conflicts","backup","baselines","ci","diff","follow-source","harness","agents","surfaces"], },
+  { path: 'init', usage: '[path]', summary: 'adopt this repository: manifest, region, agents, agent-hooks; git hooks install separately', progress: 'adopting the repository', writes: 'repo', flags: ["yes","accept-conflicts","backup","baselines","ci","diff","follow-source","harness","agents","surfaces"], },
   { path: 'knowledge why', usage: '<claim-id> (--claims <file> | --scope <id>) [--limit <n>] [--page <n>]', mcp: { name: 'knowledge_why', flags: ['as-of','known-at','limit','page'] }, summary: 'what a claim derives from, what depends on it, what applied at a date, and where it conflicts', defaultFor: 'knowledge', flags: ["as-of","claims","known-at","limit","page","scope","where"], },
   { path: 'knowledge export', usage: '(--input <file> | --scope <id>)', mcp: { name: 'knowledge_export', flags: [] }, summary: 'a bounded, permission-filtered packet another repository can read offline', flags: ["input","scope","limit","page"], },
   { path: 'knowledge import', usage: '--input <file> [--scope <id>]', mcp: { name: 'knowledge_import', flags: [] }, summary: 'validate an exported packet as data, and never execute it', flags: ["input","scope"], },
@@ -101,7 +104,7 @@ export const SPEC = [
   { path: 'knowledge sections', usage: '<file.md>', summary: 'the retrieval units a long document yields, with anchors and byte ranges', flags: ["limit"], },
   // The one knowledge writer: it derives a corpus from files the repository already declared,
   // so it takes the scope, not a file list - an undeclared path has no authority to enter it.
-  { path: 'knowledge build', usage: '--scope <id> [--yes]', summary: 'build the scoped corpus of declared sections under the ignored local area', writes: 'repo', flags: ["yes","diff","scope"], },
+  { path: 'knowledge build', usage: '--scope <id> [--yes]', summary: 'build the scoped corpus of declared sections under the ignored local area', progress: 'building the scoped corpus', writes: 'repo', flags: ["yes","diff","scope"], },
   { path: 'work schedule', usage: '(--input <file> | --scope <id> [--public])', summary: 'which ready tasks can run together under capacity and resource constraints', flags: ["input","scope","public"], },
   { path: 'work handoff', usage: '(--input <file> | --scope <id> --task <id>)', summary: 'build a resume capsule from ids and provenance, never from a transcript', flags: ["input","scope","task","session"], },
   { path: 'work resume', usage: '--input <file> [--scope <id>]', summary: 'revalidate permission, target, dependencies, authorization and lease before reuse', flags: ["input","scope","session"], },
@@ -121,7 +124,7 @@ export const SPEC = [
   { path: 'bench corpus', usage: '--input <file>', summary: 'the stratified canary corpus, with gold, noop and wrong graded apart', flags: ["input"], },
   { path: 'bench world', usage: '--input <file>', summary: 'run the seeded world model and ask the oracle what the effects should be', flags: ["input"], },
   { path: 'lease', usage: '[<paths>] --session', summary: 'claim files for one session, or list the claims', flags: ["harness","session","ttl","yes"], writes: 'repo' },
-  { path: 'lessons capture', summary: 'scan the ledger and history for new lesson candidates', flags: ["diff","expires","paths","task"], },
+  { path: 'lessons capture', summary: 'scan the ledger and history for new lesson candidates', progress: 'scanning the ledger and history', flags: ["diff","expires","paths","task"], },
   { path: 'lessons list', summary: 'deterministic lesson candidates and the promoted lessons', defaultFor: 'lessons', flags: ["diff","expires","paths","task"], },
   { path: 'lessons review', usage: '<id> --yes', summary: 'promote one lesson candidate into docs/lessons', flags: ["diff","expires","paths","task","yes"], writes: 'repo' },
   { path: 'local doctor', usage: '[--allow-remote]', summary: 'the local model endpoints, and whether they answer', defaultFor: 'local', flags: ["allow-remote"], },
@@ -175,7 +178,7 @@ export const SPEC = [
   { path: 'slice abandon', usage: '<id> [--doc <name>] [--force] --yes', summary: 'remove a slice worktree, delete its branch, and return the row', writes: 'repo', aliases: ['plan abandon'], flags: ["yes","dry-run","doc","force","session"], },
   { path: 'slice block', usage: '<id> --reason "<text>" [--doc <name>] [--force] --yes', summary: 'mark a slice blocked with a reason and optionally release its lease', writes: 'repo', flags: ["yes","dry-run","reason","doc","force","session"], },
   { path: 'slice brief', usage: '<id> [--refresh] [--budget <n>] [--doc <name>]', summary: 'read or rebuild a section-aware slice brief bounded by briefBudget', flags: ["refresh","budget","doc","index"], },
-  { path: 'slice finish', usage: '<id> [--doc <name>] [--strategy merge|squash|ff-only|branch] [--review] [--state <name>] [--message <text>] --yes', summary: 'run the gates, commit or land the slice, record it, merge it and remove its worktree', writes: 'repo', aliases: ['plan finish'], flags: ["yes","dry-run","doc","strategy","review","state","message","session","test","type"], values: { strategy: ['merge', 'squash', 'ff-only', 'branch'] }, },
+  { path: 'slice finish', usage: '<id> [--doc <name>] [--strategy merge|squash|ff-only|branch] [--review] [--state <name>] [--message <text>] --yes', summary: 'run the gates, commit or land the slice, record it, merge it and remove its worktree', progress: 'running the gates and landing the slice — this can take a while', writes: 'repo', aliases: ['plan finish'], flags: ["yes","dry-run","doc","strategy","review","state","message","session","test","type"], values: { strategy: ['merge', 'squash', 'ff-only', 'branch'] }, },
   { path: 'slice gc', usage: '[--dry-run] --yes', summary: 'preview and prune orphaned worktrees, stale admin entries, dangling briefs, and expired leases', writes: 'repo', flags: ["yes","dry-run"], },
   { path: 'slice handoff', usage: '<id> [--doc <name>] [--session <id>] [--yes]', summary: 'build or write a secret-free simt.capsule/1 handoff capsule for a slice', writes: 'repo', flags: ["yes","dry-run","doc","session"], },
   { path: 'slice resume', usage: '<id> [--doc <name>] [--session <id>] [--yes]', summary: 'revalidate a slice capsule or worktree state and optionally renew its lease', writes: 'repo', flags: ["yes","dry-run","doc","session"], },
@@ -184,25 +187,25 @@ export const SPEC = [
   // before anything is created - the one default here that cannot mutate.
   { path: 'slice start', usage: '<id> [--doc <name>] [--base <ref>] [--ttl <seconds>] [--reopen] [--force] --yes  |  -- "<text>"', summary: 'give a slice its worktree, branch and brief; -- starts one from a prompt, no row', writes: 'repo', defaultFor: 'slice', aliases: ['plan start'], flags: ["yes","dry-run","id","doc","base","ttl","reopen","force","budget","index","session"], },
   { path: 'slice status', usage: '[<id>] [--doc <name>]', mcp: { name: 'slice_status', flags: ['doc'] }, summary: 'inspect active slices, worktrees, leases, briefs, and lifecycle anomalies', flags: ["doc"], },
-  { path: 'slice sync', usage: '<id> [--strategy rebase|merge] [--doc <name>] [--yes]', summary: 'rebase or merge main into a slice worktree, aborting cleanly on conflict', writes: 'repo', flags: ["yes","dry-run","doc","strategy"], values: { strategy: ['rebase', 'merge'] }, },
-  { path: 'slice verify', usage: '<id> [--doc <name>]', summary: 'check slice acceptance items against command specs, diffs, and ledger evidence', flags: ["doc"], },
+  { path: 'slice sync', usage: '<id> [--strategy rebase|merge] [--doc <name>] [--yes]', summary: 'rebase or merge main into a slice worktree, aborting cleanly on conflict', progress: 'reconciling the worktree with main', writes: 'repo', flags: ["yes","dry-run","doc","strategy"], values: { strategy: ['rebase', 'merge'] }, },
+  { path: 'slice verify', usage: '<id> [--doc <name>]', summary: 'check slice acceptance items against command specs, diffs, and ledger evidence', progress: 'checking acceptance evidence', flags: ["doc"], },
   { path: 'status', usage: '[--line]', summary: 'the repository snapshot, or one line of the last check', flags: ["line"], },
   { path: 'studio', usage: '[--port <n>] [--no-open]', summary: 'serve the local dashboard over a loopback socket, guarded by a one-time token', flags: ["port","open"], },
   // `--check` is the spelling bare `sync` replaced: the command already reports before it
   // writes, so the flag asked a question the default answer answers. It keeps working and
   // says what replaced it, rather than disappearing from under a script.
   { path: 'sync', usage: '--yes', summary: 're-render the generated regions from the rule content', writes: 'repo', deprecated: { check: 'sync' }, flags: ["yes","baselines","check","diff","dry-run","surfaces","explain"], },
-  { path: 'tests', usage: '<path> [--cochange]  |  --run [--changed] [--precise]', summary: 'the stored test edges that exercise a file; --run asks the gate instead', flags: ['changed', 'cochange', 'conservative', 'precise', 'run', 'strict'], },
+  { path: 'tests', usage: '<path> [--cochange]  |  --run [--changed] [--precise]', summary: 'the stored test edges that exercise a file; --run asks the gate instead', progress: 'running focused tests — this can take a while', flags: ['changed', 'cochange', 'conservative', 'precise', 'run', 'strict'], },
   { path: 'tokens', usage: '[--repos] [--session]', summary: 'count tokens per instruction file and per skill', aliases: ['harness cost'], flags: ["repos","session"], },
   { path: 'verify plan', usage: '--input <file>', mcp: { name: 'verify_plan', flags: [] }, summary: 'the next observation worth making, and the point at which there is not one', flags: ["input"], },
   { path: 'verify select', usage: '(--input <file> | (--changed | --staged) --scope <id>)', mcp: { name: 'verify_select', flags: [] }, summary: 'the narrowest checks that prove a change, and whether a Git hook may run them', flags: ["input","changed","staged","scope"], },
-  { path: 'verify run', usage: '--changed --scope <id> [--yes]', summary: 'run selected local validators and record scoped evidence', writes: 'repo', flags: ["changed","scope","yes","dry-run"], },
+  { path: 'verify run', usage: '--changed --scope <id> [--yes]', summary: 'run selected local validators and record scoped evidence', progress: 'running local validators — this can take a while', writes: 'repo', flags: ["changed","scope","yes","dry-run"], },
   { path: 'verify status', usage: '(--input <file> | --changed --scope <id> [--input <attestations>])', mcp: { name: 'verify_status', flags: [] }, summary: 'closure over recorded obligations, and what is unresolved', defaultFor: 'verify', flags: ["input","changed","scope"], },
   { path: 'watch start', usage: '[--daemon]', summary: 'watch repository edits and pre-warm index, checks, and focused gates', defaultFor: 'watch', flags: ['daemon'], },
   { path: 'watch status', mcp: { name: 'watch_status', flags: [] }, summary: 'report background watcher state, PID, and cached diagnostics', },
   { path: 'watch stop', summary: 'stop a running background watcher daemon', },
   { path: 'undo', usage: '--yes', summary: 'restore the last journaled set of writes, if untouched', writes: 'repo', flags: ["yes","diff","dry-run"], },
-  { path: 'workspace upgrade', usage: '--yes', summary: 'replace this installation with the pinned release', writes: 'repo', aliases: ['upgrade'], flags: ["yes","all","diff","workspace","dry-run"], },
+  { path: 'workspace upgrade', usage: '--yes', summary: 'replace this installation with the pinned release', progress: 'replacing the installation with the pinned release', writes: 'repo', aliases: ['upgrade'], flags: ["yes","all","diff","workspace","dry-run"], },
   { path: 'why', usage: '[<subject>...] | --changed', summary: 'what governs paths, symbols, rules, decisions, skills or finding codes', flags: ['changed', 'retrieval'], values: { retrieval: ['v1', 'v2', 'v3', 'v4', 'v5'] }, },
 ];
 

@@ -25,12 +25,14 @@ function fakeStream(isTTY = false) {
     },
   };
 }
-
 /** Wait long enough for the animation to have drawn at least once, then stop. */
 async function animate(message, options = {}) {
   const stream = fakeStream(options.isTTY === true);
+  // Output is injected too: left at the default it is the test runner's own stdout, and
+  // the runner's writes would end the indicator before the test can watch it redraw.
   const stop = startProgress(message, {
     stream,
+    output: fakeStream(false),
     env: options.env ?? {},
     delayMs: 5,
     intervalMs: 5,
@@ -75,6 +77,46 @@ test('progress: interactive redraws frames and stop() erases the line', async ()
   const glyphs = stream.writes.map((w) => w.match(/⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏/)?.[0]);
   assert.ok(new Set(glyphs).size >= 2, 'the animation never advanced a frame');
   assert.equal(stream.writes.at(-1), '\r\x1b[2K', 'stop() did not erase the line');
+});
+
+test('progress: the first command-output write erases the frame, and the output follows on a clean line', async () => {
+  const stream = fakeStream(true);
+  const output = fakeStream(false);
+  const stop = startProgress('running focused tests — this can take a while', {
+    stream,
+    output,
+    env: {},
+    delayMs: 5,
+    intervalMs: 5,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.ok(stream.writes.length >= 2, 'no frame was drawn before the output');
+
+  // The command's own output arrives: the hook erases the frame first, so the text
+  // starts at column zero instead of at the end of the frame.
+  output.write('status    ok\n');
+  assert.equal(stream.writes.at(-1), '\r\x1b[2K', 'the frame was not erased before the output');
+  assert.equal(output.writes.length, 1, 'the output write did not pass through');
+  assert.equal(output.writes[0], 'status    ok\n');
+
+  // The write hook is restored, and stop() must not erase a second time: after the
+  // output there is no frame to erase, and erasing again would wipe the first line.
+  stop();
+  assert.equal(stream.writes.filter((w) => w === '\r\x1b[2K').length, 1, 'stop() erased twice');
+  output.write('regions   1 current\n');
+  assert.equal(output.writes.length, 2, 'the hook was not restored');
+});
+
+test('progress: output before the first frame ends the indicator without an erase', async () => {
+  const stream = fakeStream(true);
+  const output = fakeStream(false);
+  const stop = startProgress('diagnosing the installation', { stream, output, env: {}, delayMs: 5000 });
+  output.write('simt says hi\n');
+  stop();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Nothing was drawn, so nothing is erased: the output line stands alone.
+  assert.deepEqual(stream.writes, []);
+  assert.deepEqual(output.writes, ['simt says hi\n']);
 });
 
 test('progress: interactive with TERM=dumb or NO_COLOR degrades to the static line', async () => {

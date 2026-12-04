@@ -202,13 +202,39 @@ describe('brief/conformal (R14)', () => {
   });
 });
 
-it('measures joint subject and body coverage once per commit', () => {
+it('measures commit-weighted subject and body coverage once per commit', () => {
   const view = (sha, prob) => ({ sha, positives: ['a.mjs'], candidates: [{ path: 'a.mjs', prob }] });
   const views = [view('one', 0.9), view('one', 0.4), view('two', 0.8)];
   const fitted = fitConformalThreshold(views, { alpha: 0.5 });
   assert.equal(fitted.sampleCount, 2);
   assert.equal(fitted.tau, 0.6);
-  assert.deepEqual(evaluateConformalCoverage(views, 0.5), { covered: 1, total: 2, coverage: 0.5 });
+  assert.deepEqual(evaluateConformalCoverage(views, 0.5), { covered: 1.5, total: 2, coverage: 0.75 });
+});
+
+it('keeps tau below 1 when minority body views miss stage-1 recall while penalizing unreachable views honestly', () => {
+  const calib = [];
+  for (let i = 0; i < 40; i += 1) {
+    calib.push({
+      sha: `c-${i}`,
+      view: 'subject',
+      positives: ['gold'],
+      candidates: [{ path: 'gold', prob: 0.55 + (i % 5) * 0.05, inStage1: true }],
+    });
+    // 5 of 40 body views miss stage-1 recall completely (would push Math.max tau to 1.0 under alpha=0.1)
+    calib.push({
+      sha: `c-${i}`,
+      view: 'body',
+      positives: ['gold'],
+      candidates: i < 5
+        ? [{ path: 'gold', prob: 0, inStage1: false }, { path: 'other', prob: 0.6, inStage1: true }]
+        : [{ path: 'gold', prob: 0.50 + (i % 5) * 0.05, inStage1: true }],
+    });
+  }
+  const fitted = fitConformalThreshold(calib, { alpha: 0.1 });
+  assert.equal(fitted.sampleCount, 40);
+  assert.ok(fitted.tau < 0.6, `expected commit-weighted tau < 0.6, got ${fitted.tau}`);
+  const evalCov = evaluateConformalCoverage(calib, fitted.tau);
+  assert.ok(evalCov.coverage >= 0.88 && evalCov.coverage <= 0.96, `unexpected coverage ${evalCov.coverage}`);
 });
 
 it('conformal coverage excludes a gold file that retrieval did not return', () => {

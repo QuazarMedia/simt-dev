@@ -340,3 +340,26 @@ test('LF11 0/20 noise adoption across 20 deterministic shuffled seeds on both v4
   assert.equal(v4Adopted, 0, `expected 0/20 v4 noise adoptions, got ${v4Adopted}`);
   assert.equal(v5Adopted, 0, `expected 0/20 v5 noise adoptions, got ${v5Adopted}`);
 });
+
+test('Q04: evaluateGamAdoption rejects harmful GAM residual even when baseScore alone outperforms stage1Order', () => {
+  const tables = Object.fromEntries(GAM_FEATURES.map((f) => [f.name, new Array(f.bins).fill(0)]));
+  tables.codeLsaScore[7] = 0.8;
+  const model = { version: 2, tables, precisionPriors: {} };
+  const holdout = [];
+  for (let i = 0; i < 90; i += 1) {
+    holdout.push({
+      sha: `harm-${i}`,
+      fold: 'holdout',
+      positives: ['src/gold.mjs'],
+      stage1Order: ['src/dist.mjs', 'src/gold.mjs'],
+      v3Order: ['src/dist.mjs', 'src/gold.mjs'],
+      candidates: [
+        { path: 'src/gold.mjs', label: 1, inStage1: true, inV3Pool: true, baseScore: 9.0, channels: { code_lsa: { rank: 5, score: 0 } }, features: {} },
+        { path: 'src/dist.mjs', label: 0, inStage1: true, inV3Pool: true, baseScore: 8.9, channels: { code_lsa: { rank: 1, score: 0.99 } }, features: {} },
+      ],
+    });
+  }
+  const res = evaluateGamAdoption(holdout, model);
+  assert.equal(res.adopted, 0);
+  assert.equal(res.eta, 0);
+});

@@ -403,3 +403,29 @@ test('historical precision uses only earlier commits and weights both views once
     beforeOofFold: 0,
   }), {});
 });
+
+test('Q04: evaluateGamAdoption rejects phantom lift from stage1Order vs baseScore mismatch when GAM eta > 0 adds no gain over eta = 0', () => {
+  const tables = Object.fromEntries(GAM_FEATURES.map((f) => [f.name, new Array(f.bins).fill(0)]));
+  tables.codeLsaScore[7] = 0.05;
+  const model = { version: 2, tables, precisionPriors: {} };
+  const holdout = [];
+  for (let i = 0; i < 90; i += 1) {
+    // baseScore already ranks gold 1st (zeroOrder beats stage1Order), while GAM residual is zero/inert
+    holdout.push({
+      sha: `mismatch-${i}`,
+      fold: 'holdout',
+      positives: ['src/gold.mjs'],
+      stage1Order: ['src/dist.mjs', 'src/gold.mjs', 'src/pad.mjs'],
+      v3Order: ['src/dist.mjs', 'src/gold.mjs', 'src/pad.mjs'],
+      candidates: [
+        { path: 'src/gold.mjs', label: 1, inStage1: true, inV3Pool: true, baseScore: 9.0, channels: {}, features: {} },
+        { path: 'src/dist.mjs', label: 0, inStage1: true, inV3Pool: true, baseScore: 8.5, channels: {}, features: {} },
+        { path: 'src/pad.mjs', label: 0, inStage1: true, inV3Pool: true, baseScore: 7.0, channels: {}, features: {} },
+      ],
+    });
+  }
+  const res = evaluateGamAdoption(holdout, model);
+  assert.equal(res.adopted, 0);
+  assert.equal(res.eta, 0);
+  assert.equal(res.gainTail, 0.025 / ((SHRINKAGE_ETA.length - 1) * 2));
+});

@@ -257,3 +257,18 @@ test('LF08: fuseCalibratedChannels preserves continuous score margins, damps dup
   const stateOn = await readCalibrationState(root);
   assert.equal(stateOn.adopted, true);
 });
+
+test('Q04: fitChannelCalibration includes fold 0 when baseScore is present and preserves TPCR === 0', () => {
+  const baseExamples = makeSyntheticExamples(150, 41).map((ex, i) => ({
+    ...ex,
+    oofFold: ex.fold === 'train' ? Math.min(4, Math.floor((i * 5) / 105)) : null,
+    candidates: ex.candidates.map((c, idx) => ({
+      ...c,
+      baseScore: (c.label ? 3.5 : 1.0) - idx * 0.15,
+    })),
+  }));
+  const model = fitChannelCalibration(baseExamples, { channels: ['bm25f', 'commit_ir', 'stem'] });
+  assert.equal(model.metrics.tpcr, 0);
+  assert.ok(model.cord.weights[1] > 0, `expected positive margin_1_2 weight, got ${model.cord.weights[1]}`);
+  assert.equal(model.metrics.trainingCommits, 105);
+});

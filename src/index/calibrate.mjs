@@ -369,11 +369,14 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
     const declared = group.find((ex) => ex.oofFold != null)?.oofFold;
     return declared ?? Math.floor(i * 5 / trainGroups.length);
   });
+  const hasBaseScores = trainGroups.length > 0 && trainGroups.every(
+    (group) => group.every((ex) => (ex.candidates ?? []).some((c) => Number.isFinite(c.baseScore ?? c.v3Score))),
+  );
   const oofRows = [];
   for (const f of [...new Set(foldIdx)].sort((a, b) => a - b)) {
     const earlier = trainGroups.filter((_, i) => foldIdx[i] < f);
-    if (!earlier.length) continue;
-    const foldPav = fitTemporalPav(earlier, channels);
+    if (!earlier.length && !hasBaseScores) continue;
+    const foldPav = earlier.length ? fitTemporalPav(earlier, channels) : null;
     for (const [i, group] of trainGroups.entries()) {
       if (foldIdx[i] !== f) continue;
       const age = trainGroups.length - 1 - i;
@@ -396,16 +399,16 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
   }
 
   const pav = fitTemporalPav(trainGroups, channels);
-  const baseline = fitPlattMarginLogistic(oofRows, { l2: 32 });
+  const baseline = fitPlattMarginLogistic(oofRows, { l2: null });
   const recentFit = recalibrateRecentBlock(oofRows, baseline);
-  const priorShare = recentFit.meta ? recentFit.meta.priorWeight / recentFit.meta.recentCount : 1;
+  const priorShare = recentFit.meta ? Math.min(1, recentFit.meta.priorWeight / recentFit.meta.recentCount) : 1;
   const mostRecent = oofRows.at(-1)?.chronoRank ?? 0;
   const recentWeighted = oofRows.map((row) => ({
     ...row,
     weight: row.weight * 2 ** (-((mostRecent - row.chronoRank) * (1 - priorShare)) / 480),
   }));
   const baseWeights = priorShare < 1
-    ? fitPlattMarginLogistic(recentWeighted, { l2: 6 + 26 * priorShare })
+    ? fitPlattMarginLogistic(recentWeighted, { l2: null })
     : baseline;
   const recalRes = priorShare < 1 ? recalibrateRecentBlock(recentWeighted, baseWeights) : recentFit;
   const cordWeights = recalRes.weights;

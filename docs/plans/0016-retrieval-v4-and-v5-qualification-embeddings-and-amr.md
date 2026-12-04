@@ -50,10 +50,10 @@ S01 freezes the replay and proves dense arm execution. S02 and S03 repair rankin
 | S04 | Repair historical calibration and ranker adoption | learning | L | S03 | Complete | ed78fbe84547c1beecefff63ecec2bd4da022f5f · test: node --test test/index-cord-calib.test.mjs test/index-calibrate.test.mjs test/index-ranker.test.mjs test/index-res-lambda-gam.test.mjs test/index-training.test.mjs test/brief-conformal.test.mjs test/retrieval-v3-freeze.test.mjs test/decisions-index.test.mjs |
 | S05 | Identify and validate stored and query embeddings | embed | M | S01 | Complete | aa2fcbe1d42021cdca38ab391316233c90e4c1ab · test: node --test test/embed-builtin.test.mjs test/index-dense-calibrated.test.mjs test/map.test.mjs test/local.test.mjs test/retrieval-v3-freeze.test.mjs test/decisions-index.test.mjs test/retrieval-ablation.test.mjs |
 | S06 | Extend WordPiece parity and bound truncation work | tokenizer | M | S05 | Complete | 4d5d3aa12a133b457db4394d884fc99d3a54d58c · test: node --test test/embed-tokenizer.test.mjs test/embed-tokenizer-parity.test.mjs test/embed-builtin.test.mjs test/retrieval-v3-freeze.test.mjs |
-| S07 | Measure file coverage and inference cost with paired dense arms | embed | L | S04,S06 | Queued | — |
+| S07 | Measure file coverage and inference cost with paired dense arms | embed | L | S04,S06 | In progress | — |
 | S08 | Study AMR for role-sensitive retrieval queries | research | M | S01 | Complete | 8abea2eac6937403f45b7dcc2f7fbb2a1595b4e0 · test: node --test test/brief-anchors.test.mjs test/brief-constraints.test.mjs test/brief-intent-projection.test.mjs test/brief-role-projection.test.mjs test/brief-multitask.test.mjs test/bench-multitask-corpus.test.mjs |
 | S09 | Requalify each retrieval mode and record separate verdicts | qualification | L | Q04,S07 | Queued | — |
-| Q04 | Qualify historical calibration on both corpora | learning | L | S04 | Queued | — |
+| Q04 | Qualify historical calibration on both corpora | learning | L | S04 | Complete | fe0b8c6009ee85fd906ef98a6f4c0baa36a2b783 |
 
 ### S01 — Freeze replay inputs and prove dense arm execution
 

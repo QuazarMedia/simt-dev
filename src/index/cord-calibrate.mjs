@@ -173,40 +173,86 @@ function runWeightedIrls(oofRows, { l2 = 0.5, maxIter = 40 } = {}) {
   return w.map(round6);
 }
 
+function oofValidationObjective(probs, labels, weights, numBins = 10) {
+  const n = Math.min(probs.length, labels.length);
+  if (n === 0) return Infinity;
+  const binCount = Array.from({ length: numBins }, () => 0);
+  const binProbSum = Array.from({ length: numBins }, () => 0);
+  const binLabelSum = Array.from({ length: numBins }, () => 0);
+  let totalWeight = 0;
+  let logLoss = 0;
+  for (let i = 0; i < n; i += 1) {
+    const wt = weights?.[i] ?? 1;
+    const p = clampProb(probs[i]);
+    const idx = Math.min(numBins - 1, Math.floor(p * numBins));
+    binCount[idx] += wt;
+    binProbSum[idx] += wt * p;
+    if (labels[i]) binLabelSum[idx] += wt;
+    logLoss -= wt * (labels[i] ? Math.log(p) : Math.log(1 - p));
+    totalWeight += wt;
+  }
+  if (!(totalWeight > 0)) return Infinity;
+  let ece = 0;
+  for (let b = 0; b < numBins; b += 1) {
+    if (binCount[b] === 0) continue;
+    ece += (binCount[b] / totalWeight) * Math.abs((binProbSum[b] / binCount[b]) - (binLabelSum[b] / binCount[b]));
+  }
+  return ece + 0.5 * (logLoss / totalWeight);
+}
+
 /** Regularized 7-parameter logistic (Platt-Margin) calibrator via 40-iter weighted IRLS Newton-Raphson. */
 export function fitPlattMarginLogistic(oofRows, { l2 = null, maxIter = 40 } = {}) {
   if (!oofRows?.length) return [0, 0, 0, 0, 0, 0, 0];
   let chosenL2 = l2;
   if (chosenL2 === null) {
     if (oofRows.length < 12) {
-      chosenL2 = 0.5;
+      chosenL2 = 4;
     } else {
-      const hasFolds = oofRows.some((r) => r.oofFold != null);
-      const maxFold = hasFolds ? Math.max(...oofRows.map((r) => r.oofFold ?? -1)) : -1;
-      const splitIdx = Math.max(6, Math.floor(oofRows.length * 0.75));
-      const trRows = hasFolds ? oofRows.filter((r) => (r.oofFold ?? -1) < maxFold) : oofRows.slice(0, splitIdx);
-      const vaRows = hasFolds ? oofRows.filter((r) => (r.oofFold ?? -1) === maxFold) : oofRows.slice(splitIdx);
-      if (trRows.length >= 6 && vaRows.length >= 4) {
-        chosenL2 = 0.5;
-        let bestLoss = Infinity;
-        for (const candL2 of [0.5, 2.0, 6.0, 12.0, 22.0]) {
-          const wCand = runWeightedIrls(trRows, { l2: candL2, maxIter });
-          let loss = 0;
-          let wSum = 0;
-          for (const row of vaRows) {
-            const rw = row.weight ?? 1;
-            const p = clampProb(predictTop1Cord(wCand, row.x));
-            loss -= rw * (row.y ? Math.log(p) : Math.log(1 - p));
-            wSum += rw;
+      const folds = [...new Set(oofRows.map((r) => r.oofFold).filter((f) => f != null))].sort((a, b) => a - b);
+      chosenL2 = 8;
+      let bestScore = Infinity;
+      const candGrid = [4, 8, 16, 32];
+      if (folds.length >= 2) {
+        for (const candL2 of candGrid) {
+          const ps = [];
+          const ys = [];
+          const ws = [];
+          for (let fi = 1; fi < folds.length; fi += 1) {
+            const f = folds[fi];
+            const trRows = oofRows.filter((r) => (r.oofFold ?? -1) < f);
+            const vaRows = oofRows.filter((r) => r.oofFold === f);
+            if (trRows.length < 10 || vaRows.length < 4) continue;
+            const wCand = runWeightedIrls(trRows, { l2: candL2, maxIter });
+            for (const row of vaRows) {
+              ps.push(predictTop1Cord(wCand, row.x));
+              ys.push(row.y ? 1 : 0);
+              ws.push(row.weight ?? 1);
+            }
           }
-          const avgLoss = wSum > 0 ? loss / wSum : loss;
-          if (avgLoss < bestLoss - 1e-7) {
-            bestLoss = avgLoss;
+          if (!ps.length) continue;
+          const score = oofValidationObjective(ps, ys, ws);
+          if (score < bestScore - 1e-7) {
+            bestScore = score;
             chosenL2 = candL2;
           }
         }
       } else {
-        chosenL2 = 0.5;
+        const splitIdx = Math.max(6, Math.floor(oofRows.length * 0.75));
+        const trRows = oofRows.slice(0, splitIdx);
+        const vaRows = oofRows.slice(splitIdx);
+        if (trRows.length >= 6 && vaRows.length >= 4) {
+          for (const candL2 of candGrid) {
+            const wCand = runWeightedIrls(trRows, { l2: candL2, maxIter });
+            const ps = vaRows.map((row) => predictTop1Cord(wCand, row.x));
+            const ys = vaRows.map((row) => (row.y ? 1 : 0));
+            const ws = vaRows.map((row) => row.weight ?? 1);
+            const score = oofValidationObjective(ps, ys, ws);
+            if (score < bestScore - 1e-7) {
+              bestScore = score;
+              chosenL2 = candL2;
+            }
+          }
+        }
       }
     }
   }
@@ -247,10 +293,16 @@ export function recalibrateRecentBlock(oofRows, baseWeights) {
   const recentHitRate = recentHits.reduce((sum, value) => sum + value, 0) / recent.length;
   const recentMeanPrediction = meanByCommit(recent, oofRows.map((row) => predictTop1Cord(baseWeights, row.x)))
     .reduce((sum, value) => sum + value, 0) / recent.length;
-  const priorVariance = Math.max(0.01, priorHitRate * (1 - priorHitRate));
-  const samplingVariance = priorVariance / recent.length;
+  const baseVariance = Math.max(0.01, recentMeanPrediction * (1 - recentMeanPrediction));
+  const samplingVariance = baseVariance / recent.length;
   const drift = (recentHitRate - recentMeanPrediction) ** 2;
-  const priorWeight = recent.length / (1 + (drift / samplingVariance) ** 2);
+  const z2 = drift / samplingVariance;
+  // Shrink toward the base model's own prediction at zMean (no-shift prior at a=0, b=1);
+  // keep prior strong within <=2 sigma of binomial noise and shed weight on real shifts.
+  const priorWeight = z2 > 4
+    ? recent.length / (1 + (z2 - 3) ** 2)
+    : recent.length * 4;
+  const targetProb = sigmoid(zMean);
 
   let a = 0;
   let b = 1;
@@ -274,10 +326,8 @@ export function recalibrateRecentBlock(oofRows, baseWeights) {
       h01 += wt * z;
       h11 += wt * z * z;
     }
-    // With little evidence of drift the earlier blocks contribute more
-    // pseudo-observations. A clear shift leaves the recent labels dominant.
     const pPrior = sigmoid(a + b * zMean);
-    const errPrior = priorWeight * (pPrior - priorHitRate);
+    const errPrior = priorWeight * (pPrior - targetProb);
     const wtPrior = priorWeight * Math.max(1e-6, pPrior * (1 - pPrior));
     g0 += errPrior;
     g1 += errPrior * zMean;
@@ -290,7 +340,7 @@ export function recalibrateRecentBlock(oofRows, baseWeights) {
     const da = Math.max(-1.5, Math.min(1.5, -(h11 * g0 - h01 * g1) / det));
     const db = Math.max(-0.5, Math.min(0.5, -(-h01 * g0 + h00 * g1) / det));
     a += da;
-    b = Math.max(0.5, Math.min(1.35, b + db));
+    b = Math.max(0.5, Math.min(2.0, b + db));
     if (Math.abs(da) < 1e-6 && Math.abs(db) < 1e-6) break;
   }
 

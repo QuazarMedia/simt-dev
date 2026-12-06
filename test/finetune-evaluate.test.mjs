@@ -1,4 +1,4 @@
-// The holdout evaluator (plan 0018 R06).
+// The holdout evaluator (plan 0018 FT06).
 //
 // The claim the command reports is a paired, temporal delta against the ADR-224 bar, so
 // the tests pin the three things that make the number readable: the pairing drops a task

@@ -1,4 +1,4 @@
-// The repo-local model store and its declaration (plan 0018 R04).
+// The repo-local model store and its declaration (plan 0018 FT04).
 //
 // A fine-tuned model must survive the checkout and be selectable by name in any
 // repository, so the store lives under the consuming repository's own ignored local

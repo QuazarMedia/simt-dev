@@ -1,4 +1,4 @@
-// `simt finetune evaluate` — the holdout evaluator, reported as a gate finding (R06).
+// `simt finetune evaluate` — the holdout evaluator, reported as a gate finding (FT06).
 //
 // The delta this command prints is the one ADR-224 asks about: does serving the
 // fine-tuned model raise gold-file recall@10 on tasks the model did not train on, by at

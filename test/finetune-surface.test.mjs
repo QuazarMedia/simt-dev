@@ -1,4 +1,4 @@
-// The projected fine-tune surface (plan 0018 R07).
+// The projected fine-tune surface (plan 0018 FT07).
 //
 // The feature is only repository-agnostic if a foreign repository's agent can find and
 // act on it. The commands are carried by three generated pages — the command reference,

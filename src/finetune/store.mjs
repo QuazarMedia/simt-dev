@@ -1,4 +1,4 @@
-// The repo-local fine-tuned model store and its declarative registry (plan 0018 R04).
+// The repo-local fine-tuned model store and its declarative registry (plan 0018 FT04).
 //
 // 0017 landed an imported bundle under `packages/embed/models/` — a checkout artefact,
 // which dies with the checkout and exists in no repository that installed the package.

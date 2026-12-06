@@ -1,6 +1,6 @@
-// The whole fine-tune loop from a repository that is not this checkout (plan 0018 R05).
+// The whole fine-tune loop from a repository that is not this checkout (plan 0018 FT05).
 //
-// R01-R04 made each stage reachable; this test is the acceptance that they compose:
+// FT01-FT04 made each stage reachable; this test is the acceptance that they compose:
 // export the split, provision a repository-local trainer environment, drive a trainer,
 // import its bundle into the repository's own store, select it by name, and evaluate it
 // against the bundled baseline — every artefact on disk where the slices say it is.

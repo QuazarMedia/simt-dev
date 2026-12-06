@@ -8,7 +8,7 @@
 // real query). Only then does it copy the inference contract's artefacts into
 // `.simt/local/models/<name>/` and record the name in the manifest's `models` registry.
 //
-// The store is the repository's, not the package's (plan 0018 R04): a checkout-relative
+// The store is the repository's, not the package's (plan 0018 FT04): a checkout-relative
 // model directory dies with the checkout and exists in no repository that installed the
 // package. The declaration is the durable half — it is committed, and it names the digest
 // of the bytes it serves, so a clone restores the store by importing the same bundle and
@@ -82,7 +82,7 @@ export async function importFinetuneBundle({ root, fromDir, name, apply = false,
   const modelName = String(name ?? '');
 
   // The adapter supplies the runtime the bundle must satisfy. It is not the registry any
-  // more (plan 0018 R04): an imported model is this repository's, not the package's.
+  // more (plan 0018 FT04): an imported model is this repository's, not the package's.
   let adapter;
   try {
     adapter = await (adapterLoader ?? loadDefaultAdapter)();

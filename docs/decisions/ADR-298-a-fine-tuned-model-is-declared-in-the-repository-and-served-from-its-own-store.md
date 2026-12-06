@@ -24,7 +24,7 @@ not exist in the shipped package at all — `simt-embed-ft-v1-int8` — so selec
 produced a load failure (ENOENT) instead of the by-name refusal ADR-292 and ADR-295
 require.
 
-Plan 0018 R04 gives a fine-tuned model a durable home in the consuming repository. The
+Plan 0018 FT04 gives a fine-tuned model a durable home in the consuming repository. The
 question this record settles is where a model lives, which channel answers a name first,
 and what a declaration may promise.
 

@@ -17,8 +17,10 @@ environment per repository (R02, R03), give fine-tuned models a durable repo-loc
 a declarative name registry (R04), prove the full loop from a fixture repository that is not
 this checkout (R05), ship the holdout evaluator that reports the recall delta against the bar
 as a gate finding (R06), and project the trigger surface so a foreign repository's agent can
-read and act on it (R07). Training still runs in an external Python environment; simt never
-imports torch and never computes a gradient.
+read and act on it (R07). Two further slices answer what 0017 left open: which quant the local
+fine-tuning bundle keeps (R08), and whether the loop holds on a real repository with a
+different stack and history (R09). Training still runs in an external Python environment; simt
+never imports torch and never computes a gradient.
 
 ### Design constraints (settled before slicing)
 
@@ -47,6 +49,12 @@ imports torch and never computes a gradient.
    surface (R07) obeys the reader-actionability rule: every path resolves in the consuming
    repository, every command exists under the name this package ships, and the rendered
    region is read as that repository's agent would read it.
+7. **The quant verdict is a record, not a flip.** The experiment reports measurements (R08);
+   a decision record settles what the bundle keeps and the export path follows the record —
+   the same posture ADR-224's finding holds against the shipped default.
+8. **A real-repo run is read-only against the target.** R09 fine-tunes on simt-app's history
+   without writing to it: no commit, no index or ref mutation there, and every artefact stays
+   in the consuming repository's local store.
 
 ### Out of scope
 
@@ -62,10 +70,12 @@ Publish the package first (R01) — every later slice consumes the installed pac
 than this checkout. The trainer and its environment follow (R02, R03), then the durable store
 and registry (R04). With those in place the loop is proven from a fixture repository (R05)
 and made measurable by the holdout evaluator (R06); the projected surface (R07) makes both
-discoverable to a foreign repository's agent. Each slice is independently valuable: R01
-yields a published package; R02/R03 yield a trainer any repository can run; R04 yields models
-that survive the checkout; R05 yields the proof; R06 yields the number; R07 yields the
-surface.
+discoverable to a foreign repository's agent. R08 settles the bundle's quant from measured
+drift and CPU runnability, and R09 carries the whole loop onto a real foreign repository. Each
+slice is independently valuable: R01 yields a published package; R02/R03 yield a trainer any
+repository can run; R04 yields models that survive the checkout; R05 yields the proof; R06
+yields the number; R07 yields the surface; R08 yields the quant verdict; R09 yields the
+real-repo proof.
 
 ## Tracker
 
@@ -78,6 +88,8 @@ surface.
 | R05 | Prove the full loop from a fixture repository | bench | L | R02,R03,R04 | Queued | — |
 | R06 | Ship the holdout evaluator as a gate finding | bench | L | R01,R04 | Queued | — |
 | R07 | Project the trigger surface for foreign repositories | rules | M | R05,R06 | Queued | — |
+| R08 | Export FP16 and INT8 from one checkpoint and record which quant the bundle keeps | bench | L | R02,R03 | Queued | — |
+| R09 | Fine-tune and benchmark a foreign repository end to end (simt-app) | embed | L | R05,R06,R08 | Queued | — |
 
 ### R01 — Publish the embed package with the bundled model
 
@@ -179,3 +191,43 @@ foreign repository and read it as that repository's agent.
 resolve there; `simt check` reports the region current; the doctor line for an imported model
 reads as an actionable instruction; the rule-text acceptance test — render, then read — is
 satisfied for every projected file this slice touches.
+
+### R08 — Export FP16 and INT8 from one checkpoint and record which quant the bundle keeps
+
+0017 landed the bundle as INT8 because INT8 was the quant the runtime already proved on CPU.
+It was never compared against a better one. Export both candidates from a single checkpoint —
+FP16 first (half the bytes of fp32 and no calibration loss, the primary better-than-INT8
+candidate) and INT8 as the control — and measure each: bundle size, CPU inference latency,
+cosine drift against the fp32 export, and the paired recall delta on the holdout bench. FP16
+CPU runnability on the ONNX Runtime Node adapter is unverified; the experiment is designed to
+discover it, and a candidate that cannot run on CPU is reported with its exact error, never
+substituted silently. The declared fallbacks are BF16 and INT16, or a keep-INT8 verdict.
+
+The verdict — which quant the local fine-tuning export keeps — is recorded with
+`simt decide`, citing the exact commands, SHAs and measurements. Like ADR-224's finding, the
+experiment reports; the record settles. If the verdict keeps a quant other than INT8, the
+trainer's export produces it and one bench run re-validates the landed bundle in that format.
+
+**Acceptance.** Two bundles export from the same checkpoint and both pass runtime validation;
+each receipt carries size, CPU latency, drift against fp32 and the paired holdout delta; a
+candidate that cannot run on CPU names its blocker and falls only to a declared fallback; the
+verdict is recorded with `simt decide` citing the measurements; if the verdict changes the
+export quant, the export path produces the new format and one bench run re-validates the
+landed bundle; `node --test` on the touched export and bench tests passes.
+
+### R09 — Fine-tune and benchmark a foreign repository end to end (simt-app)
+
+R05 proves the loop on a synthetic fixture; R09 proves it on a real one: simt-app, a
+Gradle/Kotlin Android repository with four thousand commits of real history and its own
+projected rule surface. Fine-tune on that history, import the bundle into the consuming
+repository's local store, select it by name, and evaluate with R06's holdout evaluator against
+the bundled baseline; the bundle carries R08's verdict quant. The run is read-only against
+simt-app's git history and artefacts: no commit there without approval, no write to its index
+or refs, and every artefact stays in the consuming repository's gitignored local store, with
+the receipts published under `docs/research/evidence/` as a numbered report.
+
+**Acceptance.** Every stage of the loop runs against simt-app and its receipt lands in the
+consuming repository's evidence directory; the receipt carries the paired delta against the
+bundled baseline, the cutoff, the leakage counts and R08's quant verdict; simt-app's history
+is provably untouched (clean `git status` and no new refs before and after); artefacts are
+gitignored and nothing is committed to simt-app; `node --test` on the touched tests passes.

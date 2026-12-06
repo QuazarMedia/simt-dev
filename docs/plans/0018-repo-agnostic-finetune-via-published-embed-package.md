@@ -1,7 +1,7 @@
 # Plan 0018 — Repo-agnostic fine-tuning via the published embed package
 
-Status: **in progress** · 2026-12-06 — FT01–FT07 complete; FT08–FT09 blocked on a
-repo-provisioned trainer environment (no torch on this host)
+Status: **in progress** · 2026-12-06 — FT01–FT08 complete; FT09 blocked on a
+repo-provisioned training environment (no torch on this host)
 
 ## Scope
 
@@ -89,7 +89,7 @@ real-repo proof.
 | FT05 | Prove the full loop from a fixture repository | bench | L | FT02,FT03,FT04 | Complete | 9706ab55 + 8fde8bd3 · test: node --test test/finetune-loop.test.mjs (export, env, train, import, doctor, evaluate; real runtime) |
 | FT06 | Ship the holdout evaluator as a gate finding | bench | L | FT01,FT04 | Complete | 8fde8bd3 · test: node --test test/finetune-evaluate.test.mjs · paired delta, 95% bootstrap CI, ADR-224 verdict line, leakage in the receipt |
 | FT07 | Project the trigger surface for foreign repositories | rules | M | FT05,FT06 | Complete | 8fde8bd3 · test: node --test test/finetune-surface.test.mjs test/help.test.mjs test/spec.test.mjs · simt check current; doctor names store and digest |
-| FT08 | Export FP16 and INT8 from one checkpoint and record which quant the bundle keeps | bench | L | FT02,FT03 | Blocked | no trainer environment on this host: python3 3.9.6, `import torch` and `import onnx` both fail, so no checkpoint and no FP16 export can be produced; requires `simt finetune env --yes` (multi-GB network install) |
+| FT08 | Export FP16 and INT8 from one checkpoint and record which quant the bundle keeps | bench | L | FT02,FT03 | Complete | 71f2b635 — ADR-299 · run: node .simt/local/finetune-bench/quant-recall.mjs at 12b9511f (119/138 tasks) · FP16 runs on CPU; keep INT8 — 23,026,209 B / 5.536 ms/query vs FP16 45,600,618 B / 16.501 ms; paired delta −0.0090 (95% CI −0.0418..+0.0229) |
 | FT09 | Fine-tune and benchmark a foreign repository end to end (simt-app) | embed | L | FT05,FT06,FT08 | Blocked | depends on FT08 and on a real fine-tune run; ../simt-app is present, but the same missing environment blocks training its history |
 
 ### FT01 — Publish the embed package with the bundled model

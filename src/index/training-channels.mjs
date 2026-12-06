@@ -21,8 +21,7 @@ import { feedbackSources, interpolate, scoreTerms } from './prf.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { computeQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
-import {
-  ALL_FIELD_INDICES, V3_FIELD_INDICES, buildStaticTrainingContext,
+import { buildStaticTrainingContext,
   computeCentrality, fastConceptualPartners,
 } from './training-context.mjs';
 import {

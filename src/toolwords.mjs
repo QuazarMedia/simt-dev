@@ -47,6 +47,10 @@ export const TOOL_WORDS = new Set([
   'simt-dev',
   'simt-dev-check',
   'simt-hooks',
+  // The bundled model (packages/embed/src/index.mjs) and the fine-tuned names ADR-298
+  // declares. A model this tool ships carries the prefix; a repository is not a model.
+  'simt-embed-v1-int8',
+  'simt-embed-ft-v1-int8',
   // The one agent this tool ships, named by the stem every harness's agents file shares.
   AGENT_STEM,
   // The companion skill the agent reads on demand; its stem is the directory name.

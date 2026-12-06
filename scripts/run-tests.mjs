@@ -67,7 +67,7 @@ function killAll() {
 // Native ONNX Runtime holds a process-global thread pool whose C++ static destructors
 // abort with `libc++abi: mutex lock failed: Invalid argument` on macOS when Node's
 // `--test-force-exit` calls `process.exit()` before N-API teardown joins its threads.
-const NATIVE_TEARDOWN_FILES = new Set(['embed-builtin.test.mjs']);
+const NATIVE_TEARDOWN_FILES = new Set(['embed-builtin.test.mjs', 'index-dense-calibrated.test.mjs']);
 
 function spawnFile(file) {
   return new Promise((resolve) => {

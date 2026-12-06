@@ -20,7 +20,7 @@ import { CLI } from '../name.mjs';
 import { canonicalJson } from '../index/training.mjs';
 import { readLocalConfig } from '../local/config.mjs';
 import { commandRoot } from '../repo-root.mjs';
-import { DEFAULT_OUT_DIR, exportFinetuneDataset } from '../finetune/dataset.mjs';
+import { exportFinetuneDataset } from '../finetune/dataset.mjs';
 import { BASELINE_MODEL, DEFAULT_RECEIPT_DIR, evaluateHoldout } from '../finetune/evaluate.mjs';
 import { importFinetuneBundle } from '../finetune/import.mjs';
 import { runFinetuneEnv } from '../finetune/env.mjs';

@@ -208,6 +208,12 @@ test('every partial supersession in the corpus is found, with its kind and its r
     'ADR-252',
     'ADR-256',
     'ADR-267',
+    // ADR-290 joined when ADR-294 landed: its status line states that ruling 4 is
+    // superseded, which is the claim the parser reads on the changed record.
+    'ADR-290',
+    // ADR-296 joined when ADR-297 landed: its status line states that ruling 3 is
+    // superseded and ruling 2 narrowed, both read on the changed record.
+    'ADR-296',
   ]);
   for (const d of decisions) {
     for (const p of d.partial) {
@@ -426,6 +432,12 @@ assert.deepEqual(leaking, [
     // ADR-271 names the launcher, the SEA build script and the PyPI entry its floor
     // ruling is carried by; all are package paths, so it leaks like the others.
     'ADR-271',
+    // ADR-292 names the bundled model directory and the modules that load it, ADR-296
+    // names the trainer path and the checkout-channel boundary, and ADR-297 names the
+    // package manifest and the trainer again: each ruling is ABOUT files in this package.
+    'ADR-292',
+    'ADR-296',
+    'ADR-297',
   ]);
 });
 

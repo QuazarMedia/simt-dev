@@ -395,10 +395,10 @@ export const EXPLAIN_CODES = {
     example: 'S01 depends on S02 and S02 depends on S01: PLAN-DEPENDENCY-CYCLE.',
   },
   'plan-duplicate-id': {
-    what: 'Two rows in the same plan tracker document share the same slice ID.',
-    why: 'Duplicate slice IDs make `plan done`, `slice start`, and dependency links ambiguous within a document.',
+    what: 'Two rows share the same slice ID: either in the same plan tracker document, or across two live (non-archived) documents.',
+    why: 'ADR-279: a bare slice ID is accepted only while it names exactly one row across the active documents. A duplicate makes `plan done`, `slice start`, and dependency links ambiguous — within a document, or across documents. An archived row is a frozen scope: a collision with one is resolved by qualifying <doc>:<id>, not by rewriting a closed record.',
     fix: 'Rename or remove the duplicate row in the tracker file, then verify with: simt plan lint.',
-    example: 'Two rows both declaring ID S04 in one plan file: PLAN-DUPLICATE-ID.',
+    example: 'Two rows both declaring ID S04 in one plan file, or ID S01 in two live plan files: PLAN-DUPLICATE-ID.',
   },
   'plan-malformed-row': {
     what: 'A tracker table row does not have enough cells to parse its required columns.',

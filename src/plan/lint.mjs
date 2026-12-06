@@ -119,6 +119,41 @@ export async function planLint(
     }
   }
 
+  // 1b. One id minted by two live documents. ADR-279: a bare id is accepted only
+  //     while it names exactly one row across the active documents — two live rows
+  //     with one id make every bare reference ambiguous before anything references
+  //     it. Archived documents are a frozen scope (ruling 2): a collision with one
+  //     is resolved by qualifying <doc>:<id> and surfaces through the
+  //     ambiguous-dependency check below, never by demanding a rewrite of history.
+  const liveById = new Map();
+  for (const slice of slices) {
+    if (slice.archived) continue;
+    const group = liveById.get(slice.id);
+    if (group) group.push(slice);
+    else liveById.set(slice.id, [slice]);
+  }
+  for (const [id, group] of liveById) {
+    const byDoc = new Map();
+    for (const slice of group) {
+      if (!byDoc.has(slice.docPath)) byDoc.set(slice.docPath, slice);
+    }
+    if (byDoc.size < 2) continue;
+    const grouped = [...byDoc.values()];
+    const docs = grouped.map((slice) => slice.doc);
+    if (!docs.some((d) => matchesDoc(d, doc))) continue;
+    const first = grouped[0];
+    push({
+      code: 'duplicate-slice-id',
+      severity: 'error',
+      doc: first.docName,
+      path: first.doc.relativePath,
+      line: first.line,
+      id,
+      message: `duplicate slice id ${id} across documents ${docs.map((d) => d.name).join(', ')}`,
+      remedy: `rename the row in one of the documents so ${id} names one slice across live trackers, then verify with: ${CLI} plan lint`,
+    });
+  }
+
   // 2. Dependency cycles.
   for (const cycle of graph.cyclesFor(scopedSlices)) {
     push({

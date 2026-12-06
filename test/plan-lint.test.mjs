@@ -126,6 +126,58 @@ Body.
   assert.match(strictRun.stdout, /status\s+fail/);
 });
 
+test('planLint flags a slice id minted by two live documents and stays silent on archived history (ADR-279)', async () => {
+  const root = await repo({
+    'docs/plans/0001-a.md': `# Plan A
+
+| ID | Slice | Depends on | State |
+| --- | --- | --- | --- |
+| X1 | live in a and b | — | Queued |
+| X2 | live in a, archived in c | — | Queued |
+`,
+    'docs/plans/0002-b.md': `# Plan B
+
+| ID | Slice | Depends on | State |
+| --- | --- | --- | --- |
+| X1 | collides with a | — | Queued |
+| X3 | unique to b | — | Queued |
+`,
+    'docs/plans/archive/0003-c.md': `# Plan C
+
+| ID | Slice | Depends on | State |
+| --- | --- | --- | --- |
+| X2 | archived, frozen | — | Complete |
+`,
+  });
+
+  const lint = await planLint(root);
+  const cross = lint.findings.filter((f) => f.code === 'duplicate-slice-id' && f.message.includes('across documents'));
+  assert.equal(cross.length, 1, JSON.stringify(lint.findings.map((f) => f.message)));
+  assert.match(cross[0].message, /X1/);
+  assert.match(cross[0].message, /0001-a\.md/);
+  assert.match(cross[0].message, /0002-b\.md/);
+  // X2 collides with an archived document only: frozen history is not flagged.
+  assert.equal(lint.findings.filter((f) => f.code === 'duplicate-slice-id' && f.id === 'X2').length, 0);
+  assert.equal(lint.ok, false);
+
+  // The CLI gate fails on the cross-document collision and names both documents.
+  const failing = cli(['plan', 'lint', '--root', root]);
+  assert.equal(failing.code, 1);
+  assert.match(failing.stdout, /across documents/);
+
+  // A scoped lint reports the collision only when the named document is a party.
+  const scopedB = await planLint(root, { doc: '0002-b.md' });
+  assert.ok(
+    scopedB.findings.some((f) => f.code === 'duplicate-slice-id' && f.message.includes('across documents')),
+    JSON.stringify(scopedB.findings.map((f) => f.message)),
+  );
+  const scopedC = await planLint(root, { doc: '0003-c.md' });
+  assert.equal(
+    scopedC.findings.filter((f) => f.code === 'duplicate-slice-id' && f.message.includes('across documents')).length,
+    0,
+  );
+});
+
 test('planGraph renders Mermaid, JSON, and text DAGs with critical path and waves (PS06)', async () => {
   const root = await repo({
     'docs/plans/0001-graph.md': `# Graph

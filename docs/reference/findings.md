@@ -69,7 +69,7 @@ the command that fixes it, and what a reader sees.
 | `PACK-UNPINNED` | The pack has no digest: nothing records which bytes it was declared at. Its rules still render, and the gate stays green. |
 | `PLAN-CONFIG-INVALID` | The plans configuration or configured tracker template in simt.json is malformed or resolves outside the repository. |
 | `PLAN-DEPENDENCY-CYCLE` | Two or more slices in a plan tracker form a circular dependency chain. |
-| `PLAN-DUPLICATE-ID` | Two rows in the same plan tracker document share the same slice ID. |
+| `PLAN-DUPLICATE-ID` | Two rows share the same slice ID: either in the same plan tracker document, or across two live (non-archived) documents. |
 | `PLAN-MALFORMED-ROW` | A tracker table row does not have enough cells to parse its required columns. |
 | `POINTER-BLOCKED` | The pointer file cannot be written where it belongs: something the tool does not own blocks the path. |
 | `POINTER-UNREAD` | The pointer aims at a file the reader will not read: it names a path no adopted surface documents. |

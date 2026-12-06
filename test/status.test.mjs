@@ -229,11 +229,29 @@ test('PS16: check surfaces plan lint and plan config findings without writing', 
     ].join('\n'),
     'utf8',
   );
+  await writeFile(
+    join(root, 'docs', 'plans', '0002-other.md'),
+    [
+      '# Plan 0002',
+      '',
+      '| ID | Title | Depends on | State | SHA | Test |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| S1 | Cross-document collision | - | Queued | - | - |',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
   const res = await checkRepo(root, {});
   const statuses = new Set(res.findings.map((f) => f.status));
   assert.ok(statuses.has('plan-dependency-cycle'), [...statuses].join(', '));
   assert.ok(statuses.has('plan-duplicate-id'), [...statuses].join(', '));
   assert.ok(statuses.has('plan-malformed-row'), [...statuses].join(', '));
+  // The within-document S1 duplicate and the cross-document S1 collision (0001 ×
+  // 0002) both surface; the cross-document one names the documents it collides with.
+  assert.ok(
+    res.findings.some((f) => f.status === 'plan-duplicate-id' && /across documents/.test(f.detail)),
+    res.findings.map((f) => f.detail).join(' | '),
+  );
   assert.equal(existsSync(join(root, '.simt')), false);
 
   await writeFile(join(root, 'simt.json'), JSON.stringify({ plans: { unknownKey: true } }), 'utf8');

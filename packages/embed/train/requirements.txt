@@ -1,7 +1,8 @@
 # The external trainer environment for `simt finetune train` (ADR-296).
 #
-# The simt-dev package installs none of this: provision the environment yourself, then
-# point the command at its interpreter.
+# The simt-dev package installs none of this. `simt finetune env --yes` provisions a
+# repo-local environment from these pins (.simt/local/finetune-env, gitignored); the
+# manual steps below remain the alternative:
 #
 #   python3 -m venv .venv
 #   .venv/bin/pip install -r requirements.txt

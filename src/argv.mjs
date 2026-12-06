@@ -336,6 +336,10 @@ export const VALUE_FLAGS = new Set([
   // against a source checkout and a reader running an installed copy must be able to
   // name theirs (ADR-296).
   'trainer',
+  // finetune env: the pins file pip installs. A value, because the pins are the
+  // contract (ADR-296) - "install the requirements" without a file would have to
+  // guess which pins, and a guess about the pins is a guess about what trains.
+  'requirements',
   // finetune import: the model name a validated bundle lands as. A value, because the
   // name is the contract - it must already be declared in the adapter's registry, and
   // a name the tool guessed would import a bundle under a name its reader never chose.

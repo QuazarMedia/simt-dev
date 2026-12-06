@@ -249,16 +249,17 @@ test('a trainer script that does not exist is a usage error naming --trainer', a
 });
 
 // ADR-297: the default is the trainer beside the installed @simt-dev/embed, found by
-// the same bare-specifier resolution the adapter import uses. In a source checkout the
-// link points at packages/embed, so the resolved path and the checkout's own file are
-// the same bytes - asserted through realpath so the node_modules symlink is not the
-// thing under test.
+// the same bare-specifier resolution the adapter import uses. Asserted as a suffix,
+// not against this checkout's own path: from a nested worktree the installed entry
+// resolves through the parent checkout's node_modules, so the resolved bytes belong
+// to whichever checkout holds the link - the layout a test runs from must not decide
+// the assertion (ADR-031). What is under test is that the default is the trainer
+// beside the installed adapter entry.
 test('the default trainer resolves through the installed @simt-dev/embed', () => {
   const trainer = defaultTrainerPath();
   assert.ok(trainer, 'a checkout links @simt-dev/embed, so the default must resolve');
-  assert.equal(
-    realpathSync(trainer),
-    realpathSync(join(ROOT, 'packages', 'embed', 'train', 'train.py')),
+  assert.ok(
+    realpathSync(trainer).endsWith(join('packages', 'embed', 'train', 'train.py')),
     'the default trainer is the one beside the installed adapter entry',
   );
 });

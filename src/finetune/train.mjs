@@ -135,8 +135,8 @@ function spawnTrainer(python, argv) {
 }
 
 const PROVISION_REMEDY =
-  'provision the trainer environment (pip install -r the requirements.txt beside '
-  + 'train.py in your @simt-dev/embed install), then pass --python <path> to its interpreter';
+  `provision the environment: ${CLI} finetune env --yes (from the pins the package ships), `
+  + 'then pass --python <path> to its interpreter; the manual venv + pip steps remain';
 
 /**
  * Validate the dataset, spawn the trainer, verify the bundle.

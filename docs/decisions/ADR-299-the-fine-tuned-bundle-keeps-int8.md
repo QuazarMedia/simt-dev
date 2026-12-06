@@ -1,5 +1,5 @@
 ---
-simt-affects: ["packages/embed/train/train.py", "docs/plans/0018-repo-agnostic-finetune-via-published-embed-package.md"]
+simt-affects: ["packages/embed/train/train.py", "docs/plans/archive/0018-repo-agnostic-finetune-via-published-embed-package.md"]
 ---
 # ADR-299 — The fine-tuned bundle keeps INT8; FP16 is runnable but not worth its cost
 

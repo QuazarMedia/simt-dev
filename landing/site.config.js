@@ -20,7 +20,7 @@ const links = {
   releases: "https://github.com/QuazarMedia/simt-dev/releases",
   npm: "https://www.npmjs.com/package/simt-dev",
   pypi: "https://pypi.org/project/simt-dev/",
-  simt: "https://simt.app/",
+  simt: "https://simt.space/",
   social: "https://www.simt.social/",
   echo: "https://echo.simt.app/",
   design: "https://design.simt.app/",

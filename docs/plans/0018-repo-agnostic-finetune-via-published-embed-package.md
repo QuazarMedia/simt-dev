@@ -81,7 +81,7 @@ real-repo proof.
 
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| R01 | Publish the embed package with the bundled model | embed | M | plan 0017 F03,plan 0017 F04 | Complete | eb73f17717cf63ac466a427e450e007618ece2f0 |
+| R01 | Publish the embed package with the bundled model | embed | M | plan 0017 F03,plan 0017 F04 | Complete | eb73f17717cf63ac466a427e450e007618ece2f0 — eb73f177 · test: node --test test/embed-package.test.mjs test/embed-builtin.test.mjs test/embed-tokenizer.test.mjs test/embed-tokenizer-parity.test.mjs test/packaging.test.mjs test/binary.test.mjs test/node-version.test.mjs test/release-classify.test.mjs |
 | R02 | Ship the trainer with the package and record the channel amendment | embed | M | R01 | Queued | — |
 | R03 | Provision the trainer environment per repository | embed | M | R02 | Queued | — |
 | R04 | Give fine-tuned models a durable repo-local store and registry | embed | L | R01 | Queued | — |

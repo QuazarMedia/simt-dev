@@ -1,7 +1,8 @@
-// `simt finetune export` / `simt finetune train` — mine commit -> changed-files pairs out
-// of git history into a temporal-holdout fine-tune dataset with a leakage report that
-// proves the split is clean, then drive the external trainer over that dataset and verify
-// the bundle it declares.
+// `simt finetune export` / `simt finetune env` / `simt finetune train` — mine commit ->
+// changed-files pairs out of git history into a temporal-holdout fine-tune dataset with a
+// leakage report that proves the split is clean, provision the repo-local trainer
+// environment from the pins the package ships, then drive the external trainer over that
+// dataset and verify the bundle it declares.
 //
 // These commands are the data, orchestration and validation layer only. They never train:
 // the trainer is external Python (ADR-012 keeps the Node runtime dependency-free; ADR-296
@@ -16,6 +17,7 @@ import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { DEFAULT_OUT_DIR, exportFinetuneDataset } from '../finetune/dataset.mjs';
 import { importFinetuneBundle } from '../finetune/import.mjs';
+import { runFinetuneEnv } from '../finetune/env.mjs';
 import { runFinetuneTrain } from '../finetune/train.mjs';
 
 export async function finetuneExportCommand(args, flags) {
@@ -93,6 +95,62 @@ export async function finetuneExportCommand(args, flags) {
     `panel      ${panelLine}`,
     `corpus     ${result.manifest.corpus.files} files`,
     written,
+  ].join('\n'));
+
+  return EXIT.OK;
+}
+
+export async function finetuneEnvCommand(args, flags) {
+  const root = commandRoot(flags, args);
+  const mode = writeMode(flags);
+
+  const result = await runFinetuneEnv({
+    root,
+    requirements: flags.requirements,
+    python: flags.python,
+    apply: mode.apply,
+    json: isJson(flags),
+  });
+
+  // The module separates the two failures a reader can act on differently: pins or an
+  // interpreter the reader must fix (usage) and a provision step that started and
+  // failed (run). Each exit carries its own remedy.
+  if (!result.ok) {
+    return fail(result.error, result.kind === 'usage' ? EXIT.USAGE : EXIT.FAIL, result.remedy);
+  }
+
+  if (isJson(flags)) {
+    emitJson({
+      ok: true,
+      command: 'finetune env',
+      root,
+      envDir: result.envDir,
+      requirements: result.requirements,
+      provisionedWith: result.provisionedWith,
+      envPython: result.envPython,
+      gitignoreUpdated: result.gitignoreUpdated,
+      written: result.written,
+      dryRun: !mode.apply,
+      next: result.written
+        ? `${CLI} finetune train --python ${result.envPython} --yes`
+        : `${CLI} finetune env --yes`,
+    });
+    return EXIT.OK;
+  }
+
+  const applied = mode.apply
+    ? `provisioned ${result.envPython}${result.gitignoreUpdated ? ' (.gitignore updated)' : ''}`
+    : `dry-run    nothing written; apply with: ${CLI} finetune env --yes`;
+
+  emit([
+    `finetune env`,
+    `root       ${root}`,
+    `pins       ${result.requirements}`,
+    `env        ${result.envDir}`,
+    applied,
+    `next       ${result.written
+      ? `${CLI} finetune train --python ${result.envPython} --yes`
+      : `${CLI} finetune env --yes`}`,
   ].join('\n'));
 
   return EXIT.OK;

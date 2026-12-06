@@ -336,6 +336,7 @@ export const IMPLEMENTED = {
   // is looked up in this registry, so `finetune export` dispatches while `finetune` alone
   // stays the usage error it should be until a read subcommand earns the default.
   'finetune export': async () => (await import('./finetune.mjs')).finetuneExportCommand,
+  'finetune env': async () => (await import('./finetune.mjs')).finetuneEnvCommand,
   'finetune train': async () => (await import('./finetune.mjs')).finetuneTrainCommand,
   'finetune import': async () => (await import('./finetune.mjs')).finetuneImportCommand,
   // A bare command: restoring the last journaled set needs no

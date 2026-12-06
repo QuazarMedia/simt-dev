@@ -8,7 +8,14 @@ dependency.
 
 ## Provision
 
-The environment is yours, not the package's:
+The environment is yours, not the package's. `simt finetune env` provisions it from
+these pins into the repository's own gitignored local directory:
+
+```sh
+simt finetune env --yes
+```
+
+The manual steps remain:
 
 ```sh
 python3 -m venv .venv
@@ -21,7 +28,8 @@ The first training run downloads the base model from the Hub; later runs use the
 
 ```sh
 simt finetune export --yes                 # the dataset: a leak-free temporal split
-simt finetune train --python .venv/bin/python --yes
+simt finetune env --yes                    # the trainer environment: repo-local, pinned
+simt finetune train --python .simt/local/finetune-env/bin/python --yes
 ```
 
 Without `--python` the command uses `python3`; without `--trainer` it uses this

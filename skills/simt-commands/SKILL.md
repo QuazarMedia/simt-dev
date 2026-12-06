@@ -13,7 +13,7 @@ description: "Complete command, MCP tool, prompt, and resource reference for sim
 
 ### Mutating commands (require `--yes` to write)
 
-`agent-hooks install`, `agents install`, `bench export|mine|probes|run`, `conf set|unset`, `decide new`, `docs commands`, `doctor`, `finetune export|import|train`, `hooks install|run`, `ignore`, `init`, `knowledge build`, `lease`, `lessons review`, `mcp install`, `pack migrate|new|publish`, `plan add|archive|done|new`, `plugin`, `rules decisions`, `skills compile|install`, `slice abandon|block|finish|gc|handoff|resume|start|sync`, `sync`, `undo`, `verify run`, `work setup`, `workspace install|share|upgrade`
+`agent-hooks install`, `agents install`, `bench export|mine|probes|run`, `conf set|unset`, `decide new`, `docs commands`, `doctor`, `finetune env|export|import|train`, `hooks install|run`, `ignore`, `init`, `knowledge build`, `lease`, `lessons review`, `mcp install`, `pack migrate|new|publish`, `plan add|archive|done|new`, `plugin`, `rules decisions`, `skills compile|install`, `slice abandon|block|finish|gc|handoff|resume|start|sync`, `sync`, `undo`, `verify run`, `work setup`, `workspace install|share|upgrade`
 
 Every other command below is read-only and safe to run without `--yes`.
 
@@ -177,6 +177,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt review`: review the staged diff against repository rules
 - `simt distill`: turn a repository into a skill or rule proposal
 - `simt local doctor`: the local model endpoints, and whether they answer
+- `simt finetune env --yes`: provision a repo-local Python trainer environment from the pins @simt-dev/embed ships
 - `simt finetune train --yes`: drive the external trainer over the fine-tune dataset and validate the bundle it produced
 - `simt bench ablate`: measure rule ablations or replay retrieval observations
 - `simt bench calibrate`: false-accept rate against expert labels, and the autonomy it does or does not justify

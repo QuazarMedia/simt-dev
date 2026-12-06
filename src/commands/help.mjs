@@ -338,6 +338,12 @@ ${CLI} finetune export [--cutoff <sha|date>] [--out <dir>] [--limit <n>] [--yes]
                             cutoff, eval the future, and the leakage report
                             proves no pair crosses - the frozen bench panel is
                             partitioned leaked/clean by the same cutoff)
+${CLI} finetune env [--python <path>] [--requirements <path>] [--yes]
+                            provision a repo-local Python trainer environment
+                            from the pins @simt-dev/embed ships (dry-run unless
+                            --yes; the environment lands in .simt/local/finetune-env,
+                            gitignored, and a pin that fails to install is reported
+                            by name - never papered over with a different pin)
 ${CLI} finetune train [--dataset <dir>] [--out <dir>] [--python <path>] [--trainer <path>] [--yes]
                             drive the external trainer over the exported dataset
                             and validate the ONNX + INT8 bundle it produces
@@ -350,11 +356,12 @@ ${CLI} finetune import [--name <model>] [--from <dir>] [--yes]
                             by name (dry-run unless --yes; --name is required and
                             must be a name the bundled-model registry declares -
                             different bytes under a landed name are refused)
-finetune is experimental: export prepares and proves the split, train drives the
-                            external trainer (ADR-012, ADR-296), import lands the
-                            validated bundle as a model this build serves by name,
-                            and no GPU time is spent on a split the leakage report
-                            has not cleared (ADR-224)
+finetune is experimental: export prepares and proves the split, env provisions the
+                            repo-local trainer environment from the pins the package
+                            ships (ADR-012, ADR-296), train drives the external
+                            trainer, import lands the validated bundle as a model this
+                            build serves by name, and no GPU time is spent on a split
+                            the leakage report has not cleared (ADR-224)
 ${CLI} pack new <name> --source <spec>
                            scaffold a versioned pack: pack.json, an unmeasured
                            bench.json, and one stack rule (dry-run unless --yes;
@@ -424,7 +431,11 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --dataset <dir>         finetune train: the dataset directory the trainer reads
                         (default .simt/local/finetune, where export writes)
 --python <path>         finetune train: the Python interpreter of the provisioned
-                        trainer environment (default: python3)
+                        trainer environment; finetune env: the interpreter that
+                        provisions the environment (default: python3)
+--requirements <path>   finetune env: the pins file pip installs (default: the
+                        requirements.txt beside train.py in your installed
+                        @simt-dev/embed)
 --trainer <path>        finetune train: the trainer script to spawn (default:
                         train.py beside your installed @simt-dev/embed)
 --name <model>          finetune import: the name the bundle lands as (required;

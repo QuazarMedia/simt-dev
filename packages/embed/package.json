@@ -1,15 +1,22 @@
 {
   "name": "@simt-dev/embed",
-  "private": true,
-  "version": "0.0.0",
-  "description": "The in-checkout embedding adapter for simt-dev: ships the INT8 model and its runtime dependencies. It is a devDependency of a simt-dev source checkout, not part of the published tarball (ADR-292).",
+  "version": "0.1.0",
+  "description": "The published embedding channel: ships the bundled INT8 model and its inference runtime, making builtin embed mode available to any repository that installs it (ADR-292).",
   "type": "module",
   "license": "Apache-2.0",
   "main": "src/index.mjs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/QuazarMedia/simt-dev",
+    "directory": "packages/embed"
+  },
   "files": [
     "src",
-    "models"
+    "models/simt-embed-v1-int8"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "onnxruntime-node": "^1.20.0"
   }

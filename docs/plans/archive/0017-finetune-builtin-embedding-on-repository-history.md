@@ -1,6 +1,6 @@
 # Plan 0017 — Fine-tune the builtin embedding on repository history
 
-Status: **queued** · 2026-12-06
+Status: **closed** — 4 row(s): 4 Complete · 2026-12-06
 
 ## Scope
 

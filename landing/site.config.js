@@ -42,10 +42,10 @@ export const site = {
    */
   organization: {
     name: "SimtX",
-    url: "https://simt.space",
-    sameAs: ["https://github.com/QuazarMedia", "https://simt.space", "https://www.simt.space"],
+    url: "https://simtx.saidelimam.com",
+    sameAs: ["https://github.com/QuazarMedia", "https://simtx.saidelimam.com"],
   },
-  space: { name: "SimtX", url: "https://www.simt.space" },
+  space: { name: "SimtX", url: "https://simtx.saidelimam.com" },
   author: { name: "Said Elimam", url: "https://saidelimam.com", email: "said@saidelimam.com" },
   /**
    * ISO 8601 date of the last landing copy change, published as `<lastmod>` in sitemap.xml.

@@ -136,19 +136,23 @@ jobs:
           node-version: '24'
           registry-url: https://registry.npmjs.org
 
-      - name: neither package version is already published
+      - name: no package version is already published
         # Re-running a workflow is normal; publishing the same version twice
         # is not, and npm rejects the duplicate. A published version is visible
         # on the registry, so an unauthenticated `npm view` is the whole check:
         # a re-run that finds it skips the publish rather than failing on it.
         # Each package is checked on its own: the bench can be missing while
         # the core is already live, which is exactly the state a first bench
-        # release leaves behind.
+        # release leaves behind. The bench publishes at the core tag's version;
+        # the embed package publishes at the version its own manifest carries,
+        # so its check reads that version from the manifest, not from the tag.
         run: |
           set -eu
           version="${{ needs.version.outputs.version }}"
           name="$(node -p "require('./package.json').name")"
           bench_name="$(node -p "require('./packages/bench/package.json').name")"
+          embed_name="$(node -p "require('./packages/embed/package.json').name")"
+          embed_version="$(node -p "require('./packages/embed/package.json').version")"
           skip=false
           if npm view "${name}@${version}" version >/dev/null 2>&1; then
             echo "::notice::${name}@${version} is already published; nothing to publish"
@@ -159,16 +163,32 @@ jobs:
             echo "::notice::${bench_name}@${version} is already published; nothing to publish"
             bench_skip=true
           fi
+          embed_skip=false
+          if npm view "${embed_name}@${embed_version}" version >/dev/null 2>&1; then
+            echo "::notice::${embed_name}@${embed_version} is already published; nothing to publish"
+            embed_skip=true
+          fi
           echo "SKIP=${skip}" >> "$GITHUB_ENV"
           echo "BENCH_SKIP=${bench_skip}" >> "$GITHUB_ENV"
+          echo "EMBED_SKIP=${embed_skip}" >> "$GITHUB_ENV"
+
+      - name: install the dependencies the tests need
+        # The suite imports the embed adapter's inference runtime through
+        # packages/embed, so a bare checkout cannot run it - the tests step
+        # below installs the lockfile tree first. The same install fills the
+        # npm cache the embed-package test installs its scratch consumer from.
+        if: env.SKIP == 'false' || env.BENCH_SKIP == 'false' || env.EMBED_SKIP == 'false'
+        run: npm ci
 
       - name: tests
         # Publishing is irreversible, so the bytes that leave the building get
         # the full gate first. A green `main` is no guarantee about this tag: a
         # tag can point at any commit, including one that never passed the
         # gate. The bench is tested even when only it still needs publishing,
-        # because a release can open with the core already live.
-        if: env.SKIP == 'false' || env.BENCH_SKIP == 'false'
+        # because a release can open with the core already live. The embed
+        # package publishes on its own version and its own cadence, so it is
+        # tested on the same terms.
+        if: env.SKIP == 'false' || env.BENCH_SKIP == 'false' || env.EMBED_SKIP == 'false'
         run: npm test
 
       - name: skill registry lint
@@ -233,6 +253,27 @@ jobs:
         # leaving a documented install route without an artifact.
         if: env.BENCH_SKIP == 'false'
         working-directory: dist/bench
+        run: |
+          set -eu
+          if [ "${{ github.event.repository.visibility }}" = "public" ]; then
+            echo "repository is public; publishing with provenance"
+            npm publish --access public --provenance --tag latest
+          else
+            echo "repository is private; npm provenance requires a public source, publishing without it"
+            npm publish --access public --tag latest
+          fi
+
+      - name: publish the embed package
+        # A separate publish for the same reason as the bench: npm publishes one
+        # package at a time, and @simt-dev/embed has its own registry entry. It
+        # is not built at the core tag's version - it publishes at the version
+        # its own manifest carries - and it needs no build step: the package is
+        # self-contained, so the publish runs from packages/embed directly. The
+        # npmjs.com trusted-publisher entry for it is a one-time registry-side
+        # registration, matching this job's `release` environment the same way
+        # the core's does.
+        if: env.EMBED_SKIP == 'false'
+        working-directory: packages/embed
         run: |
           set -eu
           if [ "${{ github.event.repository.visibility }}" = "public" ]; then

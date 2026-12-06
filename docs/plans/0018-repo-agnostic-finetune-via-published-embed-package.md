@@ -81,7 +81,7 @@ real-repo proof.
 
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| R01 | Publish the embed package with the bundled model | embed | M | plan 0017 F03,plan 0017 F04 | Queued | — |
+| R01 | Publish the embed package with the bundled model | embed | M | plan 0017 F03,plan 0017 F04 | Complete | eb73f17717cf63ac466a427e450e007618ece2f0 |
 | R02 | Ship the trainer with the package and record the channel amendment | embed | M | R01 | Queued | — |
 | R03 | Provision the trainer environment per repository | embed | M | R02 | Queued | — |
 | R04 | Give fine-tuned models a durable repo-local store and registry | embed | L | R01 | Queued | — |

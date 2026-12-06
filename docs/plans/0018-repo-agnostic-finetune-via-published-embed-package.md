@@ -1,6 +1,7 @@
 # Plan 0018 — Repo-agnostic fine-tuning via the published embed package
 
-Status: **queued** · 2026-12-06
+Status: **in progress** · 2026-12-06 — FT01–FT07 complete; FT08–FT09 blocked on a
+repo-provisioned trainer environment (no torch on this host)
 
 ## Scope
 
@@ -84,12 +85,12 @@ real-repo proof.
 | FT01 | Publish the embed package with the bundled model | embed | M | plan 0017 F03,plan 0017 F04 | Complete | eb73f17717cf63ac466a427e450e007618ece2f0 — eb73f177 · test: node --test test/embed-package.test.mjs test/embed-builtin.test.mjs test/embed-tokenizer.test.mjs test/embed-tokenizer-parity.test.mjs test/packaging.test.mjs test/binary.test.mjs test/node-version.test.mjs test/release-classify.test.mjs |
 | FT02 | Ship the trainer with the package and record the channel amendment | embed | M | FT01 | Complete | 9dba4e354f5b8cc146107eeae43912dc79626856 — 9dba4e35 · test: node --test test/embed-package.test.mjs test/finetune-train.test.mjs |
 | FT03 | Provision the trainer environment per repository | embed | M | FT02 | Complete | 9ca6de2cfec790b36c99efe4cd2911be96bb6664 · test: node --test test/finetune-env.test.mjs test/finetune-train.test.mjs test/finetune-import.test.mjs test/help.test.mjs test/spec.test.mjs test/naming.test.mjs test/agent-references.test.mjs test/embed-package.test.mjs |
-| FT04 | Give fine-tuned models a durable repo-local store and registry | embed | L | FT01 | Queued | — |
-| FT05 | Prove the full loop from a fixture repository | bench | L | FT02,FT03,FT04 | Queued | — |
-| FT06 | Ship the holdout evaluator as a gate finding | bench | L | FT01,FT04 | Queued | — |
-| FT07 | Project the trigger surface for foreign repositories | rules | M | FT05,FT06 | Queued | — |
-| FT08 | Export FP16 and INT8 from one checkpoint and record which quant the bundle keeps | bench | L | FT02,FT03 | Queued | — |
-| FT09 | Fine-tune and benchmark a foreign repository end to end (simt-app) | embed | L | FT05,FT06,FT08 | Queued | — |
+| FT04 | Give fine-tuned models a durable repo-local store and registry | embed | L | FT01 | Complete | 9706ab55 · test: node --test test/finetune-store.test.mjs test/finetune-import.test.mjs test/finetune-loop.test.mjs · ADR-298 |
+| FT05 | Prove the full loop from a fixture repository | bench | L | FT02,FT03,FT04 | Complete | 9706ab55 + 8fde8bd3 · test: node --test test/finetune-loop.test.mjs (export, env, train, import, doctor, evaluate; real runtime) |
+| FT06 | Ship the holdout evaluator as a gate finding | bench | L | FT01,FT04 | Complete | 8fde8bd3 · test: node --test test/finetune-evaluate.test.mjs · paired delta, 95% bootstrap CI, ADR-224 verdict line, leakage in the receipt |
+| FT07 | Project the trigger surface for foreign repositories | rules | M | FT05,FT06 | Complete | 8fde8bd3 · test: node --test test/finetune-surface.test.mjs test/help.test.mjs test/spec.test.mjs · simt check current; doctor names store and digest |
+| FT08 | Export FP16 and INT8 from one checkpoint and record which quant the bundle keeps | bench | L | FT02,FT03 | Blocked | no trainer environment on this host: python3 3.9.6, `import torch` and `import onnx` both fail, so no checkpoint and no FP16 export can be produced; requires `simt finetune env --yes` (multi-GB network install) |
+| FT09 | Fine-tune and benchmark a foreign repository end to end (simt-app) | embed | L | FT05,FT06,FT08 | Blocked | depends on FT08 and on a real fine-tune run; ../simt-app is present, but the same missing environment blocks training its history |
 
 ### FT01 — Publish the embed package with the bundled model
 

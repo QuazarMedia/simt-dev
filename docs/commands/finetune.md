@@ -5,5 +5,6 @@ Rendered from the command spec by `simt docs commands --yes`; do not edit by han
 | Command | Flags | What it does |
 | --- | --- | --- |
 | `simt finetune export [--cutoff <sha\|date>] [--out <dir>] [--limit <n>] [--yes]` | `--yes`, `--dry-run`, `--cutoff`, `--out`, `--limit` | mine commit-to-file pairs into a leak-free temporal-holdout fine-tune dataset |
+| `simt finetune train [--dataset <dir>] [--out <dir>] [--python <path>] [--trainer <path>] [--yes]` | `--yes`, `--dry-run`, `--dataset`, `--out`, `--python`, `--trainer` | drive the external trainer over the fine-tune dataset and validate the bundle it produced |
 
-Writes to the repository: `simt finetune export`. Each prints its plan and writes nothing without `--yes`.
+Writes to the repository: `simt finetune export`, `simt finetune train`. Each prints its plan and writes nothing without `--yes`.

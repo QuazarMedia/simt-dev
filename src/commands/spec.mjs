@@ -77,6 +77,7 @@ export const SPEC = [
   { path: 'evidence check', usage: '<msg-file>', summary: 'a commit message claiming a run this tree does not have', flags: [], },
   { path: 'explain', usage: '<CODE>', summary: 'what one check finding code means, and how to fix it', flags: [], },
   { path: 'finetune export', usage: '[--cutoff <sha|date>] [--out <dir>] [--limit <n>] [--yes]', summary: 'mine commit-to-file pairs into a leak-free temporal-holdout fine-tune dataset', writes: 'repo', flags: ["yes","dry-run","cutoff","out","limit"], },
+  { path: 'finetune train', usage: '[--dataset <dir>] [--out <dir>] [--python <path>] [--trainer <path>] [--yes]', summary: 'drive the external trainer over the fine-tune dataset and validate the bundle it produced', writes: 'repo', flags: ["yes","dry-run","dataset","out","python","trainer"], },
   { path: 'gate', usage: '--changed [--precise | --conservative]', summary: 'the tests a change reaches over the import closure, and only those', progress: 'running focused tests — this can take a while', flags: ['changed', 'conservative', 'precise', 'strict'], },
   { path: 'graph lint', usage: '[--spec agentskills]', summary: 'check the skill registry against the skills on disk', defaultFor: 'graph', aliases: ['skills lint'], flags: ["spec","workspace"], },
   { path: 'harness detect', usage: '[--user]', summary: 'which harness is installed, and what it carries', defaultFor: 'harness', flags: ["at","reader","table","user"], },

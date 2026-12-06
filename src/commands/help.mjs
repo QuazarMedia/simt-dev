@@ -338,9 +338,15 @@ ${CLI} finetune export [--cutoff <sha|date>] [--out <dir>] [--limit <n>] [--yes]
                             cutoff, eval the future, and the leakage report
                             proves no pair crosses - the frozen bench panel is
                             partitioned leaked/clean by the same cutoff)
-finetune is experimental: it prepares training data only; the trainer is external
-                            (ADR-012), and no GPU time is spent on a split the
-                            leakage report has not cleared (ADR-224)
+${CLI} finetune train [--dataset <dir>] [--out <dir>] [--python <path>] [--trainer <path>] [--yes]
+                            drive the external trainer over the exported dataset
+                            and validate the ONNX + INT8 bundle it produces
+                            (dry-run unless --yes; the trainer is a
+                            checkout-channel script invoked, never imported -
+                            ADR-296)
+finetune is experimental: export prepares and proves the split, train drives the
+                            external trainer (ADR-012, ADR-296), and no GPU time is
+                            spent on a split the leakage report has not cleared (ADR-224)
 ${CLI} pack new <name> --source <spec>
                            scaffold a versioned pack: pack.json, an unmeasured
                            bench.json, and one stack rule (dry-run unless --yes;
@@ -405,7 +411,14 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         point, else the median author date of the history)
 --out <path>            plugin: where the generated package lands (required);
                         finetune export: where the dataset lands (default
-                        .simt/local/finetune)
+                        .simt/local/finetune); finetune train: where the
+                        trained bundle lands (default .simt/local/finetune-model)
+--dataset <dir>         finetune train: the dataset directory the trainer reads
+                        (default .simt/local/finetune, where export writes)
+--python <path>         finetune train: the Python interpreter of the provisioned
+                        trainer environment (default: python3)
+--trainer <path>        finetune train: the trainer script to spawn (default:
+                        packages/embed/train/train.py in a source checkout)
 --ci <mode>             init: auto attaches to a repo that already runs Actions,
                         github writes the workflow there on request, none and
                         external write nothing (external prints the gate contract)

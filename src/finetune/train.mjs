@@ -1,0 +1,240 @@
+// `simt finetune train` — drive the external trainer and verify the bundle it declares.
+//
+// The boundary this module holds (ADR-296): the training code is a checkout-channel
+// artefact under `packages/embed/train`, spawned as a child process and never imported.
+// The Node side carries no torch, no sentence-transformers and no dependency of any
+// kind (ADR-012), and the Python environment is provisioned by the reader. What this
+// module owns is the contract: the argument shape handed to the trainer, the artefacts
+// that must exist, and the rule that a bundle is accepted only when every byte on disk
+// matches the hash its trainer declared.
+//
+// Validation runs before the spawn in both modes: a dry-run refuses the same dataset
+// and trainer an applied run would, so the plan it prints is the plan that runs.
+
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+
+import { CLI, STATE_DIR } from '../name.mjs';
+import { PACKAGE_ROOT } from '../workspace.mjs';
+import { DEFAULT_OUT_DIR, FINETUNE_SCHEMA_VERSION } from './dataset.mjs';
+
+/** Where the bundle lands when `--out` names nothing: local state, gitignored, and not
+ *  inside the dataset directory - a bundle is a product of the dataset, not part of it. */
+export const DEFAULT_MODEL_OUT_DIR = join(STATE_DIR, 'local', 'finetune-model');
+
+/** The declaration the trainer must write: every artefact it produced, with its hash. */
+export const TRAIN_RESULT_FILE = 'train-result.json';
+
+/**
+ * The artefacts the builtin inference contract requires (packages/embed/src/inference.mjs
+ * loads the INT8 file and the config beside it; the tokenizer files carry the vocabulary
+ * and the sequence length). The fp32 export is not required - INT8 is what serves - but
+ * every file a trainer declares is verified, declared or not.
+ */
+export const REQUIRED_ARTEFACTS = ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/model_int8.onnx'];
+
+/**
+ * The trainer this checkout ships. The published tarball carries no `packages/` (ADR-292),
+ * so a reader who installed from a registry names their own script with `--trainer`;
+ * the default is for the source checkout, which is who `finetune` serves.
+ */
+export function defaultTrainerPath() {
+  return join(PACKAGE_ROOT, 'packages', 'embed', 'train', 'train.py');
+}
+
+async function sha256File(path) {
+  const buf = await readFile(path);
+  return { bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex') };
+}
+
+/** Count the non-empty lines of a JSONL file. The trainer owns per-line semantics; the
+ *  orchestrator only needs the counts to report what it handed over. */
+async function countJsonl(path) {
+  const text = await readFile(path, 'utf8');
+  return text.split('\n').filter((line) => line.trim() !== '').length;
+}
+
+function spawnTrainer(python, argv) {
+  return new Promise((done) => {
+    // stdio inherits: training is a long foreground act and its progress belongs to the
+    // reader's terminal, not to a buffer this process holds.
+    const child = spawn(python, argv, { stdio: 'inherit' });
+    child.on('error', (error) => done({ error }));
+    child.on('close', (code) => done({ code }));
+  });
+}
+
+const PROVISION_REMEDY =
+  `provision the trainer environment (packages/embed/train/README.md), then pass `
+  + `--python <path> to its interpreter`;
+
+/**
+ * Validate the dataset, spawn the trainer, verify the bundle.
+ *
+ * @param {{root: string, datasetDir?: string, outDir?: string, python?: string, trainer?: string, apply?: boolean}} options
+ * @returns {Promise<object>} `{ok: true, ...}` on success, or
+ *   `{ok: false, kind: 'usage'|'run', error, remedy}` - `usage` for a dataset or trainer
+ *   the reader must fix, `run` for a trainer that started and did not deliver.
+ */
+export async function runFinetuneTrain({ root, datasetDir, outDir, python = 'python3', trainer, apply = false }) {
+  const trainerPath = resolve(String(trainer ?? defaultTrainerPath()));
+  const dataset = resolve(String(datasetDir ?? join(root, DEFAULT_OUT_DIR)));
+  const out = outDir ? resolve(String(outDir)) : join(root, DEFAULT_MODEL_OUT_DIR);
+  const pythonBin = String(python);
+
+  // A trainer this checkout does not carry is a bad argument, not a failure: the default
+  // path only exists in a source checkout (ADR-296), so naming one is the remedy.
+  if (!existsSync(trainerPath)) {
+    return {
+      ok: false,
+      kind: 'usage',
+      error: `trainer script not found: ${trainerPath}`,
+      remedy: `pass: ${CLI} finetune train --trainer <path> to the trainer in your checkout`,
+    };
+  }
+
+  for (const file of ['train.jsonl', 'eval.jsonl', 'manifest.json']) {
+    if (!existsSync(join(dataset, file))) {
+      return {
+        ok: false,
+        kind: 'usage',
+        error: `no ${file} in the dataset at ${dataset}`,
+        remedy: `run: ${CLI} finetune export --yes first - train consumes what export wrote`,
+      };
+    }
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(await readFile(join(dataset, 'manifest.json'), 'utf8'));
+  } catch {
+    return {
+      ok: false,
+      kind: 'usage',
+      error: `the manifest at ${dataset} is not valid JSON`,
+      remedy: `re-run: ${CLI} finetune export --yes`,
+    };
+  }
+
+  // A dataset from another schema is refused rather than interpreted: the fields the
+  // trainer reads are named by the schema, and a silent mismatch trains on the wrong shape.
+  if (manifest?.schemaVersion !== FINETUNE_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      kind: 'usage',
+      error: `dataset manifest is schemaVersion ${manifest?.schemaVersion ?? 'unknown'}; this build trains schemaVersion ${FINETUNE_SCHEMA_VERSION}`,
+      remedy: `re-run: ${CLI} finetune export --yes to rewrite the dataset in the current schema`,
+    };
+  }
+
+  const counts = {
+    train: await countJsonl(join(dataset, 'train.jsonl')),
+    eval: await countJsonl(join(dataset, 'eval.jsonl')),
+  };
+  if (counts.train === 0) {
+    return {
+      ok: false,
+      kind: 'usage',
+      error: `the dataset at ${dataset} has no training pairs`,
+      remedy: `re-run: ${CLI} finetune export --cutoff <sha|date> --yes so the past at the cutoff trains`,
+    };
+  }
+
+  const argv = [trainerPath, '--dataset', dataset, '--out', out];
+
+  if (!apply) {
+    return {
+      ok: true,
+      root,
+      datasetDir: dataset,
+      outDir: out,
+      python: pythonBin,
+      trainer: trainerPath,
+      argv,
+      counts,
+      written: false,
+      dryRun: true,
+      artifacts: [],
+    };
+  }
+
+  const { code, error } = await spawnTrainer(pythonBin, argv);
+  if (error) {
+    return { ok: false, kind: 'run', error: `cannot start ${pythonBin}: ${error.message}`, remedy: PROVISION_REMEDY };
+  }
+  if (code !== 0) {
+    return {
+      ok: false,
+      kind: 'run',
+      error: `the trainer exited with code ${code}; no bundle was validated`,
+      remedy: `read the trainer output above, fix the environment or the dataset, then re-run: ${CLI} finetune train --yes`,
+    };
+  }
+
+  // Verification is the contract's teeth: the trainer declares what it produced, and the
+  // command accepts the bundle only when every declared file exists with the declared
+  // bytes. A trainer that writes a bundle but no declaration cannot be verified at all.
+  let declared;
+  try {
+    declared = JSON.parse(await readFile(join(out, TRAIN_RESULT_FILE), 'utf8'));
+  } catch {
+    return {
+      ok: false,
+      kind: 'run',
+      error: `the trainer produced no ${TRAIN_RESULT_FILE} in ${out}`,
+      remedy: `the command verifies declared artefacts only (ADR-296); a trainer that declares none cannot be verified`,
+    };
+  }
+
+  const listed = new Map((declared?.artifacts ?? []).map((entry) => [entry?.path, entry]));
+  const undeclared = REQUIRED_ARTEFACTS.filter((rel) => !listed.has(rel));
+  if (undeclared.length > 0) {
+    return {
+      ok: false,
+      kind: 'run',
+      error: `the trainer declared no ${undeclared.join(', ')}`,
+      remedy: `the bundle must carry the inference contract's artefacts (ADR-296); check the trainer wrote them to ${out}`,
+    };
+  }
+
+  const artifacts = [];
+  for (const entry of declared.artifacts) {
+    const path = join(out, String(entry.path));
+    if (!existsSync(path)) {
+      return {
+        ok: false,
+        kind: 'run',
+        error: `the trainer declared ${entry.path} but it is not on disk`,
+        remedy: `re-run: ${CLI} finetune train --yes - a declared artefact that is missing is a broken bundle`,
+      };
+    }
+    const actual = await sha256File(path);
+    if (actual.bytes !== entry.bytes || actual.sha256 !== entry.sha256) {
+      return {
+        ok: false,
+        kind: 'run',
+        error: `${entry.path} does not match its declaration: expected ${entry.bytes} bytes / ${entry.sha256}, `
+          + `found ${actual.bytes} bytes / ${actual.sha256}`,
+        remedy: `the bundle on disk is not the bundle the trainer declared; re-run: ${CLI} finetune train --yes`,
+      };
+    }
+    artifacts.push({ path: entry.path, ...actual });
+  }
+
+  return {
+    ok: true,
+    root,
+    datasetDir: dataset,
+    outDir: out,
+    python: pythonBin,
+    trainer: trainerPath,
+    argv,
+    counts,
+    written: true,
+    dryRun: false,
+    artifacts,
+  };
+}

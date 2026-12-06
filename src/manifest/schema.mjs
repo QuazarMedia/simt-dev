@@ -25,6 +25,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
 import { decisionConfigProblems } from '../decisions/config.mjs';
+import { MODEL_NAME_PATTERN } from '../finetune/name.mjs';
 import { planConfigProblems } from '../plan/config.mjs';
 import { SUPPORTED_WORK_VERSIONS, WORK_VERSION, validateWork } from '../work/config.mjs';
 import { runnerSpecProblem } from '../testing/contract.mjs';
@@ -90,7 +91,7 @@ const isSha256 = (value) => typeof value === 'string' && /^[\da-f]{64}$/u.test(v
 function modelsProblem(value) {
   if (!isObject(value)) return 'models must be an object keyed by model name';
   for (const [name, entry] of Object.entries(value)) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(name)) {
+    if (!MODEL_NAME_PATTERN.test(name)) {
       return `models.${name} is not a usable model name`;
     }
     if (!isObject(entry)) return `models.${name} must be an object`;

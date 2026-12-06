@@ -30,11 +30,6 @@ const MODELS_KEY = 'models';
  *  environment uses. */
 export const DEFAULT_MODEL_STORE = join(STATE_DIR, 'local', 'models');
 
-/** A name that is safe to use as a directory and readable in a remedy. Upper case is
- *  allowed because the registry is a map, not a path convention; the store directory is
- *  created from the name verbatim. */
-export const MODEL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
-
 /**
  * The declared model entries of a manifest, filtered to the usable ones.
  *

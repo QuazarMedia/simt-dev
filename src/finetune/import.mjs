@@ -26,9 +26,9 @@ import { dirname, join, resolve } from 'node:path';
 
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { ensureLocalIgnored } from './env.mjs';
+import { MODEL_NAME_PATTERN } from './name.mjs';
 import {
   DEFAULT_MODEL_STORE,
-  MODEL_NAME_PATTERN,
   bundleSha256,
   declareModel,
   readModelRegistry,

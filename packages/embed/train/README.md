@@ -1,9 +1,10 @@
 # The external trainer
 
-This directory is the training-code boundary of the fine-tune channel (ADR-296):
-`simt finetune train` spawns `train.py` from a Python environment the reader provisions;
-the Node side never imports it, and the package never installs its dependencies
-(ADR-012). Training-time code is not a runtime dependency.
+This directory is the training-code boundary of the fine-tune channel (ADR-296, amended
+by ADR-297): it ships with the package, and `simt finetune train` spawns `train.py` from
+a Python environment the reader provisions; the Node side never imports it, and the
+package never installs its dependencies (ADR-012). Training-time code is not a runtime
+dependency.
 
 ## Provision
 
@@ -24,15 +25,15 @@ simt finetune train --python .venv/bin/python --yes
 ```
 
 Without `--python` the command uses `python3`; without `--trainer` it uses this
-directory's `train.py` (the default path resolves against a source checkout - the
-published package carries no `packages/`, so name your own script with `--trainer` if
-you run from an installed copy). A dry run (no `--yes`) prints the exact command and
-spawns nothing.
+directory's `train.py`, resolved through your installed `@simt-dev/embed` (ADR-297) -
+the trainer that ships beside the runtime your bundle must satisfy. A dry run (no
+`--yes`) prints the exact command and spawns nothing.
 
 ## The contract
 
 `train.py --dataset <dir> --out <dir>` reads `train.jsonl` / `eval.jsonl` from the
-dataset directory and writes a bundle that mirrors `packages/embed/models/simt-embed-v1-int8/`:
+dataset directory and writes a bundle that mirrors the bundled model directory
+(`models/simt-embed-v1-int8/` in the package):
 
 | File | What it is |
 | --- | --- |

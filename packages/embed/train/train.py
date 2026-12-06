@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """The external trainer `simt finetune train` invokes over a `finetune export` dataset.
 
-This script is a checkout-channel artefact (ADR-296): the Node side spawns it and never
-imports it, and the Python environment that runs it is provisioned by the reader from
-requirements.txt beside this file (ADR-012 keeps the package dependency-free). The
-orchestration contract lives in src/finetune/train.mjs; this file owns the model side.
+This script ships with the @simt-dev/embed package (ADR-297): the Node side spawns it and
+never imports it, and the Python environment that runs it is provisioned by the reader
+from requirements.txt beside this file (ADR-012 keeps the package dependency-free). The
+orchestration contract lives in src/finetune/train.mjs of the simt-dev package; this file
+owns the model side.
 
 Contract:
 
     --dataset <dir>   the directory `simt finetune export` wrote: train.jsonl, eval.jsonl
     --out <dir>       where the bundle lands; created if absent
 
-The bundle mirrors packages/embed/models/simt-embed-v1-int8/: config.json,
+The bundle mirrors the bundled model directory (models/simt-embed-v1-int8/ in this
+package): config.json,
 tokenizer.json, tokenizer_config.json, onnx/model.onnx (the fp32 export), and
 onnx/model_int8.onnx (what the builtin runtime serves), plus train-result.json declaring
 every artefact's sha256 and byte size. `simt finetune train` re-hashes each declared file
@@ -86,7 +88,7 @@ def training_examples(train_rows):
 def export_onnx(model, out_dir):
     """Export the encoder backbone to the I/O contract the builtin runtime feeds.
 
-    packages/embed/src/inference.mjs feeds int64 input_ids, attention_mask and
+    src/inference.mjs of @simt-dev/embed feeds int64 input_ids, attention_mask and
     token_type_ids and reads last_hidden_state back, mean-pooling over the mask - so the
     export is the bare encoder, not the pooled sentence-transformer wrapper.
     """
@@ -163,7 +165,7 @@ def main():
     except ImportError as error:
         sys.exit(
             f"the trainer environment is missing {error.name}; provision it with "
-            "python3 -m venv .venv && .venv/bin/pip install -r packages/embed/train/requirements.txt"
+            f"python3 -m venv .venv && .venv/bin/pip install -r {Path(__file__).parent / 'requirements.txt'}"
         )
 
     out_dir = Path(args.out)

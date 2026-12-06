@@ -1,7 +1,7 @@
 {
   "name": "@simt-dev/embed",
   "version": "0.1.0",
-  "description": "The published embedding channel: ships the bundled INT8 model and its inference runtime, making builtin embed mode available to any repository that installs it (ADR-292).",
+  "description": "The published embedding channel: ships the bundled INT8 model, its inference runtime and the external trainer that produces fine-tuned bundles (ADR-292, ADR-297), making builtin embed mode and local fine-tuning available to any repository that installs it.",
   "type": "module",
   "license": "Apache-2.0",
   "main": "src/index.mjs",
@@ -12,7 +12,8 @@
   },
   "files": [
     "src",
-    "models/simt-embed-v1-int8"
+    "models/simt-embed-v1-int8",
+    "train"
   ],
   "publishConfig": {
     "access": "public"

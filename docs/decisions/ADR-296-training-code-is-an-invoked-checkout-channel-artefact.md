@@ -4,7 +4,12 @@ simt-supersedes: []
 ---
 # ADR-296 — Training code is an invoked checkout-channel artefact, never a runtime dependency
 
-Status: accepted · 2026-12-06
+Status: accepted · 2026-12-06 · ruling 3 superseded by
+[ADR-297](ADR-297-the-trainer-ships-with-the-embed-package-and-resolves-through-the-installed-copy.md),
+which ships the trainer with the published package and resolves the default through the
+installed copy; ruling 2 narrowed by the same record to its `--python` and
+reader-provisioned-environment clauses. Rulings 1 and 4 stand as accepted. The text below
+is left as it was accepted.
 
 ## Context
 

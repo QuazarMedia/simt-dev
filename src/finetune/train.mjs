@@ -1,7 +1,7 @@
 // `simt finetune train` — drive the external trainer and verify the bundle it declares.
 //
-// The boundary this module holds (ADR-296): the training code is a checkout-channel
-// artefact under `packages/embed/train`, spawned as a child process and never imported.
+// The boundary this module holds (ADR-296, amended by ADR-297): the training code ships
+// with the @simt-dev/embed package, is spawned as a child process and never imported.
 // The Node side carries no torch, no sentence-transformers and no dependency of any
 // kind (ADR-012), and the Python environment is provisioned by the reader. What this
 // module owns is the contract: the argument shape handed to the trainer, the artefacts
@@ -16,9 +16,9 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { CLI, STATE_DIR } from '../name.mjs';
-import { PACKAGE_ROOT } from '../workspace.mjs';
 import { DEFAULT_OUT_DIR, FINETUNE_SCHEMA_VERSION } from './dataset.mjs';
 
 /** Where the bundle lands when `--out` names nothing: local state, gitignored, and not
@@ -37,12 +37,23 @@ export const TRAIN_RESULT_FILE = 'train-result.json';
 export const REQUIRED_ARTEFACTS = ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/model_int8.onnx'];
 
 /**
- * The trainer this checkout ships. The published tarball carries no `packages/` (ADR-292),
- * so a reader who installed from a registry names their own script with `--trainer`;
- * the default is for the source checkout, which is who `finetune` serves.
+ * The trainer the command runs when `--trainer` names nothing: the `train.py` beside
+ * the installed `@simt-dev/embed` (ADR-297). The bare specifier resolves through the
+ * same door the adapter import uses (`src/finetune/import.mjs`), so the trainer and
+ * the runtime that must import its bundle are always found in the same install - and
+ * a trainer from anywhere else produces bundles this runtime cannot verify.
+ *
+ * @returns {string | null} The trainer path, or null when `@simt-dev/embed` is not
+ *   installed beside simt-dev - a usage error the caller turns into a remedy.
  */
 export function defaultTrainerPath() {
-  return join(PACKAGE_ROOT, 'packages', 'embed', 'train', 'train.py');
+  let entry;
+  try {
+    entry = import.meta.resolve('@simt-dev/embed');
+  } catch {
+    return null;
+  }
+  return fileURLToPath(new URL('../train/train.py', entry));
 }
 
 export async function sha256File(path) {
@@ -124,8 +135,8 @@ function spawnTrainer(python, argv) {
 }
 
 const PROVISION_REMEDY =
-  `provision the trainer environment (packages/embed/train/README.md), then pass `
-  + `--python <path> to its interpreter`;
+  'provision the trainer environment (pip install -r the requirements.txt beside '
+  + 'train.py in your @simt-dev/embed install), then pass --python <path> to its interpreter';
 
 /**
  * Validate the dataset, spawn the trainer, verify the bundle.
@@ -136,19 +147,30 @@ const PROVISION_REMEDY =
  *   the reader must fix, `run` for a trainer that started and did not deliver.
  */
 export async function runFinetuneTrain({ root, datasetDir, outDir, python = 'python3', trainer, apply = false }) {
-  const trainerPath = resolve(String(trainer ?? defaultTrainerPath()));
+  const trainerPath = trainer ? resolve(String(trainer)) : defaultTrainerPath();
+  // No installed adapter means no trainer to default to (ADR-297): the two acts a
+  // reader can take are named, because the command can neither install nor invent one.
+  if (trainerPath === null) {
+    return {
+      ok: false,
+      kind: 'usage',
+      error: 'no default trainer: @simt-dev/embed is not installed beside simt-dev',
+      remedy: `install @simt-dev/embed beside simt-dev - it ships the trainer - or pass: ${CLI} finetune train --trainer <path>`,
+    };
+  }
   const dataset = resolve(String(datasetDir ?? join(root, DEFAULT_OUT_DIR)));
   const out = outDir ? resolve(String(outDir)) : join(root, DEFAULT_MODEL_OUT_DIR);
   const pythonBin = String(python);
 
-  // A trainer this checkout does not carry is a bad argument, not a failure: the default
-  // path only exists in a source checkout (ADR-296), so naming one is the remedy.
+  // A trainer path that does not exist is a bad argument, not a failure: the default
+  // resolves through the installed @simt-dev/embed, so a miss means the install is
+  // wrong or the reader named a bad --trainer, and naming one is the remedy.
   if (!existsSync(trainerPath)) {
     return {
       ok: false,
       kind: 'usage',
       error: `trainer script not found: ${trainerPath}`,
-      remedy: `pass: ${CLI} finetune train --trainer <path> to the trainer in your checkout`,
+      remedy: `pass: ${CLI} finetune train --trainer <path> to a trainer script you name`,
     };
   }
 

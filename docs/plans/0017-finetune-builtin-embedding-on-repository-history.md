@@ -50,11 +50,12 @@ is a flag because the honest split depends on where the frozen panel actually en
 
 ### Out of scope / known reds
 
-- The two pre-existing failures in `test/rules.test.mjs` are identical on clean `main` and
+- The three pre-existing failures in `test/rules.test.mjs` are identical on clean `main` and
   are not this plan's to fix; that file sits at the `limits.fileLines` ceiling.
-- `main` bundles MiniLM v1 only. The v1.1-is-default ruling (ADR-296) lived solely on the
-  abandoned `embed-leaf-ir-bench` branch and is erased from git history; this plan does not
-  resurrect it. The baseline for every delta here is the bundled `simt-embed-v1`.
+- `main` bundles MiniLM v1 only. The v1.1-is-default ruling lived solely on the abandoned
+  `embed-leaf-ir-bench` branch and is erased from git history; no record carries it now.
+  This plan does not resurrect it. The baseline for every delta here is the bundled
+  `simt-embed-v1`.
 
 ## Sequence
 

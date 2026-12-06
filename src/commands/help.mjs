@@ -341,9 +341,9 @@ ${CLI} finetune export [--cutoff <sha|date>] [--out <dir>] [--limit <n>] [--yes]
 ${CLI} finetune train [--dataset <dir>] [--out <dir>] [--python <path>] [--trainer <path>] [--yes]
                             drive the external trainer over the exported dataset
                             and validate the ONNX + INT8 bundle it produces
-                            (dry-run unless --yes; the trainer is a
-                            checkout-channel script invoked, never imported -
-                            ADR-296)
+                            (dry-run unless --yes; the trainer ships with
+                            @simt-dev/embed, invoked never imported -
+                            ADR-296, ADR-297)
 ${CLI} finetune import [--name <model>] [--from <dir>] [--yes]
                             validate a trained bundle through its declaration and
                             the runtime, then land it as a model this build serves
@@ -426,7 +426,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --python <path>         finetune train: the Python interpreter of the provisioned
                         trainer environment (default: python3)
 --trainer <path>        finetune train: the trainer script to spawn (default:
-                        packages/embed/train/train.py in a source checkout)
+                        train.py beside your installed @simt-dev/embed)
 --name <model>          finetune import: the name the bundle lands as (required;
                         it must be a name the bundled-model registry declares,
                         and landing different bytes under a landed name is

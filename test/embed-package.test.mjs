@@ -1,15 +1,15 @@
-// The @simt-dev/embed package as a publishable channel (plan 0018, R01):
+// The @simt-dev/embed package as a publishable channel (plan 0018, R01-R02):
 // the manifest invariants that make it publishable, the exact file set npm
 // packs, the publish.yml wiring that publishes it, and the acceptance the
-// slice states — a scratch consumer installs the packed tarball and resolves
-// the bundled model by name.
+// slices state — a scratch consumer installs the packed tarball and resolves
+// the bundled model by name, and fine-tunes from the installed trainer.
 //
 // The expected file set is exact on purpose. `files` names directories, so a
-// file dropped under src/ ships with nothing deciding it should, and the first
-// tarball must carry the INT8 model and the runtime and nothing else: no
-// trainer (R02 adds it deliberately, and the same slice updates this list),
-// no fine-tuned bundle (a release decision promotes that), no dev-only files.
-// A pack that grows without a decision is the drift this test catches.
+// file dropped under src/ ships with nothing deciding it should, and the
+// tarball must carry the INT8 model, the runtime, the trainer (ADR-297) and
+// nothing else: no fine-tuned bundle (a release decision promotes that), no
+// dev-only files. A pack that grows without a decision is the drift this test
+// catches.
 //
 // The scratch install is `npm install --offline`, the pattern studio-release
 // uses: the tarball is local and onnxruntime-node comes from the npm cache any
@@ -21,17 +21,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { FINETUNE_SCHEMA_VERSION } from '../src/finetune/dataset.mjs';
+
 const exec = promisify(execFile);
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const EMBED = join(ROOT, 'packages', 'embed');
 const MODEL = 'simt-embed-v1-int8';
-// The first tarball's exact set: the manifest, the runtime sources, and the one
-// bundled model. Sorted, so the assertions compare sets.
+// The packed set, exact: the manifest, the runtime sources, the bundled model,
+// and the trainer (ADR-297). Sorted, so the assertions compare sets.
 const PACKED = [
   'package.json',
   'src/bert-controls.json',
@@ -43,6 +46,9 @@ const PACKED = [
   `models/${MODEL}/onnx/model_int8.onnx`,
   `models/${MODEL}/tokenizer.json`,
   `models/${MODEL}/tokenizer_config.json`,
+  'train/README.md',
+  'train/requirements.txt',
+  'train/train.py',
 ].sort();
 
 // Ambient npm config must not leak into the scratch install — studio-release's
@@ -84,7 +90,7 @@ test('embed-package: the manifest is publishable', async () => {
   assert.notEqual(pkg.version, '0.0.0', 'the version is not a pre-publish placeholder');
   assert.deepEqual(
     [...pkg.files].sort(),
-    [`models/${MODEL}`, 'src'],
+    [`models/${MODEL}`, 'src', 'train'],
     'files names the shipped set exactly — a directory alone would ship whatever lands under it',
   );
   assert.equal(pkg.main, 'src/index.mjs');
@@ -207,4 +213,75 @@ console.log(JSON.stringify({
     'the sequence length comes from the model config',
   );
   assert.equal(answer.pooling, 'attention-mask-mean+l2');
+});
+
+// Plan 0018 R02 acceptance: the registry channel carries the trainer. The
+// scratch consumer installs BOTH packed tarballs — simt-dev and
+// @simt-dev/embed, the exact pair a reader gets from the registry — and a dry
+// `finetune train` resolves the trainer through the installed adapter, with no
+// simt-dev checkout anywhere in sight. This is the failure R01's world could
+// not see: outside the estate, `packages/embed/train/train.py` resolves to
+// nothing, and the reader fine-tunes from the copy the package shipped (ADR-297).
+test('embed-package: the packed pair fine-tunes from the installed trainer', { timeout: 300000 }, async () => {
+  const stage = await mkdtemp(join(tmpdir(), 'simt-embed-train-'));
+  const pack = join(stage, 'pack');
+  await mkdir(pack);
+
+  const packed = await run('npm', ['pack', '--pack-destination', pack], { cwd: ROOT, env: CLEAN_ENV });
+  assert.equal(packed.code, 0, packed.out);
+  const embedded = await run('npm', ['pack', '--pack-destination', pack], { cwd: EMBED, env: CLEAN_ENV });
+  assert.equal(embedded.code, 0, embedded.out);
+  const tarballs = (await readdir(pack)).filter((name) => name.endsWith('.tgz'));
+  assert.equal(tarballs.length, 2, `both packs must write a tarball: ${packed.out}${embedded.out}`);
+
+  const consumer = join(stage, 'consumer');
+  await mkdir(consumer);
+  await writeFile(
+    join(consumer, 'package.json'),
+    JSON.stringify({ name: 'train-consumer', private: true, type: 'module' }),
+  );
+  // --offline on purpose: onnxruntime-node resolves from the npm cache the way
+  // the install above does. A network fetch here would pass on a warm cache
+  // for the wrong reason, and fail everywhere else.
+  const installed = await run(
+    'npm',
+    ['install', '--no-audit', '--no-fund', '--offline', ...tarballs.map((name) => join(pack, name))],
+    { cwd: consumer, env: CLEAN_ENV },
+  );
+  assert.equal(installed.code, 0, installed.out);
+
+  const trainer = join(consumer, 'node_modules', '@simt-dev', 'embed', 'train', 'train.py');
+  assert.ok(existsSync(trainer), 'the packed pair must carry the trainer: ADR-297 ships it');
+
+  // The dry run's dataset gate needs a valid manifest and two jsonl files; the
+  // counts are never parsed, so one non-empty line each is the honest minimum.
+  const dataset = join(consumer, 'dataset');
+  await mkdir(dataset);
+  await writeFile(
+    join(dataset, 'manifest.json'),
+    JSON.stringify({ schemaVersion: FINETUNE_SCHEMA_VERSION, trainCount: 1, evalCount: 1 }),
+  );
+  await writeFile(join(dataset, 'train.jsonl'), `${JSON.stringify({ sourceSha: 'a'.repeat(40) })}\n`);
+  await writeFile(join(dataset, 'eval.jsonl'), `${JSON.stringify({ sourceSha: 'b'.repeat(40) })}\n`);
+
+  const ran = await run(
+    process.execPath,
+    [join(consumer, 'node_modules', 'simt-dev', 'bin', 'simt.mjs'),
+      'finetune', 'train', '--root', consumer, '--dataset', dataset, '--json'],
+    { cwd: consumer, env: CLEAN_ENV },
+  );
+  assert.equal(ran.code, 0, ran.out);
+  const doc = JSON.parse(ran.out.trim().split('\n').at(-1));
+
+  assert.equal(doc.ok, true, 'the consumer dry run must succeed');
+  assert.equal(doc.dryRun, true, 'no --yes: the plan prints, nothing spawns');
+  // The trainer resolved through the installed adapter, not a checkout: the path
+  // is the train.py the package shipped, inside the consumer's own node_modules,
+  // beside the runtime its bundle must satisfy. realpathSync because macOS
+  // tmpdirs live behind /var -> /private/var symlinks.
+  assert.equal(
+    realpathSync(doc.trainer),
+    realpathSync(trainer),
+    'the default trainer must be the one the installed @simt-dev/embed carries',
+  );
 });

@@ -782,12 +782,12 @@ async function main(argv) {
   }
   if (['all', 'quality', 'structure'].includes(mode)) {
     let corpus;
+    const archive = join(output, 'corpus-manifest.json');
     if (isV4OrV5) {
       const v4 = await loadV4Corpus({ corpusRepo, manifestUrl: corpusManifest });
-      const frozen = join(output, 'corpus-manifest.json');
-      await writeFile(frozen, formatV4Manifest(v4));
-      if (corpusRepo) corpusManifest = frozen;
       if (corpusRepo) {
+        await writeFile(archive, formatV4Manifest(v4));
+        corpusManifest = archive;
         corpus = { tasks: v4.tasks, gold: v4.gold, fixture: { files: {}, cochanges: [] } };
       } else {
         const baseCorpus = await buildRetrievalCorpus(baselineRoot, { includeV3: true });
@@ -798,6 +798,11 @@ async function main(argv) {
           gold: { ...v4.gold, ...nonLexGold },
           fixture: baseCorpus.fixture,
         };
+        // Internal is the frozen panel plus the 180 tasks this baseline builds, so the archive
+        // carries all 876: a 696-task manifest describes a run that never happened, and the
+        // generated rows move with whichever checkout its baseline names.
+        await writeFile(archive,
+          formatV4Manifest({ ...v4, baseline: basis.baseline, tasks: corpus.tasks, gold: corpus.gold }));
       }
     } else {
       corpus = await buildRetrievalCorpus(baselineRoot, { includeV3: suite === 'v3' });

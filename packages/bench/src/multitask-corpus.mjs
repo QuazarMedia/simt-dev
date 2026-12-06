@@ -753,6 +753,34 @@ export async function loadV4Corpus({ corpusRepo = null, strata = null, manifestU
   return { ...corpus, tasks, gold };
 }
 
+/**
+ * Compose the internal suite a qualification run evaluates: the frozen panel plus the
+ * non-lexical tasks the baseline builds. The builder's `lexical` stratum is dropped because
+ * `lexical-120` and `lexical-legacy-30` already replace it, which is what makes the effective
+ * denominator 876 (696 frozen + 180 generated) rather than 906. The returned manifest carries
+ * the baseline that built the generated rows, because those rows move with whichever checkout
+ * is indexed; archiving only the frozen 696 would describe a run that never happened.
+ * `validateV4Corpus` cannot check the union: the generated rows carry the builder's stratum
+ * names (`composite`, `vocabulary-gap`, ...), which are not V4_MINED_STRATA. The composition
+ * therefore proves uniqueness and gold coverage here instead, and the archive stays a record
+ * of what ran rather than a manifest `loadV4Corpus` can read back.
+ */
+export function composeInternalCorpus({ frozen, generated, baseline }) {
+  const added = generated.tasks.filter(({ stratum }) => stratum !== 'lexical');
+  const tasks = [...frozen.tasks, ...added];
+  const ids = new Set();
+  for (const { id } of tasks) {
+    if (ids.has(id)) throw new Error(`internal panel repeats task ${id}`);
+    ids.add(id);
+  }
+  const gold = {
+    ...frozen.gold,
+    ...Object.fromEntries(added.map(({ id }) => [id, generated.gold[id]])),
+  };
+  if (Object.keys(gold).length !== tasks.length) throw new Error('internal panel has an orphan gold row');
+  return { corpus: { tasks, gold, fixture: generated.fixture }, manifest: { ...frozen, baseline, tasks, gold } };
+}
+
 export function formatV4Manifest(manifest) {
   const lines = [
     '{',

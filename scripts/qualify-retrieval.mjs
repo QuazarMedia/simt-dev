@@ -31,7 +31,7 @@ import { run } from '../src/run.mjs';
 import { git, gitText } from '../src/sys/git.mjs';
 import { runForensics } from '../packages/bench/src/forensics.mjs';
 import {
-  buildRetrievalCorpus, formatV4Manifest, loadV4Corpus,
+  buildRetrievalCorpus, composeInternalCorpus, formatV4Manifest, loadV4Corpus,
 } from '../packages/bench/src/multitask-corpus.mjs';
 import {
   V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, retrievalArmFeatures, runRetrievalAblation,
@@ -790,19 +790,13 @@ async function main(argv) {
         corpusManifest = archive;
         corpus = { tasks: v4.tasks, gold: v4.gold, fixture: { files: {}, cochanges: [] } };
       } else {
-        const baseCorpus = await buildRetrievalCorpus(baselineRoot, { includeV3: true });
-        const nonLex = baseCorpus.tasks.filter((t) => t.stratum !== 'lexical');
-        const nonLexGold = Object.fromEntries(nonLex.map((t) => [t.id, baseCorpus.gold[t.id]]));
-        corpus = {
-          tasks: [...v4.tasks, ...nonLex],
-          gold: { ...v4.gold, ...nonLexGold },
-          fixture: baseCorpus.fixture,
-        };
-        // Internal is the frozen panel plus the 180 tasks this baseline builds, so the archive
-        // carries all 876: a 696-task manifest describes a run that never happened, and the
-        // generated rows move with whichever checkout its baseline names.
-        await writeFile(archive,
-          formatV4Manifest({ ...v4, baseline: basis.baseline, tasks: corpus.tasks, gold: corpus.gold }));
+        const internal = composeInternalCorpus({
+          frozen: v4,
+          generated: await buildRetrievalCorpus(baselineRoot, { includeV3: true }),
+          baseline: basis.baseline,
+        });
+        corpus = internal.corpus;
+        await writeFile(archive, formatV4Manifest(internal.manifest));
       }
     } else {
       corpus = await buildRetrievalCorpus(baselineRoot, { includeV3: suite === 'v3' });

@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
   V4_MINED_STRATA,
+  buildRetrievalCorpus,
   collectGoldIdentifierTokens,
+  composeInternalCorpus,
   formatV4Manifest,
   loadV4Corpus,
   maskGoldIdentifiers,
@@ -190,4 +193,41 @@ test('mineV4Corpus mines deterministic, leakage-free strata on a staged multi-su
   assert.ok(loadedCounts['identifier-masked'] >= 50);
   assert.ok(loadedCounts['verbose-body'] >= 50);
   assert.ok(loadedCounts['real-composite'] >= 20);
+});
+
+test('composeInternalCorpus archives the 876-task suite an internal run evaluates', async () => {
+  const frozen = await loadV4Corpus();
+  const generated = await buildRetrievalCorpus(ROOT, { includeV3: true });
+  const baseline = await gitText(ROOT, ['rev-parse', 'HEAD']);
+  const { corpus, manifest } = composeInternalCorpus({ frozen, generated, baseline });
+
+  assert.equal(corpus.tasks.length, 876);
+  assert.equal(manifest.baseline, baseline);
+  assert.equal(new Set(corpus.tasks.map(({ id }) => id)).size, 876);
+  assert.equal(Object.keys(corpus.gold).length, 876);
+  assert.equal(corpus.tasks.filter(({ stratum }) => stratum === 'lexical').length, 0);
+
+  const strata = new Map();
+  for (const { stratum } of corpus.tasks) strata.set(stratum, (strata.get(stratum) ?? 0) + 1);
+  assert.deepEqual(Object.fromEntries([...strata].sort()), {
+    composite: 30,
+    'error-literal': 30,
+    'identifier-masked': 150,
+    'impact-governance': 30,
+    'lexical-120': 120,
+    'lexical-heldout': 210,
+    'lexical-legacy-30': 30,
+    'real-composite': 36,
+    'scale-50k': 30,
+    'verbose-body': 150,
+    'vocabulary-gap': 30,
+    'zero-overlap-symptom': 30,
+  });
+
+  const archive = join(await tempDir('v4-internal-archive-'), 'corpus-manifest.json');
+  await writeFile(archive, formatV4Manifest(manifest));
+  const reparsed = JSON.parse(await readFile(archive, 'utf8'));
+  assert.equal(reparsed.baseline, baseline);
+  assert.equal(reparsed.tasks.length, 876);
+  assert.ok(reparsed.tasks.every(({ gold }) => gold));
 });

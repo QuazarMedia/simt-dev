@@ -1,0 +1,181 @@
+# Plan 0018 — Repo-agnostic fine-tuning via the published embed package
+
+Status: **queued** · 2026-12-06
+
+## Scope
+
+Plan 0017 proved fine-tuning works on this repository's own history: the dataset exported
+leak-free, the external trainer ran, the bundle imported, and the paired bench cleared the
+ADR-224 bar. Everything it produced is, however, a simt-dev checkout artefact — the trainer
+lives in the source tree, the model in `packages/embed/models/`, the bench machinery in
+`scripts/` and this repository's manifests. This plan makes the same capability
+**repo-agnostic**: a user with any repository, and that repository's agent, can trigger a
+fine-tune end to end.
+
+The work is to publish the embed package (R01), ship the trainer with it and provision its
+environment per repository (R02, R03), give fine-tuned models a durable repo-local store and
+a declarative name registry (R04), prove the full loop from a fixture repository that is not
+this checkout (R05), ship the holdout evaluator that reports the recall delta against the bar
+as a gate finding (R06), and project the trigger surface so a foreign repository's agent can
+read and act on it (R07). Training still runs in an external Python environment; simt never
+imports torch and never computes a gradient.
+
+### Design constraints (settled before slicing)
+
+1. **Publish precedes everything.** R01 gates the plan: the first tarball of
+   `@simt-dev/embed` ships `simt-embed-v1-int8` only (~23 MB). The fine-tuned model stays an
+   overlay artefact until a release decision with a record promotes it; the tarball never
+   carries a model this plan has not benched. `npm publish` itself is a separate
+   approval-gated act (ADR-001) — the slice prepares the path; the publish waits for approval.
+2. **Invoked, never imported.** ADR-296's boundary carries over: the Node side spawns the
+   trainer as a subprocess and imports nothing from Python. ADR-012's zero-runtime-dependency
+   set stays empty — the trainer is an optional dev-time tool, so shipping it in the tarball
+   (R02) changes what the package carries, not what the runtime requires. R02 moves the
+   trainer's channel from checkout-only to package-shipped and records that amendment.
+3. **The name registry gets a durable home.** A fine-tuned model is selectable by name in any
+   repository: bundles live in a repo-local store under the consuming repository's own
+   gitignored local directory, declared in that repository's manifest, never baked into the
+   published package. R04 extends ADR-292's bundled-model channel with a record of its own.
+4. **ADR-224 is a precondition, not a switch.** The evaluator reports the recall delta as a
+   release-gate finding (R06); the shipped default stays `off` unless a separate release
+   decision with a record moves it.
+5. **Leakage discipline carries over.** The temporal cutoff is declared in the export and
+   recorded in the manifest; leaked and clean tasks are disclosed by content, not assumed;
+   evidence quotes exact commands and SHAs and only runs that actually executed (0017's
+   F01/F04 pattern).
+6. **A foreign repository's agent must be able to act on every byte.** The projected trigger
+   surface (R07) obeys the reader-actionability rule: every path resolves in the consuming
+   repository, every command exists under the name this package ships, and the rendered
+   region is read as that repository's agent would read it.
+
+### Out of scope
+
+- Flipping the shipped default embedding. A passing bar is a finding, not a config change.
+- Publishing a fine-tuned model. The fine-tuned bundle stays a checkout/overlay artefact
+  until a release decision with a record promotes it.
+- Windows. The package declares `"os": ["darwin", "linux"]` and the trainer path is POSIX
+  only; a Windows port is a new plan, not a slice of this one.
+
+## Sequence
+
+Publish the package first (R01) — every later slice consumes the installed package rather
+than this checkout. The trainer and its environment follow (R02, R03), then the durable store
+and registry (R04). With those in place the loop is proven from a fixture repository (R05)
+and made measurable by the holdout evaluator (R06); the projected surface (R07) makes both
+discoverable to a foreign repository's agent. Each slice is independently valuable: R01
+yields a published package; R02/R03 yield a trainer any repository can run; R04 yields models
+that survive the checkout; R05 yields the proof; R06 yields the number; R07 yields the
+surface.
+
+## Tracker
+
+| ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| R01 | Publish the embed package with the bundled model | embed | M | plan 0017 F03,plan 0017 F04 | Queued | — |
+| R02 | Ship the trainer with the package and record the channel amendment | embed | M | R01 | Queued | — |
+| R03 | Provision the trainer environment per repository | embed | M | R02 | Queued | — |
+| R04 | Give fine-tuned models a durable repo-local store and registry | embed | L | R01 | Queued | — |
+| R05 | Prove the full loop from a fixture repository | bench | L | R02,R03,R04 | Queued | — |
+| R06 | Ship the holdout evaluator as a gate finding | bench | L | R01,R04 | Queued | — |
+| R07 | Project the trigger surface for foreign repositories | rules | M | R05,R06 | Queued | — |
+
+### R01 — Publish the embed package with the bundled model
+
+Unprivate `packages/embed/package.json` and cut a real version; the first tarball ships
+`src/`, `models/simt-embed-v1-int8/` and nothing else — the fine-tuned bundle stays out until
+a release decision promotes it. Mirror the bench-package publish steps in
+`.github/workflows/publish.yml` (build at the tagged version, the already-published check,
+`npm publish --access public --provenance --tag latest`), and register the package for npm
+trusted publishing. The registry-side acts — the npmjs.com trusted-publisher registration and
+the first `npm publish` — are approval-gated (ADR-001); this slice makes the path runnable
+and proves the tarball's contents.
+
+**Acceptance.** `npm pack --dry-run` from `packages/embed` lists exactly `src`,
+`models/simt-embed-v1-int8` and the manifest — no trainer, no fine-tuned bundle, no
+dev-only files; installing the packed tarball into a scratch consumer resolves
+`simt-embed-v1-int8` by name; the manifest version equals the tag the workflow would publish;
+`node --test` on the embed tests passes against the packed contents.
+
+### R02 — Ship the trainer with the package and record the channel amendment
+
+ADR-296 made the trainer a checkout-channel artefact: it ships in the source tree, not in the
+tarball. R01 changes that premise — consumers install the package, so the trainer must be
+reachable from an installed copy. Add `train/` to the package's `files`, resolve the trainer
+by installed path (never by a checkout-relative one), and record the amendment with
+`simt decide`: invoked-never-imported is retained, the channel moves from checkout-only to
+package-shipped, and ADR-012's empty runtime dependency set is untouched. The trainer's own
+dependency pins move with it.
+
+**Acceptance.** `simt finetune train` runs from a consumer that has the package installed,
+not merely linked to this checkout; the new ADR records the channel amendment and cites
+ADR-296; `npm pack` carries `train/`; no Node module imports anything from the Python side.
+
+### R03 — Provision the trainer environment per repository
+
+The trainer needs a Python environment, and no two repositories may share one. `simt
+finetune` provisions a repo-local environment from the pins the package ships
+(`sentence-transformers>=3.0,<4`; 0017 proved torch 2.15.0 on cp314 macOS-arm64), under the
+repository's own gitignored local directory. If a pinned dependency fails to build on the
+repository's Python, the command reports the blocker with the exact failing package — it
+never papers over it with a different pin.
+
+**Acceptance.** From a staged fixture repository, provisioning completes and a trainer smoke
+run exits 0; the environment lives inside the repository's local directory and is gitignored;
+a deliberately broken pin fails with a named blocker, not a silent fallback.
+
+### R04 — Give fine-tuned models a durable repo-local store and registry
+
+0017's import landed the fine-tuned bundle under `packages/embed/models/` — a checkout
+artefact that dies with the checkout. This slice adds the durable home: bundles import into
+the consuming repository's local model store, a declarative registry in the repository's
+manifest maps names to bundles with their SHAs, and `simt finetune import`, name selection
+and `simt local doctor` all resolve through it from any repository. The record extends
+ADR-292's bundled-model channel with the overlay channel; an absent or unregistered model is
+still reported by name, never substituted.
+
+**Acceptance.** From a fixture repository: import a bundle, select it by name in the
+embedding path, `simt local doctor` reports it with its SHA, and a removed bundle is reported
+absent by name; the declaration is committed and the store is reproducible from it by re-import
+at the recorded SHA; `node --test` on the touched import/registry tests passes.
+
+### R05 — Prove the full loop from a fixture repository
+
+The acceptance test for "a user can trigger a fine-tune on any repository" is running the
+whole loop from a repository that is not this checkout. Using the staged-fixture discipline
+(ADR-031: nothing in `test/` reaches outside the checkout), drive `simt finetune export` →
+provision → train → import → select by name → evaluate against a fixture repository's own
+history, and assert each stage's artefacts. The fixture's history is small and synthetic; the
+point is the path, not the number.
+
+**Acceptance.** The loop test passes end to end from a fixture repository with no read
+outside the checkout; each stage's artefact — manifest, environment, bundle, registry entry,
+evaluation receipt — exists where the slice says it does; the suite passes from a copy at a
+path with no siblings.
+
+### R06 — Ship the holdout evaluator as a gate finding
+
+0017's bench machinery — combined manifest, holdout task ids, `evaluateRetrievalGates`,
+paired deltas against the bundled baseline — becomes a command any repository can run against
+its own history: temporal split at a declared cutoff, leakage disclosure by content, and the
+recall delta reported against the ADR-224 bar as a release-gate finding. The verdict is
+report-only: the command prints the delta, the paired CI and the leakage disclosure; it never
+flips a default.
+
+**Acceptance.** The evaluator runs from a fixture repository and emits a receipt carrying the
+delta, the paired CI, the cutoff and the leakage counts; the ADR-224 verdict appears as a
+finding line and the shipped default is untouched; `node --test` on the touched evaluator
+tests passes.
+
+### R07 — Project the trigger surface for foreign repositories
+
+The feature is only repo-agnostic if a foreign repository's agent can find and act on it.
+Project the `simt finetune` trigger surface: the rule text and generated regions that carry
+the command, `simt local doctor`'s fine-tuned-model line, and the docs — each checked against
+the reader-actionability table (path resolves in the consuming repository, command exists
+under the shipped name, instruction is addressed to the reader). Render the region for a real
+foreign repository and read it as that repository's agent.
+
+**Acceptance.** A rendered region for a fixture repository names only commands and paths that
+resolve there; `simt check` reports the region current; the doctor line for an imported model
+reads as an actionable instruction; the rule-text acceptance test — render, then read — is
+satisfied for every projected file this slice touches.

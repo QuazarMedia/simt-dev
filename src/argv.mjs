@@ -336,6 +336,10 @@ export const VALUE_FLAGS = new Set([
   // against a source checkout and a reader running an installed copy must be able to
   // name theirs (ADR-296).
   'trainer',
+  // finetune import: the model name a validated bundle lands as. A value, because the
+  // name is the contract - it must already be declared in the adapter's registry, and
+  // a name the tool guessed would import a bundle under a name its reader never chose.
+  'name',
   // pr-body: the ref the body diffs against. A value, because the fork point is a
   // name only the author's branch knows, and the default (origin/main, then main)
   // is a guess the report states out loud rather than a question it asks.

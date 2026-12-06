@@ -45,9 +45,65 @@ export function defaultTrainerPath() {
   return join(PACKAGE_ROOT, 'packages', 'embed', 'train', 'train.py');
 }
 
-async function sha256File(path) {
+export async function sha256File(path) {
   const buf = await readFile(path);
   return { bytes: buf.length, sha256: createHash('sha256').update(buf).digest('hex') };
+}
+
+/**
+ * Verify a bundle directory against the declaration its trainer wrote: every declared
+ * artefact exists with the declared bytes, and the inference contract's artefacts are
+ * all declared. `train` runs it on what the spawn just produced; `import` runs it on a
+ * bundle that already exists, before any of it lands as a model.
+ *
+ * @param {string} outDir The bundle directory, holding TRAIN_RESULT_FILE.
+ * @returns {Promise<{ok: true, artifacts: Array<{path: string, bytes: number, sha256: string}>} | {ok: false, error: string, remedy: string}>}
+ */
+export async function verifyDeclaredArtifacts(outDir) {
+  let declared;
+  try {
+    declared = JSON.parse(await readFile(join(outDir, TRAIN_RESULT_FILE), 'utf8'));
+  } catch {
+    return {
+      ok: false,
+      error: `the trainer produced no ${TRAIN_RESULT_FILE} in ${outDir}`,
+      remedy: `the command verifies declared artefacts only (ADR-296); a trainer that declares none cannot be verified`,
+    };
+  }
+
+  const listed = new Map((declared?.artifacts ?? []).map((entry) => [entry?.path, entry]));
+  const undeclared = REQUIRED_ARTEFACTS.filter((rel) => !listed.has(rel));
+  if (undeclared.length > 0) {
+    return {
+      ok: false,
+      error: `the trainer declared no ${undeclared.join(', ')}`,
+      remedy: `the bundle must carry the inference contract's artefacts (ADR-296); check the trainer wrote them to ${outDir}`,
+    };
+  }
+
+  const artifacts = [];
+  for (const entry of declared.artifacts) {
+    const path = join(outDir, String(entry.path));
+    if (!existsSync(path)) {
+      return {
+        ok: false,
+        error: `the trainer declared ${entry.path} but it is not on disk`,
+        remedy: `re-run: ${CLI} finetune train --yes - a declared artefact that is missing is a broken bundle`,
+      };
+    }
+    const actual = await sha256File(path);
+    if (actual.bytes !== entry.bytes || actual.sha256 !== entry.sha256) {
+      return {
+        ok: false,
+        error: `${entry.path} does not match its declaration: expected ${entry.bytes} bytes / ${entry.sha256}, `
+          + `found ${actual.bytes} bytes / ${actual.sha256}`,
+        remedy: `the bundle on disk is not the bundle the trainer declared; re-run: ${CLI} finetune train --yes`,
+      };
+    }
+    artifacts.push({ path: entry.path, ...actual });
+  }
+
+  return { ok: true, artifacts };
 }
 
 /** Count the non-empty lines of a JSONL file. The trainer owns per-line semantics; the
@@ -177,51 +233,9 @@ export async function runFinetuneTrain({ root, datasetDir, outDir, python = 'pyt
   // Verification is the contract's teeth: the trainer declares what it produced, and the
   // command accepts the bundle only when every declared file exists with the declared
   // bytes. A trainer that writes a bundle but no declaration cannot be verified at all.
-  let declared;
-  try {
-    declared = JSON.parse(await readFile(join(out, TRAIN_RESULT_FILE), 'utf8'));
-  } catch {
-    return {
-      ok: false,
-      kind: 'run',
-      error: `the trainer produced no ${TRAIN_RESULT_FILE} in ${out}`,
-      remedy: `the command verifies declared artefacts only (ADR-296); a trainer that declares none cannot be verified`,
-    };
-  }
-
-  const listed = new Map((declared?.artifacts ?? []).map((entry) => [entry?.path, entry]));
-  const undeclared = REQUIRED_ARTEFACTS.filter((rel) => !listed.has(rel));
-  if (undeclared.length > 0) {
-    return {
-      ok: false,
-      kind: 'run',
-      error: `the trainer declared no ${undeclared.join(', ')}`,
-      remedy: `the bundle must carry the inference contract's artefacts (ADR-296); check the trainer wrote them to ${out}`,
-    };
-  }
-
-  const artifacts = [];
-  for (const entry of declared.artifacts) {
-    const path = join(out, String(entry.path));
-    if (!existsSync(path)) {
-      return {
-        ok: false,
-        kind: 'run',
-        error: `the trainer declared ${entry.path} but it is not on disk`,
-        remedy: `re-run: ${CLI} finetune train --yes - a declared artefact that is missing is a broken bundle`,
-      };
-    }
-    const actual = await sha256File(path);
-    if (actual.bytes !== entry.bytes || actual.sha256 !== entry.sha256) {
-      return {
-        ok: false,
-        kind: 'run',
-        error: `${entry.path} does not match its declaration: expected ${entry.bytes} bytes / ${entry.sha256}, `
-          + `found ${actual.bytes} bytes / ${actual.sha256}`,
-        remedy: `the bundle on disk is not the bundle the trainer declared; re-run: ${CLI} finetune train --yes`,
-      };
-    }
-    artifacts.push({ path: entry.path, ...actual });
+  const verified = await verifyDeclaredArtifacts(out);
+  if (!verified.ok) {
+    return { ok: false, kind: 'run', error: verified.error, remedy: verified.remedy };
   }
 
   return {
@@ -235,6 +249,6 @@ export async function runFinetuneTrain({ root, datasetDir, outDir, python = 'pyt
     counts,
     written: true,
     dryRun: false,
-    artifacts,
+    artifacts: verified.artifacts,
   };
 }

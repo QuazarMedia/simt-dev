@@ -70,7 +70,7 @@ training path; F03 yields a number; F04 yields the record.
 | --- | --- | --- | --- | --- | --- | --- |
 | F01 | Export the fine-tune dataset and prove the temporal split is leak-free | embed | M | — | Complete | 8c8135c40fd87ebfb2e0f44f67f9fa883d1b8b1d · test: node --test test/finetune-export.test.mjs |
 | F02 | Drive the external trainer and record the training-code boundary | embed | L | F01 | Complete | e29a5e4bdf6d6acd8bbbc24804593830799de3aa |
-| F03 | Land the fine-tuned bundle as a selectable model and bench against ADR-224 | embed | L | F02 | Queued | — |
+| F03 | Land the fine-tuned bundle as a selectable model and bench against ADR-224 | embed | L | F02 | Complete | 932149154ffeccd3fec8f6e14772d0467200e6bd · test: node --test test/local.test.mjs test/embed-tokenizer.test.mjs test/finetune-import.test.mjs test/embed-builtin.test.mjs test/finetune-train.test.mjs |
 | F04 | Write the fine-tune evidence and record the channel decision | research | S | F03 | Queued | — |
 
 ### F01 — Export the fine-tune dataset and prove the temporal split is leak-free

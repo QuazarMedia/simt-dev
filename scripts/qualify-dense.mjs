@@ -8,23 +8,26 @@ import { manifestPath, readManifest } from '../src/projection/manifest.mjs';
 import { SQLITE_FILE } from '../src/index/store.mjs';
 import { describeEncoder, embeddingIdentity } from '../src/index/encoder.mjs';
 
-const MODEL = 'simt-embed-v1-int8';
+// The bundled model qualification measures by default; a fine-tuned bundle is measured
+// by naming it (ADR-296). The receipt carries the model, and the qualification cache
+// digests the receipt, so two models never share a cache directory.
+export const DEFAULT_EMBED_MODEL = 'simt-embed-v1-int8';
 
-export async function qualificationEncoder() {
-  const encoder = await describeEncoder({ mode: 'builtin', model: MODEL });
+export async function qualificationEncoder(model = DEFAULT_EMBED_MODEL) {
+  const encoder = await describeEncoder({ mode: 'builtin', model });
   if (!encoder) throw new Error('the builtin encoder is unavailable for qualification');
-  const { key, model, dimensions, inputPolicy, builtin } = encoder;
-  return { key, model, dimensions, inputPolicy, builtin, identity: embeddingIdentity(encoder, dimensions) };
+  const { key, model: resolved, dimensions, inputPolicy, builtin } = encoder;
+  return { key, model: resolved, dimensions, inputPolicy, builtin, identity: embeddingIdentity(encoder, dimensions) };
 }
 
-export async function configureQualificationEmbedding(root) {
+export async function configureQualificationEmbedding(root, model = DEFAULT_EMBED_MODEL) {
   const { manifest, error } = await readManifest(root);
   if (error) throw new Error(`cannot configure qualification embeddings: ${error}`);
-  const local = { ...manifest?.local, embed: { mode: 'builtin', model: MODEL } };
+  const local = { ...manifest?.local, embed: { mode: 'builtin', model } };
   await writeFile(await manifestPath(root), JSON.stringify({ ...manifest, local }, null, 2) + '\n');
 }
 
-export function denseIndexReceipt(root) {
+export function denseIndexReceipt(root, model = DEFAULT_EMBED_MODEL) {
   const file = join(root, SQLITE_FILE);
   if (!existsSync(file)) throw new Error('dense qualification index does not exist');
   const db = new DatabaseSync(file, { readOnly: true });
@@ -36,7 +39,7 @@ export function denseIndexReceipt(root) {
       from vectors
       group by model, dims, encoder`).all();
     const [row] = rows;
-    if (rows.length !== 1 || row.model !== MODEL || !row.identity || row.dimensions < 1 || row.nonzero !== eligible) {
+    if (rows.length !== 1 || row.model !== model || !row.identity || row.dimensions < 1 || row.nonzero !== eligible) {
       throw new Error('dense qualification index has no compatible vectors with signal');
     }
     return { eligible, ...row };

@@ -55,20 +55,17 @@ export const BOOTSTRAP_ITERATIONS = 2000;
  */
 export function pairedDeltas(baseline, candidate) {
   const deltas = [];
+  const pairedBaseline = [];
+  const pairedCandidate = [];
   for (let i = 0; i < Math.min(baseline.length, candidate.length); i += 1) {
     const left = baseline[i];
     const right = candidate[i];
     if (typeof left !== 'number' || typeof right !== 'number') continue;
     deltas.push(right - left);
+    pairedBaseline.push(left);
+    pairedCandidate.push(right);
   }
   const mean = (values) => (values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length);
-  const pairedBaseline = [];
-  const pairedCandidate = [];
-  for (let i = 0; i < Math.min(baseline.length, candidate.length); i += 1) {
-    if (typeof baseline[i] !== 'number' || typeof candidate[i] !== 'number') continue;
-    pairedBaseline.push(baseline[i]);
-    pairedCandidate.push(candidate[i]);
-  }
   return {
     deltas,
     baseline: mean(pairedBaseline),
@@ -114,17 +111,6 @@ export function bootstrapCi(deltas, { iterations = BOOTSTRAP_ITERATIONS, seed = 
 }
 
 /**
- * The document text the evaluator embeds: the same `embeddingInput` the index uses, with
- * no FTS section (the evaluator reads no index, so both arms see the path alone).
- *
- * @param {string} path
- * @returns {string}
- */
-export function evaluationDocument(path) {
-  return embeddingInput(path);
-}
-
-/**
  * Rank a corpus for one query vector and score recall@10.
  *
  * @param {{path: string, vec: Float32Array|number[]}[]} corpus
@@ -161,7 +147,7 @@ async function defaultLoadEncoder(name, root) {
 async function corpusPaths(root, ref) {
   const listed = await gitPaths(root, ['ls-tree', '-r', '--name-only', ref]);
   if (listed === null) throw new Error(`cannot list the tracked files at ${ref}`);
-  return [...new Set(listed)].sort(cmp);
+  return listed.sort(cmp);
 }
 
 /**
@@ -170,7 +156,7 @@ async function corpusPaths(root, ref) {
  * unmeasurable task; keeping the gold set preserves the question the split asked.
  */
 function cappedCorpus(paths, goldSet, limit) {
-  if (!Number.isFinite(limit) || limit <= 0 || paths.length <= limit) return paths;
+  if (paths.length <= limit) return paths;
   const kept = [];
   for (const path of paths) if (goldSet.has(path)) kept.push(path);
   for (const path of paths) {
@@ -202,7 +188,6 @@ async function embedAll(encoder, texts, batchSize = 32) {
  * @param {string} options.model the model to evaluate, resolved by name
  * @param {string} [options.baseline]
  * @param {number} [options.limit] task cap
- * @param {number} [options.corpusLimit] corpus cap
  * @param {(name: string, root: string) => Promise<object>} [options.loadEncoder] test seam
  * @returns {Promise<object>} `{ok: true, receipt, text}` or `{ok: false, error, remedy}`
  */
@@ -212,7 +197,6 @@ export async function evaluateHoldout({
   model,
   baseline = BASELINE_MODEL,
   limit = DEFAULT_TASK_LIMIT,
-  corpusLimit = DEFAULT_CORPUS_LIMIT,
   loadEncoder = defaultLoadEncoder,
 }) {
   const dataset = resolve(root, String(datasetDir ?? DEFAULT_OUT_DIR));
@@ -263,7 +247,7 @@ export async function evaluateHoldout({
 
   const goldSets = tasks.map((task) => new Set((task.positives ?? []).filter((path) => paths.includes(path))));
   const goldAll = new Set(goldSets.flatMap((set) => [...set]));
-  const corpus = cappedCorpus(paths, goldAll, corpusLimit);
+  const corpus = cappedCorpus(paths, goldAll, DEFAULT_CORPUS_LIMIT);
   const corpusSet = new Set(corpus);
   const measuredIndexes = [];
   for (let i = 0; i < tasks.length; i += 1) {
@@ -272,7 +256,7 @@ export async function evaluateHoldout({
     if (complete) measuredIndexes.push(i);
   }
 
-  const documents = corpus.map((path) => evaluationDocument(path));
+  const documents = corpus.map((path) => embeddingInput(path));
   const load = async (name) => {
     if (name === undefined || name === null || String(name).trim() === '') {
       throw new Error('no model name given');
@@ -325,10 +309,10 @@ export async function evaluateHoldout({
     baseline: { name: baselineArm.name, source: baselineArm.source, sha256: baselineArm.sha256, dimensions: baselineArm.dimensions },
     dataset: { dir: dataset, cutoff: manifest.cutoff ?? null, leakage: manifest.leakage ?? null },
     tree: { commit: head?.trim() || null, corpusRef: ref },
-    corpus: { files: corpus.length, available: paths.length, limit: corpusLimit, documentPolicy: 'path-v1' },
+    corpus: { files: corpus.length, available: paths.length, limit: DEFAULT_CORPUS_LIMIT, documentPolicy: 'path-v1' },
     tasks: { total: tasks.length, evaluated: paired.tasks, unmeasured: tasks.length - paired.tasks },
     recall: { baseline: paired.baseline, model: paired.candidate, delta: paired.delta },
-    ci: ci === null ? null : { low: ci.low, high: ci.high, confidence: ci.confidence, iterations: ci.iterations, seed: ci.seed },
+    ci,
     bar: { value: EMBED_RECALL_GAIN_BAR, verdict, mode: 'report-only' },
   };
 

@@ -12,14 +12,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import {
-  bootstrapCi,
-  evaluateHoldout,
-  evaluationDocument,
-  pairedDeltas,
-  recallForVector,
-} from '../src/finetune/evaluate.mjs';
+import { bootstrapCi, evaluateHoldout, pairedDeltas, recallForVector } from '../src/finetune/evaluate.mjs';
 import { FINETUNE_SCHEMA_VERSION } from '../src/finetune/dataset.mjs';
+import { embeddingInput } from '../src/index/encoder.mjs';
 import { git, tempDir } from './fixture.mjs';
 
 test('pairedDeltas pairs task by task and drops a task either arm left unmeasured', () => {
@@ -54,7 +49,7 @@ test('recall@10 counts the gold files a ranking puts in the top ten', () => {
 });
 
 test('the evaluator embeds the path, not a section it did not read', () => {
-  assert.equal(evaluationDocument('src/a.mjs'), 'src/a.mjs\nsrc/a.mjs');
+  assert.equal(embeddingInput('src/a.mjs'), 'src/a.mjs\nsrc/a.mjs');
 });
 
 async function stageRepo() {

@@ -20,7 +20,8 @@
 // stay where the trainer wrote them — the model directory carries the inference contract
 // and nothing else, the shape every bundled model shares.
 
-import { copyFile, mkdir, rm, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 import { CLI, MANIFEST_FILE } from '../name.mjs';
@@ -31,7 +32,6 @@ import {
   bundleSha256,
   declareModel,
   readModelRegistry,
-  resolveDeclaredModel,
 } from './store.mjs';
 import { DEFAULT_MODEL_OUT_DIR, REQUIRED_ARTEFACTS, sha256File, verifyDeclaredArtifacts } from './train.mjs';
 
@@ -81,19 +81,8 @@ export async function importFinetuneBundle({ root, fromDir, name, apply = false,
   const from = resolve(String(fromDir ?? join(root, DEFAULT_MODEL_OUT_DIR)));
   const modelName = String(name ?? '');
 
-  // The adapter supplies the runtime the bundle must satisfy. It is not the registry any
-  // more (plan 0018 FT04): an imported model is this repository's, not the package's.
-  let adapter;
-  try {
-    adapter = await (adapterLoader ?? loadDefaultAdapter)();
-  } catch (err) {
-    return {
-      ok: false,
-      kind: 'usage',
-      error: `cannot load the @simt-dev/embed adapter: ${err?.message ?? String(err)}`,
-      remedy: 'install @simt-dev/embed beside simt-dev - it is the runtime the bundle must satisfy',
-    };
-  }
+  // The name is checked before the runtime is loaded: a reader who typed a bad name gets
+  // that error even on a host without the adapter.
   if (!modelName) {
     return {
       ok: false,
@@ -108,6 +97,20 @@ export async function importFinetuneBundle({ root, fromDir, name, apply = false,
       kind: 'usage',
       error: `"${modelName}" is not a usable model name`,
       remedy: 'a model name starts with a letter or digit and carries only letters, digits, dot, dash or underscore (at most 64 characters)',
+    };
+  }
+
+  // The adapter supplies the runtime the bundle must satisfy. It is not the registry any
+  // more (plan 0018 FT04): an imported model is this repository's, not the package's.
+  let adapter;
+  try {
+    adapter = await (adapterLoader ?? loadDefaultAdapter)();
+  } catch (err) {
+    return {
+      ok: false,
+      kind: 'usage',
+      error: `cannot load the @simt-dev/embed adapter: ${err?.message ?? String(err)}`,
+      remedy: 'install @simt-dev/embed beside simt-dev - it is the runtime the bundle must satisfy',
     };
   }
   // A bundled name is the package's answer. Importing over it would make one name serve
@@ -166,30 +169,33 @@ export async function importFinetuneBundle({ root, fromDir, name, apply = false,
     };
   }
 
-  const target = declared !== undefined && typeof declared.path === 'string'
-    ? resolve(root, declared.path)
-    : join(root, DEFAULT_MODEL_STORE, modelName);
+  const declaredPath = declared !== undefined && typeof declared.path === 'string' ? declared.path : null;
+  const entryPath = declaredPath ?? `${DEFAULT_MODEL_STORE}/${modelName}`;
+  const target = declaredPath === null ? join(root, DEFAULT_MODEL_STORE, modelName) : resolve(root, declaredPath);
   const entry = {
-    path: declared !== undefined && typeof declared.path === 'string'
-      ? declared.path
-      : `${DEFAULT_MODEL_STORE}/${modelName}`,
+    path: entryPath,
     bundleSha256: digest,
     dimensions: validation.dimensions,
     sequenceLength: validation.sequenceLength,
     artefacts: copySet.map((art) => ({ path: art.path, bytes: art.bytes, sha256: art.sha256 })),
   };
 
+  const success = (fields) => ({
+    ok: true,
+    root,
+    fromDir: from,
+    name: modelName,
+    targetDir: target,
+    bundleSha256: digest,
+    declared: verified.artifacts.length,
+    validation,
+    ...fields,
+  });
+
   // An existing target is compared, not overwritten: identical bytes mean the bundle is
   // already landed (a no-op), different bytes mean the store disagrees with the
   // declaration and the reader has a second problem to see.
-  let targetExists = false;
-  try {
-    await stat(target);
-    targetExists = true;
-  } catch {
-    targetExists = false;
-  }
-  if (targetExists) {
+  if (existsSync(target)) {
     const mismatches = [];
     for (const art of copySet) {
       let actual = null;
@@ -208,21 +214,13 @@ export async function importFinetuneBundle({ root, fromDir, name, apply = false,
           return { ok: false, kind: 'run', error: written.error, remedy: written.remedy };
         }
       }
-      return {
-        ok: true,
-        root,
-        fromDir: from,
-        name: modelName,
-        targetDir: target,
+      return success({
         written: !declaredNow && apply,
         dryRun: !apply,
         alreadyPresent: true,
-        bundleSha256: digest,
-        declared: verified.artifacts.length,
         registry: { declared: declaredNow || apply, path: entry.path, sha256: digest },
-        validation,
         artifacts: copySet,
-      };
+      });
     }
     return {
       ok: false,
@@ -233,21 +231,13 @@ export async function importFinetuneBundle({ root, fromDir, name, apply = false,
   }
 
   if (!apply) {
-    return {
-      ok: true,
-      root,
-      fromDir: from,
-      name: modelName,
-      targetDir: target,
+    return success({
       written: false,
       dryRun: true,
       alreadyPresent: false,
-      bundleSha256: digest,
-      declared: verified.artifacts.length,
       registry: { declared: false, path: entry.path, sha256: digest },
-      validation,
       artifacts: copySet,
-    };
+    });
   }
 
   const gitignoreUpdated = await ensureLocalIgnored(root);
@@ -290,24 +280,12 @@ export async function importFinetuneBundle({ root, fromDir, name, apply = false,
     };
   }
 
-  return {
-    ok: true,
-    root,
-    fromDir: from,
-    name: modelName,
-    targetDir: target,
+  return success({
     written: true,
     dryRun: false,
     alreadyPresent: false,
-    bundleSha256: digest,
-    declared: verified.artifacts.length,
     registry: { declared: true, path: entry.path, sha256: digest },
     gitignoreUpdated,
-    validation,
     artifacts: copied,
-  };
+  });
 }
-
-/** Re-exported so a command or test can resolve a declared model without importing the
- *  store module directly; the two must answer identically. */
-export { resolveDeclaredModel };

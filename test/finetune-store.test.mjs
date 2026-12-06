@@ -9,7 +9,7 @@
 // the package's bundled registry.
 
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -88,6 +88,15 @@ test('resolveDeclaredModel answers none, local, then absent by name', async () =
 
 test('resolveDeclaredModel never serves a path outside the repository', async () => {
   const root = await repoWith({ 'ft-model': { path: '../outside', bundleSha256: DIGEST } });
+  const resolved = await resolveDeclaredModel(root, 'ft-model');
+  assert.equal(resolved.kind, 'absent');
+  assert.match(resolved.error, /resolves outside this repository/);
+});
+
+test('a declared model reached through a link out of the repository is absent', async () => {
+  const root = await repoWith({ 'ft-model': { path: 'linked-model', bundleSha256: DIGEST } });
+  const outside = await tempDir('finetune-store-outside-');
+  await symlink(outside, join(root, 'linked-model'), 'dir');
   const resolved = await resolveDeclaredModel(root, 'ft-model');
   assert.equal(resolved.kind, 'absent');
   assert.match(resolved.error, /resolves outside this repository/);

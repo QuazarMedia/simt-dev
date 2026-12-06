@@ -15,13 +15,15 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { CLI, MANIFEST_FILE, STATE_DIR } from '../name.mjs';
 import { readManifest, writeManifest } from '../projection/manifest.mjs';
+import { within } from '../trust/paths.mjs';
+import { cmp } from '../util/sort.mjs';
 
 /** The manifest key the declaration lives under. */
-export const MODELS_KEY = 'models';
+const MODELS_KEY = 'models';
 
 /** Where imported bundles land when the declaration names nothing: local state, one
  *  store per repository, covered by the same `.simt/local/` gitignore entry the trainer
@@ -50,7 +52,7 @@ export function declaredModels(manifest) {
   for (const [name, entry] of Object.entries(block)) {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue;
     if (typeof entry.path !== 'string' || entry.path === '') continue;
-    out[name] = { ...entry };
+    out[name] = entry;
   }
   return out;
 }
@@ -65,37 +67,22 @@ export function declaredModels(manifest) {
  */
 export function bundleSha256(artifacts) {
   const rows = [...(artifacts ?? [])]
-    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .sort((a, b) => cmp(a.path, b.path))
     .map((art) => `${art.path}\u0000${art.bytes}\u0000${art.sha256}`);
   return createHash('sha256').update(rows.join('\n')).digest('hex');
-}
-
-/**
- * Whether a resolved path is inside the repository. The declaration stores a relative
- * path; a hand-edited absolute one (or a `..` that walks out) is refused rather than
- * served, because a model directory outside the repository is not this repository's
- * declaration to make.
- *
- * @param {string} root
- * @param {string} dir
- * @returns {boolean}
- */
-export function insideRepository(root, dir) {
-  const rel = relative(resolve(root), resolve(dir));
-  return rel !== '' && !rel.startsWith('..') && !rel.startsWith('/');
 }
 
 /**
  * Read the repository's model declaration.
  *
  * @param {string} root
- * @returns {Promise<{models: Record<string, object>, declared: boolean, error: string|null}>}
+ * @returns {Promise<{models: Record<string, object>, error: string|null}>}
  */
 export async function readModelRegistry(root) {
   const { manifest, exists, error } = await readManifest(root);
-  if (!exists) return { models: {}, declared: false, error: null };
-  if (error !== null || manifest === null) return { models: {}, declared: false, error };
-  return { models: declaredModels(manifest), declared: true, error: null };
+  if (!exists) return { models: {}, error: null };
+  if (error !== null || manifest === null) return { models: {}, error };
+  return { models: declaredModels(manifest), error: null };
 }
 
 /**
@@ -115,11 +102,10 @@ export async function resolveDeclaredModel(root, name) {
   const entry = registry.models[name];
   if (entry === undefined) return { kind: 'none', name };
   const dir = resolve(root, entry.path);
-  if (!insideRepository(root, dir)) {
+  if (!within(root, dir).ok) {
     return {
       kind: 'absent',
       name,
-      sha256: entry.bundleSha256 ?? null,
       error: `the model "${name}" is declared in ${MANIFEST_FILE} at ${entry.path}, which resolves outside this repository; fix the declaration, or re-import it: ${CLI} finetune import --name ${name} --yes`,
     };
   }
@@ -127,8 +113,6 @@ export async function resolveDeclaredModel(root, name) {
     return {
       kind: 'absent',
       name,
-      entry,
-      sha256: entry.bundleSha256 ?? null,
       error: `the model "${name}" is declared in ${MANIFEST_FILE} but absent from ${entry.path}; re-import it: ${CLI} finetune import --name ${name} --yes`,
     };
   }

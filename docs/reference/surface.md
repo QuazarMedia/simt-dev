@@ -14,7 +14,7 @@ promise, a shipping decision, a prototype without one, and a frozen experimental
 | `adoption` | stable | adoption | a repository adopting the tool, and the agent working in it | the path this review is about: init, projection, gates, hooks, evidence, index, brief | — |
 | `workspace-sharing` | stable | workspace | a maintainer carrying rules once for a workspace of repositories | the user-level half of the workspace surface (ADR-084); an alias spelling stays supported | — |
 | `bench` | optional | bench | maintainers measuring brief quality against their own corpus | shipped because its fixtures are the measurement; not needed to adopt or run the gates | — |
-| `finetune` | experimental | embed | a maintainer fine-tuning the builtin embedding on repository history | data, orchestration and validation only; training runs external (ADR-012) and the temporal split is proven leak-free before any GPU time (ADR-224) | — |
+| `finetune` | experimental | embed | a maintainer fine-tuning the builtin embedding on repository history | export prepares and proves the split; train drives an external trainer and validates the bundle it declares (ADR-012, ADR-296); no GPU time before the leakage report clears (ADR-224) | — |
 | `pack` | experimental | packs | rule-pack authors, once a repository vendors one | frozen until a real repository adopts a pack (ADR-130); local profiles are the supported route, and `pack migrate` moves a pinned pack onto them | — |
 | `distill` | optional | distill | a maintainer turning a repository into a skill or rule proposal | one command, proposal output only; it writes no rule into a projected region | — |
 | `plugin` | optional | distribution | a harness vendor packaging the same tables this repository ships | generates a harness package; the shipped artefacts are qualified by the packaging tests | — |
@@ -45,7 +45,7 @@ promise, a shipping decision, a prototype without one, and a frozen experimental
 
 ## Command inventory
 
-141 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
+142 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
 command pages carry the flags; this table carries the promise.
 
 | Command | Stability | Owner | Writes | MCP tool | Aliases |
@@ -84,6 +84,7 @@ command pages carry the flags; this table carries the promise.
 | `simt evidence check` | stable | adoption | none | — | — |
 | `simt explain` | stable | adoption | none | — | — |
 | `simt finetune export` | experimental | embed | repo | — | — |
+| `simt finetune train` | experimental | embed | repo | — | — |
 | `simt gate` | stable | adoption | none | — | — |
 | `simt graph lint` | stable | adoption | none | — | `skills lint` |
 | `simt harness detect` | stable | adoption | none | — | — |

@@ -324,6 +324,18 @@ export const VALUE_FLAGS = new Set([
   // "generate a package" with no destination would have to guess, and a guess about where
   // a directory tree goes is the one failure that leaves files behind.
   'out',
+  // finetune train: the dataset directory the trainer reads. A value, because "train on
+  // the dataset" without a directory would have to guess which export is current - and a
+  // guess about the input is a guess about what the model learns.
+  'dataset',
+  // finetune train: the Python interpreter of the user-provisioned trainer environment.
+  // A value, because the interpreter is the one fact about the environment only the
+  // reader knows, and ADR-296 keeps that environment out of the package.
+  'python',
+  // finetune train: the trainer script to spawn. A value, because the default resolves
+  // against a source checkout and a reader running an installed copy must be able to
+  // name theirs (ADR-296).
+  'trainer',
   // pr-body: the ref the body diffs against. A value, because the fork point is a
   // name only the author's branch knows, and the default (origin/main, then main)
   // is a guess the report states out loud rather than a question it asks.

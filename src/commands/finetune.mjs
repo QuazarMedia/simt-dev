@@ -1,16 +1,21 @@
-// `simt finetune export` — mine commit -> changed-files pairs out of git history and write
-// a temporal-holdout fine-tune dataset with a leakage report that proves the split is clean.
+// `simt finetune export` / `simt finetune train` — mine commit -> changed-files pairs out
+// of git history into a temporal-holdout fine-tune dataset with a leakage report that
+// proves the split is clean, then drive the external trainer over that dataset and verify
+// the bundle it declares.
 //
-// This command is the data, orchestration and validation layer only. It never trains: the
-// trainer is external Python (ADR-012 keeps the Node runtime dependency-free), and this is
-// the half that decides what the trainer is allowed to see. The leakage report is the point
-// of the run — a dataset whose evaluation side overlaps its training side measures
-// memorisation, and spending GPU time on it is worse than not running it.
+// These commands are the data, orchestration and validation layer only. They never train:
+// the trainer is external Python (ADR-012 keeps the Node runtime dependency-free; ADR-296
+// settles the boundary - training code is invoked, never imported), and this is the half
+// that decides what the trainer is allowed to see and what it must prove back. The leakage
+// report is the point of the first run — a dataset whose evaluation side overlaps its
+// training side measures memorisation, and spending GPU time on it is worse than not
+// running it.
 
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { DEFAULT_OUT_DIR, exportFinetuneDataset } from '../finetune/dataset.mjs';
+import { runFinetuneTrain } from '../finetune/train.mjs';
 
 export async function finetuneExportCommand(args, flags) {
   const root = commandRoot(flags, args);
@@ -87,6 +92,60 @@ export async function finetuneExportCommand(args, flags) {
     `panel      ${panelLine}`,
     `corpus     ${result.manifest.corpus.files} files`,
     written,
+  ].join('\n'));
+
+  return EXIT.OK;
+}
+
+export async function finetuneTrainCommand(args, flags) {
+  const root = commandRoot(flags, args);
+  const mode = writeMode(flags);
+
+  const result = await runFinetuneTrain({
+    root,
+    datasetDir: flags.dataset,
+    outDir: flags.out,
+    python: flags.python,
+    trainer: flags.trainer,
+    apply: mode.apply,
+  });
+
+  // The module separates the two failures a reader can act on differently: a dataset or
+  // trainer the reader must fix (usage) and a trainer that started and did not deliver
+  // (run). Each exit carries its own remedy.
+  if (!result.ok) {
+    return fail(result.error, result.kind === 'usage' ? EXIT.USAGE : EXIT.FAIL, result.remedy);
+  }
+
+  if (isJson(flags)) {
+    emitJson({
+      ok: true,
+      command: 'finetune train',
+      root,
+      datasetDir: result.datasetDir,
+      outDir: result.outDir,
+      python: result.python,
+      trainer: result.trainer,
+      argv: result.argv,
+      counts: result.counts,
+      written: result.written,
+      dryRun: !mode.apply,
+      artifacts: result.artifacts,
+    });
+    return EXIT.OK;
+  }
+
+  const applied = mode.apply
+    ? `verified   ${result.artifacts.length} declared artefacts -> ${result.outDir}`
+    : `dry-run    nothing spawned; apply with: ${CLI} finetune train --yes`;
+
+  emit([
+    `finetune train`,
+    `root       ${root}`,
+    `dataset    ${result.datasetDir} (${result.counts.train} train pairs, ${result.counts.eval} eval pairs)`,
+    `trainer    ${result.python} ${result.trainer}`,
+    `out        ${result.outDir}`,
+    applied,
   ].join('\n'));
 
   return EXIT.OK;

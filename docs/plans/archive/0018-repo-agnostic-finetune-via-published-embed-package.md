@@ -1,7 +1,6 @@
 # Plan 0018 — Repo-agnostic fine-tuning via the published embed package
 
 Status: **closed** — 9 row(s): 9 Complete · 2026-12-06
-simt-app (`docs/research/evidence/0018-ft09-simt-app-finetune-report.md`)
 
 ## Scope
 

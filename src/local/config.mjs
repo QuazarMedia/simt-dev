@@ -15,7 +15,7 @@
 // Non-loopback URLs are refused unless `--allow-remote` is explicitly passed (ADR-075).
 
 import { EXIT, fail } from '../output/index.mjs';
-import { MANIFEST_FILE } from '../name.mjs';
+import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { readManifest } from '../projection/manifest.mjs';
 
 /**
@@ -26,6 +26,9 @@ import { readManifest } from '../projection/manifest.mjs';
 export function embedRemedy(cause) {
   if (cause === 'unknown-model') {
     return `set \`local.embed.model\` in ${MANIFEST_FILE} to the model the error names`;
+  }
+  if (cause === 'absent-model') {
+    return `re-import the declared bundle: ${CLI} finetune import --name <model> --yes, or set \`local.embed.model\` to a model declared in ${MANIFEST_FILE}`;
   }
   return `install @simt-dev/embed beside simt-dev, or set \`local.embed.url\` for an HTTP endpoint in ${MANIFEST_FILE}`;
 }

@@ -65,7 +65,7 @@ export function rankByCosine(embeddings, queryVector) {
 export async function embedTaskQuery(root, task, { embed = false, allowRemote = false, fetchImpl = undefined } = {}) {
   if (!embed || !String(task ?? '').trim()) return null;
   const { embed: endpoint } = await readLocalConfig(root, { allowRemote });
-  const encoder = await describeEncoder(endpoint);
+  const encoder = await describeEncoder(endpoint, { root });
   if (!encoder) return null;
 
   const input = embeddingQuery(task);

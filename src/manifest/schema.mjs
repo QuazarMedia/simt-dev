@@ -77,6 +77,49 @@ const isStringList = (value) => Array.isArray(value) && value.every((item) => ty
 const isNameList = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string' && item !== '');
 const isStringMap = (value) => isObject(value) && Object.values(value).every((item) => typeof item === 'string' && item !== '');
 const isPositiveInt = (value) => Number.isInteger(value) && value > 0;
+const isSha256 = (value) => typeof value === 'string' && /^[\da-f]{64}$/u.test(value);
+
+/**
+ * The `models` registry a manifest may declare (ADR-298).
+ *
+ * The declaration is what makes a fine-tuned model selectable by name in this
+ * repository, so the checks are the ones a reader would otherwise discover at load
+ * time: a name, a repository-relative directory, and — when present — the digest and
+ * dimensions the store's bytes were verified against.
+ */
+function modelsProblem(value) {
+  if (!isObject(value)) return 'models must be an object keyed by model name';
+  for (const [name, entry] of Object.entries(value)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(name)) {
+      return `models.${name} is not a usable model name`;
+    }
+    if (!isObject(entry)) return `models.${name} must be an object`;
+    if (typeof entry.path !== 'string' || entry.path === '') {
+      return `models.${name}.path must be a repository-relative path`;
+    }
+    if (entry.path.startsWith('/') || entry.path.split('/').includes('..')) {
+      return `models.${name}.path must stay inside the repository`;
+    }
+    if (entry.bundleSha256 !== undefined && !isSha256(entry.bundleSha256)) {
+      return `models.${name}.bundleSha256 must be a sha256 digest`;
+    }
+    if (entry.dimensions !== undefined && !isPositiveInt(entry.dimensions)) {
+      return `models.${name}.dimensions must be a positive integer`;
+    }
+    if (entry.sequenceLength !== undefined && !isPositiveInt(entry.sequenceLength)) {
+      return `models.${name}.sequenceLength must be a positive integer`;
+    }
+    if (entry.artefacts !== undefined) {
+      if (!Array.isArray(entry.artefacts)) return `models.${name}.artefacts must be a list`;
+      for (const art of entry.artefacts) {
+        if (!isObject(art) || typeof art.path !== 'string' || !isPositiveInt(art.bytes) || !isSha256(art.sha256)) {
+          return `models.${name}.artefacts entries must be {path, bytes, sha256}`;
+        }
+      }
+    }
+  }
+  return null;
+}
 
 /**
  * `gates.prePushSkipTest`: the one object whose keys the dispatcher reads together, so
@@ -150,6 +193,11 @@ export const KEYS = [
   // that happens to read the block throws.
   { key: 'federation', owner: 'repo', since: '0.9.0', check: (v) => (isObject(v) ? null : 'federation must be an object') },
   { key: 'local', owner: 'repo', since: '0.9.0', check: (v) => (isObject(v) ? null : 'local must be an object') },
+  // ADR-298: the repository's fine-tuned model registry. One entry per name, and the
+  // entry names a repository-relative directory plus the digest of the bytes it serves.
+  // The boundary refuses a declaration no reader could serve: an absolute path or one
+  // that walks out of the repository is not this repository's model to name.
+  { key: 'models', owner: 'repo', since: '0.16.0', check: modelsProblem },
   { key: 'budget', owner: 'repo', since: '0.8.0', check: (v) => (isObject(v) ? null : 'budget must be an object') },
   { key: 'budget.bytes', owner: 'repo', since: '0.8.0', check: (v) => (isPositiveInt(v) ? null : 'budget.bytes must be a positive integer') },
   { key: 'mode', owner: 'repo', since: '0.8.0', check: (v) => (v === 'full' || v === 'kernel' ? null : 'mode must be "full" or "kernel", not ' + JSON.stringify(v)) },

@@ -14,11 +14,16 @@ import { commandRoot } from '../repo-root.mjs';
 function formatRoleLine(role, report) {
   if (!report) return `${role.padEnd(8)} (unset)`;
   // Builtin has no URL to print and no server to reach: the model name, the word
-  // `builtin` and the measured dimension are the whole report.
+  // `builtin`, the measured dimension, and — for a model imported into this
+  // repository's store — the declared path and digest, so a reader can see which bytes
+  // answer and where the declaration that names them lives.
   if (report.mode === 'builtin') {
     const dims = Number.isInteger(report.dimensions) ? `  dimensions=${report.dimensions}` : '';
+    const store = report.source === 'local' && report.store
+      ? `  store=${report.store}${report.sha256 ? `  sha256=${report.sha256}` : ''}`
+      : '';
     const state = report.ok ? 'ok' : report.status;
-    return `${role.padEnd(8)} ${state}  ${report.model}  builtin${dims}${report.ok ? '' : ` (${report.error})`}`;
+    return `${role.padEnd(8)} ${state}  ${report.model}  builtin${dims}${store}${report.ok ? '' : ` (${report.error})`}`;
   }
   if (report.status === 'refused-remote') {
     return `${role.padEnd(8)} refused-remote  ${report.model} @ ${report.url}`;

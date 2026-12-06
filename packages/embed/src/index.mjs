@@ -9,10 +9,12 @@ const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 // The models this build bundles, and the only names it answers to: a name the
 // registry does not carry is refused, never answered with another model's vectors
-// (ADR-292, ADR-295). `finetune import` lands a bundle at the dir its entry names.
+// (ADR-292, ADR-295). A fine-tuned model is not bundled: `finetune import` lands one
+// in the consuming repository's own store and declares it in that repository's
+// manifest, so it survives the checkout and never has to be part of a release
+// (ADR-298).
 export const MODELS = Object.freeze({
   'simt-embed-v1-int8': Object.freeze({ dir: join(PACKAGE_ROOT, 'models', 'simt-embed-v1-int8') }),
-  'simt-embed-ft-v1-int8': Object.freeze({ dir: join(PACKAGE_ROOT, 'models', 'simt-embed-ft-v1-int8') }),
 });
 
 // The default model: what an unspecified name resolves to. MODEL_DIR and MODEL_NAME

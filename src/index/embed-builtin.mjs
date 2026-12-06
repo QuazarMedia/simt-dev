@@ -7,6 +7,8 @@
 // one from a real embedding, so they were stored as if they were answers and
 // never retried.
 
+import { resolveDeclaredModel } from '../finetune/store.mjs';
+
 let ready = null;
 let loadError = null;
 // Why the load failed, so a caller can choose the remedy the cause needs instead of
@@ -42,7 +44,7 @@ export function setBuiltinAdapterLoader(loader) {
   return resetBuiltinEmbedder();
 }
 
-export async function describeBuiltinEncoder(model) {
+export async function describeBuiltinEncoder(model, { root } = {}) {
   let adapter;
   try {
     adapter = await loadAdapter();
@@ -52,7 +54,28 @@ export async function describeBuiltinEncoder(model) {
     return null;
   }
   let dir = adapter.MODEL_DIR;
-  if (model) {
+  // The repository's declaration answers first (ADR-298): an imported model is served
+  // from the consuming repository's store, and a declared name whose bytes are gone is
+  // reported absent by name rather than resolved to a bundled model that happens to
+  // share nothing but the spelling.
+  let source = 'bundled';
+  let sha256 = null;
+  let declaredPath = null;
+  if (model && root) {
+    const resolved = await resolveDeclaredModel(root, model);
+    if (resolved.kind === 'absent') {
+      loadError = resolved.error;
+      loadCause = 'absent-model';
+      return null;
+    }
+    if (resolved.kind === 'local') {
+      dir = resolved.dir;
+      source = 'local';
+      sha256 = resolved.sha256 ?? null;
+      declaredPath = resolved.entry.path;
+    }
+  }
+  if (model && source === 'bundled') {
     // The registry is the build's answer to "what does this bundle": a name it does
     // not carry is refused by name, never answered with the default model's vectors.
     // An adapter without a registry keeps the single-model comparison.
@@ -74,7 +97,17 @@ export async function describeBuiltinEncoder(model) {
   }
   try {
     const policy = await adapter.describeModel(dir);
-    return { adapter, dir, policy, key: JSON.stringify([dir, policy]) };
+    return {
+      adapter,
+      dir,
+      policy,
+      source,
+      sha256,
+      declaredPath,
+      // The digest is part of the key: a declared model re-imported with different bytes
+      // is a different encoder generation, and its vectors must not be reused (ADR-295).
+      key: JSON.stringify([dir, policy, sha256]),
+    };
   } catch (err) {
     loadError = err?.message ?? String(err);
     loadCause = 'load-failed';
@@ -82,7 +115,7 @@ export async function describeBuiltinEncoder(model) {
   }
 }
 
-async function loadSession({ adapter, dir, key, policy }, generationAtStart) {
+async function loadSession({ adapter, dir, key, policy, sha256 }, generationAtStart) {
   let next;
   try {
     const tokenizer = adapter.createTokenizer(dir);
@@ -90,7 +123,7 @@ async function loadSession({ adapter, dir, key, policy }, generationAtStart) {
     next = { tokenizer, ...embedder, inFlight: new Set() };
     if (tokenizer.maxLength !== policy.sequenceLength
         || (embedder.hiddenDim != null && embedder.hiddenDim !== policy.dimensions)
-        || JSON.stringify([dir, await adapter.describeModel(dir)]) !== key) {
+        || JSON.stringify([dir, await adapter.describeModel(dir), sha256]) !== key) {
       throw new Error('the builtin encoder changed while its inference session loaded');
     }
   } catch (err) {
@@ -155,10 +188,10 @@ async function runWithBuiltin(descriptor, run) {
  * @param {string} text Text to embed.
  * @returns {Promise<Float32Array|null>} Normalized vector, or null if unavailable.
  */
-export async function embedBuiltin(model, text, descriptor = undefined) {
+export async function embedBuiltin(model, text, descriptor = undefined, { root } = {}) {
   const clean = String(text ?? '').trim();
   if (!clean) return null;
-  return runWithBuiltin(descriptor ?? await describeBuiltinEncoder(model), (r) => r.embed(clean, r.tokenizer));
+  return runWithBuiltin(descriptor ?? await describeBuiltinEncoder(model, { root }), (r) => r.embed(clean, r.tokenizer));
 }
 
 /**
@@ -167,9 +200,9 @@ export async function embedBuiltin(model, text, descriptor = undefined) {
  * @returns {Promise<Float32Array[]|null>} Vectors in input order (empty strings yield
  *   zero vectors), or null when the adapter or model is unavailable.
  */
-export async function embedBuiltinBatch(model, texts, descriptor = undefined) {
+export async function embedBuiltinBatch(model, texts, descriptor = undefined, { root } = {}) {
   const inputs = texts.map((t) => String(t ?? '').trim());
-  return runWithBuiltin(descriptor ?? await describeBuiltinEncoder(model), (r) => r.embedBatch(inputs, r.tokenizer));
+  return runWithBuiltin(descriptor ?? await describeBuiltinEncoder(model, { root }), (r) => r.embedBatch(inputs, r.tokenizer));
 }
 
 /**
@@ -179,8 +212,24 @@ export async function embedBuiltinBatch(model, texts, descriptor = undefined) {
  * @param {string} model Model name; resolved through the adapter's model registry.
  * @returns {Promise<{ok: boolean, model: string, dimensions: number|null, error: string|null, cause: string|null}>}
  */
-export async function probeBuiltinEmbed(model) {
-  const vector = await embedBuiltin(model, 'ping');
+export async function probeBuiltinEmbed(model, { root } = {}) {
+  const descriptor = await describeBuiltinEncoder(model, { root });
+  // A descriptor that never resolved already says why (absent declaration, unknown
+  // name, adapter missing). Re-describing without the repository would answer a
+  // different question and overwrite the cause with the bundled registry's refusal.
+  if (!descriptor) {
+    return {
+      ok: false,
+      model,
+      dimensions: null,
+      error: loadError ?? 'the @simt-dev/embed adapter is not installed',
+      cause: loadCause,
+      source: null,
+      sha256: null,
+      store: null,
+    };
+  }
+  const vector = await embedBuiltin(model, 'ping', descriptor);
   if (!vector?.some((value) => value !== 0) || !vector.every(Number.isFinite)) {
     return {
       ok: false,
@@ -188,9 +237,21 @@ export async function probeBuiltinEmbed(model) {
       dimensions: null,
       error: loadError ?? 'the @simt-dev/embed adapter is not installed',
       cause: loadCause,
+      source: descriptor?.source ?? null,
+      sha256: descriptor?.sha256 ?? null,
+      store: descriptor?.declaredPath ?? null,
     };
   }
-  return { ok: true, model, dimensions: vector.length, error: null, cause: null };
+  return {
+    ok: true,
+    model,
+    dimensions: vector.length,
+    error: null,
+    cause: null,
+    source: descriptor?.source ?? null,
+    sha256: descriptor?.sha256 ?? null,
+    store: descriptor?.declaredPath ?? null,
+  };
 }
 
 /** Why the last load failed and what kind of failure it was, for the index and doctor. */

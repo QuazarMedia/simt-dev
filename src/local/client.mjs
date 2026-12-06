@@ -420,7 +420,7 @@ export async function probeLocal(
     if (config.embed.mode === 'builtin') {
       // Builtin has no URL and no server: probing it is one in-process inference, and
       // a failure is the adapter's absence, not an unreachable endpoint.
-      const builtin = await probeBuiltinEmbed(config.embed.model);
+      const builtin = await probeBuiltinEmbed(config.embed.model, { root });
       if (!builtin.ok) findings.push(`embed probe failed: ${builtin.error}`);
       embedReport = {
         role: 'embed',
@@ -437,6 +437,9 @@ export async function probeLocal(
         dimensions: builtin.dimensions,
         error: builtin.ok ? null : builtin.error,
         cause: builtin.cause ?? null,
+        source: builtin.source ?? null,
+        store: builtin.store ?? null,
+        sha256: builtin.sha256 ?? null,
       };
     } else {
       const modelsRes = await localModels(config.embed, { allowRemote, fetchImpl });

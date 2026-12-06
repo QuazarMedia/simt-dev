@@ -504,7 +504,7 @@ async function buildEmbeddings(root, listed, changedFts, { force, changedPaths, 
   if (!endpoint) return { state: 'off', rows: [], basis: null };
   if (endpoint.blocked) return { state: 'refused-remote', rows: [], basis: null };
 
-  const encoder = await describeEncoder(endpoint);
+  const encoder = await describeEncoder(endpoint, { root });
   const unavailable = () => ({ state: 'unavailable', rows: [], basis: null, ...builtinEmbedFailure() });
   if (!encoder) return unavailable();
   const prior = force ? [] : await readEmbeddings(root);

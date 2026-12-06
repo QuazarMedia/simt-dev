@@ -153,7 +153,7 @@ Build a blind panel of natural queries and minimal pairs spanning direction reve
 
 ### S09 — Requalify each retrieval mode and record separate verdicts
 
-- **Files**: `docs/research/evidence/0016-benchmark-report.md` (new), `docs/decisions/ADR-*.md` (via `node bin/simt.mjs decide` if any ruling or default changes), `docs/decisions-index.md` (via `node bin/simt.mjs rules decisions --yes`), `docs/guides/retrieval.md` (consumer-checked if behavior or verdicts change), `src/index/retrieval-mode.mjs` (default change only if every hard promotion gate clears).
+- **Files**: `docs/research/evidence/0016-benchmark-report.md` (new), `packages/bench/src/multitask-corpus.mjs` (the archived 876-task composition), `docs/decisions/ADR-*.md` (via `node bin/simt.mjs decide` if any ruling or default changes), `docs/decisions-index.md` (via `node bin/simt.mjs rules decisions --yes`), `docs/guides/retrieval.md` (consumer-checked if behavior or verdicts change), `src/index/retrieval-mode.mjs` (default change only if every hard promotion gate clears).
 
 Run both suites on the internal and external panels, then once on the sealed confirmation set with all decisions locked. Include `full-v3`, each repaired full mode, direct `v5` versus `v4`, the targeted leave-one-out arms and matched dense pairs (`full-v4+dense`, `full-v5+dense`). Use three replays, paired per-task deltas and BH correction at `q <= 0.05`. Report the full ledger including ties and missing observations. Archive machine-readable manifests, observations, gate outcomes and timings beside `docs/research/evidence/0016-benchmark-report.md`. Preserve Plan 0015's original effect-size and stretch targets as separate reported columns.
 
@@ -163,18 +163,20 @@ Run both suites on the internal and external panels, then once on the sealed con
 
 Any proposed promotion requires a new ADR via `node bin/simt.mjs decide` and regenerated `docs/decisions-index.md`. S08 has its own study verdict. Before closing, run `npm run lint`, `node bin/simt.mjs check`, and the full `npm test` suite from an isolated temporary copy with zero sibling repositories (`ADR-031`).
 
-Run `node --test test/retrieval-v3-freeze.test.mjs test/retrieval-v4-determinism.test.mjs test/retrieval-v5-determinism.test.mjs test/retrieval-noninferiority.test.mjs`. From the candidate checkout, use the following command forms with a pinned baseline checkout, pinned external checkout/manifest, sealed confirmation manifest and fresh output directories. Repeat quality for both suites on all three panels (internal, external, sealed confirmation) and scale for both suites.
+Run `node --test test/retrieval-v3-freeze.test.mjs test/retrieval-v4-determinism.test.mjs test/retrieval-v5-determinism.test.mjs test/retrieval-noninferiority.test.mjs`. From the candidate checkout, use the following command forms with a pinned baseline checkout, pinned external checkout/manifest, sealed confirmation manifest and fresh output directories. `--corpus-manifest` is required on every non-internal run: `loadV4Corpus({ corpusRepo })` with no manifest re-mines that checkout's live `HEAD`, so omitting it qualifies whatever the checkout happens to contain rather than the frozen panel. Repeat quality for both suites on all three panels (internal, external, sealed confirmation) and scale for both suites.
 
 ```sh
 node scripts/qualify-retrieval.mjs "$baseline" "$out/internal-v4" quality --suite v4
-node scripts/qualify-retrieval.mjs "$baseline" "$out/external-v4" quality --suite v4 --corpus-repo "$external"
-node scripts/qualify-retrieval.mjs "$baseline" "$out/sealed-v4" quality --suite v4 --corpus-repo "$sealed"
+node scripts/qualify-retrieval.mjs "$baseline" "$out/external-v4" quality --suite v4 --corpus-repo "$external" --corpus-manifest "$panels/external.json"
+node scripts/qualify-retrieval.mjs "$baseline" "$out/sealed-v4" quality --suite v4 --corpus-repo "$sealed" --corpus-manifest "$panels/sealed.json"
 node scripts/qualify-retrieval.mjs "$baseline" "$out/internal-v5" quality --suite v5
-node scripts/qualify-retrieval.mjs "$baseline" "$out/external-v5" quality --suite v5 --corpus-repo "$external"
-node scripts/qualify-retrieval.mjs "$baseline" "$out/sealed-v5" quality --suite v5 --corpus-repo "$sealed"
+node scripts/qualify-retrieval.mjs "$baseline" "$out/external-v5" quality --suite v5 --corpus-repo "$external" --corpus-manifest "$panels/external.json"
+node scripts/qualify-retrieval.mjs "$baseline" "$out/sealed-v5" quality --suite v5 --corpus-repo "$sealed" --corpus-manifest "$panels/sealed.json"
 node scripts/qualify-retrieval.mjs "$baseline" "$out/scale-v4" scale --suite v4
 node scripts/qualify-retrieval.mjs "$baseline" "$out/scale-v5" scale --suite v5
 ```
+
+The sealed confirmation set is not constructible from this repository. `packages/bench/data/v4-tasks.json` was mined on 2026-11-29 (`4186eb61`), not at its `b5c9ad15` baseline, so only 42 first-parent commits follow the S01 freeze; `mineV4Corpus` has no lower bound and slides back into the panel when asked for 210 held-out commits at `HEAD`. A mine at `HEAD` was rejected as the sealed set: 89 of its 210 commit SHAs already appear in the frozen panel. The remaining span also cannot reach the validator floors (200 `lexical-heldout`, 50 `identifier-masked`, 50 `verbose-body`, 20 `real-composite`). S09 stays blocked until a third checkout is named with an attestation that it did not inform S01–S08, or a decision lowers those floors for a bounded post-panel block.
 
 ### Q04 — Qualify historical calibration on both corpora
 

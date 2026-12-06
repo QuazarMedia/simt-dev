@@ -30,7 +30,7 @@ Bench baseline and evaluator: `2570e9b29a418c44af3ab779ff73b1df1b7dea8a` (both r
 fields carry this SHA). Corpus repo for the bench: the F03 worktree
 (`.simt/local/worktrees/f03`), HEAD `2570e9b2` plus the F03 working tree, since removed.
 Plan 0018 (repo-agnostic fine-tuning via the published embed package) was queued at
-`41561b0c` and amended with R08/R09 at `7137f707`.
+`41561b0c` and amended with FT08/FT09 at `7137f707`.
 
 ## Dataset export (F01)
 
@@ -217,7 +217,7 @@ The receipt scored the INT8 bundle the training produced: `model_int8.onnx`, sha
 The worst five inputs score 0.9182–0.9283 cosine. INT8 costs about 4% mean cosine drift
 against fp32 and compresses 3.95×. No input exceeds 0.99 cosine; the drift is uniform
 across the panel rather than concentrated. Whether a better-than-INT8 quantisation is
-worth keeping for local fine-tuning bundles is the open question plan 0018 R08 settles
+worth keeping for local fine-tuning bundles is the open question plan 0018 FT08 settles
 (FP16 primary + INT8 control from one checkpoint) — not decided here.
 
 ## ADR-224 verdict — report-only
@@ -271,9 +271,9 @@ All artefacts are local and gitignored; none is committed.
   a skipped gate.
 - **No full suite.** Only the focused gates named per slice ran (F01–F03 each carry their
   focused test evidence in the tracker). The full suite is a named-trigger gate (ADR-003).
-- **No FP16 or alternative quantisation.** R08 of plan 0018 owns that experiment; this
+- **No FP16 or alternative quantisation.** FT08 of plan 0018 owns that experiment; this
   report records the INT8 cost only.
-- **No foreign repository.** R09 of plan 0018 owns the simt-app end-to-end fine-tune and
+- **No foreign repository.** FT09 of plan 0018 owns the simt-app end-to-end fine-tune and
   benchmark; this report is simt-dev only.
 - **Three pre-existing `test/rules.test.mjs` reds** are disclosed follow-up debt (verified
   on clean main: 44 tests, 41 pass, 3 fail). They are not this plan's to fix and do not

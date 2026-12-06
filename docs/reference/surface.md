@@ -14,7 +14,7 @@ promise, a shipping decision, a prototype without one, and a frozen experimental
 | `adoption` | stable | adoption | a repository adopting the tool, and the agent working in it | the path this review is about: init, projection, gates, hooks, evidence, index, brief | — |
 | `workspace-sharing` | stable | workspace | a maintainer carrying rules once for a workspace of repositories | the user-level half of the workspace surface (ADR-084); an alias spelling stays supported | — |
 | `bench` | optional | bench | maintainers measuring brief quality against their own corpus | shipped because its fixtures are the measurement; not needed to adopt or run the gates | — |
-| `finetune` | experimental | embed | a maintainer fine-tuning the builtin embedding on repository history | export prepares and proves the split; train drives an external trainer and validates the bundle it declares (ADR-012, ADR-296); no GPU time before the leakage report clears (ADR-224) | — |
+| `finetune` | experimental | embed | a maintainer fine-tuning the builtin embedding on repository history | export prepares and proves the split; train drives an external trainer and validates the bundle it declares (ADR-012, ADR-296); import lands the bundle in the repository’s own store and declares it, and evaluate reports the holdout delta against ADR-224’s bar as a finding, never a switch (ADR-298); no GPU time before the leakage report clears | — |
 | `pack` | experimental | packs | rule-pack authors, once a repository vendors one | frozen until a real repository adopts a pack (ADR-130); local profiles are the supported route, and `pack migrate` moves a pinned pack onto them | — |
 | `distill` | optional | distill | a maintainer turning a repository into a skill or rule proposal | one command, proposal output only; it writes no rule into a projected region | — |
 | `plugin` | optional | distribution | a harness vendor packaging the same tables this repository ships | generates a harness package; the shipped artefacts are qualified by the packaging tests | — |
@@ -45,7 +45,7 @@ promise, a shipping decision, a prototype without one, and a frozen experimental
 
 ## Command inventory
 
-144 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
+145 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
 command pages carry the flags; this table carries the promise.
 
 | Command | Stability | Owner | Writes | MCP tool | Aliases |
@@ -87,6 +87,7 @@ command pages carry the flags; this table carries the promise.
 | `simt finetune env` | experimental | embed | repo | — | — |
 | `simt finetune train` | experimental | embed | repo | — | — |
 | `simt finetune import` | experimental | embed | repo | — | — |
+| `simt finetune evaluate` | experimental | embed | repo | — | — |
 | `simt gate` | stable | adoption | none | — | — |
 | `simt graph lint` | stable | adoption | none | — | `skills lint` |
 | `simt harness detect` | stable | adoption | none | — | — |

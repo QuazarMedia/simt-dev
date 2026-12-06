@@ -22,7 +22,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [doctor](doctor.md) | 1 |
 | [evidence](evidence.md) | 3 |
 | [explain](explain.md) | 1 |
-| [finetune](finetune.md) | 4 |
+| [finetune](finetune.md) | 5 |
 | [gate](gate.md) | 1 |
 | [graph](graph.md) | 1 |
 | [harness](harness.md) | 2 |
@@ -146,8 +146,9 @@ simt explain <CODE>                                                             
 
 # finetune
 simt finetune env [--python <path>] [--requirements <path>] [--yes]                                                                             # provision a repo-local Python trainer environment from the pins @simt-dev/embed ships
+simt finetune evaluate [--model <name>] [--baseline <name>] [--dataset <dir>] [--limit <n>] [--out <file>] [--yes]                              # measure the fine-tuned model against the baseline and report the ADR-224 bar
 simt finetune export [--cutoff <sha|date>] [--out <dir>] [--limit <n>] [--yes]                                                                  # mine commit-to-file pairs into a leak-free temporal-holdout fine-tune dataset
-simt finetune import [--name <model>] [--from <dir>] [--yes]                                                                                    # validate a trained bundle through declaration and runtime, then land it as a registry model
+simt finetune import [--name <model>] [--from <dir>] [--yes]                                                                                    # validate a trained bundle and declare it in the repository model store
 simt finetune train [--dataset <dir>] [--out <dir>] [--python <path>] [--trainer <path>] [--yes]                                                # drive the external trainer over the fine-tune dataset and validate the bundle it produced
 
 # gate

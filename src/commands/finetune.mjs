@@ -12,10 +12,16 @@
 // training side measures memorisation, and spending GPU time on it is worse than not
 // running it.
 
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
+import { canonicalJson } from '../index/training.mjs';
+import { readLocalConfig } from '../local/config.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { DEFAULT_OUT_DIR, exportFinetuneDataset } from '../finetune/dataset.mjs';
+import { BASELINE_MODEL, DEFAULT_RECEIPT_DIR, evaluateHoldout } from '../finetune/evaluate.mjs';
 import { importFinetuneBundle } from '../finetune/import.mjs';
 import { runFinetuneEnv } from '../finetune/env.mjs';
 import { runFinetuneTrain } from '../finetune/train.mjs';
@@ -210,6 +216,64 @@ export async function finetuneTrainCommand(args, flags) {
   return EXIT.OK;
 }
 
+export async function finetuneEvaluateCommand(args, flags) {
+  const root = commandRoot(flags, args);
+  const mode = writeMode(flags);
+
+  // The model to evaluate is the name the repository selected, unless the caller names
+  // another: `finetune import` prints the `local.embed.model` line that makes this the
+  // next command a reader runs.
+  let model = flags.model;
+  if (model === undefined || model === '') {
+    const config = await readLocalConfig(root);
+    model = config.embed?.model;
+  }
+  if (model === undefined || model === '') {
+    return fail(
+      'no model to evaluate',
+      EXIT.USAGE,
+      `pass: ${CLI} finetune evaluate --model <name>, or set \`local.embed.model\` in simt.json`,
+    );
+  }
+
+  const result = await evaluateHoldout({
+    root,
+    datasetDir: flags.dataset,
+    model,
+    baseline: flags.baseline ?? BASELINE_MODEL,
+    limit: flags.limit !== undefined ? Number(flags.limit) : undefined,
+  });
+
+  if (!result.ok) {
+    return fail(result.error, EXIT.FAIL, result.remedy);
+  }
+
+  const receiptPath = flags.out
+    ? resolve(String(flags.out))
+    : join(root, DEFAULT_RECEIPT_DIR, `${String(model)}.json`);
+
+  let written = false;
+  if (mode.apply) {
+    await mkdir(dirname(receiptPath), { recursive: true });
+    await writeFile(receiptPath, `${canonicalJson(result.receipt)}\n`, 'utf8');
+    written = true;
+  }
+
+  if (isJson(flags)) {
+    emitJson({ ok: true, command: 'finetune evaluate', root, receiptPath, written, dryRun: !mode.apply, receipt: result.receipt });
+    return EXIT.OK;
+  }
+
+  emit([
+    result.text,
+    written
+      ? `receipt    ${receiptPath}`
+      : `receipt    nothing written; apply with: ${CLI} finetune evaluate --model ${model} --yes`,
+  ].join('\n'));
+
+  return EXIT.OK;
+}
+
 export async function finetuneImportCommand(args, flags) {
   const root = commandRoot(flags, args);
   const mode = writeMode(flags);
@@ -253,8 +317,11 @@ export async function finetuneImportCommand(args, flags) {
     `bundle     ${result.fromDir} (${result.declared} declared artefacts)`,
     `model      ${result.name}`,
     `target     ${result.targetDir}`,
+    `digest     ${result.bundleSha256}`,
+    `declared   ${result.registry.path} (${result.registry.declared ? 'in simt.json' : 'on apply'})`,
     `validated  runtime loads and answers (${result.validation.dimensions} dimensions)`,
     landed,
+    'select     set `local.embed.model` to "' + result.name + '" in simt.json, then run: ' + CLI + ' local doctor',
   ].join('\n'));
 
   return EXIT.OK;

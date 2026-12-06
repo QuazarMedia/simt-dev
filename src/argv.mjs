@@ -340,10 +340,15 @@ export const VALUE_FLAGS = new Set([
   // contract (ADR-296) - "install the requirements" without a file would have to
   // guess which pins, and a guess about the pins is a guess about what trains.
   'requirements',
-  // finetune import: the model name a validated bundle lands as. A value, because the
-  // name is the contract - it must already be declared in the adapter's registry, and
-  // a name the tool guessed would import a bundle under a name its reader never chose.
+  // finetune import: the model name a validated bundle is declared as. A value, because
+  // the name is the contract - it is recorded in the repository's manifest and is the
+  // name `local.embed.model` selects, and a name the tool guessed would declare a model
+  // its reader never chose (ADR-298).
   'name',
+  // finetune evaluate: the model the delta is measured against. A value, because the
+  // baseline is part of the claim - a delta against a different model is a different
+  // number, and defaulting it silently would make two receipts incomparable.
+  'baseline',
   // pr-body: the ref the body diffs against. A value, because the fork point is a
   // name only the author's branch knows, and the default (origin/main, then main)
   // is a guess the report states out loud rather than a question it asks.

@@ -99,9 +99,9 @@ export const CAPABILITY_DOMAINS = [
   {
     id: 'measure',
     name: 'Studio, Reviews, Benchmarks & Packs',
-    paths: ['studio', 'review', 'distill', 'local doctor', 'finetune env', 'finetune train'],
+    paths: ['studio', 'review', 'distill', 'local doctor', 'finetune env', 'finetune train', 'finetune import', 'finetune evaluate'],
     groups: ['bench', 'finetune', 'pack'],
-    when: 'Opening the local Studio dashboard (`studio`), drafting ADR-008 staged-diff reviews (`review`), measuring retrieval/rule uplift against Git history (`bench`), probing opt-in local models (`local doctor`), distilling proposals (`distill`), exporting a leak-free temporal-holdout fine-tune dataset from Git history (`finetune export`), provisioning the repo-local trainer environment from the pins the package ships (`finetune env`), driving the external trainer over that dataset and validating the bundle it produced (`finetune train`), or linting/migrating experimental rule packs (`pack`)',
+    when: 'Opening the local Studio dashboard (`studio`), drafting ADR-008 staged-diff reviews (`review`), measuring retrieval/rule uplift against Git history (`bench`), probing opt-in local models (`local doctor`), distilling proposals (`distill`), exporting a leak-free temporal-holdout fine-tune dataset from Git history (`finetune export`), provisioning the repo-local trainer environment from the pins the package ships (`finetune env`), driving the external trainer over that dataset and validating the bundle it produced (`finetune train`), landing that bundle in the repository’s own model store and declaring it by name (`finetune import`), measuring it against the bundled baseline on the holdout with the ADR-224 bar as a finding (`finetune evaluate`), or linting/migrating experimental rule packs (`pack`)',
   },
 ];
 

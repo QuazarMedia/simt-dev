@@ -71,7 +71,7 @@ export const DISPOSITIONS = [
     stability: 'experimental',
     owner: 'embed',
     consumer: 'a maintainer fine-tuning the builtin embedding on repository history',
-    note: 'export prepares and proves the split; train drives an external trainer and validates the bundle it declares (ADR-012, ADR-296); no GPU time before the leakage report clears (ADR-224)',
+    note: 'export prepares and proves the split; train drives an external trainer and validates the bundle it declares (ADR-012, ADR-296); import lands the bundle in the repository’s own store and declares it, and evaluate reports the holdout delta against ADR-224’s bar as a finding, never a switch (ADR-298); no GPU time before the leakage report clears',
     groups: ['finetune'],
   },
   {

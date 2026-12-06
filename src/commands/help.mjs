@@ -352,16 +352,27 @@ ${CLI} finetune train [--dataset <dir>] [--out <dir>] [--python <path>] [--train
                             ADR-296, ADR-297)
 ${CLI} finetune import [--name <model>] [--from <dir>] [--yes]
                             validate a trained bundle through its declaration and
-                            the runtime, then land it as a model this build serves
-                            by name (dry-run unless --yes; --name is required and
-                            must be a name the bundled-model registry declares -
-                            different bytes under a landed name are refused)
+                            the runtime, then land it in this repository's own model
+                            store and declare it in simt.json (dry-run unless --yes;
+                            --name is required, may not shadow a bundled model, and
+                            is immutable once declared - different bytes under a
+                            declared name are refused, so a clone can re-import the
+                            digest the declaration records)
+${CLI} finetune evaluate [--model <name>] [--baseline <name>] [--dataset <dir>] [--limit <n>] [--out <file>] [--yes]
+                            measure the fine-tuned model against the bundled
+                            baseline on the export's holdout, and report the recall
+                            delta with its paired bootstrap interval against the
+                            ADR-224 bar (report-only: a below-bar delta is a
+                            finding, never a change to the shipped default; the
+                            receipt records the cutoff and the leakage counts)
 finetune is experimental: export prepares and proves the split, env provisions the
                             repo-local trainer environment from the pins the package
                             ships (ADR-012, ADR-296), train drives the external
-                            trainer, import lands the validated bundle as a model this
-                            build serves by name, and no GPU time is spent on a split
-                            the leakage report has not cleared (ADR-224)
+                            trainer, import lands the validated bundle in this
+                            repository's store and declares it by name, evaluate
+                            reports the holdout delta as a finding, and no GPU time
+                            is spent on a split the leakage report has not cleared
+                            (ADR-224)
 ${CLI} pack new <name> --source <spec>
                            scaffold a versioned pack: pack.json, an unmeasured
                            bench.json, and one stack rule (dry-run unless --yes;
@@ -418,6 +429,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         to run (the default answer stays compatible)
 --root <path>           repository root (default: cwd)
 --base <ref>           pr-body / slice start: the ref to diff against or branch the slice worktree from
+--baseline <model>      finetune evaluate: the model the delta is measured against
+                        (default simt-embed-v1-int8, the bundled baseline)
                         (default: origin/main, then main; falls back to the
                         worktree diff against HEAD when neither exists)
 --cutoff <sha|date>     finetune export: the temporal split point - a commit sha,

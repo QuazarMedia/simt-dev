@@ -67,6 +67,14 @@ export const DISPOSITIONS = [
     groups: ['bench'],
   },
   {
+    id: 'finetune',
+    stability: 'experimental',
+    owner: 'embed',
+    consumer: 'a maintainer fine-tuning the builtin embedding on repository history',
+    note: 'data, orchestration and validation only; training runs external (ADR-012) and the temporal split is proven leak-free before any GPU time (ADR-224)',
+    groups: ['finetune'],
+  },
+  {
     id: 'pack',
     stability: 'experimental',
     owner: 'packs',

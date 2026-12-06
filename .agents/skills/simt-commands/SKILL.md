@@ -13,7 +13,7 @@ description: "Complete command, MCP tool, prompt, and resource reference for sim
 
 ### Mutating commands (require `--yes` to write)
 
-`agent-hooks install`, `agents install`, `bench export|mine|probes|run`, `conf set|unset`, `decide new`, `docs commands`, `doctor`, `hooks install|run`, `ignore`, `init`, `knowledge build`, `lease`, `lessons review`, `mcp install`, `pack migrate|new|publish`, `plan add|archive|done|new`, `plugin`, `rules decisions`, `skills compile|install`, `slice abandon|block|finish|gc|handoff|resume|start|sync`, `sync`, `undo`, `verify run`, `work setup`, `workspace install|share|upgrade`
+`agent-hooks install`, `agents install`, `bench export|mine|probes|run`, `conf set|unset`, `decide new`, `docs commands`, `doctor`, `finetune export`, `hooks install|run`, `ignore`, `init`, `knowledge build`, `lease`, `lessons review`, `mcp install`, `pack migrate|new|publish`, `plan add|archive|done|new`, `plugin`, `rules decisions`, `skills compile|install`, `slice abandon|block|finish|gc|handoff|resume|start|sync`, `sync`, `undo`, `verify run`, `work setup`, `workspace install|share|upgrade`
 
 Every other command below is read-only and safe to run without `--yes`.
 
@@ -190,6 +190,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt bench report`: summarise the runs recorded in the vault
 - `simt bench run --yes`: run agents against the mined tasks
 - `simt bench world`: run the seeded world model and ask the oracle what the effects should be
+- `simt finetune export --yes`: mine commit-to-file pairs into a leak-free temporal-holdout fine-tune dataset
 - `simt pack lint` [experimental]: lint a rule pack in the working directory
 - `simt pack migrate --yes` [experimental]: move a pinned pack onto local profiles byte for byte, keeping the pin auditable
 - `simt pack new --yes` [experimental]: scaffold a rule pack

@@ -332,6 +332,10 @@ export const IMPLEMENTED = {
   // A bare command: the code is a positional, so there is no
   // group and no default subcommand to resolve.
   explain: async () => (await import('./explain.mjs')).explainCommand,
+  // A two-word path whose first word is a new group, not yet a registered default: the pair
+  // is looked up in this registry, so `finetune export` dispatches while `finetune` alone
+  // stays the usage error it should be until a read subcommand earns the default.
+  'finetune export': async () => (await import('./finetune.mjs')).finetuneExportCommand,
   // A bare command: restoring the last journaled set needs no
   // subcommand, so there is no group and no default to resolve.
   undo: async () => (await import('./undo.mjs')).undoCommand,

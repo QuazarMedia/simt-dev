@@ -51,13 +51,28 @@ export async function describeBuiltinEncoder(model) {
     loadCause = 'adapter';
     return null;
   }
-  if (adapter.MODEL_NAME && model && adapter.MODEL_NAME !== model) {
-    loadError = `unknown builtin model "${model}"; this build bundles "${adapter.MODEL_NAME}"`;
-    loadCause = 'unknown-model';
-    return null;
+  let dir = adapter.MODEL_DIR;
+  if (model) {
+    // The registry is the build's answer to "what does this bundle": a name it does
+    // not carry is refused by name, never answered with the default model's vectors.
+    // An adapter without a registry keeps the single-model comparison.
+    const registry = adapter.MODELS ?? null;
+    if (registry) {
+      const entry = registry[model];
+      if (!entry) {
+        const bundled = Object.keys(registry).map((name) => `"${name}"`).join(', ');
+        loadError = `unknown builtin model "${model}"; this build bundles ${bundled}`;
+        loadCause = 'unknown-model';
+        return null;
+      }
+      dir = entry.dir;
+    } else if (adapter.MODEL_NAME && adapter.MODEL_NAME !== model) {
+      loadError = `unknown builtin model "${model}"; this build bundles "${adapter.MODEL_NAME}"`;
+      loadCause = 'unknown-model';
+      return null;
+    }
   }
   try {
-    const dir = adapter.MODEL_DIR;
     const policy = await adapter.describeModel(dir);
     return { adapter, dir, policy, key: JSON.stringify([dir, policy]) };
   } catch (err) {
@@ -134,8 +149,9 @@ async function runWithBuiltin(descriptor, run) {
 }
 
 /**
- * @param {string} model Model name; it must be the one the adapter bundles, or the call
- *   is refused rather than stamped onto vectors that came from a different model.
+ * @param {string} model Model name; resolved through the adapter's model registry, and
+ *   refused by name when the registry does not carry it, rather than stamped onto
+ *   vectors that came from a different model.
  * @param {string} text Text to embed.
  * @returns {Promise<Float32Array|null>} Normalized vector, or null if unavailable.
  */
@@ -146,7 +162,7 @@ export async function embedBuiltin(model, text, descriptor = undefined) {
 }
 
 /**
- * @param {string} model Model name; compared with the adapter's MODEL_NAME.
+ * @param {string} model Model name; resolved through the adapter's model registry.
  * @param {string[]} texts Array of texts to embed.
  * @returns {Promise<Float32Array[]|null>} Vectors in input order (empty strings yield
  *   zero vectors), or null when the adapter or model is unavailable.
@@ -160,7 +176,7 @@ export async function embedBuiltinBatch(model, texts, descriptor = undefined) {
  * Whether the builtin channel can answer, and why not when it cannot. Runs one
  * real inference so an adapter that loads but cannot run is not reported ready.
  *
- * @param {string} model Model name; compared with the adapter's MODEL_NAME.
+ * @param {string} model Model name; resolved through the adapter's model registry.
  * @returns {Promise<{ok: boolean, model: string, dimensions: number|null, error: string|null, cause: string|null}>}
  */
 export async function probeBuiltinEmbed(model) {

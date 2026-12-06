@@ -1,4 +1,4 @@
-// The @simt-dev/embed adapter: ships the INT8 embedding model and a minimal
+// The @simt-dev/embed adapter: ships the INT8 embedding models and a minimal
 // inference runtime. Installing this package alongside simt-dev makes builtin
 // embed mode available. Without it, embed-builtin.mjs returns null vectors.
 
@@ -7,8 +7,18 @@ import { fileURLToPath } from 'node:url';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-export const MODEL_DIR = join(PACKAGE_ROOT, 'models', 'simt-embed-v1-int8');
+// The models this build bundles, and the only names it answers to: a name the
+// registry does not carry is refused, never answered with another model's vectors
+// (ADR-292, ADR-295). `finetune import` lands a bundle at the dir its entry names.
+export const MODELS = Object.freeze({
+  'simt-embed-v1-int8': Object.freeze({ dir: join(PACKAGE_ROOT, 'models', 'simt-embed-v1-int8') }),
+  'simt-embed-ft-v1-int8': Object.freeze({ dir: join(PACKAGE_ROOT, 'models', 'simt-embed-ft-v1-int8') }),
+});
+
+// The default model: what an unspecified name resolves to. MODEL_DIR and MODEL_NAME
+// stay exported for callers that serve exactly one model.
 export const MODEL_NAME = 'simt-embed-v1-int8';
+export const MODEL_DIR = MODELS[MODEL_NAME].dir;
 
 export { createTokenizer } from './tokenizer.mjs';
 export { createEmbedder } from './inference.mjs';

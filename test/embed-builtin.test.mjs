@@ -176,6 +176,92 @@ describe('embedBuiltin: unavailable adapter', () => {
   });
 });
 
+describe('embedBuiltin: model registry', () => {
+  // Two registered names, two model directories: the name decides which directory is
+  // described and loaded, so vectors from one model can never be stamped as the other's.
+  async function stageModelDir(dir, hiddenSize) {
+    await mkdir(join(dir, 'onnx'), { recursive: true });
+    await writeFile(join(dir, 'config.json'), `{"hidden_size":${hiddenSize}}`);
+    await writeFile(join(dir, 'tokenizer.json'), '{"truncation":{"max_length":128}}');
+    await writeFile(join(dir, 'tokenizer_config.json'), '{}');
+    await writeFile(join(dir, 'onnx/model_int8.onnx'), `weights-${hiddenSize}`);
+  }
+
+  it('resolves each registered name to its own directory', async () => {
+    const dirA = await tempDir('embed-registry-a-');
+    const dirB = await tempDir('embed-registry-b-');
+    await stageModelDir(dirA, 2);
+    await stageModelDir(dirB, 3);
+    await setBuiltinAdapterLoader(async () => ({
+      MODELS: { 'model-a': { dir: dirA }, 'model-b': { dir: dirB } },
+      describeModel,
+      createTokenizer: () => ({ maxLength: 128 }),
+      createEmbedder: async (dir) => {
+        const vector = () => (dir === dirA ? new Float32Array([1, 0]) : new Float32Array([0, 1, 0]));
+        return { embed: vector, embedBatch: async (inputs) => inputs.map(vector), release: async () => {} };
+      },
+    }));
+    try {
+      const probeA = await probeBuiltinEmbed('model-a');
+      assert.equal(probeA.ok, true);
+      assert.equal(probeA.dimensions, 2);
+      assert.deepEqual(await embedBuiltin('model-a', 'alpha'), new Float32Array([1, 0]));
+      const probeB = await probeBuiltinEmbed('model-b');
+      assert.equal(probeB.ok, true);
+      assert.equal(probeB.dimensions, 3);
+      assert.deepEqual(await embedBuiltin('model-b', 'alpha'), new Float32Array([0, 1, 0]));
+      // The single-slot session cache must not serve one model's vectors to the other.
+      assert.deepEqual(await embedBuiltin('model-a', 'beta'), new Float32Array([1, 0]));
+    } finally {
+      await setBuiltinAdapterLoader(null);
+    }
+  });
+
+  it('refuses a name the registry does not carry, listing every bundled name', async () => {
+    const dirA = await tempDir('embed-registry-refuse-a-');
+    await stageModelDir(dirA, 2);
+    await setBuiltinAdapterLoader(async () => ({
+      MODELS: { 'model-a': { dir: dirA }, 'model-b': { dir: await tempDir('embed-registry-refuse-b-') } },
+      describeModel,
+      createTokenizer: () => ({ maxLength: 128 }),
+      createEmbedder: async () => ({ embed: async () => new Float32Array([1, 0]), release: async () => {} }),
+    }));
+    try {
+      const refused = await probeBuiltinEmbed('model-c');
+      assert.equal(refused.ok, false);
+      assert.equal(refused.cause, 'unknown-model');
+      assert.match(refused.error, /unknown builtin model "model-c"/);
+      assert.match(refused.error, /"model-a"/);
+      assert.match(refused.error, /"model-b"/);
+      // A refused name must not poison a registered one.
+      const carried = await probeBuiltinEmbed('model-a');
+      assert.equal(carried.ok, true);
+    } finally {
+      await setBuiltinAdapterLoader(null);
+    }
+  });
+
+  it('an adapter without a registry keeps the single-model comparison', async () => {
+    const dir = await tempDir('embed-registry-legacy-');
+    await stageModelDir(dir, 2);
+    await setBuiltinAdapterLoader(async () => ({
+      MODEL_NAME: 'legacy-model', MODEL_DIR: dir,
+      describeModel,
+      createTokenizer: () => ({ maxLength: 128 }),
+      createEmbedder: async () => ({ embed: async () => new Float32Array([1, 0]), release: async () => {} }),
+    }));
+    try {
+      const ok = await probeBuiltinEmbed('legacy-model');
+      assert.equal(ok.ok, true);
+      const refused = await probeBuiltinEmbed('some-other-model');
+      assert.equal(refused.ok, false);
+      assert.match(refused.error, /unknown builtin model "some-other-model"; this build bundles "legacy-model"/);
+    } finally {
+      await setBuiltinAdapterLoader(null);
+    }
+  });
+});
+
 describe('index: builtin availability', () => {
   it('rebuilds under the same name when tokenizer or model bytes change', async () => {
     const root = await stageRepo({ local: { embed: { model: MODEL } } });

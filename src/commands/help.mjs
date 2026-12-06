@@ -344,9 +344,17 @@ ${CLI} finetune train [--dataset <dir>] [--out <dir>] [--python <path>] [--train
                             (dry-run unless --yes; the trainer is a
                             checkout-channel script invoked, never imported -
                             ADR-296)
+${CLI} finetune import [--name <model>] [--from <dir>] [--yes]
+                            validate a trained bundle through its declaration and
+                            the runtime, then land it as a model this build serves
+                            by name (dry-run unless --yes; --name is required and
+                            must be a name the bundled-model registry declares -
+                            different bytes under a landed name are refused)
 finetune is experimental: export prepares and proves the split, train drives the
-                            external trainer (ADR-012, ADR-296), and no GPU time is
-                            spent on a split the leakage report has not cleared (ADR-224)
+                            external trainer (ADR-012, ADR-296), import lands the
+                            validated bundle as a model this build serves by name,
+                            and no GPU time is spent on a split the leakage report
+                            has not cleared (ADR-224)
 ${CLI} pack new <name> --source <spec>
                            scaffold a versioned pack: pack.json, an unmeasured
                            bench.json, and one stack rule (dry-run unless --yes;
@@ -419,6 +427,10 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         trainer environment (default: python3)
 --trainer <path>        finetune train: the trainer script to spawn (default:
                         packages/embed/train/train.py in a source checkout)
+--name <model>          finetune import: the name the bundle lands as (required;
+                        it must be a name the bundled-model registry declares,
+                        and landing different bytes under a landed name is
+                        refused)
 --ci <mode>             init: auto attaches to a repo that already runs Actions,
                         github writes the workflow there on request, none and
                         external write nothing (external prints the gate contract)
@@ -456,7 +468,9 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         was kept or cut, with its section's value
 --all                   ignore a cap: every ruling of a record, or the skills budget
 --variant <id>          which body of a multi-variant skill to use
---from <repo/path>      install from a declared source by name
+--from <repo/path>      install from a declared source by name;
+                        finetune import: the trained bundle directory to
+                        validate and land (default: where finetune train writes)
 --list                  print the MCP tool surface without reading stdin (mcp)
 --as-of <YYYY-MM-DD>    knowledge why: the date the question is about
 --known-at <YYYY-MM-DD>  knowledge why: what was known when (both dates, or neither)

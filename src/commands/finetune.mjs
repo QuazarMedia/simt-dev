@@ -15,6 +15,7 @@ import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.m
 import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { DEFAULT_OUT_DIR, exportFinetuneDataset } from '../finetune/dataset.mjs';
+import { importFinetuneBundle } from '../finetune/import.mjs';
 import { runFinetuneTrain } from '../finetune/train.mjs';
 
 export async function finetuneExportCommand(args, flags) {
@@ -146,6 +147,56 @@ export async function finetuneTrainCommand(args, flags) {
     `trainer    ${result.python} ${result.trainer}`,
     `out        ${result.outDir}`,
     applied,
+  ].join('\n'));
+
+  return EXIT.OK;
+}
+
+export async function finetuneImportCommand(args, flags) {
+  const root = commandRoot(flags, args);
+  const mode = writeMode(flags);
+
+  let result;
+  try {
+    result = await importFinetuneBundle({
+      root,
+      fromDir: flags.from,
+      name: flags.name,
+      apply: mode.apply,
+    });
+  } catch (error) {
+    // The bundle's own failures surface as {ok:false}; anything that throws here is the
+    // command's plumbing, and the remedy is the command with its declaration argument.
+    return fail(
+      String(error?.message ?? error),
+      EXIT.USAGE,
+      `run: ${CLI} finetune import --name <model> [--from <dir>] --yes`,
+    );
+  }
+
+  if (!result.ok) {
+    return fail(result.error, result.kind === 'usage' ? EXIT.USAGE : EXIT.RUN, result.remedy);
+  }
+
+  if (isJson(flags)) {
+    emitJson(result);
+    return EXIT.OK;
+  }
+
+  const landed = result.alreadyPresent
+    ? `already    ${result.targetDir} holds this bundle; nothing to import`
+    : result.written
+      ? `landed     ${result.name} -> ${result.targetDir} (${result.artifacts.length} inference artefacts)`
+      : `dry-run    nothing copied; apply with: ${CLI} finetune import --yes`;
+
+  emit([
+    `finetune import`,
+    `root       ${root}`,
+    `bundle     ${result.fromDir} (${result.declared} declared artefacts)`,
+    `model      ${result.name}`,
+    `target     ${result.targetDir}`,
+    `validated  runtime loads and answers (${result.validation.dimensions} dimensions)`,
+    landed,
   ].join('\n'));
 
   return EXIT.OK;

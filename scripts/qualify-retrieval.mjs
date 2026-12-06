@@ -36,7 +36,7 @@ import {
 import {
   V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, retrievalArmFeatures, runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
-import { configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder } from './qualify-dense.mjs';
+import { DEFAULT_EMBED_MODEL, configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder } from './qualify-dense.mjs';
 import { hookEvaluation, scaleEvaluation } from './qualify-scale.mjs';
 
 const fixtureCommit = ['-c', 'gc.auto=0', '-c', 'commit.gpgsign=false', '-c', 'user.name=Retrieval Qualification',
@@ -151,14 +151,14 @@ async function addCommitHistory(root, commits = []) {
   }
 }
 
-export async function buildQualificationIndex(root, embed) {
-  if (embed) await configureQualificationEmbedding(root);
+export async function buildQualificationIndex(root, embed, model = DEFAULT_EMBED_MODEL) {
+  if (embed) await configureQualificationEmbedding(root, model);
   const result = await reindex(root, { fielded: true, embed });
   if (embed) {
     if (!['embedded', 'cached'].includes(result.embedState)) {
       throw new Error(`dense qualification index build ${result.embedState}: ${result.embedError ?? root}`);
     }
-    denseIndexReceipt(root);
+    denseIndexReceipt(root, model);
   }
 }
 
@@ -189,7 +189,7 @@ export async function saveQualificationIndex(root, dest) {
   }
 }
 
-async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { needsEmbed = false } = {}) {
+async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { needsEmbed = false, embedModel = DEFAULT_EMBED_MODEL } = {}) {
   const unique = [...new Set(bases.filter(Boolean))].sort();
   const missing = unique.filter((sha) => !existsSync(join(simtCacheDir, sha, '.done')));
   if (!missing.length) return new Set(unique);
@@ -216,11 +216,12 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { 
     import { git } from ${JSON.stringify(gitUrl)};
     const [workerDir, cacheDir, workerIdx, ...shas] = process.argv.slice(1);
     const embed = process.env.SIMT_PREINDEX_EMBED === '1';
+    const model = process.env.SIMT_PREINDEX_EMBED_MODEL;
     for (let i = 0; i < shas.length; i += 1) {
       const sha = shas[i];
       await git(workerDir, ['checkout', '-q', '-f', '--detach', sha]);
       await rm(join(workerDir, '.simt'), { recursive: true, force: true });
-      await buildQualificationIndex(workerDir, embed);
+      await buildQualificationIndex(workerDir, embed, model);
       await saveQualificationIndex(workerDir, join(cacheDir, sha));
       if ((i + 1) % 5 === 0 || i + 1 === shas.length) {
         process.stderr.write(\`preindex w\${workerIdx}: \${i + 1}/\${shas.length} (\${sha.slice(0, 8)})\\n\`);
@@ -235,7 +236,7 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { 
       const child = execFile(
         process.execPath,
         ['--input-type=module', '-e', workerScript, worker, simtCacheDir, String(idx), ...buckets[idx]],
-        { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, SIMT_PREINDEX_EMBED: needsEmbed ? '1' : '0' } },
+        { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, SIMT_PREINDEX_EMBED: needsEmbed ? '1' : '0', SIMT_PREINDEX_EMBED_MODEL: embedModel } },
         (err) => (err ? rejectDone(err) : resolveDone()),
       );
       child.stderr?.pipe(process.stderr);
@@ -247,7 +248,7 @@ async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { 
 }
 
 async function parallelShardEvaluation({
-  baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed,
+  baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed, embedModel,
 }) {
   const workerCount = Math.min(Math.max(1, cpus().length - 2), 8, corpus.tasks.length);
   const byBase = new Map();
@@ -289,7 +290,7 @@ async function parallelShardEvaluation({
       await stage(fixtureTemplate, files);
       await addCochangeHistory(fixtureTemplate, cochanges);
       if (commits.length) await addCommitHistory(fixtureTemplate, commits);
-      await buildQualificationIndex(fixtureTemplate, needsEmbed);
+      await buildQualificationIndex(fixtureTemplate, needsEmbed, embedModel);
     }
     const settled = await Promise.allSettled(activeBuckets.map(async (bucket, idx) => {
       const wDir = workerDirs[idx];
@@ -306,6 +307,7 @@ async function parallelShardEvaluation({
         scriptPath, baselinePath, wDir, workerMode,
         '--suite', suite,
         '--arms', selected.join(','),
+        '--embed-model', embedModel,
         '--task-ids-file', idsFile,
         '--observations-out', obsFile,
         ...(corpusRepo ? ['--corpus-repo', corpusRepo, '--corpus-manifest', corpusManifest] : []),
@@ -338,7 +340,7 @@ async function parallelShardEvaluation({
 }
 
 async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
-  selected, suite = 'v2', corpusRepo = null, corpusManifest = null, mode = 'quality', observationsOut = null, receipts,
+  selected, suite = 'v2', corpusRepo = null, corpusManifest = null, mode = 'quality', observationsOut = null, receipts, embedModel = DEFAULT_EMBED_MODEL,
 } = {}) {
   const isV4Suite = suite === 'v4' || suite === 'v5';
   const needsEmbed = selected?.some((arm) => hasDense(retrievalArmFeatures(isV4Suite ? suite : 'v2', arm))) ?? false;
@@ -348,11 +350,11 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
     corpus: receipts.corpus, evaluator: receipts.evaluator, fielded: true, encoder,
   }));
   const preindexedBases = corpus.tasks.some(({ base }) => base) && isV4Suite
-    ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed })
+    ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed, embedModel })
     : new Set();
   if (!observationsOut && isV4Suite && corpus.tasks.length >= 64) {
     return parallelShardEvaluation({
-      baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed,
+      baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed, embedModel,
     });
   }
   const before = join(directory, 'fixture-baseline');
@@ -380,7 +382,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
     }
     await Promise.all([
       ...(needsLegacyCheckout ? [baseline.reindex(before)] : []),
-      ...(fixtureReady ? [] : [buildQualificationIndex(after, needsEmbed)]),
+      ...(fixtureReady ? [] : [buildQualificationIndex(after, needsEmbed, embedModel)]),
     ]);
   }
 
@@ -419,7 +421,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
 
   function graphFor(root, embed) {
     if (!graphs.has(embed)) {
-      if (embed) indexReceipts.set(root, denseIndexReceipt(root));
+      if (embed) indexReceipts.set(root, denseIndexReceipt(root, embedModel));
       graphs.set(embed, loadLiveGraph(root, {
         fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true, embed,
       }));
@@ -446,11 +448,11 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
             await rm(join(targetSimt, '.done'), { force: true });
             cachedBases.add(task.base);
           } else {
-            await buildQualificationIndex(lexicalAfter, needsEmbed);
+            await buildQualificationIndex(lexicalAfter, needsEmbed, embedModel);
             await saveQualificationIndex(lexicalAfter, cachedSimt);
             cachedBases.add(task.base);
           }
-          if (needsEmbed) await configureQualificationEmbedding(lexicalAfter);
+          if (needsEmbed) await configureQualificationEmbedding(lexicalAfter, embedModel);
           graphs.clear();
           compositeInputs.clear();
           indexReceipts.clear();
@@ -672,6 +674,7 @@ async function main(argv) {
   let armsArg = null;
   let taskIdsFile = null;
   let observationsOut = null;
+  let embedModel = DEFAULT_EMBED_MODEL;
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--suite' && argv[i + 1]) {
@@ -705,13 +708,18 @@ async function main(argv) {
     } else if (argv[i] === '--observations-out' && argv[i + 1]) {
       observationsOut = resolve(argv[i + 1]);
       i += 1;
+    } else if (argv[i] === '--embed-model' && argv[i + 1]) {
+      embedModel = argv[i + 1];
+      i += 1;
+    } else if (argv[i].startsWith('--embed-model=')) {
+      embedModel = argv[i].slice('--embed-model='.length);
     } else {
       positional.push(argv[i]);
     }
   }
   const [baselinePath, directory, mode = 'all'] = positional;
   if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4', 'v5'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>]');
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--embed-model <name>]');
   }
   if (corpusManifest && (!corpusRepo || (suite !== 'v4' && suite !== 'v5'))) {
     throw new Error('--corpus-manifest requires --corpus-repo and a v4 or v5 suite');
@@ -815,10 +823,10 @@ async function main(argv) {
       corpus: corpusDigest,
       evaluator: basis.evaluator,
       encoder: selected?.some((arm) => hasDense(retrievalArmFeatures(isV4OrV5 ? suite : 'v2', arm)))
-        ? await qualificationEncoder() : null,
+        ? await qualificationEncoder(embedModel) : null,
     };
     const report = await corpusEvaluation(baseline, baselineRoot, output, corpus, {
-      selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts,
+      selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts, embedModel,
     });
     if (!observationsOut) {
       await writeFile(join(output, 'quality.json'),

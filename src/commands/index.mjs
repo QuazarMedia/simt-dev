@@ -337,6 +337,7 @@ export const IMPLEMENTED = {
   // stays the usage error it should be until a read subcommand earns the default.
   'finetune export': async () => (await import('./finetune.mjs')).finetuneExportCommand,
   'finetune train': async () => (await import('./finetune.mjs')).finetuneTrainCommand,
+  'finetune import': async () => (await import('./finetune.mjs')).finetuneImportCommand,
   // A bare command: restoring the last journaled set needs no
   // subcommand, so there is no group and no default to resolve.
   undo: async () => (await import('./undo.mjs')).undoCommand,

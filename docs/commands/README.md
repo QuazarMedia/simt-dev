@@ -22,6 +22,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [doctor](doctor.md) | 1 |
 | [evidence](evidence.md) | 3 |
 | [explain](explain.md) | 1 |
+| [finetune](finetune.md) | 1 |
 | [gate](gate.md) | 1 |
 | [graph](graph.md) | 1 |
 | [harness](harness.md) | 2 |
@@ -142,6 +143,9 @@ simt evidence validate --input <file>                                           
 
 # explain
 simt explain <CODE>                                                                                                                             # what one check finding code means, and how to fix it
+
+# finetune
+simt finetune export [--cutoff <sha|date>] [--out <dir>] [--limit <n>] [--yes]                                                                  # mine commit-to-file pairs into a leak-free temporal-holdout fine-tune dataset
 
 # gate
 simt gate --changed [--precise | --conservative]                                                                                                # the tests a change reaches over the import closure, and only those

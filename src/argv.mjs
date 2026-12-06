@@ -315,6 +315,11 @@ export const VALUE_FLAGS = new Set([
   // a source is bytes nobody can obtain again - and a source nobody can act on
   // is refused by lint rather than blessed.
   'source',
+  // finetune export: the temporal cutoff a commit sha, a unix timestamp or a date. A value,
+  // not a switch, because "split the history" without a point would have to guess where the
+  // past ends - and a guess about the cutoff is a guess about which side of the leakage
+  // boundary every pair lands on.
+  'cutoff',
   // plugin: where the generated package lands. A value rather than a boolean because
   // "generate a package" with no destination would have to guess, and a guess about where
   // a directory tree goes is the one failure that leaves files behind.

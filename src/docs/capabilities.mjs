@@ -100,8 +100,8 @@ export const CAPABILITY_DOMAINS = [
     id: 'measure',
     name: 'Studio, Reviews, Benchmarks & Packs',
     paths: ['studio', 'review', 'distill', 'local doctor'],
-    groups: ['bench', 'pack'],
-    when: 'Opening the local Studio dashboard (`studio`), drafting ADR-008 staged-diff reviews (`review`), measuring retrieval/rule uplift against Git history (`bench`), probing opt-in local models (`local doctor`), distilling proposals (`distill`), or linting/migrating experimental rule packs (`pack`)',
+    groups: ['bench', 'finetune', 'pack'],
+    when: 'Opening the local Studio dashboard (`studio`), drafting ADR-008 staged-diff reviews (`review`), measuring retrieval/rule uplift against Git history (`bench`), probing opt-in local models (`local doctor`), distilling proposals (`distill`), exporting a leak-free temporal-holdout fine-tune dataset from Git history (`finetune export`), or linting/migrating experimental rule packs (`pack`)',
   },
 ];
 

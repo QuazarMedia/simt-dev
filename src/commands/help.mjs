@@ -331,6 +331,16 @@ ${CLI} bench import <file> [--yes]
                             the task descriptors and hidden patches into the
                             repository's vault (dry-run unless --yes; --root
                             selects the repository)
+${CLI} finetune export [--cutoff <sha|date>] [--out <dir>] [--limit <n>] [--yes]
+                            mine commit-to-file pairs from git history into a
+                            leak-free temporal-holdout fine-tune dataset
+                            (dry-run unless --yes; train is the past at the
+                            cutoff, eval the future, and the leakage report
+                            proves no pair crosses - the frozen bench panel is
+                            partitioned leaked/clean by the same cutoff)
+finetune is experimental: it prepares training data only; the trainer is external
+                            (ADR-012), and no GPU time is spent on a split the
+                            leakage report has not cleared (ADR-224)
 ${CLI} pack new <name> --source <spec>
                            scaffold a versioned pack: pack.json, an unmeasured
                            bench.json, and one stack rule (dry-run unless --yes;
@@ -389,7 +399,13 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --base <ref>           pr-body / slice start: the ref to diff against or branch the slice worktree from
                         (default: origin/main, then main; falls back to the
                         worktree diff against HEAD when neither exists)
---out <path>            plugin: where the generated package lands (required)
+--cutoff <sha|date>     finetune export: the temporal split point - a commit sha,
+                        a unix timestamp, or a date; the past at the cutoff
+                        trains, the future evaluates (default: the corpus freeze
+                        point, else the median author date of the history)
+--out <path>            plugin: where the generated package lands (required);
+                        finetune export: where the dataset lands (default
+                        .simt/local/finetune)
 --ci <mode>             init: auto attaches to a repo that already runs Actions,
                         github writes the workflow there on request, none and
                         external write nothing (external prints the gate contract)
@@ -444,7 +460,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         requires, e.g. jurisdiction=DE,product=acme
 --refs <ids>            knowledge impact: the changed claim or artifact ids, comma separated
 --weights <k=n,...>     knowledge debt: the scoring weights, e.g. obligations=3,effort=1
---limit <n>             knowledge why: how many nodes one page carries (1..100)
+--limit <n>             knowledge why: how many nodes one page carries (1..100);
+                        finetune export: how many commits the walk collects
 --page <n>              knowledge why: which page of those nodes to read
 --claims <file>         knowledge why: the document of {claims, edges, artifacts}
 --input <file>          verify plan/status: the document of obligations and

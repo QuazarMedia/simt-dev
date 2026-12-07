@@ -59,6 +59,7 @@ test('a template that cannot be ready, parsed or read is refused with its own re
     [{ section: { depth: 9 } }, /section.depth must be from 1 to 6/],
     [{ columns: { state: ['bad|header'] } }, /a header containing a pipe or a newline/],
     [{ id: { pattern: '(' } }, /id.pattern is not a valid pattern/],
+    [{ directories: [{ kind: 'plans', path: 'docs/plans', naming: 'weekly' }] }, /naming must be/],
   ];
   for (const [plans, expected] of cases) {
     const { error } = await loadFormat(await rootWith(plans));
@@ -117,6 +118,9 @@ test('readState enforces word boundaries so prefixes never match unrelated words
 
 test('the delivered tracker carries files and priority columns and a blocked role', async () => {
   const { format } = await loadFormat(await rootWith());
+  const research = format.directories.find((dir) => dir.kind === 'research');
+  assert.equal(research.naming, 'date');
+  assert.equal(format.directories.find((dir) => dir.kind === 'plans').naming, 'number');
   assert.ok(format.filesHeaders.includes('files'));
   assert.ok(format.priorityHeaders.includes('priority'));
   assert.equal(format.blockedWrite, 'Blocked');

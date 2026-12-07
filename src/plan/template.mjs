@@ -140,13 +140,18 @@ function compileDirectories(source, value, root) {
     if (!path) return bad(source, `${where}.path must be a directory inside the repository`);
     const word = entry.word == null ? singular(entry.kind) : String(entry.word).toLowerCase();
     if (!/^[a-z][a-z0-9-]*$/.test(word)) return bad(source, `${where}.word must be a lower-case word`);
+    // How a new document in this directory is named: a sequence number, or the day
+    // it was written. It is the directory's own choice because it belongs to the
+    // repository's filing habit, not to a word the engine knows.
+    const naming = entry.naming == null ? 'number' : String(entry.naming);
+    if (naming !== 'number' && naming !== 'date') return bad(source, `${where}.naming must be number or date`);
     if (kinds.has(entry.kind)) return bad(source, `kind ${entry.kind} is listed twice`);
     if (words.has(word)) return bad(source, `word ${word} is listed twice`);
     if (paths.has(path)) return bad(source, `path ${path} is listed twice`);
     kinds.add(entry.kind);
     words.add(word);
     paths.add(path);
-    directories.push({ kind: entry.kind, word, path });
+    directories.push({ kind: entry.kind, word, path, naming });
   }
   return { directories };
 }

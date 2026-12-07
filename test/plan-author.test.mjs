@@ -107,6 +107,27 @@ test('planNew respects custom repository templates and kind selection (PS07)', a
   assert.match(body, /\| R01 \|/);
 });
 
+test('a directory named by date files a research document under the day, not a sequence number', async () => {
+  const root = await repo();
+  const at = Date.parse('2026-12-07T10:00:00Z');
+  const first = await planNew(root, 'Retrieval Notes', { kind: 'research', dryRun: false, at });
+  assert.equal(first.created, true, first.error);
+  assert.equal(first.path, 'docs/research/2026-12-07-retrieval-notes.md');
+  assert.equal(first.number, null);
+  assert.equal(first.date, '2026-12-07');
+  const body = await readFile(join(root, first.path), 'utf8');
+  assert.match(body, /^# Research 2026-12-07 — Retrieval Notes/);
+
+  // The date is the identity, so a second document that day takes a suffix.
+  const second = await planNew(root, 'Retrieval Notes', { kind: 'research', dryRun: false, at });
+  assert.equal(second.path, 'docs/research/2026-12-07-retrieval-notes-2.md');
+
+  // The same repository still numbers a plan document.
+  const plan = await planNew(root, 'Cache Layer', { dryRun: false, at });
+  assert.equal(plan.path, 'docs/plans/0001-cache-layer.md');
+  assert.equal(plan.number, '0001');
+});
+
 test('planAdd preserves column order, rejects duplicates/bad IDs/unknown deps, updates waves, and handles concurrent writes (PS07)', async () => {
   const root = await repo({
     'docs/plans/0001-work.md': `# Work

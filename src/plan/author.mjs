@@ -69,7 +69,7 @@ async function maxDocNumber(dirPath) {
   return max;
 }
 
-function renderPlanSkeleton({ number, title, dir, format, lanes }) {
+function renderPlanSkeleton({ label, title, dir, format, lanes }) {
   const wordTitle = capitalize(dir.word || dir.kind || 'Plan');
   const readyWrite = format.canonical(format.ready) ?? 'Queued';
   const id = initialSliceId(format);
@@ -97,7 +97,7 @@ function renderPlanSkeleton({ number, title, dir, format, lanes }) {
   }
 
   const lines = [
-    `# ${wordTitle} ${number} — ${title}`,
+    `# ${wordTitle} ${label} — ${title}`,
     '',
     `Status: **${readyWrite.toLowerCase()}**`,
     '',
@@ -133,7 +133,7 @@ function renderPlanSkeleton({ number, title, dir, format, lanes }) {
 export async function planNew(
   root,
   title,
-  { kind = null, template = null, lanes = null, dryRun = true } = {},
+  { kind = null, template = null, lanes = null, dryRun = true, at = Date.now() } = {},
 ) {
   const cleanTitle = String(title ?? '').trim();
   if (!cleanTitle) {
@@ -160,17 +160,27 @@ export async function planNew(
     ? String(lanes).split(',').map((s) => s.trim()).filter(Boolean)
     : [];
   const dirAbs = join(root, dir.path);
-  const currentMax = await maxDocNumber(dirAbs);
   const slug = slugify(cleanTitle);
+  // A directory named by date does not allocate a sequence number: the day the
+  // document was written is its identity, so a second one that day takes a suffix
+  // rather than a number no reader could have predicted.
+  const dated = dir.naming === 'date';
+  const day = new Date(at).toISOString().slice(0, 10);
+  const currentMax = dated ? 0 : await maxDocNumber(dirAbs);
+  const labelAt = (attempt) => (dated ? day : String(currentMax + 1 + attempt).padStart(4, '0'));
+  // The day stays the leading token, so the directory still files by date; the
+  // disambiguation a second document needs goes on the end, where a reader expects it.
+  const suffixAt = (attempt) => (dated && attempt > 0 ? `-${attempt + 1}` : '');
+  const identity = (label) => (dated ? { number: null, date: day } : { number: label, date: null });
 
   if (dryRun) {
-    const number = String(currentMax + 1).padStart(4, '0');
-    const file = join(dirAbs, `${number}-${slug}.md`);
+    const label = labelAt(0);
+    const file = join(dirAbs, `${label}-${slug}${suffixAt(0)}.md`);
     if (!within(root, file).ok) {
       return { root, error: `target path escapes repository: ${file}`, remedy: `check plans.directories in simt.json` };
     }
     const relPath = relative(root, file).split(sep).join('/');
-    const text = renderPlanSkeleton({ number, title: cleanTitle, dir, format, lanes: laneList });
+    const text = renderPlanSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList });
     const kindOpt = kind ? ` --kind ${JSON.stringify(dir.kind)}` : '';
     const tplOpt = template ? ` --template ${JSON.stringify(template)}` : '';
     const lanesOpt = laneList.length > 0 ? ` --lanes ${JSON.stringify(laneList.join(','))}` : '';
@@ -178,7 +188,7 @@ export async function planNew(
       root,
       kind: dir.kind,
       template: loaded.template.name,
-      number,
+      ...identity(label),
       path: relPath,
       file,
       dryRun: true,
@@ -190,12 +200,12 @@ export async function planNew(
 
   await mkdir(dirAbs, { recursive: true });
   for (let attempt = 0; attempt < 64; attempt += 1) {
-    const number = String(currentMax + 1 + attempt).padStart(4, '0');
-    const file = join(dirAbs, `${number}-${slug}.md`);
+    const label = labelAt(attempt);
+    const file = join(dirAbs, `${label}-${slug}${suffixAt(attempt)}.md`);
     if (!within(root, file).ok) {
       return { root, error: `target path escapes repository: ${file}`, remedy: 'check plans.directories in simt.json' };
     }
-    const text = renderPlanSkeleton({ number, title: cleanTitle, dir, format, lanes: laneList });
+    const text = renderPlanSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList });
     let handle;
     try {
       handle = await open(file, 'wx');
@@ -216,7 +226,7 @@ export async function planNew(
       root,
       kind: dir.kind,
       template: loaded.template.name,
-      number,
+      ...identity(label),
       path: relative(root, file).split(sep).join('/'),
       file,
       dryRun: false,

@@ -597,7 +597,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --type <name>           slice finish: the Conventional Commits type (default: feat)
 --id <name>             slice start: the slice id when -- starts one from a prompt
                         (default: a slug of the prompt text)
---reopen                slice start: allow restarting a Complete, Accepted, To review or Blocked slice
+--reopen                slice start: allow restarting a Complete, Fixed, Accepted, To review or Blocked slice
 --ttl <seconds>         lease / slice start: how long a claim lasts (default: 3600)
 --level <name>          map: detail level (outline, names, signatures)
 --supersedes <spec>     decide: superseded ADR or ruling (ADR-NNN or ADR-NNN:<ruling>[:<kind>]; repeatable)

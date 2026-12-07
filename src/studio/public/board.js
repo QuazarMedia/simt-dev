@@ -1,5 +1,5 @@
 import { badge, card, emptyState, escapeHtml } from './components.js';
-const TONES = { complete: 'ok', done: 'ok', accepted: 'warn', 'in progress': 'accent', 'to review': 'accent', blocked: 'bad', prompt: 'accent', queued: 'neutral' };
+const TONES = { complete: 'ok', fixed: 'ok', done: 'ok', accepted: 'warn', 'in progress': 'accent', 'to review': 'accent', blocked: 'bad', prompt: 'accent', queued: 'neutral' };
 const NONE = new Set(['—', '-', 'n/a']);
 const laneOf = (s) => s.lane || 'unlaned';
 const toneOf = (s) => TONES[String(s ?? '').toLowerCase()] ?? 'neutral';

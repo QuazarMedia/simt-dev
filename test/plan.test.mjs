@@ -130,6 +130,35 @@ test('an accepted dependency does not unblock, and a note is not a dependency', 
   assert.equal(result.stdout.includes('### A2'), false);
 });
 
+test('Fixed is accepted beside Complete, and it unblocks as Complete does', async () => {
+  const root = await repo({
+    'docs/plans/0099.md': `# t
+
+| ID | Slice | Depends on | State |
+| --- | --- | --- | --- |
+| F1 | repair the parser | — | Fixed |
+| F2 | built on the repair | F1 | Queued |
+
+### F2 — built on the repair
+
+**Accept.** the repair is in place
+`,
+  });
+  const state = await loadPlanState(root);
+  assert.equal(state.format.readState('Fixed'), 'fixed');
+  assert.equal(state.format.canonical('Fixed'), 'Fixed');
+  assert.ok(state.format.satisfies.has('fixed'));
+  assert.equal(state.slices.find((slice) => slice.id === 'F2').ready, true);
+  const { progress } = JSON.parse(cli(['plan', 'status', '--json', '--root', root]).stdout);
+  assert.deepEqual(progress, { total: 2, done: 1, remaining: 1, percent: 50 });
+
+  // The word a reader writes is the word the writer keeps.
+  const done = cli(['plan', 'done', 'F2', 'abcdef1', '--state', 'Fixed', '--root', root, '--yes']);
+  assert.equal(done.code, 0, done.stderr);
+  const text = await readFile(join(root, 'docs', 'plans', '0099.md'), 'utf8');
+  assert.match(text, /\| F2 \| built on the repair \| F1 \| Fixed \|/);
+});
+
 // Both of these read a staged fixture, not this checkout: they assert the shape
 // of the answer, and a checkout whose every row is Complete still has to keep
 // them green (ADR-031 — the suite stages the environment it needs).
@@ -684,7 +713,7 @@ test('plan labels: reports the labels the template gives, beside the ones a docu
   const { stdout } = cli(['plan', 'labels', '--root', root]);
   assert.match(stdout, /template tracker/);
   assert.match(stdout, /tier\s+tier, model tier, class, effort/);
-  assert.match(stdout, /states\s+Queued, In progress, Blocked, To review, Complete, Accepted/);
+  assert.match(stdout, /states\s+Queued, In progress, Blocked, To review, Complete, Fixed, Accepted/);
   assert.match(stdout, /tier:\s+tier/);
 });
 

@@ -52,7 +52,7 @@ S01 freezes the replay and proves dense arm execution. S02 and S03 repair rankin
 | S06 | Extend WordPiece parity and bound truncation work | tokenizer | M | S05 | Complete | 4d5d3aa12a133b457db4394d884fc99d3a54d58c · test: node --test test/embed-tokenizer.test.mjs test/embed-tokenizer-parity.test.mjs test/embed-builtin.test.mjs test/retrieval-v3-freeze.test.mjs |
 | S07 | Measure file coverage and inference cost with paired dense arms | embed | L | S04,S06 | Complete | 6f944f387b300a711d86102a58cd2fa2e3620e7b |
 | S08 | Study AMR for role-sensitive retrieval queries | research | M | S01 | Complete | 8abea2eac6937403f45b7dcc2f7fbb2a1595b4e0 · test: node --test test/brief-anchors.test.mjs test/brief-constraints.test.mjs test/brief-intent-projection.test.mjs test/brief-role-projection.test.mjs test/brief-multitask.test.mjs test/bench-multitask-corpus.test.mjs |
-| S09 | Requalify each retrieval mode and record separate verdicts | qualification | L | Q04,S07 | Queued | — |
+| S09 | Requalify each retrieval mode and record separate verdicts | qualification | L | Q04,S07 | Complete | 2975289bf7841ce47550637eea962ba28bd8e882 |
 | Q04 | Qualify historical calibration on both corpora | learning | L | S04 | Complete | fe0b8c6009ee85fd906ef98a6f4c0baa36a2b783 |
 
 ### S01 — Freeze replay inputs and prove dense arm execution

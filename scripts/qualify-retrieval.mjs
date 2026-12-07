@@ -31,7 +31,7 @@ import { run } from '../src/run.mjs';
 import { git, gitText } from '../src/sys/git.mjs';
 import { runForensics } from '../packages/bench/src/forensics.mjs';
 import {
-  buildRetrievalCorpus, formatV4Manifest, loadV4Corpus,
+  buildRetrievalCorpus, composeInternalCorpus, formatV4Manifest, loadV4Corpus,
 } from '../packages/bench/src/multitask-corpus.mjs';
 import {
   V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, retrievalArmFeatures, runRetrievalAblation,
@@ -782,22 +782,21 @@ async function main(argv) {
   }
   if (['all', 'quality', 'structure'].includes(mode)) {
     let corpus;
+    const archive = join(output, 'corpus-manifest.json');
     if (isV4OrV5) {
       const v4 = await loadV4Corpus({ corpusRepo, manifestUrl: corpusManifest });
-      const frozen = join(output, 'corpus-manifest.json');
-      await writeFile(frozen, formatV4Manifest(v4));
-      if (corpusRepo) corpusManifest = frozen;
       if (corpusRepo) {
+        await writeFile(archive, formatV4Manifest(v4));
+        corpusManifest = archive;
         corpus = { tasks: v4.tasks, gold: v4.gold, fixture: { files: {}, cochanges: [] } };
       } else {
-        const baseCorpus = await buildRetrievalCorpus(baselineRoot, { includeV3: true });
-        const nonLex = baseCorpus.tasks.filter((t) => t.stratum !== 'lexical');
-        const nonLexGold = Object.fromEntries(nonLex.map((t) => [t.id, baseCorpus.gold[t.id]]));
-        corpus = {
-          tasks: [...v4.tasks, ...nonLex],
-          gold: { ...v4.gold, ...nonLexGold },
-          fixture: baseCorpus.fixture,
-        };
+        const internal = composeInternalCorpus({
+          frozen: v4,
+          generated: await buildRetrievalCorpus(baselineRoot, { includeV3: true }),
+          baseline: basis.baseline,
+        });
+        corpus = internal.corpus;
+        await writeFile(archive, formatV4Manifest(internal.manifest));
       }
     } else {
       corpus = await buildRetrievalCorpus(baselineRoot, { includeV3: suite === 'v3' });

@@ -139,7 +139,20 @@ const HINTS = [
     'docs',
     [
       /\bdocs?\b/i,
-      /\bdocument(?:s|ed|ing|ation)?\b/i,
+      // A document is documentation when a task names it as the thing to change. The
+      // noun alone is not evidence: "two live documents" and "a research document" are
+      // objects of a code change, and they used to be read as docs tasks. `documentation`
+      // has no second sense, and the past and gerund forms are the verb.
+      /\bdocumentation\b/i,
+      /\bdocument(?:ed|ing)\b/i,
+      // The verb: "document the API", "document what to do when".
+      /\bdocument\b(?=\s+(?:the|a|an|this|that|these|those|all|each|every|how|why|what|where|which|our|its|their)\b)/i,
+      // A named document: "update the documents", "the document". A count or an
+      // adjective before it ("two live documents", "a research document") is a noun
+      // phrase, not a target; a determiner plus a code noun ("the document store") is
+      // not a document either.
+      /\b(?:the|these|those|all|our|your|its|their)\s+documents\b/i,
+      /\b(?:the|this|that|our|its|their)\s+document\b(?!\s+(?:store|model|parser|reader|writer|database|db|schema|format|type|object|node|tree|element|handler|service|api|endpoint|layer|manager|builder|loader|renderer|template|component|controller|route|query|corpus|fixture|test)\b)/i,
       /\breadme\b/i,
       /\bchangelog\b/i,
       /\btyp(?:o|os)\b/i,

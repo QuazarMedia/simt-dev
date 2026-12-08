@@ -65,6 +65,19 @@ test('a research, chore or writing task is its own kind with its own commands', 
   assert.equal(kindOf('Read the config once at startup'), 'feature');
   assert.equal(kindOf('Run the linter before the push'), 'chore');
   assert.equal(kindOf('Publish the npm package'), 'chore');
+  // A document named as the target is a docs task; a document inside a noun phrase is
+  // not.
+  assert.equal(kindOf('Update the documents'), 'docs');
+  assert.equal(kindOf('Update the document'), 'docs');
+  assert.equal(kindOf('Document the API'), 'docs');
+  assert.equal(kindOf('Document what to do when the cache is empty'), 'docs');
+  assert.equal(kindOf('flag a slice id minted by two live documents'), 'feature');
+  assert.equal(kindOf('file a research document under the day it was written'), 'feature');
+  // The exact mined prompts, prefix and all.
+  assert.equal(kindOf('feat(plan): file a research document under the day it was written'), 'feature');
+  assert.equal(kindOf('feat(plan): flag a slice id minted by two live documents'), 'feature');
+  assert.equal(kindOf('Add a document upload endpoint'), 'feature');
+  assert.equal(kindOf('Update the document store'), 'feature');
   assert.equal(kindOf('Write the release notes'), 'writing');
   assert.deepEqual(cardVerbs('research'), ['test', 'lint']);
   assert.ok(cardVerbs('chore').includes('build'));

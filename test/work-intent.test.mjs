@@ -60,6 +60,15 @@ test('a failure test is a feature, and a failing checkout is still a bugfix (A03
   assert.equal(classifyTask('fix the failing checkout').kind, 'bugfix');
 });
 
+test('a document inside a noun phrase is not a docs task', () => {
+  // The two mined prompts that were read as docs. `feature` is the honest answer: the
+  // change is in the plan command, and the document is the object of it.
+  assert.equal(classifyTask('feat(plan): file a research document under the day it was written').kind, 'feature');
+  assert.equal(classifyTask('feat(plan): flag a slice id minted by two live documents').kind, 'feature');
+  // A document named as the target stays a docs task.
+  assert.equal(classifyTask('update the documents').kind, 'docs');
+});
+
 test('documenting a mutation requires observation and never authorization', () => {
   const routed = classifyIntent('Document the API mutation');
   assert.deepEqual(routed.leaders, ['generate', 'operate']);

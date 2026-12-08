@@ -181,13 +181,16 @@ export async function deliverPostToolUse(row, payload, options = {}) {
         }
       }
     }
-
-    if (Date.now() - startMs < DEADLINE_MS && cfg.fileLines !== false && diskText !== null) {
+    // The fileLines and generated-region checks run on text already in memory (bounded by
+    // MAX_READ_BYTES) and cost microseconds; gating them on the wall clock saves no time -
+    // the secret scan has already been paid for - and only starves the findings after a slow
+    // scan. The deadline gates starting work on *further* files (above), not these.
+    if (cfg.fileLines !== false && diskText !== null) {
       const lineHit = fileLinesFinding(relPath, diskText, manifest?.limits?.fileLines);
       if (lineHit) findings.push(lineHit);
     }
 
-    if (Date.now() - startMs < DEADLINE_MS && cfg.generatedRegions !== false && diskText !== null) {
+    if (cfg.generatedRegions !== false && diskText !== null) {
       const genHit = generatedRegionFinding(relPath, diskText, editedText);
       if (genHit) findings.push(genHit);
     }

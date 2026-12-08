@@ -56,7 +56,7 @@ attribution in the form git renders as a co-author. Trailers are the part of a m
 with a grammar, so the ids sit where `git log --grep` finds them:
 
     Refs: ADR-120
-    Co-Authored-By: Simt Dev <noreply@simt.space>
+    Co-Authored-By: SIMT Dev <dev@simt.app>
 
 The attribution stays even when every section is dropped. Labels and trailers are
 ASCII; wrap at 72 columns.

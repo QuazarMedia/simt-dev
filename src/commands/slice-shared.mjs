@@ -33,7 +33,7 @@ export const SLICE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const TYPE = /^[a-z]+(?:\([a-z0-9][a-z0-9._-]*\))?!?$/;
 
 /** Attribution trailer aligned with the `slice-commit` rule. */
-export const CO_AUTHOR = 'Co-Authored-By: Simt Dev <noreply@simt.space>';
+export const CO_AUTHOR = 'Co-Authored-By: SIMT Dev <dev@simt.app>';
 
 export function validateSliceId(id, label = 'slice id') {
   if (typeof id !== 'string' || id === '' || !SLICE_ID_RE.test(id.toLowerCase())) {

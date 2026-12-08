@@ -11,7 +11,7 @@ publishes the downstream channels by hand, with the version as an input (ADR-097
 
 One commit on `main`, subject `release: simt-dev <version> (<kind>; <summary>)` —
 `<kind>` is `major`, `minor` or `patch`, `<summary>` one phrase of what the release
-is — with the `Co-Authored-By: Simt Dev <noreply@simt.space>` trailer. Three things
+is — with the `Co-Authored-By: SIMT Dev <dev@simt.app>` trailer. Three things
 must agree **in that commit**:
 
 1. **CHANGELOG.md** — a new section above the previous release, dated, in the shape

@@ -138,7 +138,7 @@ agent, and confirm every instruction in it is one that agent can act on.
 
 <!-- simt:begin -->
 <!-- simt:generated -->
-<!-- simt:sha=23ae2df6b6c18892ab3eb37761988e19c8ecbd65 -->
+<!-- simt:sha=34ad720355936daf88245e2c6057b4f509cb0837 -->
 <!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/work/decisions.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
 <!-- Generated content. Do not edit by hand - your changes are overwritten.
      Run `simt sync --yes` to regenerate, or `simt check` to see what is stale. -->
@@ -396,7 +396,7 @@ attribution in the form git renders as a co-author. Trailers are the part of a m
 with a grammar, so the ids sit where `git log --grep` finds them:
 
     Refs: ADR-120
-    Co-Authored-By: Simt Dev <noreply@simt.space>
+    Co-Authored-By: SIMT Dev <dev@simt.app>
 
 The attribution stays even when every section is dropped. Labels and trailers are
 ASCII; wrap at 72 columns.

@@ -238,7 +238,7 @@ in [architecture/history.md](architecture/history.md).
 | [227](decisions/ADR-227-control-is-the-writers-preview-confirmed-by-digest.md) | Control is the writer's preview, confirmed by digest | accepted · 2026-11-22 |
 | [228](decisions/ADR-228-the-studio-is-qualified-from-a-packed-install.md) | the studio is qualified from a packed install | accepted · 2026-11-22 · the /api/check 200 ms value is superseded by ADR-254 (300 ms); the method stands |
 | [229](decisions/ADR-229-a-read-waits-for-a-transient-index-write-and-then-names-it.md) | a read waits for a transient index write, then names it | accepted · 2026-11-22 |
-| [230](decisions/ADR-230-a-commit-message-carries-what-the-diff-cannot.md) | a commit message carries what the diff cannot | accepted · 2026-11-22 |
+| [230](decisions/ADR-230-a-commit-message-carries-what-the-diff-cannot.md) | a commit message carries what the diff cannot | accepted · 2026-11-22 · ruling 2 superseded by ADR-301 |
 | [232](decisions/ADR-232-experimental-retrieval-shares-one-identifier-and-field-weight-policy.md) | Experimental retrieval shares one identifier and field-weight policy | accepted · 2026-11-22 |
 | [233](decisions/ADR-233-lexical-coupling-measures-current-file-rarity.md) | Lexical coupling measures current file rarity | accepted · 2026-11-22 |
 | [234](decisions/ADR-234-experimental-retrieval-expands-only-uncertain-queries.md) | Experimental retrieval expands only uncertain queries | accepted · 2026-11-22 |
@@ -308,3 +308,4 @@ in [architecture/history.md](architecture/history.md).
 | [298](decisions/ADR-298-a-fine-tuned-model-is-declared-in-the-repository-and-served-from-its-own-store.md) | A fine-tuned model is declared in the repository and served from its own store | accepted · 2026-12-06 |
 | [299](decisions/ADR-299-the-fine-tuned-bundle-keeps-int8.md) | The fine-tuned bundle keeps INT8; FP16 is runnable but not worth its cost | accepted · 2026-12-06 |
 | [300](decisions/ADR-300-the-default-file-length-review-trigger-is-800.md) | The default file-length review trigger is 800; the hard ceiling stays at 1000 | accepted · 2026-12-08 · supersedes ADR-005 |
+| [301](decisions/ADR-301-the-attribution-trailer-names-simt-dev-dev-simt-app.md) | The attribution trailer names SIMT Dev <dev@simt.app> | accepted · 2026-12-08 · supersedes ADR-230 ruling 2 |

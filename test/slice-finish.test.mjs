@@ -118,7 +118,7 @@ test('PS09: writes ADR-230 commit messages and honors --message override', async
   assert.match(body1, /^Why: /m);
   assert.match(body1, /^Evidence: node --test test\/a\.test\.mjs/m);
   assert.match(body1, /^Refs: S1, ADR-230, 0001-demo/m);
-  assert.match(body1, /^Co-Authored-By: Simt Dev <noreply@simt\.space>/m);
+  assert.match(body1, /^Co-Authored-By: SIMT Dev <dev@simt\.app>/m);
 
   // --message override
   const s2 = await capture(() => sliceCommand('start', ['S2'], { root, yes: true }));
@@ -132,7 +132,7 @@ test('PS09: writes ADR-230 commit messages and honors --message override', async
   assert.equal(fin2.code, 0, fin2.stderr);
   const body2 = String((await git(['-C', root, 'log', '-1', '--format=%B', 'HEAD~1'])).stdout);
   assert.match(body2, /^fix\(s2\): custom override message/);
-  assert.match(body2, /Co-Authored-By: Simt Dev/);
+  assert.match(body2, /Co-Authored-By: SIMT Dev/);
 });
 
 test('PS09: supports squash, ff-only (including divergence refusal), branch strategy, review handoff, and cleanup', async () => {

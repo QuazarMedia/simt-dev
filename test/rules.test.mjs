@@ -198,6 +198,9 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // guarantee for the guarded writer path, and the index applies that claim to the
     // target record rather than rewriting its status line.
     'ADR-212',
+    // ADR-230 joined when ADR-301 landed: its status line states that ruling 2's
+    // pinned trailer identity is superseded, and the parser reads the claim there.
+    'ADR-230',
     // ADR-252 joined when ADR-256 landed: its frontmatter supersedes ruling 1's opt-in
     // default for retrieval v2 once Track A qualification passed.
     'ADR-252',
@@ -229,6 +232,9 @@ test('every partial supersession in the corpus is found, with its kind and its r
   // rather than a gap to fill: it is carried as null and reported as unnumbered.
   assert.deepEqual(byId_.get('ADR-016').partial, [{ ruling: null, kind: 'narrowed', by: 'ADR-045' }]);
   assert.deepEqual(byId_.get('ADR-042').partial, [{ ruling: 1, kind: 'superseded', by: 'ADR-053' }]);
+  // ADR-230's ruling 2 pinned the trailer identity; ADR-301 supersedes that identity
+  // while the placement and grammar of the message stand - the claim is ruling 2 alone.
+  assert.deepEqual(byId_.get('ADR-230').partial, [{ ruling: 2, kind: 'superseded', by: 'ADR-301' }]);
   // ADR-032's coverage claim was narrowed rather than overturned, and the difference is
   // the kind of thing a wrong `superseded`/`narrowed` costs a reader: `narrowed` says the
   // other two rulings still stand, and they are the ones about reading and writing a stamp.

@@ -35,8 +35,8 @@ Need live flags or a newly added command? Run `simt help <group>`, `simt help <c
    Within `--budget 2048` bytes (`--budget 0` for unlimited, `--explain` to inspect why
    each item was kept or cut, `--only <section>` to isolate one section), the packet
    returns:
-   - `TASK`: classified task kind (`bugfix`, `feature`, `refactor`, `test`, `docs`,
-     `config`) and its evidence.
+   - `TASK`: classified task kind (`bugfix`, `feature`, `refactor`, `docs`, `research`,
+     `chore`, `writing`) and its evidence.
    - `COMMANDS`: exact `build`, `test`, `lint`, `format`, `typecheck`, and focused test
      templates for the repository.
    - `FILES`: ranked files under retrieval `v3` (default) combining BM25F (including

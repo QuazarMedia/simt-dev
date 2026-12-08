@@ -11,6 +11,7 @@ import {
   collectGoldIdentifierTokens,
   composeInternalCorpus,
   formatV4Manifest,
+  kindFromSubject,
   loadV4Corpus,
   maskGoldIdentifiers,
   mineV4Corpus,
@@ -28,6 +29,23 @@ const EXT_TO_LANG = new Map();
 for (const [lang, exts] of Object.entries(languageExts())) {
   for (const ext of exts) EXT_TO_LANG.set(ext, lang);
 }
+
+test('the labeler carries the research, chore and writing kinds beside the six it had', () => {
+  assert.equal(kindFromSubject('fix(gates): parallel runner aborts'), 'bugfix');
+  assert.equal(kindFromSubject('feat(plan): archive scans for stale references'), 'feature');
+  assert.equal(kindFromSubject('docs(plans): sync the tracker section'), 'docs');
+  assert.equal(kindFromSubject('refactor(gates): single test runner'), 'refactor');
+  assert.equal(kindFromSubject('test(embed): check truncation'), 'tests');
+  assert.equal(kindFromSubject('build(deps): bump the parser'), 'config');
+  assert.equal(kindFromSubject('chore(plan): record f04'), 'chore');
+  assert.equal(kindFromSubject('Investigate how the cache expires entries'), 'research');
+  assert.equal(kindFromSubject('Check whether the cache ignores writes'), 'research');
+  assert.equal(kindFromSubject('Run the release script'), 'chore');
+  assert.equal(kindFromSubject('Clean up the build artifacts'), 'chore');
+  assert.equal(kindFromSubject('Write the migration guide for the new API'), 'writing');
+  assert.equal(kindFromSubject('Draft the release announcement'), 'writing');
+  assert.equal(kindFromSubject('Add a new route'), 'feature');
+});
 
 async function isAncestor(repo, ancestor, descendant) {
   try {

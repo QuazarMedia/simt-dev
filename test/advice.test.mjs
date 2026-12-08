@@ -218,6 +218,55 @@ test('loadHistory reads the stored records and the mined descriptors behind them
   assert.equal(row.toolCalls, 7);
 });
 
+test('mined history advises on a research, chore or writing task', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'advice-kinds-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runsDir = join(root, '.simt', 'local', 'bench', 'runs', 'stub-mini-r1');
+  const tasksDir = join(root, '.simt', 'bench', 'tasks');
+  await mkdir(tasksDir, { recursive: true });
+  await mkdir(runsDir, { recursive: true });
+  const mined = [
+    ['t-rsch001-01', 'Investigate how the cache expires entries'],
+    ['t-chor001-01', 'Run the release script for the builder'],
+    ['t-writ001-01', 'Write the migration guide for the new API'],
+  ];
+  for (const [id, prompt] of mined) {
+    await writeFile(
+      join(tasksDir, `${id}.json`),
+      `${JSON.stringify({ schemaVersion: 1, id, prompt, gold: { files: 2, linesAdded: 4, linesRemoved: 0 } }, null, 2)}\n`,
+    );
+    await writeFile(
+      join(runsDir, `${id}.json`),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          task: id,
+          arm: 'mini',
+          harness: 'stub',
+          model: 'small-class',
+          rep: 1,
+          resolved: true,
+          gatesPassed: true,
+          usage: { input: 1000, output: 500, turns: 3, toolCalls: 5 },
+          costUsd: 0.002,
+          diff: { files: 2 },
+          skills: {},
+          probe: null,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  }
+  const history = await loadHistory(root);
+  assert.deepEqual(history.runs.map((row) => row.kind).sort(), ['chore', 'research', 'writing']);
+  for (const kind of ['chore', 'research', 'writing']) {
+    const outcome = advise({ kind, files: 2 }, history);
+    assert.ok(outcome.picked, JSON.stringify(outcome));
+    assert.match(outcome.picked.basis, new RegExp(`1 ${kind} task`));
+  }
+});
+
 test('a record without its mined task stays honest, and a task nobody ran is no evidence', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'advice-orphans-'));
   t.after(() => rm(root, { recursive: true, force: true }));

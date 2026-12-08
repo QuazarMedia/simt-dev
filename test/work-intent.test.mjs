@@ -35,6 +35,9 @@ const CORPUS = [
   { task: 'Implement caching in the index store', expect: 'change-code' },
   { task: 'Refactor the prefix matcher', expect: 'change-code' },
   { task: 'Add a test for the rename map', expect: 'change-code' },
+  { task: 'Explore how the cache expires entries', expect: 'research' },
+  { task: 'Deploy the release to staging', expect: 'operate' },
+  { task: 'Write the plan for the retrieval change', expect: 'generate' },
   { task: 'Make it better', expect: [] },
 ];
 

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 
+import { classifyTask } from '../../../src/brief/kind.mjs';
 import { languageExts } from '../../../src/ecosystem/records.mjs';
 import { truncateUtf8 } from '../../../src/index/commit-ir.mjs';
 import { extract } from '../../../src/index/extract.mjs';
@@ -529,14 +530,28 @@ function subsystemOf(path) {
   return `${parts[0]}/${parts[1]}`;
 }
 
-function kindFromSubject(subject) {
+/**
+ * The kind of one mined commit subject.
+ *
+ * The branch words keep the labels this corpus has always carried: `tests` and `config`
+ * are bench strata, not brief kinds, so the mapper answers them before it asks the
+ * classifier. `chore` used to be folded into `config`; it has its own label now, because
+ * a mined history that cannot name a chore cannot advise on one.
+ *
+ * Everything else goes through `classifyTask`, the one table the brief and the advice
+ * engine read. A subject that says "investigate", "check the logs", "run the release
+ * script" or "write the plan" gets the same answer here that a live prompt gets, so the
+ * gold label of a mined task and the neighborhood advice joins cannot drift apart.
+ */
+export function kindFromSubject(subject) {
   const head = String(subject ?? '').trim().toLowerCase();
-  if (/^test/.test(head)) return 'tests';
-  if (/^docs?/.test(head)) return 'docs';
-  if (/^refactor/.test(head)) return 'refactor';
-  if (/^fix|^bug/.test(head)) return 'bugfix';
-  if (/^(chore|build|ci|config)/.test(head)) return 'config';
-  return 'feature';
+  if (/^tests?\b/.test(head)) return 'tests';
+  if (/^docs?\b/.test(head)) return 'docs';
+  if (/^refactor\b/.test(head)) return 'refactor';
+  if (/^(fix|bug)\b/.test(head)) return 'bugfix';
+  if (/^(build|ci|config)\b/.test(head)) return 'config';
+  if (/^chore\b/.test(head)) return 'chore';
+  return classifyTask(head).kind;
 }
 
 export async function buildRealCompositeTasks(root, commits, { count = 40 } = {}) {

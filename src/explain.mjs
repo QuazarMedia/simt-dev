@@ -72,15 +72,15 @@ export const EXPLAIN_CODES = {
   },
   'file-lines': {
     what: 'A file exceeds the 1000-line hard ceiling: it fails the gate.',
-    why: 'ADR-005: 400 lines is a review trigger, 1000 is a hard ceiling, and excluded files are exempt. The ceiling is a default a repository can narrow, never a number an agent negotiates at write time.',
+    why: 'ADR-300: 800 lines is a review trigger, 1000 is a hard ceiling, and excluded files are exempt. The ceiling is a default a repository can narrow, never a number an agent negotiates at write time.',
     fix: 'Split the file, or name it in limits.fileLines.exclude — not by editing the generated line.',
     example: 'A 1240-line module with no exemption: FILE-LINES names the file and the count.',
   },
   'file-lines-warn': {
-    what: 'A file passed the 400-line review trigger but is under the ceiling: reported, and the gate stays green.',
-    why: 'ADR-005: the trigger exists to start a review, not to fail a gate. A warning that failed would turn every growing file into a red repository months before the ceiling mattered.',
+    what: 'A file passed the 800-line review trigger but is under the ceiling: reported, and the gate stays green.',
+    why: 'ADR-300: the trigger exists to start a review, not to fail a gate. A warning that failed would turn every growing file into a red repository months before the ceiling mattered.',
     fix: 'No fix needed unless the growth continues: review the file, split it early, or ignore the warning.',
-    example: 'A 460-line file: FILE-LINES-WARN, no remedy, exit still 0.',
+    example: 'A 850-line file: FILE-LINES-WARN, no remedy, exit still 0.',
   },
   'forbid-regex': {
     what: 'A rule forbids a pattern and the pattern occurs: the file contains text the repository\u2019s own rules refuse.',

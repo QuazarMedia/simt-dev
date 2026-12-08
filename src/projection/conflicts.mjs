@@ -141,12 +141,12 @@ const PROBES = [
   },
   {
     id: 'file-length-hard-split',
-    adr: 'ADR-005',
-    canonical: '400 lines is a review trigger, 1000 is the hard ceiling',
+    adr: 'ADR-300',
+    canonical: '800 lines is a review trigger, 1000 is the hard ceiling',
     detail: 'restates one tier of the two-tier file-length ruling in prose',
     // Two tiers must both be recognised: "split any file once it exceeds 1000
-    // lines" (the ceiling) and "keep every file under 400 lines" (the trigger).
-    // A repo restating either is not contradicting ADR-005 - the ruling was
+    // lines" (the ceiling) and "keep every file under 800 lines" (the trigger).
+    // A repo restating either is not contradicting ADR-300 - the ruling was
     // written so both positions survive as distinct tiers. It is a duplicate, and
     // never a conflict, so this probe can only ever downgrade, never block.
     duplicateOnly: true,
@@ -201,9 +201,9 @@ export function scanDocument(text, file) {
       const context = contextBefore(text, match.index);
       const negative = PROHIBITION.test(deMarkdown(context));
 
-      // No numeric guard: ADR-005 is two-tier and `duplicateOnly` already makes
+      // No numeric guard: ADR-300 is two-tier and `duplicateOnly` already makes
       // this probe incapable of producing a conflict. An earlier `n < 1000`
-      // guard looked harmless but silently dropped the entire 400-line tier.
+      // guard looked harmless but silently dropped the entire warn tier.
 
       findings.push({
         severity: negative || probe.duplicateOnly === true ? 'duplicate' : 'conflict',

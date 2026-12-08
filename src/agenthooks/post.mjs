@@ -4,7 +4,7 @@
 // byte-bounded (< 25 ms, <= 512 bytes) post-edit diagnostics for Write/Edit tool calls when
 // `agentHooks.postEdit` is declared in the manifest:
 //   (a) scanContent() secret hit on newly written text
-//   (b) limits.fileLines threshold crossing (400 / 800 / 1000)
+//   (b) limits.fileLines threshold crossing (800 / 800 / 1000 at the defaults)
 //   (c) generated-region boundary drift / malformed markers
 //   (d) O(1) read of cached watcher diagnostics (.simt/local/diagnostics.json)
 
@@ -83,7 +83,7 @@ function countLines(text) {
 function fileLinesFinding(relPath, text, limits) {
   const excluded = Array.isArray(limits?.exclude) && limits.exclude.includes(relPath);
   if (excluded) return null;
-  const warn = Number.isInteger(limits?.warn) ? limits.warn : 400;
+  const warn = Number.isInteger(limits?.warn) ? limits.warn : 800;
   const review = Number.isInteger(limits?.review) ? limits.review : 800;
   const max = Number.isInteger(limits?.max) ? limits.max : 1000;
   const lines = countLines(text);

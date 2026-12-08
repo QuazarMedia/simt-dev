@@ -4,7 +4,7 @@
 // allowed to declare, which gates it runs, and which simt-dev produced its rules.
 //
 // This is where two rulings land in code:
-//   ADR-005 file length is two tiers (400 review trigger, 1000 ceiling) - a default,
+//   ADR-300 file length is two tiers (800 review trigger, 1000 ceiling) - a default,
 //            overridable per repo under limits.fileLines.
 //   ADR-006 evidence discipline is central; the NUMERIC bar is declared per repo.
 //            So limits.coverage defaults to null. A null is a real, valid answer:
@@ -197,7 +197,7 @@ function withRepoKeys(existing, owned) {
  * @returns {{file: string, status: string, gate: string, detail: string, remedy: string}[]}
  */
 function defaultLimits() {
-  return { coverage: null, fileLines: { warn: 400, error: 1000 } };
+  return { coverage: null, fileLines: { warn: 800, error: 1000 } };
 }
 
 /** ADR-006: coverage stays null. Set it only if the repo has a real numeric gate. */

@@ -1,6 +1,6 @@
 # ADR-005 — File length is two tiers: 400 review trigger, 1000 hard ceiling
 
-Status: **accepted** · 2026-10-05 · affects all repos
+Status: **superseded by [ADR-300](ADR-300-the-default-file-length-review-trigger-is-800.md)** · 2026-10-05 · affects all repos
 
 ## Context
 

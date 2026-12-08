@@ -36,7 +36,7 @@ Known traps to assume until verified otherwise:
 - `initialize()`, `_camelCase` for private members, `UPPER_SNAKE_CASE` for constants.
 - `typeCheckLevel: "gradual"` — do not raise it to chase a build; fix the types instead.
 - One responsibility per class. A class that draws, computes and persists is three classes.
-- 400 lines is a review trigger, 1000 a ceiling (ADR-005). Generated `.mc` is exempt when the
+- 800 lines is a review trigger, 1000 a ceiling (ADR-300). Generated `.mc` is exempt when the
   generator is named.
 
 ## Data and protocol

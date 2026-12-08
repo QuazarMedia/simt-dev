@@ -507,9 +507,10 @@ test('accepted is read from the status, not from one record\'s spelling of it', 
   // author's habits rather than the document.
   const { decisions } = await loadDecisions();
   const notAccepted = decisions.filter((d) => !d.accepted).map((d) => d.id);
-  // ADR-052 joined when ADR-226 retired the tier-1 budget loop: the whole record is
-  // superseded, so its status begins with "superseded".
-  assert.deepEqual(notAccepted, ['ADR-011', 'ADR-052', 'ADR-113'], 'only a record whose status starts with "superseded" may read as not accepted');
+  // ADR-052 joined when ADR-226 retired the tier-1 budget loop, and ADR-005 when
+  // ADR-300 moved the review trigger to 800: the whole record is superseded, so its
+  // status begins with "superseded".
+  assert.deepEqual(notAccepted, ['ADR-005', 'ADR-011', 'ADR-052', 'ADR-113'], 'only a record whose status starts with "superseded" may read as not accepted');
 });
 
 test('a ruling that was overturned says so where it is printed', async () => {

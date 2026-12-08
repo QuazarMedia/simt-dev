@@ -138,7 +138,7 @@ agent, and confirm every instruction in it is one that agent can act on.
 
 <!-- simt:begin -->
 <!-- simt:generated -->
-<!-- simt:sha=cf7853ee1fdf61e9223f2f7b0331e5e736b10206 -->
+<!-- simt:sha=23ae2df6b6c18892ab3eb37761988e19c8ecbd65 -->
 <!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/work/decisions.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
 <!-- Generated content. Do not edit by hand - your changes are overwritten.
      Run `simt sync --yes` to regenerate, or `simt check` to see what is stale. -->
@@ -213,7 +213,7 @@ rule; follow it for every commit and push.
 ### Code and review
 
 - No type-system escapes, no unawaited async work, no debug printing in application code.
-- Enforced: by `simt check`: more than 400 lines warns, more than 1000 fails (`limits.fileLines`)
+- Enforced: by `simt check`: more than 800 lines warns, more than 1000 fails (`limits.fileLines`)
 - Never weaken CSP, CORS, auth, audit, cache or validation controls to silence a test, warning
   or alert.
 - Review verdicts are exactly three: `BLOCK`, `APPROVE WITH RESIDUAL RISK` (must list what was

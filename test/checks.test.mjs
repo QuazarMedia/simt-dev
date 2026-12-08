@@ -50,7 +50,7 @@ async function repo() {
 test('the file-length line leaves the projection and the neighbours stay', async () => {
   const sample = [
     '- No type-system escapes.',
-    '- 400 lines is a review trigger; 1000 lines is a hard ceiling.',
+    '- 800 lines is a review trigger; 1000 lines is a hard ceiling.',
     '  Generated files are exempt. <!-- simt-check: max-file-lines -->',
     '- Never weaken a control.',
   ].join('\n');
@@ -59,7 +59,7 @@ test('the file-length line leaves the projection and the neighbours stay', async
     folded.body,
     [
       '- No type-system escapes.',
-      '- Enforced: by `simt check`: more than 400 lines warns, more than 1000 fails (`limits.fileLines`)',
+      '- Enforced: by `simt check`: more than 800 lines warns, more than 1000 fails (`limits.fileLines`)',
       '- Never weaken a control.',
     ].join('\n'),
   );
@@ -69,14 +69,14 @@ test('the file-length line leaves the projection and the neighbours stay', async
   assert.equal(core.error, null);
   const shipped = foldChecks(core.body);
   assert.ok(shipped.changed);
-  assert.match(shipped.body, /Enforced: by `simt check`: more than 400 lines warns/);
-  assert.doesNotMatch(shipped.body, /400 lines is a review trigger/);
+  assert.match(shipped.body, /Enforced: by `simt check`: more than 800 lines warns/);
+  assert.doesNotMatch(shipped.body, /800 lines is a review trigger/);
   assert.ok(Buffer.byteLength(shipped.body) < Buffer.byteLength(core.body));
 
   const root = await repo();
   const region = await desiredRegion(root, {});
-  assert.match(region.body, /Enforced: by `simt check`: more than 400 lines warns/);
-  assert.doesNotMatch(region.body, /400 lines is a review trigger/);
+  assert.match(region.body, /Enforced: by `simt check`: more than 800 lines warns/);
+  assert.doesNotMatch(region.body, /800 lines is a review trigger/);
   assert.match(region.notes.join('\n'), /enforced: \d+ line/);
 });
 

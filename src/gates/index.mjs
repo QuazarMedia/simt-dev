@@ -361,7 +361,7 @@ export function unrunnableGates(manifest, capability) {
   return findings;
 }
 
-/** ADR-005: 400 is a review trigger, 1000 a hard ceiling. Generated files exempt. */
+/** ADR-300: 800 is a review trigger, 1000 a hard ceiling. Generated files exempt. */
 function defaultGates(stack, facts = [], root = null) {
   // Tags and facts are one signal set for gate purposes: a row in `GATES_BY_STACK`
   // keys on a tag, a row in `ECOSYSTEMS` on a fact, and the two never name each

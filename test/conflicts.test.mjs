@@ -121,7 +121,7 @@ test('summarise counts conflicts and duplicates separately', () => {
   assert.equal(summary.conflicts, 1);
   assert.equal(summary.duplicates, 2);
   assert.equal(summary.total, 3);
-  assert.deepEqual(summary.byAdr, ['ADR-001', 'ADR-005', 'ADR-010']);
+  assert.deepEqual(summary.byAdr, ['ADR-001', 'ADR-010', 'ADR-300']);
 });
 
 test('RULE_FILES covers the documents a repo actually uses for rules', () => {

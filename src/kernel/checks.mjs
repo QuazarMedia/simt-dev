@@ -27,8 +27,8 @@ const MARKER_AT = /\s*<!--\s*simt-check:\s*[^>]*?-->/g;
 const HAS_MARKER = /<!--\s*simt-check:/;
 const ITEM_START = /^(\s*)(?:[-*]|\d+\.)\s+/;
 
-/** ADR-005's two tiers, used when a repository has not named its own. */
-const DEFAULT_WARN = 400;
+/** ADR-300's two tiers, used when a repository has not named its own. */
+const DEFAULT_WARN = 800;
 const DEFAULT_ERROR = 1000;
 
 /**

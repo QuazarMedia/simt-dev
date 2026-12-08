@@ -48,9 +48,9 @@ test('manifest: coverage is null by default, not a guessed number (ADR-006)', ()
   assert.equal(limits.coverage, null);
 });
 
-test('manifest: file length defaults to the ADR-005 two tiers', () => {
+test('manifest: file length defaults to the ADR-300 two tiers', () => {
   const { limits } = buildManifest({ root: '/x/y', stack: ['node'] });
-  assert.deepEqual(limits.fileLines, { warn: 400, error: 1000 });
+  assert.deepEqual(limits.fileLines, { warn: 800, error: 1000 });
 });
 
 test('manifest: an existing manifest is never weakened by a re-init', () => {

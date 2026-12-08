@@ -34,7 +34,7 @@ the command that fixes it, and what a reader sees.
 | `DUPLICATE-DECISION-ID` | Two decision records claim one number: the index only sees the first, so the second is a record no provenance answer can reach. |
 | `ECOSYSTEM-RECORD-INVALID` | A record under .simt/ecosystems/ did not validate, so it was quarantined and the shipped record with its id (if any) is in force. |
 | `FILE-LINES` | A file exceeds the 1000-line hard ceiling: it fails the gate. |
-| `FILE-LINES-WARN` | A file passed the 400-line review trigger but is under the ceiling: reported, and the gate stays green. |
+| `FILE-LINES-WARN` | A file passed the 800-line review trigger but is under the ceiling: reported, and the gate stays green. |
 | `FORBID-REGEX` | A rule forbids a pattern and the pattern occurs: the file contains text the repository’s own rules refuse. |
 | `FORBIDDEN-PATH` | A path the repository forbids was touched: the change reaches a file the rules say is out of bounds. |
 | `GATE-CWD-MISSING` | gates.cwd names a directory that is not a directory in this repository: the gate would run somewhere that does not exist. |

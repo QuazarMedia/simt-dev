@@ -554,11 +554,11 @@ test('GH13: post-tool-use micro-diagnostics detect secrets, fileLines, generated
   await mk(join(root, 'src'), { recursive: true });
 
   // 1. Secret + fileLines + watcher diagnostics combined & bounded <= 512 bytes
-  const bigBody = `${Array.from({ length: 405 }, (_, i) => `export const v${i} = ${i};`).join('\n')}\nconst token = "ghp_1234567890abcdef1234567890abcdef1234";\n`;
+  const bigBody = `${Array.from({ length: 805 }, (_, i) => `export const v${i} = ${i};`).join('\n')}\nconst token = "ghp_1234567890abcdef1234567890abcdef1234";\n`;
   await writeFile(join(root, 'src', 'big.mjs'), bigBody);
   await writeFile(
     join(root, '.simt', 'local', 'diagnostics.json'),
-    JSON.stringify({ v: 1, files: { 'src/big.mjs': ['lint warning on line 406'] } }),
+    JSON.stringify({ v: 1, files: { 'src/big.mjs': ['lint warning on line 806'] } }),
   );
 
   const postWrite = cli(['agent-hook', 'post-tool-use', '--harness', 'claude', '--root', root], {
@@ -574,7 +574,7 @@ test('GH13: post-tool-use micro-diagnostics detect secrets, fileLines, generated
   const msg = out.hookSpecificOutput.additionalContext;
   assert.ok(Buffer.byteLength(msg, 'utf8') <= 512, `diagnostic exceeded 512 bytes: ${Buffer.byteLength(msg, 'utf8')}`);
   assert.match(msg, /secret:/);
-  assert.match(msg, /file-lines: src\/big\.mjs has 406 lines/);
+  assert.match(msg, /file-lines: src\/big\.mjs has 806 lines/);
   assert.match(msg, /watcher: src\/big\.mjs/);
 
   // 2. Malformed generated region in AGENTS.md

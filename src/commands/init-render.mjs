@@ -39,7 +39,7 @@ function render(payload, manifest, { npm = true, manager = null, version, packag
       `preCommit=${gateList(manifest, 'preCommit').join(',') || '(none)'} ` +
       `prePush=${gateList(manifest, 'prePush').join(',') || '(none)'} ` +
       `coverage=${manifest.limits.coverage ?? 'undeclared (ADR-006)'} ` +
-      `fileLines=${manifest.limits.fileLines.warn}/${manifest.limits.fileLines.error} (ADR-005)`,
+      `fileLines=${manifest.limits.fileLines.warn}/${manifest.limits.fileLines.error} (ADR-300)`,
   );
   // The identity line, with its source named. "Created" is a statement about somebody's
   // name landing in a file, so where the name came from is not a detail of the line.

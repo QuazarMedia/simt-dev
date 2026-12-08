@@ -16,7 +16,7 @@ in [architecture/history.md](architecture/history.md).
 | [002](decisions/ADR-002-refactor-blast-radius.md) | Blast radius bounds refactoring; a third copy is a defect | accepted · 2026-10-05 · affects all repos |
 | [003](decisions/ADR-003-test-breadth.md) | Focused tests are the default; a full suite needs a named trigger | accepted · 2026-10-05 · affects all repos |
 | [004](decisions/ADR-004-hook-owns-format.md) | The hook owns format and lint for staged files | accepted · 2026-10-05 · affects all repos |
-| [005](decisions/ADR-005-file-length.md) | File length is two tiers: 400 review trigger, 1000 hard ceiling | accepted · 2026-10-05 · affects all repos |
+| [005](decisions/ADR-005-file-length.md) | File length is two tiers: 400 review trigger, 1000 hard ceiling | superseded by ADR-300 · 2026-10-05 · affects all repos |
 | [006](decisions/ADR-006-coverage-bar.md) | Evidence discipline is central; the numeric bar is per-repo | accepted · 2026-10-05 · affects all repos |
 | [007](decisions/ADR-007-section-skeleton.md) | One canonical section skeleton | accepted · 2026-10-05 · affects all repos |
 | [008](decisions/ADR-008-verdict-vocabulary.md) | One review verdict vocabulary: three values | accepted · 2026-10-05 · affects all repos |
@@ -307,3 +307,4 @@ in [architecture/history.md](architecture/history.md).
 | [297](decisions/ADR-297-the-trainer-ships-with-the-embed-package-and-resolves-through-the-installed-copy.md) | The trainer ships with the embed package and resolves through the installed copy | accepted · 2026-12-06 |
 | [298](decisions/ADR-298-a-fine-tuned-model-is-declared-in-the-repository-and-served-from-its-own-store.md) | A fine-tuned model is declared in the repository and served from its own store | accepted · 2026-12-06 |
 | [299](decisions/ADR-299-the-fine-tuned-bundle-keeps-int8.md) | The fine-tuned bundle keeps INT8; FP16 is runnable but not worth its cost | accepted · 2026-12-06 |
+| [300](decisions/ADR-300-the-default-file-length-review-trigger-is-800.md) | The default file-length review trigger is 800; the hard ceiling stays at 1000 | accepted · 2026-12-08 · supersedes ADR-005 |

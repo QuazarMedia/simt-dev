@@ -26,19 +26,34 @@ placed there can collide with a runtime name and be silently treated as state.
 A dedicated content namespace makes the boundary one prefix rule instead of an
 enumerated list the engine must keep in sync.
 
+A derived default alone still ignores the documents most repositories already
+have: `docs/plans`, `doc/reviews`, a `docs/research` tree with years of work.
+Such a repository would read an empty tracker until it declared
+`plans.directories` — the declaration would be the price of admission for a
+layout the repository already has. The two conventional parents are `docs/`
+and `doc/`, in that order; checking the kind directory itself (not merely the
+parent) keeps an unrelated `docs/` tree from claiming kinds it does not file.
+
 ## Ruling
 
-1. **A directory's path defaults to `.simt/docs/<kind>`.** `path` becomes
-   optional in a directory entry; when omitted it is derived from the kind the
-   entry declares, in one place. The delivered template declares kinds, words,
-   naming, shape and skeleton — not paths — so `.simt/docs/plans`,
-   `.simt/docs/research` and `.simt/docs/reviews` are the homes a new repository
-   reads and scaffolds.
-2. **A declared path wins.** `plans.directories` in `simt.json` replaces the
-   delivered directories exactly as before; a repository that files under
-   `docs/` declares it once and keeps its behavior. This repository declares
-   its current `docs/plans`, `docs/research`, `docs/reviews` paths, with
-   research's date naming and milestone shape and the review skeleton.
+1. **A directory's path resolves by adoption, then derivation.** When a
+   directory entry omits `path`, the compiler checks the repository for an
+   existing `docs/<kind>` directory, then `doc/<kind>`, and uses the first
+   that exists; otherwise it derives `.simt/docs/<kind>` from the kind the
+   entry declares. Both steps live in one resolution place, per kind: a
+   repository with `docs/plans` but no research directory adopts plans and
+   derives research. The delivered template declares kinds, words, naming,
+   shape and skeleton — not paths — so reads and scaffolds resolve the same
+   home.
+2. **A declared path wins.** `plans.directories` in `simt.json` (or a
+   template entry carrying `path`) replaces adoption and derivation exactly
+   as before; a repository that files under `docs/` declares it once and
+   keeps its behavior. This repository declares its current `docs/plans`,
+   `docs/research`, `docs/reviews` paths, with research's date naming and
+   milestone shape and the review skeleton. Adoption reads the working tree
+   at load, so an untracked local directory can change resolution on one
+   machine; the declaration is the machine-independent record of where the
+   repository files its work.
 3. **Documents are tracked content; runtime stays local.** `.simt/local/`
    remains the per-developer runtime home (journal, leases, briefs, worktrees).
    A document directory under `.simt/docs/` is committed like any other tracked
@@ -57,8 +72,13 @@ enumerated list the engine must keep in sync.
 
 ## Consequences
 
+- A repository with conventional docs directories gets a working tracker
+  with zero configuration and without moving its documents; a repository
+  starting from nothing gets the derived default.
 - A new directory kind gets a default home without a code change: the default
   is a function of the kind, not a list the engine maintains.
+- A kind directory that is a file, not a directory, is not adopted; the
+  derived default applies.
 - Document kinds cannot collide with runtime names: the content namespace is
   reserved for documents, and a kind named `docs` simply files at
   `.simt/docs/docs`.
@@ -66,5 +86,6 @@ enumerated list the engine must keep in sync.
   `plans.directories` to keep their documents read; the declaration is the
   record of where the repository files its work.
 - The `DEFAULT_DIRECTORIES` export derives the same default the compiler
-  applies, so the test surface and the engine cannot drift apart.
+  applies as its fallback, so the test surface and the engine cannot drift
+  apart; adoption is a repository-resolution step, not template data.
 - Moving the default again is a new record, not an edit to this one.

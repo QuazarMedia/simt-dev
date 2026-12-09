@@ -37,7 +37,7 @@ Status: **queued**
 
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| DC01 | delete whole-superseded records; winners drop the naming edges/prose; corpus tests follow | — | M | — | Queued | — |
+| DC01 | delete whole-superseded records; winners drop the naming edges/prose; corpus tests follow | — | M | — | Complete | 35db09f3 · test: node --test test/rules.test.mjs test/rules-catalogue.test.mjs test/shipped-decisions.test.mjs test/decisions-index.test.mjs test/decisions.test.mjs test/decision-authority.test.mjs test/decide.test.mjs test/conflicts.test.mjs test/why-graph.test.mjs |
 | DC02 | move implementation records to docs/dev-decisions; declare dev source; pin cross-source edges; tests and citation sweep follow | — | L | DC01 | Queued | — |
 | DC03 | guidance and changelog name the split; packed install ships contracts only | — | S | DC02 | Queued | — |
 

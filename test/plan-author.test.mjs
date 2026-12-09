@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import { planAdd, planLint, planNew } from '../src/plan/index.mjs';
+import { parseSliceSection } from '../src/plan/brief.mjs';
 import { keepTemp } from './fixture.mjs';
 
 const BIN = resolve('bin/simt.mjs');
@@ -240,4 +241,61 @@ test('--milestones forces the shape in any directory, and the two shape flags co
   const both = cli(['plan', 'new', 'Conflict', '--milestones', '--slices', '--root', root]);
   assert.notEqual(both.code, 0);
   assert.match(both.stderr + both.stdout, /not both/);
+});
+
+test('slice scaffolds carry the data the engine reads: Files column, Files/Verify prompts, Reviewer under reviewGate (ADR-303)', async () => {
+  const root = await repo();
+  const created = await planNew(root, 'Cache Layer', { dryRun: false });
+  assert.equal(created.created, true, created.error);
+  const body = await readFile(join(root, created.path), 'utf8');
+  assert.match(body, /\| ID \| Slice \| Lane \| Tier \| Files \| Depends on \| State \| SHA \/ evidence \|/);
+  assert.match(body, /\*\*Accept\.\*\*/);
+  assert.match(body, /\*\*Files\.\*\*/);
+  assert.match(body, /\*\*Verify\.\*\*/);
+  assert.doesNotMatch(body, /\| Reviewer \|/);
+
+  // Placeholders are prose: extraction finds acceptance but no scope or commands.
+  const section = body.slice(body.indexOf('### S01'));
+  const parsed = parseSliceSection(section);
+  assert.ok(parsed.acceptance.length > 0);
+  assert.deepEqual(parsed.paths, []);
+  assert.deepEqual(parsed.commands, []);
+
+  const lint = await planLint(root);
+  assert.equal(lint.ok, true, JSON.stringify(lint.findings));
+
+  // plan add extends a slice table with the same three prompts.
+  const docRef = created.path.split('/').pop().replace(/\.md$/, '');
+  const added = await planAdd(root, docRef, 'S02', 'Second slice', { dryRun: false });
+  assert.equal(added.changed, true, added.error);
+  const after = await readFile(join(root, created.path), 'utf8');
+  const s02 = after.slice(after.indexOf('### S02'));
+  assert.match(s02, /\*\*Accept\.\*\*/);
+  assert.match(s02, /\*\*Files\.\*\*/);
+  assert.match(s02, /\*\*Verify\.\*\*/);
+
+  // reviewGate adds the Reviewer column the review role needs.
+  const gated = await repo({ 'simt.json': JSON.stringify({ plans: { slice: { reviewGate: true } } }) });
+  const gatedDoc = await planNew(gated, 'Gated Work', { dryRun: false });
+  assert.equal(gatedDoc.created, true, gatedDoc.error);
+  const gatedBody = await readFile(join(gated, gatedDoc.path), 'utf8');
+  assert.match(gatedBody, /\| Reviewer \|/);
+});
+
+test('plan add keeps the milestone vocabulary when it extends a milestone table (ADR-303)', async () => {
+  const root = await repo();
+  const created = await planNew(root, 'Probe Programme', { kind: 'research', dryRun: false });
+  assert.equal(created.created, true, created.error);
+  const docRef = created.path.split('/').pop().replace(/\.md$/, '');
+  const added = await planAdd(root, docRef, 'M2', 'Conditional probe', { depends: 'M1', tier: 'probe', dryRun: false });
+  assert.equal(added.changed, true, added.error);
+  const body = await readFile(join(root, created.path), 'utf8');
+  const m2 = body.slice(body.indexOf('### M2'));
+  assert.match(m2, /\*\*Kind\.\*\*/);
+  assert.match(m2, /\*\*Condition\.\*\*/);
+  assert.match(m2, /\*\*Accept\.\*\*/);
+  assert.doesNotMatch(m2, /\*\*Files\.\*\*/);
+  assert.doesNotMatch(m2, /\*\*Verify\.\*\*/);
+  const lint = await planLint(root);
+  assert.equal(lint.ok, true, JSON.stringify(lint.findings));
 });

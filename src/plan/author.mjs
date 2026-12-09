@@ -76,7 +76,7 @@ async function maxDocNumber(dirPath) {
   return max;
 }
 
-function trackerColumns({ format, id, title, idHeader, titleHeader, lanes, laneColumn, tierValue, planColumn }) {
+function trackerColumns({ format, id, title, idHeader, titleHeader, lanes, laneColumn, tierValue, planColumn, filesColumn = false, reviewerColumn = false }) {
   const readyWrite = format.canonical(format.ready) ?? 'Queued';
   const columns = [
     { key: 'id', header: capitalize(idHeader), value: id },
@@ -87,6 +87,9 @@ function trackerColumns({ format, id, title, idHeader, titleHeader, lanes, laneC
   }
   if ((format.tierHeaders?.length ?? 0) > 0) {
     columns.push({ key: 'tier', header: capitalize(format.tierHeaders[0] ?? 'Tier'), value: tierValue });
+  }
+  if (filesColumn && (format.filesHeaders?.length ?? 0) > 0) {
+    columns.push({ key: 'files', header: capitalize(format.filesHeaders[0] ?? 'Files'), value: '—' });
   }
   if (planColumn && (format.planHeaders?.length ?? 0) > 0) {
     columns.push({ key: 'plan', header: capitalize(format.planHeaders[0] ?? 'Plan'), value: '—' });
@@ -99,10 +102,37 @@ function trackerColumns({ format, id, title, idHeader, titleHeader, lanes, laneC
     const rawEv = format.evidenceHeaders[0];
     columns.push({ key: 'evidence', header: rawEv === 'sha / evidence' ? 'SHA / evidence' : capitalize(rawEv), value: '—' });
   }
+  if (reviewerColumn && (format.reviewerHeaders?.length ?? 0) > 0) {
+    columns.push({ key: 'reviewer', header: capitalize(format.reviewerHeaders[0] ?? 'Reviewer'), value: '—' });
+  }
   return columns;
 }
 
-function renderPlanSkeleton({ label, title, dir, format, lanes }) {
+// The prompts name the data the engine reads (ADR-303): acceptance for the
+// contract, paths for leases and overlap exclusion, commands for slice verify.
+// Placeholders stay prose — a backticked example path or command would be
+// extracted as real scope, and slice verify would run it.
+function sliceSectionLines(id) {
+  return [
+    `**Accept.** Define concrete acceptance criteria for ${id}.`,
+    '',
+    '**Files.** Name the repository paths this slice owns, each in backticks.',
+    '',
+    '**Verify.** Name the focused commands that prove this slice, each in backticks.',
+  ];
+}
+
+function milestoneSectionLines(id) {
+  return [
+    '**Kind.** feature — one of feature, benchmark, test, probe, research.',
+    '',
+    '**Condition.** None — this milestone runs unconditionally. For conditional work, write: if <condition> then this milestone, else <another milestone or research>.',
+    '',
+    `**Accept.** Define the observable outcome that closes ${id}: a merged plan, a recorded benchmark, an answered question.`,
+  ];
+}
+
+function renderPlanSkeleton({ label, title, dir, format, lanes, config }) {
   const wordTitle = capitalize(dir.word || dir.kind || 'Plan');
   const readyWrite = format.canonical(format.ready) ?? 'Queued';
   const id = initialSliceId(format);
@@ -120,6 +150,8 @@ function renderPlanSkeleton({ label, title, dir, format, lanes }) {
     laneColumn: lanes.length > 0 || (format.laneHeaders?.length ?? 0) > 0,
     tierValue: 'M',
     planColumn: false,
+    filesColumn: true,
+    reviewerColumn: config?.slice?.reviewGate === true,
   });
 
   const lines = [
@@ -131,6 +163,7 @@ function renderPlanSkeleton({ label, title, dir, format, lanes }) {
     '',
     ...(lanes.length > 0 ? [`Lanes: ${lanes.join(', ')}`, ''] : []),
     `- Describe the scope and goals of ${title}.`,
+    '- Name the files each slice owns in the Files column or its section; leases and overlap exclusion read them.',
     '',
     '## 2. Decision basis',
     '',
@@ -150,7 +183,7 @@ function renderPlanSkeleton({ label, title, dir, format, lanes }) {
     '',
     `${sectionMarks} ${id} — ${title} (initial slice)`,
     '',
-    `**Accept.** Define concrete acceptance criteria for ${id}.`,
+    ...sliceSectionLines(id),
     '',
   ];
   return lines.join('\n');
@@ -207,11 +240,7 @@ function renderMilestoneSkeleton({ label, title, dir, format, lanes }) {
     '',
     `${sectionMarks} ${id} — ${title} (first milestone)`,
     '',
-    `**Kind.** feature — one of feature, benchmark, test, probe, research.`,
-    '',
-    '**Condition.** None — this milestone runs unconditionally. For conditional work, write: if <condition> then this milestone, else <another milestone or research>.',
-    '',
-    `**Accept.** Define the observable outcome that closes ${id}: a merged plan, a recorded benchmark, an answered question.`,
+    ...milestoneSectionLines(id),
     '',
   ];
   return lines.join('\n');
@@ -231,7 +260,7 @@ export async function planNew(
     ? await loadFormat(root, { declaration: { template } })
     : await loadFormat(root);
   if (loaded.error) return { root, error: loaded.error, remedy: loaded.remedy };
-  const { format } = loaded;
+  const { format, config } = loaded;
 
   const targetKind = kind ? String(kind).trim().toLowerCase() : format.directories[0]?.kind;
   const dir = format.directories.find((d) => d.kind === targetKind || d.word === targetKind);
@@ -274,7 +303,7 @@ export async function planNew(
       return { root, error: `target path escapes repository: ${file}`, remedy: `check plans.directories in simt.json` };
     }
     const relPath = relative(root, file).split(sep).join('/');
-    const text = renderSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList });
+    const text = renderSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList, config });
     const kindOpt = kind ? ` --kind ${JSON.stringify(dir.kind)}` : '';
     const tplOpt = template ? ` --template ${JSON.stringify(template)}` : '';
     const lanesOpt = laneList.length > 0 ? ` --lanes ${JSON.stringify(laneList.join(','))}` : '';
@@ -301,7 +330,7 @@ export async function planNew(
     if (!within(root, file).ok) {
       return { root, error: `target path escapes repository: ${file}`, remedy: 'check plans.directories in simt.json' };
     }
-    const text = renderSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList });
+    const text = renderSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList, config });
     let handle;
     try {
       handle = await open(file, 'wx');
@@ -415,11 +444,15 @@ function applyAddToText(text, format, { id, title, depends, tier, lane, reviewer
 
   const sectionMarks = '#'.repeat(format.sectionDepth ?? 3);
   const body = lines.join('\n').replace(/\s+$/, '');
+  // The section keeps the vocabulary of the table it extends: a milestone row
+  // carries Kind and Condition, a slice row carries Files and Verify (ADR-303).
+  const idHeader = idIdx >= 0 ? clean(columns[idIdx]).toLowerCase() : '';
+  const sectionLines = idHeader === 'milestone' ? milestoneSectionLines(id) : sliceSectionLines(id);
   const sectionBlock = [
     '',
     `${sectionMarks} ${id} — ${title}`,
     '',
-    `**Accept.** Define concrete acceptance criteria for ${id}.`,
+    ...sectionLines,
     '',
   ].join(eol ? '\r\n' : '\n');
 

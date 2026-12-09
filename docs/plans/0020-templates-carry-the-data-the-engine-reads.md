@@ -41,7 +41,7 @@ Status: **queued**
 | --- | --- | --- | --- | --- | --- | --- |
 | TP01 | brief parser reads the acceptance vocabulary lint and the skeletons write | — | M | — | Complete | f47690aa |
 | TP02 | slice scaffolds prompt for Files and Verify; plan add keeps milestone sections | — | M | TP01 | Complete | 6cb82670 |
-| TP03 | review directories scaffold verdict front matter via a skeleton field | — | M | TP02 | Queued | — |
+| TP03 | review directories scaffold verdict front matter via a skeleton field | — | M | TP02 | Complete | af3b2466 |
 | TP04 | agent guidance and generated reference describe the scaffold data | — | S | TP03 | Queued | — |
 
 ### TP01 — brief parser reads the acceptance vocabulary lint and the skeletons write

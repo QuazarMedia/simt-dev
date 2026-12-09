@@ -311,3 +311,4 @@ in [architecture/history.md](architecture/history.md).
 | [301](decisions/ADR-301-the-attribution-trailer-names-simt-dev-dev-simt-app.md) | The attribution trailer names SIMT Dev <dev@simt.app> | accepted · 2026-12-08 · supersedes ADR-230 ruling 2 |
 | [302](decisions/ADR-302-research-milestones-are-tracked-rows-and-each-milestone-owns-a-plan.md) | Research milestones are tracked rows; each milestone owns a plan | accepted · 2026-12-09 |
 | [303](decisions/ADR-303-one-acceptance-vocabulary-scaffolds-carry-the-data-the-engine-reads.md) | One acceptance vocabulary; scaffolds carry the data the engine reads | accepted · 2026-12-09 |
+| [304](decisions/ADR-304-document-directories-default-to-simt-kind.md) | Document directories default to .simt/docs/<kind>; a repository files them where it declares | accepted · 2026-12-09 |

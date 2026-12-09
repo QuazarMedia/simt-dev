@@ -235,9 +235,9 @@ test('PS16: doctor detects and safely fixes clean orphaned worktrees and expired
   const home = await scratchDir(t);
   const env = { HOME: home, SIMT_DEV_WORKSPACE: 'off' };
   await writeFile(join(root, 'package.json'), '{"name":"slice-clinic","scripts":{"test":"exit 0"}}\n', 'utf8');
-  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
   await writeFile(
-    join(root, 'docs', 'plans', '0001-work.md'),
+    join(root, '.simt', 'docs', 'plans', '0001-work.md'),
     [
       '# Plan 0001',
       '',
@@ -268,8 +268,8 @@ test('PS16: doctor detects and safely fixes clean orphaned worktrees and expired
     `${JSON.stringify({
       version: 1,
       leases: [
-        { kind: 'slice', slice: 's9', session: 'agent-a', path: 'docs/plans/0001-work.md', acquiredAt: 1000, expiresAt: 2000 },
-        { kind: 'slice', slice: 's3', session: 'agent-b', path: 'docs/plans/0001-work.md', acquiredAt: Date.now(), expiresAt: Date.now() + 3_600_000 },
+        { kind: 'slice', slice: 's9', session: 'agent-a', path: '.simt/docs/plans/0001-work.md', acquiredAt: 1000, expiresAt: 2000 },
+        { kind: 'slice', slice: 's3', session: 'agent-b', path: '.simt/docs/plans/0001-work.md', acquiredAt: Date.now(), expiresAt: Date.now() + 3_600_000 },
       ],
     }, null, 2)}\n`,
     'utf8',

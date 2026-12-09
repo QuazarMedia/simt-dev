@@ -16,7 +16,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { STATE_DIR } from './name.mjs';
+import { DOCUMENTS_DIR, STATE_DIR } from './name.mjs';
 
 /** The ignored directory every machine-local write goes under. */
 export const LOCAL_DIR = join(STATE_DIR, 'local');
@@ -73,3 +73,15 @@ export const TREE_EXCLUDES = [
   join(STATE_DIR, 'bench', 'ablation.json'),
   join(STATE_DIR, 'bench', 'probes'),
 ];
+
+/**
+ * Whether a repository-relative path is machine-local runtime state rather than
+ * repository content. The default tracker files documents under DOCUMENTS_DIR
+ * (ADR-304), a dedicated namespace: everything under it is content, the rest of
+ * STATE_DIR is runtime. One prefix rule, so a new runtime path or a new document
+ * kind cannot shadow the other.
+ */
+export function isRuntimePath(relPath) {
+  if (relPath === DOCUMENTS_DIR || relPath.startsWith(`${DOCUMENTS_DIR}/`)) return false;
+  return relPath === STATE_DIR || relPath.startsWith(`${STATE_DIR}/`);
+}

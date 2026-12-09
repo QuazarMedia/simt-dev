@@ -31,7 +31,20 @@ test('a repository with no manifest gets the delivered tracker', async () => {
   assert.equal(error, undefined);
   assert.equal(format.name, 'tracker');
   assert.deepEqual(format.directories.map((d) => d.path), DEFAULT_DIRECTORIES);
+  assert.deepEqual(DEFAULT_DIRECTORIES, ['.simt/docs/plans', '.simt/docs/research', '.simt/docs/reviews']);
   assert.ok(format.known.size > 1, 'the template declares no states');
+});
+
+test('a directory without a path defaults to .simt/docs/<kind>, and a declared path wins (ADR-304)', async () => {
+  const { format, error } = await loadFormat(await rootWith({
+    directories: [
+      { kind: 'plans', word: 'plan' },
+      { kind: 'research', word: 'research', path: 'docs/research' },
+      { kind: 'rfcs', word: 'rfc' },
+    ],
+  }));
+  assert.equal(error, undefined);
+  assert.deepEqual(format.directories.map((d) => d.path), ['.simt/docs/plans', 'docs/research', '.simt/docs/rfcs']);
 });
 
 test('a plans key replaces the section it names and leaves the rest delivered', async () => {

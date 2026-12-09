@@ -39,7 +39,7 @@ test('splitRow handles multi-backtick code spans and GFM code-span backslashes (
 
 test('parser handles short separators, outer-pipe-free tables, ~~~ fences, and variable fences (PS02)', async () => {
   const root = await repo({
-    'docs/plans/0001-edge.md': `# Plan
+    '.simt/docs/plans/0001-edge.md': `# Plan
 
 ~~~markdown
 | ID | Slice | State |
@@ -67,14 +67,14 @@ ID | Slice | Depends on | State
 
 test('cross-doc ; resets scope, leading-digit docNumber, and wave years do not alias (PS02)', async () => {
   const root = await repo({
-    'docs/reviews/0002-rev.md': `# Review 2
+    '.simt/docs/reviews/0002-rev.md': `# Review 2
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
 | S01 | first | — | Complete |
 | S02 | second | — | Complete |
 `,
-    'docs/plans/0005-plan.md': `# Plan 5
+    '.simt/docs/plans/0005-plan.md': `# Plan 5
 
 | Wave | Slices |
 | --- | --- |
@@ -85,7 +85,7 @@ test('cross-doc ; resets scope, leading-digit docNumber, and wave years do not a
 | P1 | one | — | Complete |
 | P2 | two | review 2 S01; P1 | Queued |
 `,
-    'docs/plans/v2-plan-0009.md': `# V2 Plan
+    '.simt/docs/plans/v2-plan-0009.md': `# V2 Plan
 
 | ID | Slice | State |
 | --- | --- | --- |
@@ -107,13 +107,13 @@ test('cross-doc ; resets scope, leading-digit docNumber, and wave years do not a
 
 test('canonical <doc>:<id> identity and active vs archived scoping (PS02)', async () => {
   const root = await repo({
-    'docs/plans/archive/0001-old.md': `# Old
+    '.simt/docs/plans/archive/0001-old.md': `# Old
 
 | ID | Slice | State |
 | --- | --- | --- |
 | A1 | archived queued | Queued |
 `,
-    'docs/plans/0002-live.md': `# Live
+    '.simt/docs/plans/0002-live.md': `# Live
 
 | ID | Slice | State |
 | --- | --- | --- |
@@ -146,7 +146,7 @@ test('canonical <doc>:<id> identity and active vs archived scoping (PS02)', asyn
 
 test('duplicate IDs in one doc produce diagnostics and refuse writes instead of misreporting 2 docs (PS02)', async () => {
   const root = await repo({
-    'docs/plans/0001-dup.md': `# Dup
+    '.simt/docs/plans/0001-dup.md': `# Dup
 
 | ID | Slice | State |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ test('duplicate IDs in one doc produce diagnostics and refuse writes instead of 
 
 test('sectionFor supports backticked, bold, and h4 headings, and planLabels inspects all tables (PS02)', async () => {
   const root = await repo({
-    'docs/plans/0001-multi.md': `# Multi
+    '.simt/docs/plans/0001-multi.md': `# Multi
 
 | ID | Slice | State |
 | --- | --- | --- |
@@ -202,17 +202,17 @@ test('plans.limits enforces maxFiles, maxFileBytes, maxTotalBytes, and ignore (P
   const root = await repo({
     'simt.json': JSON.stringify({
       plans: {
-        limits: { maxFiles: 1, maxFileBytes: 120, ignore: ['docs/plans/ignored-*.md'] },
+        limits: { maxFiles: 1, maxFileBytes: 120, ignore: ['.simt/docs/plans/ignored-*.md'] },
       },
     }),
-    'docs/plans/ignored-big.md': `# Big\n${'x'.repeat(500)}\n`,
-    'docs/plans/0001-ok.md': '| ID | State |\n| --- | --- |\n| A1 | Queued |\n',
+    '.simt/docs/plans/ignored-big.md': `# Big\n${'x'.repeat(500)}\n`,
+    '.simt/docs/plans/0001-ok.md': '| ID | State |\n| --- | --- |\n| A1 | Queued |\n',
   });
   const ok = await loadPlanState(root);
   assert.equal(ok.error, undefined);
   assert.equal(ok.slices.length, 1);
 
-  await writeFile(join(root, 'docs/plans/0002-extra.md'), '| ID | State |\n| --- | --- |\n| A2 | Queued |\n');
+  await writeFile(join(root, '.simt/docs/plans/0002-extra.md'), '| ID | State |\n| --- | --- |\n| A2 | Queued |\n');
   const tooMany = await loadPlanState(root);
   assert.match(tooMany.error, /exceeding plans\.limits\.maxFiles/);
 
@@ -223,7 +223,7 @@ test('plans.limits enforces maxFiles, maxFileBytes, maxTotalBytes, and ignore (P
 
 test('replaceState preserves balanced bold and trailing notes (PS03)', async () => {
   const root = await repo({
-    'docs/plans/0001-notes.md': `# Notes
+    '.simt/docs/plans/0001-notes.md': `# Notes
 
 | ID | Slice | State | SHA / evidence |
 | --- | --- | --- | --- |
@@ -239,7 +239,7 @@ test('replaceState preserves balanced bold and trailing notes (PS03)', async () 
 
 test('planDone validates 7-64 char SHAs, word boundaries, --test/--note without SHA, --verify-sha, and remedy flags (PS03)', async () => {
   const root = await repo({
-    'docs/plans/0001-ev.md': `# Ev
+    '.simt/docs/plans/0001-ev.md': `# Ev
 
 | ID | Slice | State | SHA / evidence |
 | --- | --- | --- | --- |
@@ -277,7 +277,7 @@ test('planDone validates 7-64 char SHAs, word boundaries, --test/--note without 
   assert.match(noSha.remedy, /--note "ready for review"/);
 
   // locate() does not match a non-tracker table when a row shifts.
-  await writeFile(join(root, 'docs/plans/0001-ev.md'), `# Ev
+  await writeFile(join(root, '.simt/docs/plans/0001-ev.md'), `# Ev
 
 | Fake | Col |
 | --- | --- |
@@ -295,8 +295,8 @@ test('planDone validates 7-64 char SHAs, word boundaries, --test/--note without 
 test('planDone --verify-sha verifies commit existence in git (PS03)', async () => {
   const { git: runGit, tempDir } = await import('./fixture.mjs');
   const root = await tempDir('plan-verify-sha-');
-  await mkdir(join(root, 'docs/plans'), { recursive: true });
-  await writeFile(join(root, 'docs/plans/0001-git.md'), '| ID | Slice | State | SHA |\n| --- | --- | --- | --- |\n| G1 | one | Queued | — |\n');
+  await mkdir(join(root, '.simt/docs/plans'), { recursive: true });
+  await writeFile(join(root, '.simt/docs/plans/0001-git.md'), '| ID | Slice | State | SHA |\n| --- | --- | --- | --- |\n| G1 | one | Queued | — |\n');
   await runGit(['init', '-q', root]);
   await runGit(['-C', root, 'config', 'user.email', 'tests@simt.invalid']);
   await runGit(['-C', root, 'config', 'user.name', 'simt tests']);
@@ -315,7 +315,7 @@ test('planDone --verify-sha verifies commit existence in git (PS03)', async () =
 
 test('a milestone table is tracked, and the Plan column rides the row (ADR-302)', async () => {
   const root = await repo({
-    'docs/research/2026-12-09-programme.md': `# Research — programme
+    '.simt/docs/research/2026-12-09-programme.md': `# Research — programme
 
 | Milestone | Title | Tier | Plan | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -346,7 +346,7 @@ test('a milestone table is tracked, and the Plan column rides the row (ADR-302)'
 
 test('a slice table in a research document still tracks as before (ADR-302)', async () => {
   const root = await repo({
-    'docs/research/2026-12-09-small.md': `# Research — small question
+    '.simt/docs/research/2026-12-09-small.md': `# Research — small question
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |

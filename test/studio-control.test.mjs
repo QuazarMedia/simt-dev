@@ -89,7 +89,7 @@ test('the control route refuses an off-allowlist command before running it', asy
 test('PS15: planOf captures slice/tracker preview fields and rejects stale digests when tracker drifts', async () => {
   const { mkdir } = await import('node:fs/promises');
   const repo = await root({
-    'docs/plans/0001-demo.md': `# Demo
+    '.simt/docs/plans/0001-demo.md': `# Demo
 
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -117,7 +117,7 @@ test('PS15: planOf captures slice/tracker preview fields and rejects stale diges
   assert.equal(preview.plan.row?.doc, '0001-demo.md');
 
   // Mutate the tracker note between preview and apply: ADR-227 digest must reject it.
-  await writeFile(join(repo, 'docs', 'plans', '0001-demo.md'), `# Demo
+  await writeFile(join(repo, '.simt', 'docs', 'plans', '0001-demo.md'), `# Demo
 
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |

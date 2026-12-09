@@ -68,7 +68,7 @@ test('a document without a tracker is not an index', async () => {
   const state = await loadPlanState(ROOT);
   const names = state.docs.map((doc) => doc.name);
   assert.ok(names.includes('0001-release-skill.md'));
-  // docs/research is tracked like docs/plans: a different kind of plan.
+  // .simt/docs/research is tracked like .simt/docs/plans: a different kind of plan.
   assert.ok(names.includes('0002-simt-dev-cli.md'));
   assert.ok(names.includes('0003-intelligence-amplifier-research-plan.md'));
   assert.ok(names.includes('0002-full-review-adoption-and-public-release.md'));
@@ -91,7 +91,7 @@ test('a wave dependency resolves through the other document', async () => {
 });
 
 test('plan next on a review returns the wave 0 slice and only its section', async () => {
-  const root = await repo({ 'docs/reviews/0002-review.md': WAVE });
+  const root = await repo({ '.simt/docs/reviews/0002-review.md': WAVE });
   const result = cli(['plan', 'next', '--root', root]);
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /slice\s+S08/);
@@ -108,7 +108,7 @@ test('plan next on a review returns the wave 0 slice and only its section', asyn
 
 test('an accepted dependency does not unblock, and a note is not a dependency', async () => {
   const root = await repo({
-    'docs/plans/0099.md': `# t
+    '.simt/docs/plans/0099.md': `# t
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ test('an accepted dependency does not unblock, and a note is not a dependency', 
 
 test('Fixed is accepted beside Complete, and it unblocks as Complete does', async () => {
   const root = await repo({
-    'docs/plans/0099.md': `# t
+    '.simt/docs/plans/0099.md': `# t
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
@@ -155,7 +155,7 @@ test('Fixed is accepted beside Complete, and it unblocks as Complete does', asyn
   // The word a reader writes is the word the writer keeps.
   const done = cli(['plan', 'done', 'F2', 'abcdef1', '--state', 'Fixed', '--root', root, '--yes']);
   assert.equal(done.code, 0, done.stderr);
-  const text = await readFile(join(root, 'docs', 'plans', '0099.md'), 'utf8');
+  const text = await readFile(join(root, '.simt', 'docs', 'plans', '0099.md'), 'utf8');
   assert.match(text, /\| F2 \| built on the repair \| F1 \| Fixed \|/);
 });
 
@@ -179,7 +179,7 @@ The second slice is ready.
 `;
 
 test('plan status counts by document', async () => {
-  const root = await repo({ 'docs/plans/0099.md': COUNTED });
+  const root = await repo({ '.simt/docs/plans/0099.md': COUNTED });
   const result = cli(['plan', 'status', '--root', root]);
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /0099\.md/);
@@ -208,7 +208,7 @@ const PROGRESS = `# t
  * shipped template - so an accepted slice is not counted as outstanding work.
  */
 test('plan status reports the share of a plan that is done and what remains', async () => {
-  const root = await repo({ 'docs/plans/0099.md': PROGRESS });
+  const root = await repo({ '.simt/docs/plans/0099.md': PROGRESS });
   const { stdout } = cli(['plan', 'status', '--root', root]);
   assert.match(stdout, /progress\s+50%\s+done=2\s+remaining=2/);
   assert.match(stdout, /progress=50%/);
@@ -219,17 +219,17 @@ test('plan status reports the share of a plan that is done and what remains', as
 
 test('plan status counts only the states the tracker says are done', async () => {
   // Half of COUNTED is complete; its other row is queued, so the share is 50, not 100.
-  const half = await repo({ 'docs/plans/0099.md': COUNTED });
+  const half = await repo({ '.simt/docs/plans/0099.md': COUNTED });
   const { progress } = JSON.parse(cli(['plan', 'status', '--json', '--root', half]).stdout);
   assert.deepEqual(progress, { total: 2, done: 1, remaining: 1, percent: 50 });
   // A slice waiting on a reviewer is finished but not accepted: it is still remaining.
-  const reviewed = await repo({ 'docs/plans/0099.md': REVIEWED });
+  const reviewed = await repo({ '.simt/docs/plans/0099.md': REVIEWED });
   const waiting = JSON.parse(cli(['plan', 'status', '--json', '--root', reviewed]).stdout);
   assert.deepEqual(waiting.progress, { total: 3, done: 0, remaining: 3, percent: 0 });
 });
 
 test('plan next on this repository returns one section, not the document', async () => {
-  const root = await repo({ 'docs/plans/0099.md': COUNTED });
+  const root = await repo({ '.simt/docs/plans/0099.md': COUNTED });
   const result = cli(['plan', 'next', '--json', '--root', root]);
   assert.equal(result.code, 0, result.stderr);
   const payload = JSON.parse(result.stdout);
@@ -243,7 +243,7 @@ test('plan next on this repository returns one section, not the document', async
 test('a later section is not copied into the index', async () => {
   const blob = `BLOB ${'x'.repeat(200_000)}`;
   const root = await repo({
-    'docs/plans/0099.md': `# t
+    '.simt/docs/plans/0099.md': `# t
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
@@ -269,7 +269,7 @@ ${blob}
 
 test('plan done rewrites one row and records evidence where the tracker has a column', async () => {
   const root = await repo({
-    'docs/plans/0099.md': `# t
+    '.simt/docs/plans/0099.md': `# t
 
 ## Tracker
 
@@ -278,7 +278,7 @@ test('plan done rewrites one row and records evidence where the tracker has a co
 | X01 | First | 1 | — | S | — | runs | Queued |
 | X02 | Second | 1 | X01 | S | — | — | Queued |
 `,
-    'docs/reviews/0002-r.md': `# r
+    '.simt/docs/reviews/0002-r.md': `# r
 
 | ID | Slice | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- |
@@ -286,7 +286,7 @@ test('plan done rewrites one row and records evidence where the tracker has a co
 | Y02 | two | Y01 | **Queued** (held) | note |
 `,
   });
-  const plan = join(root, 'docs', 'plans', '0099.md');
+  const plan = join(root, '.simt', 'docs', 'plans', '0099.md');
   const before = await readFile(plan, 'utf8');
   const done = cli(['plan', 'done', 'X01', 'abcdef1234', '--root', root, '--yes', '--test', 'npm test']);
   assert.equal(done.code, 0, done.stderr);
@@ -301,7 +301,7 @@ test('plan done rewrites one row and records evidence where the tracker has a co
   assert.match(again.stdout, /changed\s+no/);
   assert.equal(await readFile(plan, 'utf8'), after);
 
-  const review = join(root, 'docs', 'reviews', '0002-r.md');
+  const review = join(root, '.simt', 'docs', 'reviews', '0002-r.md');
   const marked = cli(['plan', 'done', 'Y02', '1234abcd', '--root', root, '--yes', '--test', 'npm test']);
   assert.equal(marked.code, 0, marked.stderr);
   assert.match(marked.stdout, /evidence 1234abcd/);
@@ -312,7 +312,7 @@ test('plan done rewrites one row and records evidence where the tracker has a co
 
 test('a state with a trailing note is its state, and a pipe in a code span is content (review 0003 Q25)', async () => {
   const root = await repo({
-    'docs/plans/0099.md': `# t
+    '.simt/docs/plans/0099.md': `# t
 
 | ID | Slice | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- |
@@ -327,7 +327,7 @@ test('a state with a trailing note is its state, and a pipe in a code span is co
 
   const piped = cli(['plan', 'done', 'W02', 'abcdef1234', '--root', root, '--yes', '--test', 'npm test']);
   assert.equal(piped.code, 0, piped.stderr);
-  const text = await readFile(join(root, 'docs', 'plans', '0099.md'), 'utf8');
+  const text = await readFile(join(root, '.simt', 'docs', 'plans', '0099.md'), 'utf8');
   assert.match(text, /\| W02 \| piped \| — \| Complete \| `a \| b` — abcdef1234 · test: npm test \|/);
   assert.match(text, /\| W01 \| noted \| — \| In progress \(since Monday\) \|/);
 
@@ -338,11 +338,11 @@ test('a state with a trailing note is its state, and a pipe in a code span is co
 
 test('plan done keeps CRLF line endings and journals the write (review 0003 Q25)', async () => {
   const root = await repo({
-    'docs/plans/0099.md': '# t\r\n\r\n| ID | Slice | State |\r\n| --- | --- | --- |\r\n| C01 | one | Queued |\r\n',
+    '.simt/docs/plans/0099.md': '# t\r\n\r\n| ID | Slice | State |\r\n| --- | --- | --- |\r\n| C01 | one | Queued |\r\n',
   });
   const done = cli(['plan', 'done', 'C01', 'cafebabe', '--root', root, '--yes']);
   assert.equal(done.code, 0, done.stderr);
-  const after = await readFile(join(root, 'docs', 'plans', '0099.md'), 'utf8');
+  const after = await readFile(join(root, '.simt', 'docs', 'plans', '0099.md'), 'utf8');
   assert.equal(after, '# t\r\n\r\n| ID | Slice | State |\r\n| --- | --- | --- |\r\n| C01 | one | Complete |\r\n');
   const sets = await readdir(join(root, '.simt', 'local', 'journal'));
   assert.ok(sets.some((name) => name.endsWith('.json') && !name.endsWith('.undone.json')));
@@ -355,8 +355,8 @@ test('plan done previews unless told to write, and a bad cell is refused', async
 | --- | --- | --- | --- |
 | Z01 | only | — | Queued |
 `;
-  const root = await repo({ 'docs/plans/0099.md': body });
-  const path = join(root, 'docs', 'plans', '0099.md');
+  const root = await repo({ '.simt/docs/plans/0099.md': body });
+  const path = join(root, '.simt', 'docs', 'plans', '0099.md');
   const preview = cli(['plan', 'done', 'Z01', 'deadbeef', '--root', root, '--test', 'npm test']);
   assert.equal(preview.code, 0, preview.stderr);
   assert.match(preview.stdout, /dry-run/);
@@ -384,13 +384,13 @@ test('plan done previews unless told to write, and a bad cell is refused', async
 
 test('the same id in two documents is not a guess', async () => {
   const root = await repo({
-    'docs/plans/0001.md': `# a
+    '.simt/docs/plans/0001.md': `# a
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
 | A1 | one | — | Queued |
 `,
-    'docs/reviews/0002.md': `# b
+    '.simt/docs/reviews/0002.md': `# b
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
@@ -400,12 +400,12 @@ test('the same id in two documents is not a guess', async () => {
   const result = cli(['plan', 'done', 'A1', '--root', root, '--yes']);
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /appears in 2 documents/);
-  assert.match(await readFile(join(root, 'docs', 'plans', '0001.md'), 'utf8'), /Queued/);
+  assert.match(await readFile(join(root, '.simt', 'docs', 'plans', '0001.md'), 'utf8'), /Queued/);
 
   const disambiguated = cli(['plan', 'done', 'A1', '--doc', '0002', '--root', root, '--yes']);
   assert.equal(disambiguated.code, 0, disambiguated.stderr);
-  assert.match(await readFile(join(root, 'docs', 'reviews', '0002.md'), 'utf8'), /Complete/);
-  assert.match(await readFile(join(root, 'docs', 'plans', '0001.md'), 'utf8'), /Queued/);
+  assert.match(await readFile(join(root, '.simt', 'docs', 'reviews', '0002.md'), 'utf8'), /Complete/);
+  assert.match(await readFile(join(root, '.simt', 'docs', 'plans', '0001.md'), 'utf8'), /Queued/);
 });
 
 test('mcp exposes the same two calls, and plan_done does not write', async () => {
@@ -415,14 +415,14 @@ test('mcp exposes the same two calls, and plan_done does not write', async () =>
   assert.ok(names.includes('plan_done'));
   const done = TOOLS.find((tool) => tool.name === 'plan_done');
   const root = await repo({
-    'docs/plans/0099.md': `# t
+    '.simt/docs/plans/0099.md': `# t
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
 | Z01 | only | — | Queued |
 `,
   });
-  const path = join(root, 'docs', 'plans', '0099.md');
+  const path = join(root, '.simt', 'docs', 'plans', '0099.md');
   const before = await readFile(path, 'utf8');
   const preview = await done.run({ root, id: 'Z01', sha: 'abcdef1' });
   assert.equal(preview.dryRun, true);
@@ -436,14 +436,19 @@ test('the delivered template is what a repository gets', async () => {
   const state = await loadPlanState(ROOT);
   assert.equal(state.error, undefined);
   assert.equal(state.format.name, file.name);
-  assert.deepEqual(state.format.directories.map((dir) => dir.path), file.directories.map((dir) => dir.path));
+  // This repository declares docs/ paths; a repository that declares nothing gets
+  // the delivered kinds under .simt/docs/<kind> (ADR-304).
+  assert.deepEqual(state.format.directories.map((dir) => dir.path), ['docs/plans', 'docs/research', 'docs/reviews']);
+  const bare = await loadPlanState(await repo({}));
+  assert.equal(bare.error, undefined);
+  assert.deepEqual(bare.format.directories.map((dir) => dir.path), file.directories.map((dir) => `.simt/docs/${dir.kind}`));
   // The plan keys are documented on the advanced page; the core page names the group
   // and points at it (review 0003 Q61).
   const help = cli(['help', '--all']);
   assert.equal(help.code, 0, help.stderr);
   assert.match(help.stdout, /simt\.json key plans/);
   assert.match(help.stdout, /tracker/);
-  for (const dir of file.directories) assert.match(help.stdout, new RegExp(dir.path.replaceAll('/', '\\/')));
+  for (const dir of file.directories) assert.match(help.stdout, new RegExp(`.simt/docs/${dir.kind}`.replaceAll('/', '\\/')));
 });
 
 test('the plans key moves the directories and keeps the delivered columns', async () => {
@@ -456,7 +461,7 @@ test('the plans key moves the directories and keeps the delivered columns', asyn
         ],
       },
     })}\n`,
-    'docs/plans/0001.md': '| ID | State |\n| --- | --- |\n| Z9 | Queued |\n',
+    '.simt/docs/plans/0001.md': '| ID | State |\n| --- | --- |\n| Z9 | Queued |\n',
     'planning/0004.md': `# p
 
 | ID | Slice | Depends on | State |
@@ -488,7 +493,7 @@ test('a legacy manifest carries the plans key the same way', async () => {
       },
     })}\n`,
     'planning/0001.md': '| ID | State |\n| --- | --- |\n| A1 | Queued |\n',
-    'docs/plans/0001.md': '| ID | State |\n| --- | --- |\n| Z9 | Queued |\n',
+    '.simt/docs/plans/0001.md': '| ID | State |\n| --- | --- |\n| Z9 | Queued |\n',
   });
   const state = await loadPlanState(root);
   assert.equal(state.format.name, 'tracker');
@@ -520,7 +525,7 @@ test('a template replaces the columns, the states and the reference words', asyn
         wave: { label: ['phase'], members: ['items'] },
       },
     })}\n`,
-    'docs/plans/0001.md': '| ID | State |\n| --- | --- |\n| Z9 | Queued |\n',
+    '.simt/docs/plans/0001.md': '| ID | State |\n| --- | --- |\n| Z9 | Queued |\n',
     'notes/rfcs/0007-one.md': `# rfc
 
 | Phase | Items |
@@ -582,7 +587,7 @@ test('a state role must be a lower-case word, and started is claimed once', asyn
 test('a plans key that cannot be read is not silently the default', async () => {
   const broken = await repo({
     'simt.json': '{',
-    'docs/plans/0001.md': '| ID | State |\n| --- | --- |\n| Z9 | Queued |\n',
+    '.simt/docs/plans/0001.md': '| ID | State |\n| --- | --- |\n| Z9 | Queued |\n',
   });
   const invalid = cli(['plan', 'status', '--root', broken]);
   assert.notEqual(invalid.code, 0);
@@ -595,7 +600,7 @@ test('a plans key that cannot be read is not silently the default', async () => 
       plans: {
         directories: [
           { kind: 'plans', path: '../plans' },
-          { kind: 'reviews', path: 'docs/reviews' },
+          { kind: 'reviews', path: '.simt/docs/reviews' },
         ],
       },
     })}\n`,
@@ -630,7 +635,7 @@ const TIERED = `# plan
 `;
 
 test('a Tier column tags a slice, and plan next can stay inside one tier', async () => {
-  const root = await repo({ 'docs/plans/0099-tiers.md': TIERED });
+  const root = await repo({ '.simt/docs/plans/0099-tiers.md': TIERED });
   const any = cli(['plan', 'next', '--root', root]);
   assert.match(any.stdout, /slice\s+A1/);
 
@@ -646,7 +651,7 @@ test('a Tier column tags a slice, and plan next can stay inside one tier', async
 });
 
 test('plan next filters by wave, and by wave and tier together', async () => {
-  const root = await repo({ 'docs/plans/0099-tiers.md': TIERED });
+  const root = await repo({ '.simt/docs/plans/0099-tiers.md': TIERED });
 
   // Wave 1 holds A3, which waits on A2: the filter narrows the answer to that wave.
   const waveOne = cli(['plan', 'next', '--wave', '1', '--root', root]);
@@ -664,7 +669,7 @@ test('plan next filters by wave, and by wave and tier together', async () => {
 test('a template names its own tier column, and the tag is optional', async () => {
   const root = await repo({
     'simt.json': `${JSON.stringify({ plans: { columns: { tier: ['class'] } } })}\n`,
-    'docs/plans/0001.md': `| ID | State | Class |\n| --- | --- | --- |\n| Z1 | Queued | S |\n| Z2 | Queued | L (S) |\n`,
+    '.simt/docs/plans/0001.md': `| ID | State | Class |\n| --- | --- | --- |\n| Z1 | Queued | S |\n| Z2 | Queued | L (S) |\n`,
   });
   const state = await loadPlanState(root);
   assert.deepEqual(state.format.tierHeaders, ['class']);
@@ -674,7 +679,7 @@ test('a template names its own tier column, and the tag is optional', async () =
   assert.equal(low.next.tier, 'L (S)');
 
   // A tracker with no tier column still works, and a tier filter matches nothing.
-  const plain = await repo({ 'docs/plans/0001.md': `| ID | State |\n| --- | --- |\n| B1 | Queued |\n| B2 | Queued |\n` });
+  const plain = await repo({ '.simt/docs/plans/0001.md': `| ID | State |\n| --- | --- |\n| B1 | Queued |\n| B2 | Queued |\n` });
   assert.equal((await planNext(plain)).next.id, 'B1');
   assert.equal((await planNext(plain, null, { tier: 'S' })).next, null);
 });
@@ -688,7 +693,7 @@ const SIZING = `# plan
 `;
 
 test('plan labels: names the column a table left unmatched, and the manifest key that fixes it', async () => {
-  const root = await repo({ 'docs/plans/0099.md': SIZING });
+  const root = await repo({ '.simt/docs/plans/0099.md': SIZING });
   const first = cli(['plan', 'labels', '--root', root]);
   assert.equal(first.code, 0, first.stderr);
   assert.match(first.stdout, /unmatched\s+sizing/);
@@ -697,7 +702,7 @@ test('plan labels: names the column a table left unmatched, and the manifest key
   // The same table with the column named in the manifest: the tool reads it, and the
   // filter that could only answer "nothing" now answers.
   const configured = await repo({
-    'docs/plans/0099.md': SIZING,
+    '.simt/docs/plans/0099.md': SIZING,
     'simt.json': JSON.stringify({ plans: { columns: { tier: ['sizing'] } } }),
   });
   const second = cli(['plan', 'labels', '--root', configured]);
@@ -709,7 +714,7 @@ test('plan labels: names the column a table left unmatched, and the manifest key
 });
 
 test('plan labels: reports the labels the template gives, beside the ones a document used', async () => {
-  const root = await repo({ 'docs/plans/0099.md': TIERED });
+  const root = await repo({ '.simt/docs/plans/0099.md': TIERED });
   const { stdout } = cli(['plan', 'labels', '--root', root]);
   assert.match(stdout, /template tracker/);
   assert.match(stdout, /tier\s+tier, model tier, class, effort/);
@@ -718,7 +723,7 @@ test('plan labels: reports the labels the template gives, beside the ones a docu
 });
 
 test('plan status reports the tiers and waves a tracker carries, and stays quiet without them', async () => {
-  const tiered = await repo({ 'docs/plans/0099.md': TIERED });
+  const tiered = await repo({ '.simt/docs/plans/0099.md': TIERED });
   const { stdout } = cli(['plan', 'status', '--root', tiered]);
   assert.match(stdout, /tiers\s+L=2 S=1/);
   assert.match(stdout, /waves\s+0=2 1=1/);
@@ -728,7 +733,7 @@ test('plan status reports the tiers and waves a tracker carries, and stays quiet
   assert.equal(payload.untagged, 0);
 
   // A tracker with no tier column and no wave table gets neither line.
-  const plain = await repo({ 'docs/plans/0099.md': COUNTED });
+  const plain = await repo({ '.simt/docs/plans/0099.md': COUNTED });
   const quiet = cli(['plan', 'status', '--root', plain]);
   assert.doesNotMatch(quiet.stdout, /^  tiers/m);
   assert.doesNotMatch(quiet.stdout, /^  waves/m);
@@ -751,7 +756,7 @@ const GROUPED = `# plan
 `;
 
 test('plan status groups a tier by its first word, and reads a dash as no tier', async () => {
-  const root = await repo({ 'docs/plans/0099.md': GROUPED });
+  const root = await repo({ '.simt/docs/plans/0099.md': GROUPED });
   const { stdout } = cli(['plan', 'status', '--root', root]);
   assert.match(stdout, /tiers\s+L=1 S=1  untagged=1/);
   assert.match(stdout, /waves\s+0=2 1=1/);
@@ -772,7 +777,7 @@ const LANES = `# plan
 `;
 
 test('plan next --lane returns the next slice in one subsystem, and both filters apply together', async () => {
-  const root = await repo({ 'docs/plans/0099.md': LANES });
+  const root = await repo({ '.simt/docs/plans/0099.md': LANES });
   const core = cli(['plan', 'next', '--lane', 'core', '--root', root]);
   assert.match(core.stdout, /slice\s+N1/);
   assert.match(core.stdout, /lane\s+core/);
@@ -789,7 +794,7 @@ test('plan next --lane returns the next slice in one subsystem, and both filters
 });
 
 test('plan status and plan labels report the lanes a tracker carries', async () => {
-  const root = await repo({ 'docs/plans/0099.md': LANES });
+  const root = await repo({ '.simt/docs/plans/0099.md': LANES });
   const status = cli(['plan', 'status', '--root', root]);
   assert.match(status.stdout, /lanes\s+capture=1 core=1 kernel=1/);
   const labels = cli(['plan', 'labels', '--root', root]);
@@ -811,7 +816,7 @@ const REVIEWED = `# plan
 `;
 
 test('a slice waiting on a review is not ready work and does not satisfy a dependency', async () => {
-  const root = await repo({ 'docs/plans/0099.md': REVIEWED });
+  const root = await repo({ '.simt/docs/plans/0099.md': REVIEWED });
   const status = cli(['plan', 'status', '--root', root]);
   assert.match(status.stdout, /review=1/);
   // R2 depends on R1, which is finished but unreviewed, so the next slice is R3.
@@ -824,13 +829,13 @@ test('a slice waiting on a review is not ready work and does not satisfy a depen
 });
 
 test('plan next names the reviewer of the slice it returns, and --state hands one to review', async () => {
-  const reviewed = await repo({ 'docs/plans/0099.md': REVIEWED });
+  const reviewed = await repo({ '.simt/docs/plans/0099.md': REVIEWED });
   const payload = JSON.parse(cli(['plan', 'next', '--json', '--root', reviewed]).stdout);
   assert.equal(payload.next.reviewer, null);
   assert.deepEqual(payload.awaitingReview, [{ id: 'R1', doc: '0099.md', reviewer: 'android-reviewer' }]);
 
   const owned = await repo({
-    'docs/plans/0099.md': '# plan\n\n| ID | State | Slice | Reviewer |\n| --- | --- | --- | --- |\n| A1 | Queued | kernel | gpt-5 |\n',
+    '.simt/docs/plans/0099.md': '# plan\n\n| ID | State | Slice | Reviewer |\n| --- | --- | --- | --- |\n| A1 | Queued | kernel | gpt-5 |\n',
   });
   assert.match(cli(['plan', 'next', '--root', owned]).stdout, /reviewer\s+gpt-5/);
   // A model and a person are both reviewers, so the column holds free text; the state is
@@ -841,7 +846,7 @@ test('plan next names the reviewer of the slice it returns, and --state hands on
 
 test('plan done refuses a sha that is not a commit id (PR18)', async () => {
   const body = ['| ID | Slice | State | SHA |', '| --- | --- | --- | --- |', '| A1 | one | Queued | — |', ''].join('\n');
-  const root = await repo({ 'simt.json': JSON.stringify({ id: 'x' }), 'docs/reviews/0001-t.md': body });
+  const root = await repo({ 'simt.json': JSON.stringify({ id: 'x' }), '.simt/docs/reviews/0001-t.md': body });
   const result = await planDone(root, 'A1', { sha: 'not a commit id' });
   assert.match(result.error ?? '', /not a commit sha/);
 });
@@ -854,7 +859,7 @@ test('concurrent plan done calls do not overwrite one another (PR18)', async () 
     '| A2 | two | Queued | — |',
     '',
   ].join('\n');
-  const root = await repo({ 'simt.json': JSON.stringify({ id: 'x' }), 'docs/reviews/0001-t.md': body });
+  const root = await repo({ 'simt.json': JSON.stringify({ id: 'x' }), '.simt/docs/reviews/0001-t.md': body });
   const sha = 'a'.repeat(40);
   const [first, second] = await Promise.all([
     planDone(root, 'A1', { sha }),
@@ -862,7 +867,7 @@ test('concurrent plan done calls do not overwrite one another (PR18)', async () 
   ]);
   assert.equal(first.error, undefined, first.error);
   assert.equal(second.error, undefined, second.error);
-  const text = await readFile(join(root, 'docs/reviews/0001-t.md'), 'utf8');
+  const text = await readFile(join(root, '.simt/docs/reviews/0001-t.md'), 'utf8');
   assert.match(text, /\| A1 \| one \| Complete \|/);
   assert.match(text, /\| A2 \| two \| Complete \|/);
 });

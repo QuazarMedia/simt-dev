@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 
 import { dirtyPaths } from '../commands/skills.mjs';
 import { STATE_DIR } from '../name.mjs';
-import { LOCAL_DIR } from '../state.mjs';
+import { LOCAL_DIR, isRuntimePath } from '../state.mjs';
 import { fingerprint } from './fingerprint.mjs';
 
 export const FINGERPRINT_CACHE_FILE = join(LOCAL_DIR, 'fingerprint.json');
@@ -49,7 +49,7 @@ async function computeCacheKey(root, { gitIndexStat = null, dirty = null } = {})
   ]);
   if (!idxStamp) return null;
   const cleanDirty = (rawDirty ?? [])
-    .filter((p) => !p.startsWith(`${STATE_DIR}/`))
+    .filter((p) => !isRuntimePath(p))
     .sort();
   return JSON.stringify({
     v: CACHE_VERSION,

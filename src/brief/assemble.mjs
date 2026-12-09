@@ -37,7 +37,8 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { CLI, STATE_DIR } from '../name.mjs';
+import { CLI } from '../name.mjs';
+import { isRuntimePath } from '../state.mjs';
 import { parse as parseRegion } from '../projection/markers.mjs';
 import { conformalPredictionSet, readConformalState } from './conformal.mjs';
 import { assembleScopedBrief } from './local-work.mjs';
@@ -317,7 +318,7 @@ export async function assembleBrief({
     return { cold: true, broken: graph.broken === true, indexError: graph.indexError ?? null };
   }
   const rawDirty = Array.isArray(graph._worktreeChanges) ? graph._worktreeChanges : await dirtyPaths(root);
-  const dirty = rawDirty.filter((path) => !path.startsWith(`${STATE_DIR}/`));
+  const dirty = rawDirty.filter((path) => !isRuntimePath(path));
   const graphStale = graph.stale === true;
   const { fts = [], embeddings = [] } = graph;
   const rawPaths = graph.csrView && (graph.csrView.overlayAware || !graph._dirtyFiles) ? graph.csrView.paths : null;

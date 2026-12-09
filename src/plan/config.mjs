@@ -189,7 +189,7 @@ function directoryProblems(value, problems) {
     }
     unknownKeys(entry, PLAN_DIRECTORY_KEYS, at, problems);
     if (!isSlug(entry.kind)) problems.push(`${at}.kind must be a lower-case word`);
-    if (typeof entry.path !== 'string' || entry.path.length === 0) problems.push(`${at}.path must be a directory inside the repository`);
+    if (entry.path !== undefined && (typeof entry.path !== 'string' || entry.path.length === 0)) problems.push(`${at}.path must be a directory inside the repository`);
     if (entry.word !== undefined && !isSlug(entry.word)) problems.push(`${at}.word must be a lower-case word`);
     if (entry.naming !== undefined && !PLAN_DIRECTORY_NAMING.includes(entry.naming)) {
       problems.push(`${at}.naming must be one of ${PLAN_DIRECTORY_NAMING.join(', ')}`);

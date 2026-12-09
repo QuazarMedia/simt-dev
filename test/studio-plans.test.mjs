@@ -30,11 +30,11 @@ ${rows.join('\n')}
 
 function fixture() {
   return fixtureRepo({
-    'docs/plans/0001-alpha.md': plan('Alpha', [
+    '.simt/docs/plans/0001-alpha.md': plan('Alpha', [
       '| A1 | First ready slice | Observe | api | S | — | Queued | — |',
       '| A2 | Second slice | Observe | api | S | A1 | Queued | — |',
     ]),
-    'docs/plans/0002-beta.md': plan('Beta', [
+    '.simt/docs/plans/0002-beta.md': plan('Beta', [
       '| B1 | A separate lane | Observe | views | M | — | Queued | — |',
     ]),
   });
@@ -110,7 +110,7 @@ test('the board payload carries the plan status document and its readers', async
 
 test('PS15: canonical doc:id keys, numeric sort, cycles, multi-separator edges, and prompt slices', async () => {
   const root = await fixtureRepo({
-    'docs/plans/0001-alpha.md': `# Alpha
+    '.simt/docs/plans/0001-alpha.md': `# Alpha
 
 Status: **queued** · 2026-11-29
 
@@ -130,7 +130,7 @@ Status: **queued** · 2026-11-29
 | C1 | Cycle one | ops | S | C2 | Queued | — |
 | C2 | Cycle two | ops | S | C1 | Queued | — |
 `,
-    'docs/plans/0002-beta.md': `# Beta
+    '.simt/docs/plans/0002-beta.md': `# Beta
 
 Status: **queued** · 2026-11-29
 

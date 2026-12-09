@@ -5,10 +5,10 @@
 // consumer: it sends the brief to the endpoint named in the manifest  and asks
 // for an ADR-008 verdict skeleton, then verifies the verdict vocabulary and every
 // cited id against that brief before the reply becomes a proposal under
-// `.simt/reviews/`. A proposal a human never reads is a dead file, which is the
+// `.simt/local/reviews/`. A proposal a human never reads is a dead file, which is the
 // intended failure mode (ADR-075, ADR-090).
 //
-// Nothing here writes outside `.simt/reviews/`, and nothing here edits a source
+// Nothing here writes outside `.simt/local/reviews/`, and nothing here edits a source
 // file — the model is a critic, not an author. The verdict is advisory by
 // construction; no gate reads it. The row's own promotion rule names the test:
 // precision at least 0.8 on a labelled set of historical diffs. Until

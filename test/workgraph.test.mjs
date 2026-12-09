@@ -125,7 +125,7 @@ test('configured trackers preserve authoritative state, receipt prerequisites, p
   await put('procedures/process.md', '# Procedure\n');
   await put('external/process.md', '# Other\n');
   await put('check.cjs', 'console.log("simt checked: 1")\n');
-  await put('simt.json', JSON.stringify({ work: { version: 3, scopes: [
+  await put('simt.json', JSON.stringify({ plans: { directories: [{ kind: 'plans', word: 'plan', path: 'docs/plans' }] }, work: { version: 3, scopes: [
     { id: 'handbook', paths: ['handbook'], kind: 'document',
       validators: ['node check.cjs'], tracker: { kind: 'markdown-items', path: 'local-only/cards', visibility: 'private' } },
     { id: 'procedures', paths: ['procedures'], kind: 'recipe',
@@ -215,6 +215,7 @@ test('PS15: localTracker verifies 7-char short SHAs via merge-base and preserves
     await writeFile(target, text);
   };
   await put('simt.json', JSON.stringify({
+    plans: { directories: [{ kind: 'plans', word: 'plan', path: 'docs/plans' }] },
     work: {
       version: 3,
       scopes: [

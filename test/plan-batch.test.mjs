@@ -35,7 +35,7 @@ function cli(args) {
 
 test('planBatch never batches two slices in the same lane unless --allow-busy-lane (PS05)', async () => {
   const root = await repo({
-    'docs/plans/0001-lanes.md': `# Lanes
+    '.simt/docs/plans/0001-lanes.md': `# Lanes
 
 | ID | Slice | Lane | Tier | Depends on | State |
 | --- | --- | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ test('planBatch never batches two slices in the same lane unless --allow-busy-la
 
 test('planBatch serializes disjoint-lane slices with overlapping files from Files column or section (PS05)', async () => {
   const root = await repo({
-    'docs/plans/0001-files.md': `# Files
+    '.simt/docs/plans/0001-files.md': `# Files
 
 | ID | Slice | Lane | Files | Depends on | State |
 | --- | --- | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ Create \`src/plan/cache.mjs\`.
 test('planBatch defers slices in busy lanes, with active worktrees, or with active leases, and caps capacity (PS05)', async () => {
   const future = Date.now() + 300_000;
   const root = await repo({
-    'docs/plans/0001-active.md': `# Active
+    '.simt/docs/plans/0001-active.md': `# Active
 
 | ID | Slice | Lane | Files | Depends on | State |
 | --- | --- | --- | --- | --- | --- |

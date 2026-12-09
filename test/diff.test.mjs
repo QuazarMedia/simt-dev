@@ -284,9 +284,9 @@ test('lessons review --diff shows the promoted file and promotes nothing', async
 
 test('plan done --diff shows the changed row and changes nothing', async () => {
   const root = await scratch('simt-diff-plan-');
-  await mkdir(join(root, 'docs', 'reviews'), { recursive: true });
+  await mkdir(join(root, '.simt', 'docs', 'reviews'), { recursive: true });
   await writeFile(
-    join(root, 'docs', 'reviews', '0002-review.md'),
+    join(root, '.simt', 'docs', 'reviews', '0002-review.md'),
     [
       '# review',
       '',
@@ -301,10 +301,10 @@ test('plan done --diff shows the changed row and changes nothing', async () => {
 
   const text = await run(['plan', 'done', 'S08', '--root', root, '--diff']);
   assert.equal(text.code, 0, text.stderr);
-  assert.match(text.stdout, /diff --git a\/docs\/reviews\/0002-review\.md/);
+  assert.match(text.stdout, /diff --git a\/.simt\/docs\/reviews\/0002-review\.md/);
   assert.match(text.stdout, /-.*\| Queued \|/);
   assert.match(text.stdout, /\+.*\| Complete \|/);
-  const untouched = await readFile(join(root, 'docs', 'reviews', '0002-review.md'), 'utf8');
+  const untouched = await readFile(join(root, '.simt', 'docs', 'reviews', '0002-review.md'), 'utf8');
   assert.match(untouched, /\| Queued \|/, 'plan done --diff marked the row it only previewed');
 
   const js = await runJson(['plan', 'done', 'S08', '--root', root, '--diff']);

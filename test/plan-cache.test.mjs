@@ -29,7 +29,7 @@ test('plan cache hits on unchanged basis and invalidates on tracker, manifest, a
 
   const root = await repo({
     'simt.json': JSON.stringify({ id: 'cache-test' }),
-    'docs/plans/0001-one.md': `# One
+    '.simt/docs/plans/0001-one.md': `# One
 
 | ID | Slice | Depends on | State | SHA |
 | --- | --- | --- | --- | --- |
@@ -49,7 +49,7 @@ test('plan cache hits on unchanged basis and invalidates on tracker, manifest, a
 
   // Edit tracker file -> invalidates cache.
   await writeFile(
-    join(root, 'docs/plans/0001-one.md'),
+    join(root, '.simt/docs/plans/0001-one.md'),
     `# One
 
 | ID | Slice | Depends on | State | SHA |
@@ -65,7 +65,7 @@ test('plan cache hits on unchanged basis and invalidates on tracker, manifest, a
 
   // Add another tracker file -> invalidates cache.
   await writeFile(
-    join(root, 'docs/plans/0002-two.md'),
+    join(root, '.simt/docs/plans/0002-two.md'),
     `# Two
 
 | ID | Slice | Depends on | State |
@@ -92,7 +92,7 @@ test('plan cache hits on unchanged basis and invalidates on tracker, manifest, a
   assert.equal(getPlanCacheStats().misses, 5);
 
   // Delete a tracker file -> invalidates cache.
-  await rm(join(root, 'docs/plans/0002-two.md'));
+  await rm(join(root, '.simt/docs/plans/0002-two.md'));
   const seventh = await loadPlanState(root);
   assert.equal(seventh.slices.length, 2);
   assert.equal(getPlanCacheStats().misses, 6);

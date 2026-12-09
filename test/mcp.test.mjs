@@ -708,9 +708,9 @@ test('PS14: plan_next, plan_status, plan_batch, plan_lint, and slice_status matc
     await exec('git', ['init', '-q', '-b', 'main'], { cwd: root });
     await exec('git', ['config', 'user.name', 'Test'], { cwd: root });
     await exec('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
-    await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+    await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
     await writeFile(join(root, 'simt.json'), JSON.stringify({ profile: 'node' }), 'utf8');
-    await writeFile(join(root, 'docs', 'plans', '0001-demo.md'), [
+    await writeFile(join(root, '.simt', 'docs', 'plans', '0001-demo.md'), [
       '# Plan 0001: Demo',
       '',
       '## Waves',

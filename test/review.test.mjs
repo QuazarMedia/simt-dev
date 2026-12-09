@@ -7,7 +7,7 @@
 //   2. `simt review --local` proposes from the configured chat model, verifies
 //      the ADR-008 vocabulary and every cited id against the brief, and writes
 //      the reply where model output may land — a proposal under
-//      `.simt/reviews/`, cached by digest, never a source file. A fabricated
+//      `.simt/local/reviews/`, cached by digest, never a source file. A fabricated
 //      citation, a non-vocabulary verdict, or an unfulfilled residual-risk duty
 //      marks the proposal `verified: false` instead of trusting it.
 //   3. `simt bench critic` reads a labelled set a human wrote for it, runs the

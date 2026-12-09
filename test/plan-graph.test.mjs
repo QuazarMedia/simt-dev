@@ -36,7 +36,7 @@ function cli(args) {
 
 test('cycles are excluded from ready and blocked and reported with exact chains (PS04)', async () => {
   const root = await repo({
-    'docs/plans/0001-cycles.md': `# Cycles
+    '.simt/docs/plans/0001-cycles.md': `# Cycles
 
 | ID | Slice | Tier | Depends on | State |
 | --- | --- | --- | --- | --- |
@@ -71,7 +71,7 @@ test('diamond and fan-out DAG metrics distinguish order, critical-path, and unbl
   // S6 -> {S7, S8, S9, S10}: shallow wide fan-out (depth=1, direct=4, transitive=4)
   // Diamond: D1 -> {D2, D3} -> D4 (depth=2, direct=2, transitive=3)
   const root = await repo({
-    'docs/plans/0001-dag.md': `# DAG
+    '.simt/docs/plans/0001-dag.md': `# DAG
 
 | ID | Slice | Tier | Depends on | State |
 | --- | --- | --- | --- | --- |
@@ -141,7 +141,7 @@ test('tier-first respects configured plans.selection.tierOrder and default strat
         },
       },
     }),
-    'docs/plans/0001-tiers.md': `# Tiers
+    '.simt/docs/plans/0001-tiers.md': `# Tiers
 
 | ID | Slice | Tier | Depends on | State |
 | --- | --- | --- | --- | --- |
@@ -161,14 +161,14 @@ test('tier-first respects configured plans.selection.tierOrder and default strat
 
 test('multi-doc DAG computes cross-document criticalDepth and CLI exposes rationale and cycles (PS04)', async () => {
   const root = await repo({
-    'docs/plans/0001-core.md': `# Core
+    '.simt/docs/plans/0001-core.md': `# Core
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
 | A1 | independent | — | Queued |
 | A2 | core root | — | Queued |
 `,
-    'docs/plans/0002-app.md': `# App
+    '.simt/docs/plans/0002-app.md': `# App
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |

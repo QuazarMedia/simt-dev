@@ -37,19 +37,19 @@ function cli(args) {
 
 test('planNew allocates sequential numbers across active and archived dirs, previews before --yes, and round-trips through undo (PS07)', async () => {
   const root = await repo({
-    'docs/plans/0002-active.md': '# Plan 0002\n',
-    'docs/plans/archive/0005-old.md': '# Plan 0005\n',
+    '.simt/docs/plans/0002-active.md': '# Plan 0002\n',
+    '.simt/docs/plans/archive/0005-old.md': '# Plan 0005\n',
   });
 
   const preview = cli(['plan', 'new', 'Cache Layer', '--lanes', 'cache,api', '--diff', '--root', root]);
   assert.equal(preview.code, 0, preview.stderr);
-  assert.match(preview.stdout, /dry-run\s+docs\/plans\/0006-cache-layer\.md/);
-  assert.equal(existsSync(join(root, 'docs/plans/0006-cache-layer.md')), false);
+  assert.match(preview.stdout, /dry-run\s+.simt\/docs\/plans\/0006-cache-layer\.md/);
+  assert.equal(existsSync(join(root, '.simt/docs/plans/0006-cache-layer.md')), false);
 
   const created = cli(['plan', 'new', 'Cache Layer', '--lanes', 'cache,api', '--yes', '--root', root]);
   assert.equal(created.code, 0, created.stderr);
-  assert.match(created.stdout, /created\s+docs\/plans\/0006-cache-layer\.md/);
-  const file = join(root, 'docs/plans/0006-cache-layer.md');
+  assert.match(created.stdout, /created\s+.simt\/docs\/plans\/0006-cache-layer\.md/);
+  const file = join(root, '.simt/docs/plans/0006-cache-layer.md');
   assert.equal(existsSync(file), true);
   const body = await readFile(file, 'utf8');
   assert.match(body, /^# Plan 0006 — Cache Layer/);
@@ -113,7 +113,7 @@ test('a directory named by date files a research document under the day, not a s
   const at = Date.parse('2026-12-07T10:00:00Z');
   const first = await planNew(root, 'Retrieval Notes', { kind: 'research', dryRun: false, at });
   assert.equal(first.created, true, first.error);
-  assert.equal(first.path, 'docs/research/2026-12-07-retrieval-notes.md');
+  assert.equal(first.path, '.simt/docs/research/2026-12-07-retrieval-notes.md');
   assert.equal(first.number, null);
   assert.equal(first.date, '2026-12-07');
   const body = await readFile(join(root, first.path), 'utf8');
@@ -121,17 +121,17 @@ test('a directory named by date files a research document under the day, not a s
 
   // The date is the identity, so a second document that day takes a suffix.
   const second = await planNew(root, 'Retrieval Notes', { kind: 'research', dryRun: false, at });
-  assert.equal(second.path, 'docs/research/2026-12-07-retrieval-notes-2.md');
+  assert.equal(second.path, '.simt/docs/research/2026-12-07-retrieval-notes-2.md');
 
   // The same repository still numbers a plan document.
   const plan = await planNew(root, 'Cache Layer', { dryRun: false, at });
-  assert.equal(plan.path, 'docs/plans/0001-cache-layer.md');
+  assert.equal(plan.path, '.simt/docs/plans/0001-cache-layer.md');
   assert.equal(plan.number, '0001');
 });
 
 test('planAdd preserves column order, rejects duplicates/bad IDs/unknown deps, updates waves, and handles concurrent writes (PS07)', async () => {
   const root = await repo({
-    'docs/plans/0001-work.md': `# Work
+    '.simt/docs/plans/0001-work.md': `# Work
 
 ## Waves
 
@@ -167,7 +167,7 @@ test('planAdd preserves column order, rejects duplicates/bad IDs/unknown deps, u
   const preview = cli(['plan', 'add', '0001', 'S02', 'Second', '--depends', 'S01', '--tier', 'L', '--lane', 'core', '--wave', '0', '--diff', '--root', root]);
   assert.equal(preview.code, 0, preview.stderr);
   assert.match(preview.stdout, /dry-run\s+S02\s+0001-work\.md/);
-  assert.doesNotMatch(await readFile(join(root, 'docs/plans/0001-work.md'), 'utf8'), /\| S02 \|/);
+  assert.doesNotMatch(await readFile(join(root, '.simt/docs/plans/0001-work.md'), 'utf8'), /\| S02 \|/);
 
   // Concurrent writes both land cleanly under withWriteLock
   const [r1, r2] = await Promise.all([
@@ -177,7 +177,7 @@ test('planAdd preserves column order, rejects duplicates/bad IDs/unknown deps, u
   assert.equal(r1.changed, true, r1.error);
   assert.equal(r2.changed, true, r2.error);
 
-  const finalBody = await readFile(join(root, 'docs/plans/0001-work.md'), 'utf8');
+  const finalBody = await readFile(join(root, '.simt/docs/plans/0001-work.md'), 'utf8');
   // Column order preserved: ID | State | Slice | Lane | Tier | Depends on | SHA / evidence
   assert.match(finalBody, /\| S02 \| Queued \| Second \| core \| L \| S01 \| — \|/);
   assert.match(finalBody, /\| S03 \| Queued \| Third \| ui \| S \| S01 \| — \|/);
@@ -232,8 +232,8 @@ test('--milestones forces the shape in any directory, and the two shape flags co
   const root = await repo();
   const forced = cli(['plan', 'new', 'Programme Plan', '--milestones', '--yes', '--root', root]);
   assert.equal(forced.code, 0, forced.stderr);
-  assert.match(forced.stdout, /docs\/plans\/0001-programme-plan\.md.*shape=milestones/);
-  const body = await readFile(join(root, 'docs/plans/0001-programme-plan.md'), 'utf8');
+  assert.match(forced.stdout, /.simt\/docs\/plans\/0001-programme-plan\.md.*shape=milestones/);
+  const body = await readFile(join(root, '.simt/docs/plans/0001-programme-plan.md'), 'utf8');
   assert.match(body, /\| Milestone \|/);
   const lint = await planLint(root);
   assert.equal(lint.ok, true, JSON.stringify(lint.findings));

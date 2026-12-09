@@ -33,7 +33,7 @@ const PLAN = `# fixture plan
 `;
 
 test('every read route answers the CLI\'s own --json document', async (t) => {
-  const root = await fixtureRepo({ 'docs/plans/0001-fixture.md': PLAN });
+  const root = await fixtureRepo({ '.simt/docs/plans/0001-fixture.md': PLAN });
   const studio = await startStudio(root);
   t.after(() => studio.stop());
   const cookie = await session(studio);
@@ -80,7 +80,7 @@ test('the check route answers the gate without writing its cache', async (t) => 
 });
 
 test('a door refusal is the CLI refusal document, field for field', async (t) => {
-  const root = await fixtureRepo({ 'docs/plans/0001-fixture.md': PLAN });
+  const root = await fixtureRepo({ '.simt/docs/plans/0001-fixture.md': PLAN });
   const studio = await startStudio(root);
   t.after(() => studio.stop());
   const cookie = await session(studio);
@@ -93,7 +93,7 @@ test('a door refusal is the CLI refusal document, field for field', async (t) =>
 });
 
 test('a traversal or absolute id is refused with the containment remedy', async (t) => {
-  const root = await fixtureRepo({ 'docs/plans/0001-fixture.md': PLAN });
+  const root = await fixtureRepo({ '.simt/docs/plans/0001-fixture.md': PLAN });
   const outside = await tempDir('simt-studio-outside-');
   await symlink(outside, join(root, 'escape'));
   const studio = await startStudio(root);

@@ -213,9 +213,9 @@ test('PS16: check surfaces plan lint and plan config findings without writing', 
   const { checkRepo } = await import('../src/commands/sync.mjs');
   const { existsSync } = await import('node:fs');
   const root = await freshRoot(t);
-  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
   await writeFile(
-    join(root, 'docs', 'plans', '0001-broken.md'),
+    join(root, '.simt', 'docs', 'plans', '0001-broken.md'),
     [
       '# Plan 0001',
       '',
@@ -230,7 +230,7 @@ test('PS16: check surfaces plan lint and plan config findings without writing', 
     'utf8',
   );
   await writeFile(
-    join(root, 'docs', 'plans', '0002-other.md'),
+    join(root, '.simt', 'docs', 'plans', '0002-other.md'),
     [
       '# Plan 0002',
       '',
@@ -252,7 +252,7 @@ test('PS16: check surfaces plan lint and plan config findings without writing', 
     res.findings.some((f) => f.status === 'plan-duplicate-id' && /across documents/.test(f.detail)),
     res.findings.map((f) => f.detail).join(' | '),
   );
-  assert.equal(existsSync(join(root, '.simt')), false);
+  assert.equal(existsSync(join(root, '.simt', 'local')), false);
 
   await writeFile(join(root, 'simt.json'), JSON.stringify({ plans: { unknownKey: true } }), 'utf8');
   const cfg = await checkRepo(root, {});
@@ -263,9 +263,9 @@ test('PS16: status snapshot separates active vs archived totals and includes act
   const { statusSnapshot, renderSnapshot } = await import('../src/status-snapshot.mjs');
   const root = await freshRoot(t);
   await writeFile(join(root, 'package.json'), '{"name":"snap"}\n', 'utf8');
-  await mkdir(join(root, 'docs', 'plans', 'archive'), { recursive: true });
+  await mkdir(join(root, '.simt', 'docs', 'plans', 'archive'), { recursive: true });
   await writeFile(
-    join(root, 'docs', 'plans', '0002-active.md'),
+    join(root, '.simt', 'docs', 'plans', '0002-active.md'),
     [
       '# Active Plan',
       '',
@@ -278,7 +278,7 @@ test('PS16: status snapshot separates active vs archived totals and includes act
     'utf8',
   );
   await writeFile(
-    join(root, 'docs', 'plans', 'archive', '0001-old.md'),
+    join(root, '.simt', 'docs', 'plans', 'archive', '0001-old.md'),
     [
       '# Archived Plan',
       '',

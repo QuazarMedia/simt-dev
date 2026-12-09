@@ -27,7 +27,7 @@ async function setupBriefRepo() {
   await mkdir(join(root, 'src'), { recursive: true });
   await mkdir(join(root, 'test'), { recursive: true });
   await mkdir(join(root, 'docs', 'decisions'), { recursive: true });
-  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
   await writeFile(join(root, 'src', 'engine.mjs'), 'export function runEngine() { return 42; }\n');
   await writeFile(join(root, 'test', 'engine.test.mjs'), 'import { runEngine } from "../src/engine.mjs";\n');
   await writeFile(
@@ -35,7 +35,7 @@ async function setupBriefRepo() {
     '# ADR-230\nStatus: accepted\nUse structured commits.\n',
   );
   await writeFile(
-    join(root, 'docs', 'plans', '0001-briefs.md'),
+    join(root, '.simt', 'docs', 'plans', '0001-briefs.md'),
     [
       '# 0001 Briefs Plan',
       '',
@@ -138,9 +138,9 @@ test('PS11: slice start with --no-index on a cold repo gracefully falls back to 
     join(root, MANIFEST_FILE),
     JSON.stringify({ id: 'r', stack: [], surfaces: ['cursor'], gates: { preCommit: [], prePush: [] } }),
   );
-  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
   await writeFile(
-    join(root, 'docs', 'plans', '0001-cold.md'),
+    join(root, '.simt', 'docs', 'plans', '0001-cold.md'),
     [
       '# 0001 Cold',
       '',

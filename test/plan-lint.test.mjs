@@ -36,7 +36,7 @@ function cli(args) {
 test('planLint catches blocking errors and advisories with accurate exit codes and --strict (PS06)', async () => {
   const root = await repo({
     'simt.json': JSON.stringify({ id: 'x', plans: { slice: { requireAcceptance: true } } }),
-    'docs/plans/0001-a.md': `# Plan A
+    '.simt/docs/plans/0001-a.md': `# Plan A
 
 | ID | Slice | Lane | Files | Depends on | State | SHA |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -62,14 +62,14 @@ Missing acceptance block and calls \`simt nonexistent-sub\`.
 
 Orphan body.
 `,
-    'docs/plans/0002-b.md': `# Plan B
+    '.simt/docs/plans/0002-b.md': `# Plan B
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
 | S1 | shared 1 | — | Queued |
 | S2 | shared 2 | — | Queued |
 `,
-    'docs/plans/0003-c.md': `# Plan C
+    '.simt/docs/plans/0003-c.md': `# Plan C
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
@@ -105,7 +105,7 @@ Orphan body.
 
   // Warnings-only repo passes normal lint and fails --strict.
   const warnOnly = await repo({
-    'docs/plans/0001-warn.md': `# Warn
+    '.simt/docs/plans/0001-warn.md': `# Warn
 
 | ID | Slice | Depends on | State | SHA |
 | --- | --- | --- | --- | --- |
@@ -128,21 +128,21 @@ Body.
 
 test('planLint flags a slice id minted by two live documents and stays silent on archived history (ADR-279)', async () => {
   const root = await repo({
-    'docs/plans/0001-a.md': `# Plan A
+    '.simt/docs/plans/0001-a.md': `# Plan A
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
 | X1 | live in a and b | — | Queued |
 | X2 | live in a, archived in c | — | Queued |
 `,
-    'docs/plans/0002-b.md': `# Plan B
+    '.simt/docs/plans/0002-b.md': `# Plan B
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
 | X1 | collides with a | — | Queued |
 | X3 | unique to b | — | Queued |
 `,
-    'docs/plans/archive/0003-c.md': `# Plan C
+    '.simt/docs/plans/archive/0003-c.md': `# Plan C
 
 | ID | Slice | Depends on | State |
 | --- | --- | --- | --- |
@@ -180,7 +180,7 @@ test('planLint flags a slice id minted by two live documents and stays silent on
 
 test('planGraph renders Mermaid, JSON, and text DAGs with critical path and waves (PS06)', async () => {
   const root = await repo({
-    'docs/plans/0001-graph.md': `# Graph
+    '.simt/docs/plans/0001-graph.md': `# Graph
 
 | Wave | Slices |
 | --- | --- |
@@ -216,7 +216,7 @@ test('planGraph renders Mermaid, JSON, and text DAGs with critical path and wave
 test('planShow prints full metadata, upstream/downstream deps, and live worktree/lease status (PS06)', async () => {
   const future = Date.now() + 300_000;
   const root = await repo({
-    'docs/plans/0001-show.md': `# Show
+    '.simt/docs/plans/0001-show.md': `# Show
 
 | ID | Slice | Tier | Lane | Files | Depends on | State | SHA |
 | --- | --- | --- | --- | --- | --- | --- | --- |

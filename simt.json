@@ -1,5 +1,5 @@
 {
-  "$comment": "Written and maintained by simt-dev. `simt sync --yes` regenerates the projected rules. `simt init` refreshes the generated fields and keeps every key it does not write, so a value you add here survives a re-init. `plans` is such a key: it selects the tracker template and the directories `simt plan` reads. Omit it and the tracker template applies, which reads docs/plans, docs/research and docs/reviews.",
+  "$comment": "Written and maintained by simt-dev. `simt sync --yes` regenerates the projected rules. `simt init` refreshes the generated fields and keeps every key it does not write, so a value you add here survives a re-init. `plans` is such a key: it selects the tracker template and the directories `simt plan` reads. Omit it and the tracker template applies, which reads .simt/docs/plans, .simt/docs/research and .simt/docs/reviews; declare plans.directories with explicit paths to file tracked work elsewhere.",
   "id": "simt-dev",
   "stack": [
     "node",
@@ -69,10 +69,31 @@
     "historicalCutoff": 96
   },
   "plans": {
+    "$comment": "This repository files tracked work under docs/; the tool default is .simt/docs/<kind> (ADR-304).",
     "archivableKinds": [
       "plans",
       "reviews",
       "research"
+    ],
+    "directories": [
+      {
+        "kind": "plans",
+        "word": "plan",
+        "path": "docs/plans"
+      },
+      {
+        "kind": "research",
+        "word": "research",
+        "path": "docs/research",
+        "naming": "date",
+        "shape": "milestones"
+      },
+      {
+        "kind": "reviews",
+        "word": "review",
+        "path": "docs/reviews",
+        "skeleton": "review"
+      }
     ]
   },
   "local": {

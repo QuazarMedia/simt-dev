@@ -9,15 +9,17 @@ import { fileURLToPath } from 'node:url';
 import { citations, byId, loadDecisions, parseDecisionKey, redactInternalPaths } from '../src/decisions/index.mjs';
 import { initCommand } from '../src/commands/init.mjs';
 import { MANIFEST_FILE, STATE_DIR } from '../src/name.mjs';
+import { loadFormat } from '../src/plan/template.mjs';
 import { simt as simtCli } from './fixture.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
+// The directories this repository's tracker reads: the delivered template's
+// kinds under this repository's declared paths (ADR-304).
 async function templateDirectories() {
-  const template = JSON.parse(
-    await readFile(resolve(HERE, '..', 'templates', 'plan', 'tracker.json'), 'utf8'),
-  );
-  return template.directories;
+  const { format, error } = await loadFormat(resolve(HERE, '..'));
+  assert.equal(error, undefined);
+  return format.directories;
 }
 
 const run = (args) => simtCli(args, { maxBuffer: 16 << 20 });

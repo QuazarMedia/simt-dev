@@ -16,11 +16,15 @@
 //   - The plan row says `.simt-dev/journal/`, which predates the STATE_DIR
 //     rename (the same stale spelling survives in bench/probes.mjs comments).
 //     The journal lives under STATE_DIR like every other per-repo state.
-//   - Nothing under `.simt/` is journaled, one named exception: the shim
-//     directory. The journal recording itself is recursion; the ledger, index
+//   - Nothing under `.simt/` is journaled, two named exceptions: the shim
+//     directory, and tracked documents the plan engine marks with `record`
+//     (the default tracker lives in the .simt/docs namespace, ADR-304 — those
+//     documents are repository content, not runtime state). The journal recording itself
+//     is recursion; the ledger, index
 //     and candidates are evidence and caches, and restoring those to an earlier
 //     byte-shape would corrupt the undo rather than repair anything. The shims are
-//     the opposite of that: git's routing points at them, and the undo that//     restores the routing must restore the shims with it.
+//     the opposite of that: git's routing points at them, and the undo that
+//     restores the routing must restore the shims with it.
 //     `journaledWriteFile` performs the other writes unrecorded.
 //   - Only regular files. Symlinks carry no bytes for beforeBytes to hold, and
 //     the record shape is file bytes — pointer changes are reported by the
@@ -126,14 +130,15 @@ function fileEntry(path, before, after) {
  *   in the entry — a shim written then chmodded is one change, not two, and
  *   `undo` must restore the mode the run found, not just the bytes
  */
-export async function journaledWriteFile(root, acc, path, text, { mode } = {}) {
+export async function journaledWriteFile(root, acc, path, text, { mode, record = false } = {}) {
   assertWithin(root, path, 'write');
   const before = await readOrNull(path);
-  // Internal state is written, not recorded — see the module header, which
-  // names the shim directory as the one exception under STATE_DIR.
+  // Internal state is written, not recorded — see the module header. `record`
+  // is the plan engine's claim that this path is a tracked document, which the
+  // default tracker keeps under STATE_DIR (ADR-304).
   const r = rel(root, path);
   const internal =
-    (r === STATE_DIR || r.startsWith(`${STATE_DIR}/`)) && r !== HOOKS_DIR && !r.startsWith(`${HOOKS_DIR}/`);
+    !record && (r === STATE_DIR || r.startsWith(`${STATE_DIR}/`)) && r !== HOOKS_DIR && !r.startsWith(`${HOOKS_DIR}/`);
   await mkdir(dirname(path), { recursive: true });
   // tmp + rename, the way this module writes its own set files: a crash
   // mid-write leaves the old bytes in place, never a half-written file
@@ -200,13 +205,13 @@ export async function journaledCopyDir(root, acc, src, dest) {
  * pre-run bytes, provided nothing has appeared there since. Removing what is
  * already absent records nothing — there is no state to restore.
  */
-export async function journaledRemoveFile(root, acc, path) {
+export async function journaledRemoveFile(root, acc, path, { record = false } = {}) {
   assertWithin(root, path, 'removal');
   const before = await readOrNull(path);
   if (before === null) return;
   const r = rel(root, path);
   const internal =
-    (r === STATE_DIR || r.startsWith(`${STATE_DIR}/`)) && r !== HOOKS_DIR && !r.startsWith(`${HOOKS_DIR}/`);
+    !record && (r === STATE_DIR || r.startsWith(`${STATE_DIR}/`)) && r !== HOOKS_DIR && !r.startsWith(`${HOOKS_DIR}/`);
   await unlink(path);
   if (!internal) {
     acc.push(fileEntry(rel(root, path), before, null));

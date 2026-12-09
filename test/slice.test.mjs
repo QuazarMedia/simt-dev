@@ -56,8 +56,8 @@ async function startableRepo() {
   // No gates: the finish below must reach the tracker write, not stop at a lint runner a
   // fixture repository does not have.
   await writeFile(join(root, MANIFEST_FILE), JSON.stringify({ id: 'r', stack: [], surfaces: ['cursor'], gates: { preCommit: [], prePush: [] } }));
-  await mkdir(join(root, 'docs', 'reviews'), { recursive: true });
-  const tracker = join(root, 'docs', 'reviews', '0004-audit-remediation.md');
+  await mkdir(join(root, '.simt', 'docs', 'reviews'), { recursive: true });
+  const tracker = join(root, '.simt', 'docs', 'reviews', '0004-audit-remediation.md');
   const raw = await readFile(new URL('../docs/reviews/archive/0004-audit-remediation.md', import.meta.url), 'utf8');
   const seeded = raw
     .replace(/(\|\s*A26\s*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|)\s*Complete\s*\|/, '$1 Queued |')
@@ -127,7 +127,7 @@ test('a tracker failure after a commit names the sha and the plan done command (
   await writeFile(join(worktree, 'a.mjs'), 'export const a = 2;\n');
   await git(['-C', worktree, 'add', '-A']);
 
-  const reviews = join(root, 'docs', 'reviews');
+  const reviews = join(root, '.simt', 'docs', 'reviews');
   await chmod(tracker, 0o444);
   await chmod(reviews, 0o555);
   try {
@@ -146,6 +146,7 @@ test('a tracker failure after a commit names the sha and the plan done command (
 test('an unrelated change in the main checkout refuses before any commit, row write or merge', async () => {
   const { root, tracker } = await startableRepo();
   const notes = join(root, 'docs', 'notes.md');
+  await mkdir(join(root, 'docs'), { recursive: true });
   await writeFile(notes, 'base\n');
   await git(['-C', root, 'add', 'docs/notes.md']);
   await git(['-C', root, 'commit', '-qm', 'notes']);
@@ -363,7 +364,7 @@ test('a conflicting merge aborts, reports the commit and row, and leaves main us
   assert.match(String((await git(['-C', root, 'branch', '--list', 'slice/a27'])).stdout), /slice\/a27/, 'the slice branch was removed');
   assert.equal(existsSync(worktree), true, 'the slice worktree was removed');
   const status = String((await git(['-C', root, 'status', '--porcelain', '--untracked-files=no'])).stdout);
-  assert.deepEqual(status.split('\n').filter((line) => line.trim() !== '').map((line) => line.slice(2).trim()), ['docs/reviews/0004-audit-remediation.md'], 'a merge left more than the row behind');
+  assert.deepEqual(status.split('\n').filter((line) => line.trim() !== '').map((line) => line.slice(2).trim()), ['.simt/docs/reviews/0004-audit-remediation.md'], 'a merge left more than the row behind');
   const row = (await readFile(tracker, 'utf8')).split('\n').find((line) => line.startsWith('| A27 |'));
   assert.ok(row, 'the A27 row disappeared');
   assert.match(row, new RegExp(`Complete.*${sha}`), 'the row did not record this commit');
@@ -431,7 +432,7 @@ test('finish from inside the worktree refuses before it commits anything', async
 
 test('a tracker write failure takes the worktree and branch back down (A26)', async () => {
   const { root, tracker } = await startableRepo();
-  const reviews = join(root, 'docs', 'reviews');
+  const reviews = join(root, '.simt', 'docs', 'reviews');
   // Both halves of the write are blocked: an in-place write needs the file bit, a
   // write-temp-and-rename needs the directory bit.
   await chmod(tracker, 0o444);

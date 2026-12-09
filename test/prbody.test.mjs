@@ -93,8 +93,8 @@ test('the body renders the four sections in one order, every time', async () => 
 
 test('PS16: changed plan slices appear with doc, id, state and sha', async () => {
   const root = await repo();
-  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
-  const planPath = join(root, 'docs', 'plans', '0001-demo.md');
+  await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
+  const planPath = join(root, '.simt', 'docs', 'plans', '0001-demo.md');
   await writeFile(
     planPath,
     [

@@ -20,9 +20,9 @@ async function setupRepo() {
     join(root, MANIFEST_FILE),
     JSON.stringify({ id: 'r', stack: [], surfaces: ['cursor'], gates: { preCommit: [], prePush: [] } }),
   );
-  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
   await writeFile(
-    join(root, 'docs', 'plans', '0001-ops.md'),
+    join(root, '.simt', 'docs', 'plans', '0001-ops.md'),
     [
       '# 0001 Ops Plan',
       '',
@@ -94,7 +94,7 @@ test('PS10: abandon refuses Complete slices without --force, refuses unmerged wo
   assert.equal(existsSync(join(root, '.simt', 'local', 'briefs', 's1.md')), false, 'brief was not deleted');
   const leases = JSON.parse(await readFile(join(root, '.simt', 'local', 'leases.json'), 'utf8'));
   assert.equal(leases.leases.some((l) => l.slice === 'S1'), false, 'stale lease was not released');
-  const planText = await readFile(join(root, 'docs', 'plans', '0001-ops.md'), 'utf8');
+  const planText = await readFile(join(root, '.simt', 'docs', 'plans', '0001-ops.md'), 'utf8');
   assert.match(planText.split('\n').find((l) => l.startsWith('| S1 |')) ?? '', /\| Queued \|/);
 });
 
@@ -109,7 +109,7 @@ test('PS10: abandon leaves tracker row untouched if worktree removal fails', asy
     const failed = await capture(() => sliceCommand('abandon', ['S1'], { root, yes: true }));
     assert.equal(failed.code, EXIT.FAIL);
     assert.match(failed.stderr, /tracker row left untouched/);
-    const planText = await readFile(join(root, 'docs', 'plans', '0001-ops.md'), 'utf8');
+    const planText = await readFile(join(root, '.simt', 'docs', 'plans', '0001-ops.md'), 'utf8');
     assert.match(planText.split('\n').find((l) => l.startsWith('| S1 |')) ?? '', /\| In progress \|/);
   } finally {
     await chmod(worktreesDir, 0o755);

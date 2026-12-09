@@ -73,6 +73,14 @@ export const CONFIG_DIR = PROJECT;
 export const STATE_DIR = '.simt';
 
 /**
+ * The tracked-document namespace under STATE_DIR (ADR-304): the default tracker
+ * files documents at DOCUMENTS_DIR/<kind>. Everything under this prefix is
+ * repository content; the rest of STATE_DIR is machine-local runtime. A dedicated
+ * namespace keeps document kinds from colliding with runtime names.
+ */
+export const DOCUMENTS_DIR = `${STATE_DIR}/docs`;
+
+/**
  * The gate this tool writes into a repository. LOCKED: it is a path in `.github`, and
  * a repo that renames the file silently stops running the gate it was adopted with.
  */

@@ -12,7 +12,7 @@ import { open } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { CLI } from '../name.mjs';
+import { CLI, DOCUMENTS_DIR } from '../name.mjs';
 import { manifestPath, readManifest } from '../projection/manifest.mjs';
 import { within } from '../trust/paths.mjs';
 import {
@@ -43,8 +43,13 @@ export const DEFAULT_TEMPLATE = DEFAULT_PLAN_TEMPLATE;
 // and a second copy of this JSON in code would be the one that drifted.
 const DEFAULT_BODY = readJson(join(BUILTIN_DIR, `${DEFAULT_TEMPLATE}.json`));
 
+// A directory's home is derived from its kind, not enumerated: a kind the
+// template has never heard of still gets a default under the tracked-document
+// namespace, and a repository files elsewhere by declaring path (ADR-304).
+export const defaultDirectoryPath = (kind) => `${DOCUMENTS_DIR}/${kind}`;
+
 export const DEFAULT_DIRECTORIES = Array.isArray(DEFAULT_BODY?.directories)
-  ? DEFAULT_BODY.directories.map((dir) => dir.path)
+  ? DEFAULT_BODY.directories.map((dir) => dir.path ?? defaultDirectoryPath(dir.kind))
   : [];
 
 
@@ -138,7 +143,7 @@ function compileDirectories(source, value, root) {
     if (typeof entry.kind !== 'string' || !/^[a-z][a-z0-9-]*$/.test(entry.kind)) {
       return bad(source, `${where}.kind must be a lower-case word`);
     }
-    const path = directoryPath(root, entry.path);
+    const path = directoryPath(root, entry.path ?? defaultDirectoryPath(entry.kind));
     if (!path) return bad(source, `${where}.path must be a directory inside the repository`);
     const word = entry.word == null ? singular(entry.kind) : String(entry.word).toLowerCase();
     if (!/^[a-z][a-z0-9-]*$/.test(word)) return bad(source, `${where}.word must be a lower-case word`);

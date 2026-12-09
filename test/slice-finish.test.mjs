@@ -23,13 +23,13 @@ async function setupPlanRepo({ docName = '0001-demo.md', manifestExtra = {}, row
     ...manifestExtra,
   };
   await writeFile(join(root, MANIFEST_FILE), JSON.stringify(manifest, null, 2));
-  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
   const tableRows = rows ?? [
     '| S1 | First feature slice | S | W0 | core | alice | — | Queued | — |',
     '| S2 | Second feature slice | S | W0 | core | none | — | Queued | — |',
   ];
   await writeFile(
-    join(root, 'docs', 'plans', docName),
+    join(root, '.simt', 'docs', 'plans', docName),
     [
       '# 0001 Demo Plan',
       '',
@@ -183,7 +183,7 @@ test('PS09: supports squash, ff-only (including divergence refusal), branch stra
   assert.match(branchJson.review.acceptance ?? '', /parser handles spaces cleanly/);
   assert.equal(existsSync(wt1), true);
   // Commit the row edit on main before proceeding to squash test.
-  await git(['-C', root, 'add', 'docs/plans/0001-demo.md']);
+  await git(['-C', root, 'add', '.simt/docs/plans/0001-demo.md']);
   await git(['-C', root, 'commit', '-qm', 'chore: record S1 To review']);
 
   // 3. Squash strategy on S2 (multiple commits squashed into 1) + cleanupBrief removes brief.

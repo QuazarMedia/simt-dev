@@ -31,14 +31,14 @@ async function repo(files) {
 }
 
 const DOCUMENTS = {
-  'docs/plans/0002-active-plan.md': '# Plan 2 — Active\n',
-  'docs/research/0001-untracked-research.md': '# Research 1 — Questions\n\nNo tracker here.\n',
-  'docs/research/evidence/nested.md': '# Evidence\n',
-  'docs/reviews/0003-active-review.md': '# Review 3 — Active\n',
-  'docs/plans/archive/0001-old-plan.md': '# Plan 1 — Old\n',
-  'docs/research/archive/0002-old-research.md': '# Research 2 — Old\n',
-  'docs/reviews/archive/0004-old-review.md': '# Review 4 — Old\n',
-  'docs/reviews/archive/0005-old-review.txt': 'not Markdown\n',
+  '.simt/docs/plans/0002-active-plan.md': '# Plan 2 — Active\n',
+  '.simt/docs/research/0001-untracked-research.md': '# Research 1 — Questions\n\nNo tracker here.\n',
+  '.simt/docs/research/evidence/nested.md': '# Evidence\n',
+  '.simt/docs/reviews/0003-active-review.md': '# Review 3 — Active\n',
+  '.simt/docs/plans/archive/0001-old-plan.md': '# Plan 1 — Old\n',
+  '.simt/docs/research/archive/0002-old-research.md': '# Research 2 — Old\n',
+  '.simt/docs/reviews/archive/0004-old-review.md': '# Review 4 — Old\n',
+  '.simt/docs/reviews/archive/0005-old-review.txt': 'not Markdown\n',
 };
 
 test('plan list includes untracked Markdown and counts archives without naming them', async () => {
@@ -68,10 +68,10 @@ test('plan list json reports selected paths, titles, scope and archive counts', 
   assert.equal(value.root, root);
   assert.equal(value.scope, 'active');
   assert.deepEqual(value.documents.map((doc) => doc.path), [
-    'docs/plans/0002-active-plan.md',
-    'docs/research/0001-untracked-research.md',
-    'docs/research/evidence/nested.md',
-    'docs/reviews/0003-active-review.md',
+    '.simt/docs/plans/0002-active-plan.md',
+    '.simt/docs/research/0001-untracked-research.md',
+    '.simt/docs/research/evidence/nested.md',
+    '.simt/docs/reviews/0003-active-review.md',
   ]);
   assert.equal(value.documents[0].title, 'Plan 2 — Active');
   assert.deepEqual(value.documents.map((doc) => doc.archived), [false, false, false, false]);
@@ -90,8 +90,8 @@ test('plan list --all includes archived documents and marks them', async () => {
   assert.equal(fact.remedy, null);
   const result = cli(['plan', 'list', '--all', '--root', root]);
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /docs\/plans\/archive\/0001-old-plan\.md\s+\[archived\]/);
-  assert.match(result.stdout, /docs\/reviews\/archive\/0004-old-review\.md\s+\[archived\]/);
+  assert.match(result.stdout, /.simt\/docs\/plans\/archive\/0001-old-plan\.md\s+\[archived\]/);
+  assert.match(result.stdout, /.simt\/docs\/reviews\/archive\/0004-old-review\.md\s+\[archived\]/);
 });
 
 test('plan list --archived selects only archived documents', async () => {
@@ -100,9 +100,9 @@ test('plan list --archived selects only archived documents', async () => {
   assert.equal(fact.scope, 'archived');
   assert.equal(fact.archived, 3);
   assert.deepEqual(fact.documents.map((doc) => doc.path), [
-    'docs/plans/archive/0001-old-plan.md',
-    'docs/research/archive/0002-old-research.md',
-    'docs/reviews/archive/0004-old-review.md',
+    '.simt/docs/plans/archive/0001-old-plan.md',
+    '.simt/docs/research/archive/0002-old-research.md',
+    '.simt/docs/reviews/archive/0004-old-review.md',
   ]);
   assert.ok(fact.documents.every((doc) => doc.archived));
   assert.equal(fact.remedy, null);
@@ -124,7 +124,7 @@ test('plan list uses configured kinds and directories instead of default paths',
         ],
       },
     })}\n`,
-    'docs/plans/ignored.md': '# Ignored\n',
+    '.simt/docs/plans/ignored.md': '# Ignored\n',
     'notes/rfcs/0007-open.md': '# RFC 7 — Open\n',
     'notes/audits/archive/0008-done.md': '# Audit 8 — Done\n',
     'vault/archive/0009-old.md': '# Ledger 9 — Old\n',

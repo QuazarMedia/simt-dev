@@ -250,7 +250,7 @@ export async function planDone(
         found.lines[found.index] = newLine;
       }
       const journal = [];
-      await journaledWriteFile(root, journal, slice.docPath, lines.join('\n'));
+      await journaledWriteFile(root, journal, slice.docPath, lines.join('\n'), { record: true });
       await commitJournal(root, 'plan', journal);
       invalidatePlanCache(root);
       return null;

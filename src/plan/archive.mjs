@@ -273,8 +273,8 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
       finalRowCount = freshSlices.length;
       const journal = [];
       await mkdir(dirname(target), { recursive: true });
-      await journaledWriteFile(root, journal, target, lockedPlan.rewritten.text);
-      await journaledRemoveFile(root, journal, targetDoc.path);
+      await journaledWriteFile(root, journal, target, lockedPlan.rewritten.text, { record: true });
+      await journaledRemoveFile(root, journal, targetDoc.path, { record: true });
       await commitJournal(root, 'plan', journal);
       invalidatePlanCache(root);
       return null;

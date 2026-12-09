@@ -25,11 +25,11 @@ async function setupPlanRepo({ rowTitle = 'Implement continuation', sectionBody 
   );
   await mkdir(join(root, 'src'), { recursive: true });
   await mkdir(join(root, 'test'), { recursive: true });
-  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
   await writeFile(join(root, 'src', 'app.mjs'), 'export const app = 1;\n');
   await writeFile(join(root, 'test', 'app.test.mjs'), 'import { app } from "../src/app.mjs";\n');
   await writeFile(
-    join(root, 'docs', 'plans', '0001-cont.md'),
+    join(root, '.simt', 'docs', 'plans', '0001-cont.md'),
     [
       '# 0001 Continuation Plan',
       '',

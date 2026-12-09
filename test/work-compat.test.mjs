@@ -55,7 +55,7 @@ const TRACKED = `# plan
 `;
 
 test('audit: a row is graded by its own cells, not by its state', async () => {
-  const root = await repo({ 'docs/research/0099.md': TRACKED });
+  const root = await repo({ '.simt/docs/research/0099.md': TRACKED });
   const audit = await auditPredecessor(root, { docPrefix: '0099' });
   assert.equal(audit.found, 3);
   const byId = new Map(audit.rows.map((row) => [row.id, row]));

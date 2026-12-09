@@ -24,6 +24,7 @@ import { decisionsDir } from './decisions/dir.mjs';
 import { resolveDecisionSources } from './decisions/source.mjs';
 import { clean, optionalOf, parseDocument } from './plan/parser.mjs';
 import { loadPlanState } from './plan/state.mjs';
+import { isRuntimePath } from './state.mjs';
 import { git, gitText } from './sys/git.mjs';
 
 /**
@@ -54,15 +55,16 @@ async function resolveBase(root, override = null) {
 /**
  * Every path the pull request would carry: the branch range when there is a
  * base, plus whatever the worktree adds on top. Sorted, deduplicated, and
- * without `.simt/` state: the ledger and the check cache prove the body, they
- * are not its content.
+ * without machine-local state: the ledger and the check cache prove the body,
+ * they are not its content. Tracked documents in the .simt/docs namespace are content
+ * (ADR-304).
  */
 async function changedPaths(root, base) {
   const paths = new Set();
   const add = (stdout) => {
     for (const line of String(stdout ?? '').split('\n')) {
       const trimmed = line.trim();
-      if (trimmed !== '' && !trimmed.startsWith('.simt/')) paths.add(trimmed);
+      if (trimmed !== '' && !isRuntimePath(trimmed)) paths.add(trimmed);
     }
   };
   if (base !== null) {

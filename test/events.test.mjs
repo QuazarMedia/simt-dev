@@ -93,9 +93,9 @@ test('PS08: slice and plan state transitions emit slice.transitioned events', as
   try {
     const { mkdir } = await import('node:fs/promises');
     await writeFile(join(root, MANIFEST_FILE), JSON.stringify({ id: 'r', stack: [], surfaces: ['cursor'], gates: { preCommit: [], prePush: [] } }));
-    await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+    await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
     await writeFile(
-      join(root, 'docs', 'plans', '0001-demo.md'),
+      join(root, '.simt', 'docs', 'plans', '0001-demo.md'),
       [
         '# 0001 Demo',
         '',

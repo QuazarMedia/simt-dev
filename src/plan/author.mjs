@@ -651,7 +651,7 @@ export async function planAdd(
       const fresh = applyAddToText(current, format, opts);
       if (fresh.error) return { error: fresh.error, remedy: `run: ${CLI} plan status` };
       const journal = [];
-      await journaledWriteFile(root, journal, targetDoc.path, fresh.after);
+      await journaledWriteFile(root, journal, targetDoc.path, fresh.after, { record: true });
       await commitJournal(root, 'plan', journal);
       invalidatePlanCache(root);
       finalResult = fresh;

@@ -1,6 +1,6 @@
 # Plan 0021 — Document directories default under .simt/docs
 
-Status: **queued**
+Status: **closed** — 2 row(s): 2 Complete · 2026-12-09
 
 ## 1. Scope
 

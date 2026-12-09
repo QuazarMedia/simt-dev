@@ -99,7 +99,12 @@ Need live flags or a newly added command? Run `simt help <group>`, `simt help <c
 3. **Author plans through the tool.** Use `simt plan new "<title>" [--kind
    plan|review|research] --yes` and `simt plan add <doc> <id> "<title>" --yes` instead of
    hand-formatting markdown tables, and archive finished plans with
-   `simt plan archive <doc> --yes`.
+   `simt plan archive <doc> --yes`. Research scaffolds milestones by default: a milestone
+   is a feature, benchmark, test, probe, or conditional further research, and each gets
+   its own plan (`simt plan new "<milestone title>" --kind plan --yes`) recorded in the
+   milestone's Plan column; the plan breaks the milestone into slices. `--slices` keeps a
+   small research document as a direct slice tracker, and `--milestones` forces the
+   milestone shape in any directory.
 4. **Run the full slice worktree lifecycle:**
    - **Start:** `simt slice start <id> --yes` (or prompt mode
      `simt slice start -- "<task>" --yes`) creates a branch, worktree, and `SLICE CONTRACT`

@@ -82,6 +82,13 @@ source code, editing files, and inspecting command output.
   plan|review|research] --yes` and append rows with `simt plan add <doc> <id> "<title>"
   --yes` instead of hand-formatting templates. Close finished plans with
   `simt plan archive <doc> --yes`.
+- Research documents name milestones by default: a milestone is a feature, benchmark,
+  test, probe, or further research (a conditional milestone writes its if/else in its
+  section), and each gets its own plan — `simt plan new "<milestone title>" --kind plan
+  --yes` — recorded in the milestone's Plan column; the plan breaks the milestone into
+  slices. A ready milestone's next action is authoring its plan, not starting a worktree.
+  Small research keeps direct slices with `simt plan new "<title>" --kind research
+  --slices --yes`; `--milestones` forces the milestone shape in any directory.
 - For small work (fewer than three slices), implement directly without creating a plan
   file (use prompt-mode `simt slice start -- "<task>" --yes` when isolation helps).
 - Resolve open material decisions before building: ask 1–5 questions max with the

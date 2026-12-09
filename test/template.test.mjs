@@ -193,6 +193,8 @@ test('the delivered tracker scaffolds milestones for research and slices elsewhe
   assert.equal(format.directories.find((dir) => dir.kind === 'reviews').shape, 'slices');
   assert.ok(format.idHeaders.includes('milestone'));
   assert.deepEqual(format.planHeaders, ['plan']);
+  assert.equal(format.directories.find((dir) => dir.kind === 'reviews').skeleton, 'review');
+  assert.equal(format.directories.find((dir) => dir.kind === 'plans').skeleton, 'plan');
 });
 
 test('shape is validated, and a directory that omits it keeps the slice tracker', async () => {
@@ -201,6 +203,14 @@ test('shape is validated, and a directory that omits it keeps the slice tracker'
   const { format, error } = await loadFormat(await rootWith({ directories: [{ kind: 'plans', path: 'docs/plans' }] }));
   assert.equal(error, undefined);
   assert.equal(format.directories[0].shape, 'slices');
+});
+
+test('skeleton is validated, and a directory that omits it keeps the plan scaffold (ADR-303)', async () => {
+  const bad = await loadFormat(await rootWith({ directories: [{ kind: 'reviews', word: 'review', path: 'docs/reviews', skeleton: 'audit' }] }));
+  assert.match(bad.error, /skeleton must be one of plan, review/);
+  const { format, error } = await loadFormat(await rootWith({ directories: [{ kind: 'plans', path: 'docs/plans' }] }));
+  assert.equal(error, undefined);
+  assert.equal(format.directories[0].skeleton, 'plan');
 });
 
 test('a template written before the Plan column existed still compiles (ADR-302)', async () => {

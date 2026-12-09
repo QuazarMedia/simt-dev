@@ -8,9 +8,10 @@ export const PLAN_COMMIT_STYLES = Object.freeze(['adr-230', 'conventional']);
 export const PLAN_TEMPLATE_KEYS = new Set(['$comment', 'name', 'directories', 'id', 'columns', 'states', 'ready', 'dependency', 'wave', 'section']);
 export const PLAN_ID_KEYS = new Set(['pattern', 'headers']);
 export const PLAN_COLUMN_KEYS = new Set(['state', 'depends', 'title', 'evidence', 'tier', 'lane', 'reviewer', 'files', 'priority', 'plan']);
-export const PLAN_DIRECTORY_KEYS = new Set(['kind', 'word', 'path', 'naming', 'shape']);
+export const PLAN_DIRECTORY_KEYS = new Set(['kind', 'word', 'path', 'naming', 'shape', 'skeleton']);
 export const PLAN_DIRECTORY_NAMING = Object.freeze(['number', 'date']);
 export const PLAN_DIRECTORY_SHAPES = Object.freeze(['slices', 'milestones']);
+export const PLAN_DIRECTORY_SKELETONS = Object.freeze(['plan', 'review']);
 export const PLAN_STATE_KEYS = new Set(['id', 'write', 'read', 'satisfies', 'role']);
 export const PLAN_DEPENDENCY_KEYS = new Set(['empty', 'separators', 'notes', 'group']);
 export const PLAN_WAVE_KEYS = new Set(['label', 'members']);
@@ -195,6 +196,9 @@ function directoryProblems(value, problems) {
     }
     if (entry.shape !== undefined && !PLAN_DIRECTORY_SHAPES.includes(entry.shape)) {
       problems.push(`${at}.shape must be one of ${PLAN_DIRECTORY_SHAPES.join(', ')}`);
+    }
+    if (entry.skeleton !== undefined && !PLAN_DIRECTORY_SKELETONS.includes(entry.skeleton)) {
+      problems.push(`${at}.skeleton must be one of ${PLAN_DIRECTORY_SKELETONS.join(', ')}`);
     }
     if (isSlug(entry.kind)) {
       if (kinds.has(entry.kind)) problems.push(`kind ${entry.kind} is listed twice`);

@@ -299,3 +299,42 @@ test('plan add keeps the milestone vocabulary when it extends a milestone table 
   const lint = await planLint(root);
   assert.equal(lint.ok, true, JSON.stringify(lint.findings));
 });
+
+test('review directories scaffold verdict front matter and finding sections (ADR-303)', async () => {
+  const root = await repo();
+  const created = cli(['plan', 'new', 'Release Audit', '--kind', 'review', '--yes', '--root', root]);
+  assert.equal(created.code, 0, created.stderr);
+  const path = created.stdout.match(/created\s+(\S+)/)[1];
+  const body = await readFile(join(root, path), 'utf8');
+  assert.match(body, /^# Review 0001 — Release Audit/);
+  assert.match(body, /Verdict: \*\*pending\*\*/);
+  assert.match(body, /Reviewed baseline:/);
+  assert.match(body, /\| ID \| Slice \| Priority \| Lane \| Tier \| Files \| Depends on \| State \| SHA \/ evidence \|/);
+  assert.match(body, /\| S01 \| Release Audit \(initial finding\) \| P1 \|/);
+  assert.match(body, /\*\*Observed\.\*\*/);
+  assert.match(body, /\*\*Change\.\*\*/);
+  assert.match(body, /\*\*Accept\.\*\*/);
+  assert.match(body, /\*\*Verify\.\*\*/);
+  const lint = await planLint(root);
+  assert.equal(lint.ok, true, JSON.stringify(lint.findings));
+
+  // plan add extends a review with the finding vocabulary.
+  const docRef = path.split('/').pop().replace(/\.md$/, '');
+  const added = cli(['plan', 'add', docRef, 'S02', 'Second finding', '--yes', '--root', root]);
+  assert.equal(added.code, 0, added.stderr);
+  const after = await readFile(join(root, path), 'utf8');
+  const s02 = after.slice(after.indexOf('### S02'));
+  assert.match(s02, /\*\*Observed\.\*\*/);
+  assert.match(s02, /\*\*Change\.\*\*/);
+  assert.match(s02, /\*\*Accept\.\*\*/);
+
+  // A repository template without skeleton keeps the plan scaffold.
+  const delivered = JSON.parse(await readFile(resolve('templates/plan/tracker.json'), 'utf8'));
+  for (const dir of delivered.directories) delete dir.skeleton;
+  const plain = await repo({ 'templates/plain.json': JSON.stringify(delivered) });
+  const legacy = await planNew(plain, 'Legacy Review', { template: 'templates/plain.json', kind: 'review', dryRun: false });
+  assert.equal(legacy.created, true, legacy.error);
+  const legacyBody = await readFile(join(plain, legacy.path), 'utf8');
+  assert.doesNotMatch(legacyBody, /Verdict:/);
+  assert.match(legacyBody, /## 3\. Waves/);
+});

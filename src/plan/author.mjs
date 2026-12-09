@@ -76,12 +76,15 @@ async function maxDocNumber(dirPath) {
   return max;
 }
 
-function trackerColumns({ format, id, title, idHeader, titleHeader, lanes, laneColumn, tierValue, planColumn, filesColumn = false, reviewerColumn = false }) {
+function trackerColumns({ format, id, title, idHeader, titleHeader, lanes, laneColumn, tierValue, planColumn, filesColumn = false, reviewerColumn = false, priorityColumn = false }) {
   const readyWrite = format.canonical(format.ready) ?? 'Queued';
   const columns = [
     { key: 'id', header: capitalize(idHeader), value: id },
     { key: 'title', header: capitalize(titleHeader), value: title },
   ];
+  if (priorityColumn && (format.priorityHeaders?.length ?? 0) > 0) {
+    columns.push({ key: 'priority', header: capitalize(format.priorityHeaders[0] ?? 'Priority'), value: 'P1' });
+  }
   if (laneColumn) {
     columns.push({ key: 'lane', header: capitalize(format.laneHeaders[0] ?? 'Lane'), value: lanes[0] ?? '—' });
   }
@@ -129,6 +132,16 @@ function milestoneSectionLines(id) {
     '**Condition.** None — this milestone runs unconditionally. For conditional work, write: if <condition> then this milestone, else <another milestone or research>.',
     '',
     `**Accept.** Define the observable outcome that closes ${id}: a merged plan, a recorded benchmark, an answered question.`,
+  ];
+}
+
+function reviewSectionLines(id) {
+  return [
+    '**Observed.** State what the review exercised and what it showed, with evidence.',
+    '',
+    '**Change.** State the proposed fix or the decision this finding forces.',
+    '',
+    ...sliceSectionLines(id),
   ];
 }
 
@@ -246,6 +259,63 @@ function renderMilestoneSkeleton({ label, title, dir, format, lanes }) {
   return lines.join('\n');
 }
 
+// A review document ends in a verdict, so the scaffold carries the front matter
+// a verdict needs — what was reviewed, at which revision — and findings that
+// state what was observed and what changes (ADR-303).
+function renderReviewSkeleton({ label, title, dir, format, lanes, config }) {
+  const wordTitle = capitalize(dir.word || dir.kind || 'Review');
+  const readyWrite = format.canonical(format.ready) ?? 'Queued';
+  const id = initialSliceId(format);
+  const sectionMarks = '#'.repeat(format.sectionDepth ?? 3);
+
+  const columns = trackerColumns({
+    format,
+    id,
+    title: `${title} (initial finding)`,
+    idHeader: format.idHeaders[0] ?? 'ID',
+    titleHeader: format.titleHeaders[0] ?? 'Slice',
+    lanes,
+    laneColumn: lanes.length > 0 || (format.laneHeaders?.length ?? 0) > 0,
+    tierValue: 'M',
+    planColumn: false,
+    filesColumn: true,
+    reviewerColumn: config?.slice?.reviewGate === true,
+    priorityColumn: true,
+  });
+
+  const lines = [
+    `# ${wordTitle} ${label} — ${title}`,
+    '',
+    `Status: **${readyWrite.toLowerCase()}**`,
+    '',
+    'Verdict: **pending** — record PASS or BLOCK with the reason once every row is closed.',
+    '',
+    'Reviewed baseline: name the commit and branch the review exercised.',
+    '',
+    '## 1. Scope',
+    '',
+    ...(lanes.length > 0 ? [`Lanes: ${lanes.join(', ')}`, ''] : []),
+    `- Describe what ${title} exercised: the surface, the revision range, and the question the verdict answers.`,
+    '- Priority: P0 blocks adoption or trust, P1 blocks the release, P2 is cleanup or qualification.',
+    '',
+    '## 2. Decision basis',
+    '',
+    '- Cite governing ADRs or architectural constraints.',
+    '',
+    '## 3. Tracker',
+    '',
+    `| ${columns.map((c) => c.header).join(' | ')} |`,
+    `| ${columns.map(() => '---').join(' | ')} |`,
+    `| ${columns.map((c) => c.value).join(' | ')} |`,
+    '',
+    `${sectionMarks} ${id} — ${title} (initial finding)`,
+    '',
+    ...reviewSectionLines(id),
+    '',
+  ];
+  return lines.join('\n');
+}
+
 export async function planNew(
   root,
   title,
@@ -281,7 +351,9 @@ export async function planNew(
   if (activeShape !== 'slices' && activeShape !== 'milestones') {
     return { root, error: `unknown document shape ${activeShape}`, remedy: 'use one of: slices, milestones' };
   }
-  const renderSkeleton = activeShape === 'milestones' ? renderMilestoneSkeleton : renderPlanSkeleton;
+  const renderSkeleton = activeShape === 'milestones'
+    ? renderMilestoneSkeleton
+    : dir.skeleton === 'review' ? renderReviewSkeleton : renderPlanSkeleton;
   const dirAbs = join(root, dir.path);
   const slug = slugify(cleanTitle);
   // A directory named by date does not allocate a sequence number: the day the
@@ -401,7 +473,7 @@ function updateWaveLines(lines, format, wave, id, eol) {
   return true;
 }
 
-function applyAddToText(text, format, { id, title, depends, tier, lane, reviewer, wave }) {
+function applyAddToText(text, format, { id, title, depends, tier, lane, reviewer, wave, skeleton = 'plan' }) {
   const eol = text.includes('\r\n') ? '\r' : '';
   const parsed = parseDocument(format, text);
   if (parsed.rows.some((r) => r.id === id)) {
@@ -447,7 +519,9 @@ function applyAddToText(text, format, { id, title, depends, tier, lane, reviewer
   // The section keeps the vocabulary of the table it extends: a milestone row
   // carries Kind and Condition, a slice row carries Files and Verify (ADR-303).
   const idHeader = idIdx >= 0 ? clean(columns[idIdx]).toLowerCase() : '';
-  const sectionLines = idHeader === 'milestone' ? milestoneSectionLines(id) : sliceSectionLines(id);
+  const sectionLines = idHeader === 'milestone'
+    ? milestoneSectionLines(id)
+    : skeleton === 'review' ? reviewSectionLines(id) : sliceSectionLines(id);
   const sectionBlock = [
     '',
     `${sectionMarks} ${id} — ${title}`,
@@ -560,7 +634,8 @@ export async function planAdd(
     }
   }
 
-  const opts = { id: cleanId, title: cleanTitle, depends, tier, lane, reviewer, wave };
+  const targetDir = format.directories.find((d) => d.kind === targetDoc.kind);
+  const opts = { id: cleanId, title: cleanTitle, depends, tier, lane, reviewer, wave, skeleton: targetDir?.skeleton ?? 'plan' };
   const preview = applyAddToText(targetDoc.text, format, opts);
   if (preview.error) return { root, error: preview.error, remedy: `run: ${CLI} plan status` };
 

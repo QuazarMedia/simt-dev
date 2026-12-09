@@ -21,6 +21,7 @@ import {
   PLAN_COLUMN_KEYS,
   PLAN_DEPENDENCY_KEYS,
   PLAN_DIRECTORY_KEYS,
+  PLAN_DIRECTORY_SKELETONS,
   PLAN_DIRECTORY_SHAPES,
   PLAN_ID_KEYS,
   PLAN_SECTION_KEYS,
@@ -151,13 +152,17 @@ function compileDirectories(source, value, root) {
     // while any directory left silent keeps the slice tracker it always had.
     const shape = entry.shape == null ? 'slices' : String(entry.shape);
     if (!PLAN_DIRECTORY_SHAPES.includes(shape)) return bad(source, `${where}.shape must be one of ${PLAN_DIRECTORY_SHAPES.join(', ')}`);
+    // The scaffold a directory writes: a review directory carries verdict front
+    // matter and finding sections; a directory left silent keeps the plan scaffold.
+    const skeleton = entry.skeleton == null ? 'plan' : String(entry.skeleton);
+    if (!PLAN_DIRECTORY_SKELETONS.includes(skeleton)) return bad(source, `${where}.skeleton must be one of ${PLAN_DIRECTORY_SKELETONS.join(', ')}`);
     if (kinds.has(entry.kind)) return bad(source, `kind ${entry.kind} is listed twice`);
     if (words.has(word)) return bad(source, `word ${word} is listed twice`);
     if (paths.has(path)) return bad(source, `path ${path} is listed twice`);
     kinds.add(entry.kind);
     words.add(word);
     paths.add(path);
-    directories.push({ kind: entry.kind, word, path, naming, shape });
+    directories.push({ kind: entry.kind, word, path, naming, shape, skeleton });
   }
   return { directories };
 }

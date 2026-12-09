@@ -7,7 +7,7 @@
 // A section it leaves out stays as the delivered file has it. init keeps that
 // key, because a key this tool does not write belongs to the repository.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,18 @@ const DEFAULT_BODY = readJson(join(BUILTIN_DIR, `${DEFAULT_TEMPLATE}.json`));
 // template has never heard of still gets a default under the tracked-document
 // namespace, and a repository files elsewhere by declaring path (ADR-304).
 export const defaultDirectoryPath = (kind) => `${DOCUMENTS_DIR}/${kind}`;
+
+// Before deriving the default, an omitted path adopts the conventional home
+// the repository already has: docs/<kind>, then doc/<kind>, per kind. The
+// check reads the working tree at load; a declared path skips it (ADR-304).
+const ADOPTED_PARENTS = ['docs', 'doc'];
+function resolveDirectoryDefault(root, kind) {
+  for (const parent of ADOPTED_PARENTS) {
+    const rel = `${parent}/${kind}`;
+    if (statSync(resolve(root, rel), { throwIfNoEntry: false })?.isDirectory()) return rel;
+  }
+  return defaultDirectoryPath(kind);
+}
 
 export const DEFAULT_DIRECTORIES = Array.isArray(DEFAULT_BODY?.directories)
   ? DEFAULT_BODY.directories.map((dir) => dir.path ?? defaultDirectoryPath(dir.kind))
@@ -143,7 +155,7 @@ function compileDirectories(source, value, root) {
     if (typeof entry.kind !== 'string' || !/^[a-z][a-z0-9-]*$/.test(entry.kind)) {
       return bad(source, `${where}.kind must be a lower-case word`);
     }
-    const path = directoryPath(root, entry.path ?? defaultDirectoryPath(entry.kind));
+    const path = directoryPath(root, entry.path ?? resolveDirectoryDefault(root, entry.kind));
     if (!path) return bad(source, `${where}.path must be a directory inside the repository`);
     const word = entry.word == null ? singular(entry.kind) : String(entry.word).toLowerCase();
     if (!/^[a-z][a-z0-9-]*$/.test(word)) return bad(source, `${where}.word must be a lower-case word`);

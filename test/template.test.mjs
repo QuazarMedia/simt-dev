@@ -47,6 +47,33 @@ test('a directory without a path defaults to .simt/docs/<kind>, and a declared p
   assert.deepEqual(format.directories.map((d) => d.path), ['.simt/docs/plans', 'docs/research', '.simt/docs/rfcs']);
 });
 
+test('an omitted path adopts an existing docs/<kind> or doc/<kind> before the default (ADR-304)', async () => {
+  const root = await rootWith();
+  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, 'doc', 'reviews'), { recursive: true });
+  const { format, error } = await loadFormat(root);
+  assert.equal(error, undefined);
+  assert.deepEqual(format.directories.map((d) => d.path), ['docs/plans', '.simt/docs/research', 'doc/reviews']);
+});
+
+test('docs wins over doc, a file is not adopted, and a declared path beats adoption (ADR-304)', async () => {
+  const root = await rootWith({
+    directories: [
+      { kind: 'plans', word: 'plan' },
+      { kind: 'research', word: 'research' },
+      { kind: 'reviews', word: 'review', path: 'elsewhere/reviews' },
+    ],
+  });
+  await mkdir(join(root, 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, 'doc', 'plans'), { recursive: true });
+  await mkdir(join(root, 'docs', 'reviews'), { recursive: true });
+  await mkdir(join(root, 'doc'), { recursive: true });
+  await writeFile(join(root, 'doc', 'research'), 'not a directory\n');
+  const { format, error } = await loadFormat(root);
+  assert.equal(error, undefined);
+  assert.deepEqual(format.directories.map((d) => d.path), ['docs/plans', '.simt/docs/research', 'elsewhere/reviews']);
+});
+
 test('a plans key replaces the section it names and leaves the rest delivered', async () => {
   const { format } = await loadFormat(await rootWith({ columns: { state: ['Status'], depends: [] } }));
   // The overlay wins where it speaks...

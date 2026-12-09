@@ -53,6 +53,13 @@ function initialSliceId(format) {
   return 'S01';
 }
 
+function initialMilestoneId(format) {
+  for (const candidate of ['M1', 'M01', 'M001']) {
+    if (format.idRe.test(candidate)) return candidate;
+  }
+  return initialSliceId(format);
+}
+
 async function maxDocNumber(dirPath) {
   let names;
   try {
@@ -69,23 +76,20 @@ async function maxDocNumber(dirPath) {
   return max;
 }
 
-function renderPlanSkeleton({ label, title, dir, format, lanes }) {
-  const wordTitle = capitalize(dir.word || dir.kind || 'Plan');
+function trackerColumns({ format, id, title, idHeader, titleHeader, lanes, laneColumn, tierValue, planColumn }) {
   const readyWrite = format.canonical(format.ready) ?? 'Queued';
-  const id = initialSliceId(format);
-  const waveLabel = capitalize(format.waveLabel[0] ?? 'Wave');
-  const waveMembers = capitalize(format.waveMembers[0] ?? 'Slices');
-  const sectionMarks = '#'.repeat(format.sectionDepth ?? 3);
-
   const columns = [
-    { key: 'id', header: capitalize(format.idHeaders[0] ?? 'ID'), value: id },
-    { key: 'title', header: capitalize(format.titleHeaders[0] ?? 'Slice'), value: `${title} (initial slice)` },
+    { key: 'id', header: capitalize(idHeader), value: id },
+    { key: 'title', header: capitalize(titleHeader), value: title },
   ];
-  if (lanes.length > 0 || (format.laneHeaders?.length ?? 0) > 0) {
+  if (laneColumn) {
     columns.push({ key: 'lane', header: capitalize(format.laneHeaders[0] ?? 'Lane'), value: lanes[0] ?? '—' });
   }
   if ((format.tierHeaders?.length ?? 0) > 0) {
-    columns.push({ key: 'tier', header: capitalize(format.tierHeaders[0] ?? 'Tier'), value: 'M' });
+    columns.push({ key: 'tier', header: capitalize(format.tierHeaders[0] ?? 'Tier'), value: tierValue });
+  }
+  if (planColumn && (format.planHeaders?.length ?? 0) > 0) {
+    columns.push({ key: 'plan', header: capitalize(format.planHeaders[0] ?? 'Plan'), value: '—' });
   }
   if ((format.dependsHeaders?.length ?? 0) > 0) {
     columns.push({ key: 'depends', header: capitalize(format.dependsHeaders[0] ?? 'Depends on'), value: '—' });
@@ -95,6 +99,28 @@ function renderPlanSkeleton({ label, title, dir, format, lanes }) {
     const rawEv = format.evidenceHeaders[0];
     columns.push({ key: 'evidence', header: rawEv === 'sha / evidence' ? 'SHA / evidence' : capitalize(rawEv), value: '—' });
   }
+  return columns;
+}
+
+function renderPlanSkeleton({ label, title, dir, format, lanes }) {
+  const wordTitle = capitalize(dir.word || dir.kind || 'Plan');
+  const readyWrite = format.canonical(format.ready) ?? 'Queued';
+  const id = initialSliceId(format);
+  const waveLabel = capitalize(format.waveLabel[0] ?? 'Wave');
+  const waveMembers = capitalize(format.waveMembers[0] ?? 'Slices');
+  const sectionMarks = '#'.repeat(format.sectionDepth ?? 3);
+
+  const columns = trackerColumns({
+    format,
+    id,
+    title: `${title} (initial slice)`,
+    idHeader: format.idHeaders[0] ?? 'ID',
+    titleHeader: format.titleHeaders[0] ?? 'Slice',
+    lanes,
+    laneColumn: lanes.length > 0 || (format.laneHeaders?.length ?? 0) > 0,
+    tierValue: 'M',
+    planColumn: false,
+  });
 
   const lines = [
     `# ${wordTitle} ${label} — ${title}`,
@@ -130,10 +156,71 @@ function renderPlanSkeleton({ label, title, dir, format, lanes }) {
   return lines.join('\n');
 }
 
+// A milestone document names outcomes, not steps: each row owns a plan that
+// breaks it into slices, so the skeleton carries the Plan link and the section
+// vocabulary (kind, condition) a milestone needs and a slice does not (ADR-302).
+function renderMilestoneSkeleton({ label, title, dir, format, lanes }) {
+  const wordTitle = capitalize(dir.word || dir.kind || 'Research');
+  const readyWrite = format.canonical(format.ready) ?? 'Queued';
+  const id = initialMilestoneId(format);
+  const sectionMarks = '#'.repeat(format.sectionDepth ?? 3);
+  const idHeader = format.idHeaders.find((header) => header === 'milestone') ?? format.idHeaders[0] ?? 'ID';
+  const titleHeader = format.titleHeaders.find((header) => header === 'title') ?? format.titleHeaders[0] ?? 'Title';
+  const planKind = format.directories[0]?.kind ?? 'plans';
+
+  const columns = trackerColumns({
+    format,
+    id,
+    title: `${title} (first milestone)`,
+    idHeader,
+    titleHeader,
+    lanes,
+    laneColumn: false,
+    tierValue: 'feature',
+    planColumn: true,
+  });
+
+  const lines = [
+    `# ${wordTitle} ${label} — ${title}`,
+    '',
+    `Status: **${readyWrite.toLowerCase()}**`,
+    '',
+    '## 1. Question',
+    '',
+    ...(lanes.length > 0 ? [`Lanes: ${lanes.join(', ')}`, ''] : []),
+    '- State the question this research answers and the decision it informs.',
+    '',
+    '## 2. Decision basis',
+    '',
+    '- Cite governing ADRs or architectural constraints.',
+    '',
+    '## 3. Milestones',
+    '',
+    'Each milestone is a feature, benchmark, test, probe, or further research, and gets',
+    `its own plan: \`${CLI} plan new "<milestone title>" --kind ${planKind} --yes\`. Record the`,
+    'plan in the Plan column; the plan breaks the milestone into slices. A small',
+    'milestone may stay a slice row in this document instead.',
+    '',
+    `| ${columns.map((c) => c.header).join(' | ')} |`,
+    `| ${columns.map(() => '---').join(' | ')} |`,
+    `| ${columns.map((c) => c.value).join(' | ')} |`,
+    '',
+    `${sectionMarks} ${id} — ${title} (first milestone)`,
+    '',
+    `**Kind.** feature — one of feature, benchmark, test, probe, research.`,
+    '',
+    '**Condition.** None — this milestone runs unconditionally. For conditional work, write: if <condition> then this milestone, else <another milestone or research>.',
+    '',
+    `**Accept.** Define the observable outcome that closes ${id}: a merged plan, a recorded benchmark, an answered question.`,
+    '',
+  ];
+  return lines.join('\n');
+}
+
 export async function planNew(
   root,
   title,
-  { kind = null, template = null, lanes = null, dryRun = true, at = Date.now() } = {},
+  { kind = null, template = null, lanes = null, shape = null, dryRun = true, at = Date.now() } = {},
 ) {
   const cleanTitle = String(title ?? '').trim();
   if (!cleanTitle) {
@@ -159,6 +246,13 @@ export async function planNew(
   const laneList = lanes
     ? String(lanes).split(',').map((s) => s.trim()).filter(Boolean)
     : [];
+  // The directory's declared shape is the default; an explicit flag overrides it.
+  // A template that never heard of shapes keeps the slice tracker it always had.
+  const activeShape = shape ?? dir.shape ?? 'slices';
+  if (activeShape !== 'slices' && activeShape !== 'milestones') {
+    return { root, error: `unknown document shape ${activeShape}`, remedy: 'use one of: slices, milestones' };
+  }
+  const renderSkeleton = activeShape === 'milestones' ? renderMilestoneSkeleton : renderPlanSkeleton;
   const dirAbs = join(root, dir.path);
   const slug = slugify(cleanTitle);
   // A directory named by date does not allocate a sequence number: the day the
@@ -180,13 +274,15 @@ export async function planNew(
       return { root, error: `target path escapes repository: ${file}`, remedy: `check plans.directories in simt.json` };
     }
     const relPath = relative(root, file).split(sep).join('/');
-    const text = renderPlanSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList });
+    const text = renderSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList });
     const kindOpt = kind ? ` --kind ${JSON.stringify(dir.kind)}` : '';
     const tplOpt = template ? ` --template ${JSON.stringify(template)}` : '';
     const lanesOpt = laneList.length > 0 ? ` --lanes ${JSON.stringify(laneList.join(','))}` : '';
+    const shapeOpt = shape ? ` --${shape}` : '';
     return {
       root,
       kind: dir.kind,
+      shape: activeShape,
       template: loaded.template.name,
       ...identity(label),
       path: relPath,
@@ -194,7 +290,7 @@ export async function planNew(
       dryRun: true,
       created: false,
       text,
-      remedy: `run: ${CLI} plan new ${JSON.stringify(cleanTitle)}${kindOpt}${tplOpt}${lanesOpt} --yes`,
+      remedy: `run: ${CLI} plan new ${JSON.stringify(cleanTitle)}${kindOpt}${tplOpt}${lanesOpt}${shapeOpt} --yes`,
     };
   }
 
@@ -205,7 +301,7 @@ export async function planNew(
     if (!within(root, file).ok) {
       return { root, error: `target path escapes repository: ${file}`, remedy: 'check plans.directories in simt.json' };
     }
-    const text = renderPlanSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList });
+    const text = renderSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList });
     let handle;
     try {
       handle = await open(file, 'wx');
@@ -225,6 +321,7 @@ export async function planNew(
     return {
       root,
       kind: dir.kind,
+      shape: activeShape,
       template: loaded.template.name,
       ...identity(label),
       path: relative(root, file).split(sep).join('/'),

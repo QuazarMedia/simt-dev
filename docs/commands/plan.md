@@ -14,7 +14,7 @@ Rendered from the command spec by `simt docs commands --yes`; do not edit by han
 | `simt plan batch [--capacity <n>] [--tier <name>] [--wave <name>] [--lane <name>] [--doc <name>] [--strategy <name>] [--allow-busy-lane]` | `--capacity`, `--tier`, `--wave`, `--lane`, `--doc`, `--strategy`, `--allow-busy-lane` | select up to N conflict-free ready slices for parallel work |
 | `simt plan graph [--doc <name>] [--format text\|mermaid\|json] [--include-archived]` | `--doc`, `--format`, `--include-archived` | render the dependency DAG, critical path, waves and cycles |
 | `simt plan lint [--doc <name>] [--include-archived] [--strict]` | `--doc`, `--include-archived`, `--strict` | check trackers for malformed rows, cycles, unknown deps and drift |
-| `simt plan new "<title>" [--kind <kind>] [--template <name>] [--lanes <a,b>] [--yes]` | `--kind`, `--template`, `--lanes`, `--diff`, `--yes`, `--dry-run` | scaffold a new numbered plan or review document from the template |
+| `simt plan new "<title>" [--kind <kind>] [--template <name>] [--lanes <a,b>] [--milestones \| --slices] [--yes]` | `--kind`, `--template`, `--lanes`, `--milestones`, `--slices`, `--diff`, `--yes`, `--dry-run` | scaffold a new plan, review or research document; research defaults to milestones |
 | `simt plan show <id> [--doc <name>] [--include-archived]` | `--doc`, `--include-archived` | inspect one slice with its dependencies, metrics, worktree and lease |
 
 Writes to the repository: `simt plan done`, `simt plan add`, `simt plan archive`, `simt plan new`. Each prints its plan and writes nothing without `--yes`.

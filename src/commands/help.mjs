@@ -154,7 +154,8 @@ ${CLI} plan labels             which header each tracker column matched, and
 ${CLI} plan list [--all|--archived]
                            list available plans, research and reviews; archives
                            are counted by default, named with --all or --archived
-${CLI} plan new "<title>"      scaffold a new numbered plan or review document from the template
+${CLI} plan new "<title>"      scaffold a new plan, review or research document;
+                           research names milestones (--slices keeps slices)
 ${CLI} plan add <doc> <id> "<title>"
                            append a validated slice row and section to a tracked document
 ${CLI} plan done <id> [<sha>]  mark one row; dry-run unless --yes
@@ -592,6 +593,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --kind <name>           work setup / plan new: scope or document kind (plan, review, research)
 --template <name>       plan new: built-in preset name or repo-relative template JSON path
 --lanes <a,b>           plan new: comma-separated initial lane names
+--milestones            plan new: force the milestone shape (research's default)
+--slices                plan new: force the slice tracker for small research
 --depends <ids>         plan add: dependency slice IDs for the new row
 --reviewer <name>       plan add: reviewer name or profile for the new row
 --type <name>           slice finish: the Conventional Commits type (default: feat)

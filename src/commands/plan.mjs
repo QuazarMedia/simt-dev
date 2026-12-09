@@ -504,10 +504,19 @@ async function runShow(root, id, flags) {
 
 async function runNew(root, title, flags) {
   const mode = writeMode(flags);
+  if (flags.milestones === true && flags.slices === true) {
+    return fail(
+      'plan new takes --milestones or --slices, not both',
+      EXIT.USAGE,
+      `run: ${CLI} plan new "<title>" --milestones  |  ${CLI} plan new "<title>" --slices`,
+    );
+  }
+  const shape = flags.milestones === true ? 'milestones' : flags.slices === true ? 'slices' : null;
   const result = await planNew(root, title, {
     kind: flags.kind ?? null,
     template: flags.template ?? null,
     lanes: flags.lanes ?? null,
+    shape,
     dryRun: !mode.apply,
   });
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
@@ -518,7 +527,7 @@ async function runNew(root, title, flags) {
   }
   const lines = [
     `repo     ${root}`,
-    `${result.dryRun ? 'dry-run' : 'created'}  ${result.path}  (kind=${result.kind}, template=${result.template})`,
+    `${result.dryRun ? 'dry-run' : 'created'}  ${result.path}  (kind=${result.kind}, shape=${result.shape}, template=${result.template})`,
     ...(result.remedy ? [`apply    ${result.remedy}`] : []),
   ];
   emit(lines.join('\n'));

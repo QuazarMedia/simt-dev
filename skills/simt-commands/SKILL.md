@@ -64,7 +64,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt plan labels`: the header each tracker column matched, and the labels this repository configured
 - `simt plan lint` [mcp: `plan_lint`]: check trackers for malformed rows, cycles, unknown deps and drift
 - `simt plan list`: list available plans, research and reviews, with archives counted unless requested
-- `simt plan new --yes`: scaffold a new numbered plan or review document from the template
+- `simt plan new --yes`: scaffold a new plan, review or research document; research defaults to milestones
 - `simt plan next` [mcp: `plan_next`]: one ready slice's section, or the one named, inside a tier, a wave or a lane
 - `simt plan show`: inspect one slice with its dependencies, metrics, worktree and lease
 - `simt plan status` [mcp: `plan_status`]: count the tracker rows, the share of the plan done, and its tiers, waves and lanes

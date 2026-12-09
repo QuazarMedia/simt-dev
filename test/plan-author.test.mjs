@@ -186,3 +186,58 @@ test('planAdd preserves column order, rejects duplicates/bad IDs/unknown deps, u
   const lint = await planLint(root);
   assert.equal(lint.ok, true, JSON.stringify(lint.findings));
 });
+
+test('research scaffolds milestones by default; --slices keeps the slice tracker (ADR-302)', async () => {
+  const root = await repo();
+  const created = cli(['plan', 'new', 'Retrieval Programme', '--kind', 'research', '--yes', '--root', root]);
+  assert.equal(created.code, 0, created.stderr);
+  assert.match(created.stdout, /shape=milestones/);
+  const path = created.stdout.match(/created\s+(\S+)/)[1];
+  const body = await readFile(join(root, path), 'utf8');
+  assert.match(body, /## 3\. Milestones/);
+  assert.match(body, /\| Milestone \| Title \| Tier \| Plan \| Depends on \| State \| SHA \/ evidence \|/);
+  assert.match(body, /\| M1 \| Retrieval Programme \(first milestone\) \| feature \| — \| — \| Queued \| — \|/);
+  assert.match(body, /### M1 — Retrieval Programme \(first milestone\)/);
+  assert.match(body, /\*\*Kind\.\*\*/);
+  assert.match(body, /\*\*Condition\.\*\*/);
+  assert.match(body, /\*\*Accept\.\*\*/);
+
+  const lint = await planLint(root);
+  assert.equal(lint.ok, true, JSON.stringify(lint.findings));
+
+  // The milestone is a tracked row: add appends M2, and next selects the ready M1.
+  const docRef = path.split('/').pop().replace(/\.md$/, '');
+  const added = cli(['plan', 'add', docRef, 'M2', 'Conditional probe', '--depends', 'M1', '--tier', 'probe', '--yes', '--root', root]);
+  assert.equal(added.code, 0, added.stderr);
+  const next = cli(['plan', 'next', '--root', root]);
+  assert.equal(next.code, 0, next.stderr);
+  assert.match(next.stdout, /M1/);
+
+  // Small research keeps direct slices.
+  const small = cli(['plan', 'new', 'Small Question', '--kind', 'research', '--slices', '--yes', '--root', root]);
+  assert.equal(small.code, 0, small.stderr);
+  assert.match(small.stdout, /shape=slices/);
+  const smallPath = small.stdout.match(/created\s+(\S+)/)[1];
+  const smallBody = await readFile(join(root, smallPath), 'utf8');
+  assert.match(smallBody, /## 4\. Tracker/);
+  assert.match(smallBody, /\| S01 \|/);
+
+  const preview = await planNew(root, 'Preview', { kind: 'research', shape: 'slices' });
+  assert.equal(preview.shape, 'slices');
+  assert.match(preview.text, /## 4\. Tracker/);
+});
+
+test('--milestones forces the shape in any directory, and the two shape flags conflict (ADR-302)', async () => {
+  const root = await repo();
+  const forced = cli(['plan', 'new', 'Programme Plan', '--milestones', '--yes', '--root', root]);
+  assert.equal(forced.code, 0, forced.stderr);
+  assert.match(forced.stdout, /docs\/plans\/0001-programme-plan\.md.*shape=milestones/);
+  const body = await readFile(join(root, 'docs/plans/0001-programme-plan.md'), 'utf8');
+  assert.match(body, /\| Milestone \|/);
+  const lint = await planLint(root);
+  assert.equal(lint.ok, true, JSON.stringify(lint.findings));
+
+  const both = cli(['plan', 'new', 'Conflict', '--milestones', '--slices', '--root', root]);
+  assert.notEqual(both.code, 0);
+  assert.match(both.stderr + both.stdout, /not both/);
+});

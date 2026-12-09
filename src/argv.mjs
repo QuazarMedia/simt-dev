@@ -48,6 +48,11 @@ export const BOOL_FLAGS = new Set([
   'active',
   'archived',
   'include-archived',
+  // plan new: override the document shape the directory declares. Research
+  // scaffolds milestones that each own a plan; --slices keeps the direct slice
+  // tracker for small research (ADR-302).
+  'milestones',
+  'slices',
   'baselines',
   'dry-run',
   'yes',

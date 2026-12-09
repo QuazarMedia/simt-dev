@@ -312,3 +312,49 @@ test('planDone --verify-sha verifies commit existence in git (PS03)', async () =
   assert.equal(ok.evidenceRecorded, true);
 });
 
+
+test('a milestone table is tracked, and the Plan column rides the row (ADR-302)', async () => {
+  const root = await repo({
+    'docs/research/2026-12-09-programme.md': `# Research — programme
+
+| Milestone | Title | Tier | Plan | Depends on | State | SHA / evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| M1 | baseline benchmark | benchmark | plan 0019 | — | Complete | abc1234 |
+| M2 | retrieval feature | feature | — | M1 | Queued | — |
+`,
+  });
+  const state = await loadPlanState(root);
+  assert.deepEqual(state.slices.map((s) => s.id), ['M1', 'M2']);
+  assert.equal(state.slices[0].plan, 'plan 0019');
+  assert.equal(state.slices[1].plan, '');
+  assert.equal(state.slices[1].ready, true);
+
+  const labels = await planLabels(root);
+  assert.equal(labels.documents[0].matched.plan, 'plan');
+  assert.deepEqual(labels.documents[0].unmatched, []);
+
+  const next = await planNext(root);
+  assert.equal(next.next.id, 'M2');
+  assert.equal(next.next.plan, null);
+  const named = await planNext(root, 'M1');
+  assert.equal(named.next.plan, 'plan 0019');
+  // The kind rides the tier mechanism: filtering by it selects inside the class.
+  const filtered = await planNext(root, null, { tier: 'benchmark' });
+  assert.equal(filtered.next, null);
+  assert.match(filtered.reason, /no queued slices in tier benchmark/);
+});
+
+test('a slice table in a research document still tracks as before (ADR-302)', async () => {
+  const root = await repo({
+    'docs/research/2026-12-09-small.md': `# Research — small question
+
+| ID | Slice | Depends on | State |
+| --- | --- | --- | --- |
+| S01 | answer the question | — | Queued |
+`,
+  });
+  const state = await loadPlanState(root);
+  assert.deepEqual(state.slices.map((s) => s.id), ['S01']);
+  assert.equal(state.slices[0].ready, true);
+  assert.equal(state.slices[0].plan, '');
+});

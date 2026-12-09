@@ -484,6 +484,7 @@ async function runShow(root, id, flags) {
     ...(s.tier ? [`tier     ${s.tier}`] : []),
     ...(s.lane ? [`lane     ${s.lane}`] : []),
     ...(s.reviewer ? [`reviewer ${s.reviewer}`] : []),
+    ...(s.plan ? [`plan     ${s.plan}`] : []),
     ...(s.waves?.length ? [`wave     ${s.waves.join(', ')}`] : []),
     ...(s.evidence ? [`evidence ${s.evidence}`] : []),
     `depends  ${s.dependsOn || '(none)'}`,

@@ -21,6 +21,7 @@ import {
   PLAN_COLUMN_KEYS,
   PLAN_DEPENDENCY_KEYS,
   PLAN_DIRECTORY_KEYS,
+  PLAN_DIRECTORY_SHAPES,
   PLAN_ID_KEYS,
   PLAN_SECTION_KEYS,
   PLAN_STATE_KEYS,
@@ -145,13 +146,18 @@ function compileDirectories(source, value, root) {
     // repository's filing habit, not to a word the engine knows.
     const naming = entry.naming == null ? 'number' : String(entry.naming);
     if (naming !== 'number' && naming !== 'date') return bad(source, `${where}.naming must be number or date`);
+    // The document shape a directory scaffolds. Like naming, it is the directory's
+    // own choice: a research directory may name milestones that each own a plan,
+    // while any directory left silent keeps the slice tracker it always had.
+    const shape = entry.shape == null ? 'slices' : String(entry.shape);
+    if (!PLAN_DIRECTORY_SHAPES.includes(shape)) return bad(source, `${where}.shape must be one of ${PLAN_DIRECTORY_SHAPES.join(', ')}`);
     if (kinds.has(entry.kind)) return bad(source, `kind ${entry.kind} is listed twice`);
     if (words.has(word)) return bad(source, `word ${word} is listed twice`);
     if (paths.has(path)) return bad(source, `path ${path} is listed twice`);
     kinds.add(entry.kind);
     words.add(word);
     paths.add(path);
-    directories.push({ kind: entry.kind, word, path, naming });
+    directories.push({ kind: entry.kind, word, path, naming, shape });
   }
   return { directories };
 }
@@ -254,6 +260,12 @@ function compile(body, source, root) {
   if (filesHeaders.error) return filesHeaders;
   const priorityHeaders = headers(source, body.columns.priority, 'columns.priority', { allowEmpty: true });
   if (priorityHeaders.error) return priorityHeaders;
+  // Templates written before the Plan column existed do not carry the key;
+  // refusing them would break every external template on upgrade.
+  const planHeaders = body.columns.plan === undefined
+    ? { names: [] }
+    : headers(source, body.columns.plan, 'columns.plan', { allowEmpty: true });
+  if (planHeaders.error) return planHeaders;
   const waveLabel = headers(source, body.wave.label, 'wave.label');
   if (waveLabel.error) return waveLabel;
   const waveMembers = headers(source, body.wave.members, 'wave.members');
@@ -334,6 +346,7 @@ function compile(body, source, root) {
       reviewerHeaders: reviewerHeaders.names,
       filesHeaders: filesHeaders.names,
       priorityHeaders: priorityHeaders.names,
+      planHeaders: planHeaders.names,
       waveLabel: waveLabel.names,
       waveMembers: waveMembers.names,
       crossRe,

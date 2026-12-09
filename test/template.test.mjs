@@ -185,3 +185,31 @@ test('an x- key belongs to the repository and is carried, not compiled', async (
   assert.equal(error, undefined);
   assert.equal(format.name, 'tracker');
 });
+
+test('the delivered tracker scaffolds milestones for research and slices elsewhere (ADR-302)', async () => {
+  const { format } = await loadFormat(await rootWith());
+  assert.equal(format.directories.find((dir) => dir.kind === 'research').shape, 'milestones');
+  assert.equal(format.directories.find((dir) => dir.kind === 'plans').shape, 'slices');
+  assert.equal(format.directories.find((dir) => dir.kind === 'reviews').shape, 'slices');
+  assert.ok(format.idHeaders.includes('milestone'));
+  assert.deepEqual(format.planHeaders, ['plan']);
+});
+
+test('shape is validated, and a directory that omits it keeps the slice tracker', async () => {
+  const bad = await loadFormat(await rootWith({ directories: [{ kind: 'plans', path: 'docs/plans', shape: 'weekly' }] }));
+  assert.match(bad.error, /shape must be one of slices, milestones/);
+  const { format, error } = await loadFormat(await rootWith({ directories: [{ kind: 'plans', path: 'docs/plans' }] }));
+  assert.equal(error, undefined);
+  assert.equal(format.directories[0].shape, 'slices');
+});
+
+test('a template written before the Plan column existed still compiles (ADR-302)', async () => {
+  const root = await rootWith({ template: 'templates/legacy.json' });
+  await mkdir(join(root, 'templates'), { recursive: true });
+  const legacy = structuredClone(DELIVERED);
+  delete legacy.columns.plan;
+  await writeFile(join(root, 'templates', 'legacy.json'), JSON.stringify(legacy));
+  const { format, error } = await loadFormat(root);
+  assert.equal(error, undefined);
+  assert.deepEqual(format.planHeaders, []);
+});

@@ -309,3 +309,4 @@ in [architecture/history.md](architecture/history.md).
 | [299](decisions/ADR-299-the-fine-tuned-bundle-keeps-int8.md) | The fine-tuned bundle keeps INT8; FP16 is runnable but not worth its cost | accepted · 2026-12-06 |
 | [300](decisions/ADR-300-the-default-file-length-review-trigger-is-800.md) | The default file-length review trigger is 800; the hard ceiling stays at 1000 | accepted · 2026-12-08 · supersedes ADR-005 |
 | [301](decisions/ADR-301-the-attribution-trailer-names-simt-dev-dev-simt-app.md) | The attribution trailer names SIMT Dev <dev@simt.app> | accepted · 2026-12-08 · supersedes ADR-230 ruling 2 |
+| [302](decisions/ADR-302-research-milestones-are-tracked-rows-and-each-milestone-owns-a-plan.md) | Research milestones are tracked rows; each milestone owns a plan | accepted · 2026-12-09 |

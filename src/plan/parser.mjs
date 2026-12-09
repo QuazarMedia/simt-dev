@@ -222,6 +222,7 @@ function trackerRows(fmt, table, tableIndex) {
   const reviewerIdx = findColumn(columns, fmt.reviewerHeaders);
   const filesIdx = findColumn(columns, fmt.filesHeaders ?? []);
   const priorityIdx = findColumn(columns, fmt.priorityHeaders ?? []);
+  const planIdx = findColumn(columns, fmt.planHeaders ?? []);
   const rows = [];
   const malformed = [];
   for (const row of table.rows) {
@@ -262,6 +263,7 @@ function trackerRows(fmt, table, tableIndex) {
       reviewerIdx,
       filesIdx,
       priorityIdx,
+      planIdx,
       titleIdx: titleIdx === idIdx ? -1 : titleIdx,
       evidenceIdx,
       columnCount: columns.length,
@@ -545,6 +547,7 @@ export function linkSlices(docs, fmt) {
         reviewer: row.reviewerIdx >= 0 ? optionalOf(row.cells[row.reviewerIdx] ?? '', fmt.empty) : '',
         files: row.filesIdx >= 0 ? optionalOf(row.cells[row.filesIdx] ?? '', fmt.empty) : '',
         priority: row.priorityIdx >= 0 ? optionalOf(row.cells[row.priorityIdx] ?? '', fmt.empty) : '',
+        plan: row.planIdx >= 0 ? optionalOf(row.cells[row.planIdx] ?? '', fmt.empty) : '',
         evidence: row.evidenceIdx >= 0 ? optionalOf(row.cells[row.evidenceIdx] ?? '', fmt.empty) : '',
         waves: wavesOf(doc, row.id),
         idIdx: row.idIdx,

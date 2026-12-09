@@ -34,7 +34,7 @@ Status: **queued**
 
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| DP01 | directory path defaults to .simt/docs/<kind>; this repo declares docs/; fixtures migrate | — | M | — | Queued | — |
+| DP01 | directory path defaults to .simt/docs/<kind>; this repo declares docs/; fixtures migrate | — | M | — | Complete | 33e3d2d4 · test: node --test test/template.test.mjs test/config.test.mjs test/plan-author.test.mjs test/plan.test.mjs |
 | DP02 | guidance and changelog describe the default and the override | — | S | DP01 | Queued | — |
 
 ### DP01 — directory path defaults to .simt/docs/<kind>; this repo declares docs/; fixtures migrate

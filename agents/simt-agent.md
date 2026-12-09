@@ -80,8 +80,9 @@ source code, editing files, and inspecting command output.
   same lane.
 - Author new plans, reviews, or research documents with `simt plan new "<title>" [--kind
   plan|review|research] --yes` and append rows with `simt plan add <doc> <id> "<title>"
-  --yes` instead of hand-formatting templates. Documents file under `.simt/docs/<kind>` by
-  default; a repository's declared `plans.directories` paths win (ADR-304). Close
+  --yes` instead of hand-formatting templates. An undeclared document directory adopts an
+  existing `docs/<kind>` or `doc/<kind>`, otherwise `.simt/docs/<kind>`; a repository's
+  declared `plans.directories` paths win (ADR-304). Close
   finished plans with `simt plan archive <doc> --yes`.
 - Research documents name milestones by default: a milestone is a feature, benchmark,
   test, probe, or further research (a conditional milestone writes its if/else in its

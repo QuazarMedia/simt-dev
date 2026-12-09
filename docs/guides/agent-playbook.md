@@ -99,10 +99,10 @@ Need live flags or a newly added command? Run `simt help <group>`, `simt help <c
 3. **Author plans through the tool.** Use `simt plan new "<title>" [--kind
    plan|review|research] --yes` and `simt plan add <doc> <id> "<title>" --yes` instead of
    hand-formatting markdown tables, and archive finished plans with
-   `simt plan archive <doc> --yes`. Documents file under `.simt/docs/<kind>` by default
-   (`.simt/docs/plans`, `.simt/docs/research`, `.simt/docs/reviews`); a repository that files them
-   elsewhere declares `plans.directories` in `simt.json`, and the declared paths win
-   (ADR-304). Research scaffolds milestones by default: a milestone
+   `simt plan archive <doc> --yes`. An undeclared document directory adopts an existing
+   `docs/<kind>` or `doc/<kind>` directory, otherwise `.simt/docs/<kind>`; a repository
+   that files elsewhere declares `plans.directories` in `simt.json`, and the declared
+   paths win (ADR-304). Research scaffolds milestones by default: a milestone
    is a feature, benchmark, test, probe, or conditional further research, and each gets
    its own plan (`simt plan new "<milestone title>" --kind plan --yes`) recorded in the
    milestone's Plan column; the plan breaks the milestone into slices. `--slices` keeps a

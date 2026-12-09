@@ -65,7 +65,7 @@ export const MANIFEST_COMMENT = {
     `Written and maintained by simt-dev. \`${CLI} sync --yes\` regenerates the projected rules.`,
     `\`${CLI} init\` refreshes the generated fields and keeps every key it does not write, so a value you add here survives a re-init.`,
     `\`plans\` is such a key: it selects the tracker template and the directories \`${CLI} plan\` reads.`,
-    'Omit it and the tracker template applies, which reads .simt/docs/plans, .simt/docs/research and .simt/docs/reviews; declare plans.directories with explicit paths to file tracked work elsewhere.',
+    'Omit it and the tracker template applies: each kind adopts an existing docs/<kind> or doc/<kind> directory, otherwise .simt/docs/<kind>; declare plans.directories with explicit paths to file tracked work elsewhere.',
   ].join(' '),
 };
 

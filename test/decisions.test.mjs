@@ -188,9 +188,9 @@ test('rules why: bare lookup is repository-first and qualified lookup is exact',
     assert.equal(overlaid.inForce.key, 'repo:ADR-002');
     assert.ok(!/centralise/i.test(overlaid.adr.title), `expected the repo title, got: ${overlaid.adr.title}`);
     assert.equal(overlaid.matches.length, 2, 'both same-number records remain visible');
-    const shipped = await rulesWhyFacts(root, 'ADR-099');
+    const shipped = await rulesWhyFacts(root, 'ADR-100');
     assert.equal(shipped.adr.origin, 'package');
-    assert.ok(shipped.origins['ADR-001'] === 'repo' && shipped.origins['ADR-099'] === 'package');
+    assert.ok(shipped.origins['ADR-001'] === 'repo' && shipped.origins['ADR-100'] === 'package');
     assert.equal(shipped.byKey['repo:ADR-001'], 'repo');
     assert.equal(shipped.byKey['simt:ADR-001'], 'package');
     const qualified = await rulesWhyFacts(root, 'simt:ADR-001');
@@ -232,7 +232,7 @@ test('rules decisions: one list, both layers, origins marked', async () => {
     const text = await runCli(['rules', 'decisions', '--root', root]);
     assert.equal(text.code, 0, text.stderr);
     assert.match(text.stdout, /repo:ADR-001\s+repo\s/);
-    assert.match(text.stdout, /simt:ADR-099\s+package\s/);
+    assert.match(text.stdout, /simt:ADR-100\s+package\s/);
     const json = await runCli(['rules', 'decisions', '--root', root, '--json']);
     assert.equal(json.code, 0, json.stderr);
     const payload = JSON.parse(json.stdout);
@@ -241,7 +241,7 @@ test('rules decisions: one list, both layers, origins marked', async () => {
     assert.equal(byKey.get('repo:ADR-001').origin, 'repo');
     assert.equal(byKey.get('repo:ADR-001').supersededBy, 'repo:ADR-002', 'listing replacement facts come from valid authority edges');
     assert.equal(byKey.get('simt:ADR-001').origin, 'package');
-    assert.equal(byKey.get('simt:ADR-099').origin, 'package');
+    assert.equal(byKey.get('simt:ADR-100').origin, 'package');
     assert.equal(payload.origins['ADR-001'], 'repo');
     assert.equal(payload.byKey['simt:ADR-001'], 'package');
     assert.ok(byKey.get('repo:ADR-001').title.length > 0 && byKey.get('repo:ADR-001').status.length > 0);

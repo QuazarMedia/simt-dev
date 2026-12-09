@@ -72,7 +72,7 @@ nested projects; root gates and root-command card lines require root-scoped evid
 `unless` excludes a condition, gate row or Dependabot row when another fact is present. It is
 how Flutter suppresses duplicate Dart commands and how a Bun lockfile suppresses npm
 Dependabot rows without naming either product in engine code. See
-[ADR-262](../decisions/ADR-262-ecosystem-probes-and-root-aware-signal-vocabulary.md).
+[ADR-262](../dev-decisions/ADR-262-ecosystem-probes-and-root-aware-signal-vocabulary.md).
 
 ## Adding support
 

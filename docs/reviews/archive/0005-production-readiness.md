@@ -297,7 +297,7 @@ Worktree boundaries follow the files, including shared tests and generated outpu
 
 ### PR30 — Retire or explicitly retain experimental packs
 
-**Source and qualification.** [ADR-130](../decisions/ADR-130-packs-are-experimental-and-frozen-until-a-repository-adopts-one.md) freezes packs pending a consumer. The `pack` group includes registry publishing, and [projection](../../src/projection/rules.mjs#L44) plus [check](../../src/commands/sync.mjs#L609) depend on the consumer format. This review found no adoption evidence in the tool checkout. Outside usage is open.
+**Source and qualification.** [ADR-130](../../decisions/ADR-130-packs-are-experimental-and-frozen-until-a-repository-adopts-one.md) freezes packs pending a consumer. The `pack` group includes registry publishing, and [projection](../../src/projection/rules.mjs#L44) plus [check](../../src/commands/sync.mjs#L609) depend on the consumer format. This review found no adoption evidence in the tool checkout. Outside usage is open.
 
 **Change.** Retire the experimental publishing/scaffolding surface if the caller audit finds no production user. Retain local profiles as the first-choice configuration path, and provide a read/migrate path for pinned packs before removing support. If adoption justifies retention, isolate management, keep deterministic local resolution, and specify the responsible maintainer and support tier.
 

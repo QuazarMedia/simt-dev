@@ -380,7 +380,7 @@ a round trip identically.
 
 Step 11 was pulled **ahead of step 9** deliberately. It changes the tag vocabulary every
 later step reads, so `compare` and `mcp` are both cheaper once it is settled. Its scope and
-ruling are [ADR-013](../decisions/ADR-013-genericity-by-facts-and-local-profiles.md); the
+ruling are [ADR-013](../../decisions/ADR-013-genericity-by-facts-and-local-profiles.md); the
 design is §14.
 
 Step 9 then made the estate's state readable in one command instead of by hand. Three of its
@@ -424,7 +424,7 @@ command growing a new mechanism. Four decisions are worth recording:
   this", which hides precisely the finding a reviewer needs — prose with no decision behind
   it is how the 2026-10-05 audit happened in the first place.
 - **A superseded record is a warning, not a failure.** `rules why ADR-011` exits 0 and says the
-  record was retained as evidence for [ADR-012](../decisions/ADR-012-drop-windows-support.md).
+  record was retained as evidence for [ADR-012](../../decisions/ADR-012-drop-windows-support.md).
   A retained record is the supersession rule working; making it exit non-zero would pressure
   a future author into editing the ruling in place, which is the one thing that rule forbids.
 - **`skills install` picks the variant from the repo's own signals and refuses on
@@ -460,7 +460,7 @@ Settled 2026-10-05. Recorded as ADRs in `docs/decisions/`.
    refuses the install on Windows with a clear message rather than failing obscurely inside a
    git hook. Initially ruled as Windows-v1 support and reversed the same day — see
    [ADR-011](../decisions/ADR-011-windows-support.md) and
-   [ADR-012](../decisions/ADR-012-drop-windows-support.md). No repo in the estate has a
+   [ADR-012](../../decisions/ADR-012-drop-windows-support.md). No repo in the estate has a
    Windows developer or a Windows-ready toolchain, so the CLI would have been the only
    Windows-ready artefact serving nobody, at the cost of three permanent obligations on the
    hook dispatcher and the projection injector. The projection injector still normalises line
@@ -491,7 +491,7 @@ SIMT is the *vocabulary* — `fingerprint()`'s three detection tables are keyed 
 product names (`connectiq`, `hono`, `maplibre`, `react-router`). Library names as stack
 identity age badly: a profile selecting on a library breaks the day the library is swapped.
 
-Ruling: [ADR-013](../decisions/ADR-013-genericity-by-facts-and-local-profiles.md).
+Ruling: [ADR-013](../../decisions/ADR-013-genericity-by-facts-and-local-profiles.md).
 
 ### 14.1 Two kinds of signal
 
@@ -582,7 +582,7 @@ where the tool was still quietly SIMT-shaped: `WORKSPACE_ROOT` was `resolve(HERE
 failed outside the checkout with 38 `ENOENT`s and a remedy (`run: simt graph lint`) that named
 a workspace the reader did not have.
 
-Ruling: [ADR-014](../decisions/ADR-014-workspace-is-configuration.md).
+Ruling: [ADR-014](../../decisions/ADR-014-workspace-is-configuration.md).
 
 ### 15.1 Four sources, one answer, and the answer is always printed
 
@@ -641,7 +641,7 @@ section 15 found the next defect immediately: someone who cloned **only `simt-so
 `simt-social` body of `slice-commit` at `.agents/skills/slice-commit`, with no workspace, and both
 `skills install` and `skills show` said the body was unavailable while it sat in the working tree.
 
-Ruling: [ADR-015](../decisions/ADR-015-a-source-is-content-not-a-location.md).
+Ruling: [ADR-015](../../decisions/ADR-015-a-source-is-content-not-a-location.md).
 
 Three things were wrong, and only the first is a filesystem problem:
 

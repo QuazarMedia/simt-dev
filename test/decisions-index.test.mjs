@@ -21,9 +21,12 @@ const BIN = fileURLToPath(new URL('../bin/simt.mjs', import.meta.url));
 test('the decisions index is the records, rendered - not a table somebody kept', async () => {
   const { stdout } = await promisify(execFile)(process.execPath, [BIN, 'rules', 'decisions', '--json', '--root', ROOT], { maxBuffer: 32 << 20 });
   const rows = JSON.parse(stdout).decisions;
-  assert.ok(rows.length > 100, `only ${rows.length} records were read`);
+  // In the package checkout the index ships, so it renders package rows only (ADR-305);
+  // the repository's own dev source is reached through rules why, not this table.
+  const shipped = rows.filter((row) => row.origin === 'package');
+  assert.ok(shipped.length > 100, `only ${shipped.length} records were read`);
   const actual = await readFile(new URL('../docs/decisions-index.md', import.meta.url), 'utf8');
-  assert.equal(actual, renderDecisionsIndex(rows), 'the index disagrees with the records; run: simt rules decisions --yes');
+  assert.equal(actual, renderDecisionsIndex(shipped), 'the index disagrees with the records; run: simt rules decisions --yes');
 });
 
 test('rules decisions --yes writes a repository-only index at the configured path', async () => {

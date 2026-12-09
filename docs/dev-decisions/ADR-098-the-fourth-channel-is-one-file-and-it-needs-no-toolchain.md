@@ -1,11 +1,11 @@
 ---
 simt-affects: ["scripts/build-sea.mjs", "src/distribute/release.mjs", "src/locate.mjs", "src/package-version.mjs", "src/hooks/shim.mjs", "src/ci/workflow.mjs", ".github/workflows/publish.yml", ".github/workflows/publish-channels.yml", "Formula/simt-dev.rb", "scripts/release-formula.mjs", "scripts/publish-local.mjs", ".gitignore", "test/binary.test.mjs", "test/ci.test.mjs", "test/packaging.test.mjs"]
-simt-supersedes: [{ adr: "ADR-058", ruling: 5 }, { adr: "ADR-058", ruling: 7, kind: "narrowed" }, { adr: "ADR-059", ruling: 3, kind: "superseded" }, { adr: "ADR-097", ruling: 3, kind: "narrowed" }]
+simt-supersedes: [{ adr: "ADR-058", ruling: 5 }, { adr: "ADR-058", ruling: 7, kind: "narrowed" }, { adr: "ADR-059", ruling: 3, source: "simt", digest: "sha256:2bfcf745c9b44657e600d12a8e60ec4238adf30c7f8d0ce8e3038c974708bba9" }, { adr: "ADR-097", ruling: 3, kind: "narrowed" }]
 ---
 
 # ADR-098 — The fourth channel is one file, and it needs no toolchain
 
-Status: **accepted** · 2026-10-26 · supersedes ADR-058 ruling 5 · narrows ADR-058 ruling 7 and ADR-097 ruling 3 · supersedes ADR-059 ruling 3 · ruling 3's cross-host byte-identicality narrowed by [ADR-099](ADR-099-the-release-verifies-served-bytes-and-the-formula-mirrors-them.md)
+Status: **accepted** · 2026-10-26 · supersedes ADR-058 ruling 5 · narrows ADR-058 ruling 7 and ADR-097 ruling 3 · supersedes simt:ADR-059 ruling 3 · ruling 3's cross-host byte-identicality narrowed by [ADR-099](ADR-099-the-release-verifies-served-bytes-and-the-formula-mirrors-them.md)
 
 Affects: `scripts/build-sea.mjs`, `src/distribute/release.mjs`, `src/locate.mjs`,
 `src/hooks/shim.mjs`, `src/ci/workflow.mjs`, `.github/workflows/publish.yml`,
@@ -87,7 +87,7 @@ copy of one; the missing half was a payload that materializes as a tree.
    whatever path it was found by.
 
 7. **A repository without npm installs the binary with one command, and its CI needs no
-   Node (supersedes ADR-059 ruling 3's no-npm remedy).** The remedy the shim prints for
+   Node (supersedes simt:ADR-059 ruling 3's no-npm remedy).** The remedy the shim prints for
    such a repository is one line — `curl` the asset for this machine into `.simt/bin` and
    `chmod` it — with the platform derived at run time from `uname`, because the remedy is
    committed text that a colleague on another machine will read. The generated consumer

@@ -1,5 +1,5 @@
 ---
-simt-affects: ["test/identifiers.test.mjs", "test/index-prf.test.mjs", "test/studio-server.test.mjs", "simt.json", "docs/decisions/ADR-254-the-gate-ceiling-sizes-to-the-slowest-runner.md"]
+simt-affects: ["test/identifiers.test.mjs", "test/index-prf.test.mjs", "test/studio-server.test.mjs", "simt.json", "ADR-254-the-gate-ceiling-sizes-to-the-slowest-runner.md"]
 ---
 
 # ADR-255 — wall-clock bars size to the slowest qualifying host, not the authoring machine

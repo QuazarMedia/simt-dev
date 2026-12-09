@@ -12,7 +12,7 @@ import { capture } from './fixture.mjs';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const packageCatalog = await loadDecisionCatalog(PACKAGE_ROOT);
-const package151 = packageCatalog.records.find((record) => record.key === 'simt:ADR-151');
+const package147 = packageCatalog.records.find((record) => record.key === 'simt:ADR-147');
 
 async function scratch(t) {
   const root = await mkdtemp(join(tmpdir(), 'simt-decision-authority-'));
@@ -76,13 +76,13 @@ function repositoryConflicts(authority) {
 test('a repository decision supersedes a package decision regardless of number', async (t) => {
   const root = await fixture(t, {
     'ADR-001-repository-override.md': document('ADR-001', 'Repository override', {
-      supersedes: [{ adr: 'ADR-151', source: 'simt', digest: package151.digest }],
+      supersedes: [{ adr: 'ADR-147', source: 'simt', digest: package147.digest }],
     }),
   });
   const authority = await loadDecisionAuthority(root);
   assert.equal(record(authority, 'repo:ADR-001').effective, true);
-  assert.equal(record(authority, 'simt:ADR-151').effective, false);
-  assert.ok(authority.historical.some((item) => item.key === 'simt:ADR-151'));
+  assert.equal(record(authority, 'simt:ADR-147').effective, false);
+  assert.ok(authority.historical.some((item) => item.key === 'simt:ADR-147'));
   assert.equal(authority.findings.some((finding) => finding.blocking), false);
   assert.equal((await lintDecisionAuthority(root)).ok, true);
 });
@@ -196,7 +196,7 @@ test('draft and proposed edges stay visible without selecting authority', async 
 });
 
 test('invalid record identity or digest declarations cannot assert authority', async (t) => {
-  const target = { adr: 'ADR-151', source: 'simt', digest: package151.digest };
+  const target = { adr: 'ADR-147', source: 'simt', digest: package147.digest };
   const invalidSource = await fixture(t, {
     'ADR-001-invalid-source.md': [
       '---',
@@ -217,7 +217,7 @@ test('invalid record identity or digest declarations cannot assert authority', a
   const sourceAuthority = await loadDecisionAuthority(invalidSource);
   assert.ok(hasFinding(sourceAuthority, 'decision-id-mismatch', 'repo:ADR-001'));
   assert.equal(record(sourceAuthority, 'repo:ADR-001').effective, false);
-  assert.equal(record(sourceAuthority, 'simt:ADR-151').effective, true);
+  assert.equal(record(sourceAuthority, 'simt:ADR-147').effective, true);
 
   const invalidDigest = await fixture(t, {
     'ADR-001-invalid-digest.md': [
@@ -239,7 +239,7 @@ test('invalid record identity or digest declarations cannot assert authority', a
   const digestAuthority = await loadDecisionAuthority(invalidDigest);
   assert.ok(hasFinding(digestAuthority, 'decision-target-drift', 'repo:ADR-001'));
   assert.equal(record(digestAuthority, 'repo:ADR-001').effective, false);
-  assert.equal(record(digestAuthority, 'simt:ADR-151').effective, true);
+  assert.equal(record(digestAuthority, 'simt:ADR-147').effective, true);
 });
 
 test('duplicate source identities and inactive prose replacements cannot select authority', async (t) => {
@@ -282,37 +282,37 @@ test('cross-source edges require a digest and digest drift blocks inferred autho
   const missingPin = await fixture(t, {
     'ADR-002-local-target.md': document('ADR-002', 'Local target'),
     'ADR-001-unpinned.md': document('ADR-001', 'Unpinned', {
-      supersedes: [{ adr: 'ADR-151', source: 'simt' }, { adr: 'ADR-002' }],
+      supersedes: [{ adr: 'ADR-147', source: 'simt' }, { adr: 'ADR-002' }],
     }),
   });
   const unpinned = await loadDecisionAuthority(missingPin);
-  assert.ok(hasFinding(unpinned, 'decision-authority-missing-pin', 'repo:ADR-001', 'simt:ADR-151'));
+  assert.ok(hasFinding(unpinned, 'decision-authority-missing-pin', 'repo:ADR-001', 'simt:ADR-147'));
   assert.equal(record(unpinned, 'repo:ADR-001').effective, false);
-  assert.equal(record(unpinned, 'simt:ADR-151').effective, false);
+  assert.equal(record(unpinned, 'simt:ADR-147').effective, false);
   assert.equal(record(unpinned, 'repo:ADR-002').effective, true);
   assert.equal((await lintDecisionAuthority(missingPin)).ok, false);
 
   const drifted = await fixture(t, {
     'ADR-001-drifted.md': document('ADR-001', 'Drifted', {
-      supersedes: [{ adr: 'ADR-151', source: 'simt', digest: `sha256:${'a'.repeat(64)}` }],
+      supersedes: [{ adr: 'ADR-147', source: 'simt', digest: `sha256:${'a'.repeat(64)}` }],
     }),
   });
   const drift = await loadDecisionAuthority(drifted);
-  assert.ok(hasFinding(drift, 'decision-authority-digest-drift', 'repo:ADR-001', 'simt:ADR-151'));
+  assert.ok(hasFinding(drift, 'decision-authority-digest-drift', 'repo:ADR-001', 'simt:ADR-147'));
   assert.equal(record(drift, 'repo:ADR-001').effective, false);
-  assert.equal(record(drift, 'simt:ADR-151').effective, false);
+  assert.equal(record(drift, 'simt:ADR-147').effective, false);
 });
 
 test('legacy prose cannot create an unpinned cross-source override', async (t) => {
   const root = await fixture(t, {
     'ADR-001-prose.md': document('ADR-001', 'Prose override', {
-      status: 'accepted · supersedes simt:ADR-151',
+      status: 'accepted · supersedes simt:ADR-147',
     }),
   }, { historicalCutoff: 10 });
   const authority = await loadDecisionAuthority(root);
-  assert.ok(hasFinding(authority, 'decision-authority-missing-pin', 'repo:ADR-001', 'simt:ADR-151'));
+  assert.ok(hasFinding(authority, 'decision-authority-missing-pin', 'repo:ADR-001', 'simt:ADR-147'));
   assert.equal(record(authority, 'repo:ADR-001').effective, false);
-  assert.equal(record(authority, 'simt:ADR-151').effective, false);
+  assert.equal(record(authority, 'simt:ADR-147').effective, false);
   assert.equal((await lintDecisionAuthority(root)).ok, false);
 });
 

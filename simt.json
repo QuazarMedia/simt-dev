@@ -66,7 +66,13 @@
   },
   "workspace": "..",
   "decisions": {
-    "historicalCutoff": 96
+    "sources": [
+      {
+        "id": "dev",
+        "dir": "docs/dev-decisions",
+        "historicalCutoff": 96
+      }
+    ]
   },
   "plans": {
     "$comment": "This repository files tracked work under docs/; undeclared kinds adopt docs/<kind> or doc/<kind>, else .simt/docs/<kind> (ADR-304).",

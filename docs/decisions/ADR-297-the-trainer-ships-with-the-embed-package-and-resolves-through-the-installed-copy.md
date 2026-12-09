@@ -1,6 +1,6 @@
 ---
 simt-affects: ["src/finetune/train.mjs", "src/commands/finetune.mjs", "packages/embed/package.json", "packages/embed/train/train.py", "packages/embed/train/README.md"]
-simt-supersedes: [{ adr: "ADR-296", ruling: 3, kind: "superseded" }, { adr: "ADR-296", ruling: 2, kind: "narrowed" }]
+simt-supersedes: [{ adr: "ADR-296", ruling: 3 }, { adr: "ADR-296", ruling: 2, kind: "narrowed" }]
 ---
 # ADR-297 — The trainer ships with the embed package and resolves through the installed copy
 

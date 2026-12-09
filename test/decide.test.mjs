@@ -348,8 +348,8 @@ test('R34: parseDecisionFrontmatter and parseSupersedesSpec support multi-line Y
     { adr: 'ADR-011', ruling: null, kind: 'superseded' },
   ]);
 
-  assert.deepEqual(parseSupersedesSpec(['simt:ADR-151:2:narrowed']).entries, [
-    { adr: 'ADR-151', source: 'simt', ruling: 2, kind: 'narrowed' },
+  assert.deepEqual(parseSupersedesSpec(['simt:ADR-147:2:narrowed']).entries, [
+    { adr: 'ADR-147', source: 'simt', ruling: 2, kind: 'narrowed' },
   ]);
   const badSpec = parseSupersedesSpec(['not-an-adr']);
   assert.equal(badSpec.errors.length, 1);
@@ -359,13 +359,13 @@ test('simt decide pins source-qualified package targets and refuses missing ones
   const root = await mkdtemp(join(tmpdir(), 'simt-decide-source-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const before = await loadDecisionCatalog(root);
-  const digest = before.records.find((item) => item.key === 'simt:ADR-151').digest;
+  const digest = before.records.find((item) => item.key === 'simt:ADR-147').digest;
 
   const applied = await runCli([
     'decide',
     'Narrow package policy',
     '--supersedes',
-    'simt:ADR-151:1:narrowed',
+    'simt:ADR-147:1:narrowed',
     '--root',
     root,
     '--yes',
@@ -374,10 +374,10 @@ test('simt decide pins source-qualified package targets and refuses missing ones
   assert.equal(applied.code, 0, applied.stderr);
   const payload = JSON.parse(applied.stdout);
   assert.deepEqual(payload.supersedes, [
-    { adr: 'ADR-151', source: 'simt', ruling: 1, kind: 'narrowed', digest },
+    { adr: 'ADR-147', source: 'simt', ruling: 1, kind: 'narrowed', digest },
   ]);
   const generated = await readFile(join(root, payload.path), 'utf8');
-  assert.match(generated, /narrows simt:ADR-151 ruling 1/);
+  assert.match(generated, /narrows simt:ADR-147 ruling 1/);
   const catalog = await loadDecisionCatalog(root);
   const local = catalog.records.find((item) => item.key === 'repo:ADR-001');
   assert.deepEqual(local.frontmatter.supersedes, payload.supersedes);

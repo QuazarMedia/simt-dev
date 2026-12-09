@@ -37,7 +37,7 @@ Status: **queued**
 
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| S01 | tracker engine reads milestone rows: directory shape, Plan column, Milestone id header | — | M | — | Queued | — |
+| S01 | tracker engine reads milestone rows: directory shape, Plan column, Milestone id header | — | M | — | Complete | 0e72521c |
 | S02 | plan new scaffolds milestone research by default, --slices opts out | — | M | S01 | Queued | — |
 | S03 | agent guidance and generated reference describe the milestone workflow | — | M | S02 | Queued | — |
 

@@ -74,17 +74,16 @@ test('loadDecisions: the status line is readable prose, not raw markdown', async
   }
 });
 
-test('loadDecisions: a superseded record says so, and names its successor', async () => {
+test('loadDecisions: a whole-superseded record is deleted, and its winner stands alone (ADR-305)', async () => {
   const { decisions } = await loadDecisions();
   const index = byId(decisions);
-  const eleven = index.get('ADR-011');
+  // ADR-011 ruled Windows support; ADR-012 reversed it. The loser is history now
+  // (git keeps it), so the shipped corpus carries only the live ruling.
+  assert.equal(index.has('ADR-011'), false);
   const twelve = index.get('ADR-012');
-
-  assert.ok(eleven, 'ADR-011 must exist: it is retained as the evidence ADR-012 rests on');
-  assert.equal(eleven.accepted, false);
-  assert.equal(eleven.supersededBy, 'ADR-012');
-  assert.deepEqual(twelve.supersedes, ['ADR-011']);
+  assert.ok(twelve);
   assert.equal(twelve.accepted, true);
+  assert.deepEqual(twelve.supersedes, []);
 });
 
 test('loadDecisions: every supersededBy points at a record that exists', async () => {
@@ -441,6 +440,9 @@ assert.deepEqual(leaking, [
     'ADR-292',
     'ADR-296',
     'ADR-297',
+    // ADR-305 names the two decision directories its split ruling is about; both are
+    // package-checkout paths, so it leaks like the others.
+    'ADR-305',
   ]);
 });
 
@@ -500,12 +502,12 @@ test('a partial supersession never becomes a whole one', async () => {
   assert.equal(index.get('ADR-016').supersededBy, null);
   assert.equal(index.get('ADR-042').supersededBy, null);
   assert.equal(index.get('ADR-032').supersededBy, null);
-  // And the whole-record case still works, because the rule is anchored at the start
-  // of the status rather than dropped.
-  assert.equal(index.get('ADR-011').supersededBy, 'ADR-012');
-  assert.deepEqual(index.get('ADR-012').supersedes, ['ADR-011']);
-  assert.equal(index.get('ADR-113').supersededBy, 'ADR-147');
-  assert.deepEqual(index.get('ADR-147').supersedes, ['ADR-113']);
+  // And the whole-record case ends in deletion (ADR-305): the loser is gone and
+  // the winner carries no edge naming a record that no longer exists.
+  assert.equal(index.has('ADR-011'), false);
+  assert.deepEqual(index.get('ADR-012').supersedes, []);
+  assert.equal(index.has('ADR-113'), false);
+  assert.deepEqual(index.get('ADR-147').supersedes, []);
 });
 
 test('accepted is read from the status, not from one record\'s spelling of it', async () => {
@@ -515,10 +517,9 @@ test('accepted is read from the status, not from one record\'s spelling of it', 
   // author's habits rather than the document.
   const { decisions } = await loadDecisions();
   const notAccepted = decisions.filter((d) => !d.accepted).map((d) => d.id);
-  // ADR-052 joined when ADR-226 retired the tier-1 budget loop, and ADR-005 when
-  // ADR-300 moved the review trigger to 800: the whole record is superseded, so its
-  // status begins with "superseded".
-  assert.deepEqual(notAccepted, ['ADR-005', 'ADR-011', 'ADR-052', 'ADR-113'], 'only a record whose status starts with "superseded" may read as not accepted');
+  // Whole-record superseded records are deleted (ADR-305), so every shipped
+  // record is accepted; a not-accepted one would be a loser that should have gone.
+  assert.deepEqual(notAccepted, [], 'a whole-superseded record must be deleted, not shipped as not accepted');
 });
 
 test('a ruling that was overturned says so where it is printed', async () => {

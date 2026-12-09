@@ -1,6 +1,6 @@
 ---
 simt-affects: ["src/hooks/dispatcher.mjs", "src/commands/hooks.mjs", "simt.json", "test/hooks.test.mjs", "test/hooks2.test.mjs", "CHANGELOG.md"]
-simt-supersedes: [{ adr: "ADR-113", kind: "superseded" }]
+simt-supersedes: []
 ---
 
 # ADR-147 — non-code pushes skip the test gate, and the manifest declares the set

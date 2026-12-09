@@ -5,9 +5,9 @@
 // the org decided", so it has to be resolvable: `rules why` reads the citation,
 // finds the record, and reports its title and status.
 //
-// The status matters more than it looks. ADR-011 was accepted and then reversed
-// by ADR-012 the same day. Printing ADR-011's ruling without saying so would
-// hand a reader a decision that is no longer in force - the failure mode of a
+// The status matters more than it looks. A record can be accepted and then
+// reversed by a later one the same day. Printing the old ruling without saying
+// so would hand a reader a decision that is no longer in force - the failure mode of a
 // provenance feature that only proves provenance, not currency.
 //
 // A rule with NO citation is a finding, not an empty result. It is reported as
@@ -400,7 +400,7 @@ export async function loadDecisionsCached({ root = null, dir, all = false } = {}
  *
  * A citation has to be *resolvable*, or it is decoration. Printing only a title and a
  * status answers "does this exist and is it current?" but not "why am I being told
- * this?", which is the only question an agent following `(ADR-005)` actually has. The
+ * this?", which is the only question an agent following `(ADR-300)` actually has. The
  * full record is far too long to print, so this takes the ruling and the alternatives
  * it refused — the two parts that generalise to a repository that owns none of the
  * files the record cites.

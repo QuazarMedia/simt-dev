@@ -1,6 +1,6 @@
 ---
 simt-affects: ["src/brief/assemble.mjs", "src/commands/brief.mjs", "src/commands/skills.mjs", "src/mcp/tools-facts.mjs", "src/mcp/tools-read.mjs", "src/mcp/schemas.mjs", "src/resolve/resolve.mjs", "src/commands/spec.mjs", "test/mcp.test.mjs", "test/parity.test.mjs", "test/resolve.test.mjs", "test/workspace.test.mjs", "test/mcp-session.test.mjs", "docs/reference/mcp.md", "docs/decisions-index.md"]
-simt-supersedes: [{ adr: "ADR-035", ruling: 5 }, { adr: "ADR-052", kind: "superseded" }]
+simt-supersedes: [{ adr: "ADR-035", ruling: 5 }]
 ---
 
 # ADR-226 — The skills brief is a view of the packet, not a second packet

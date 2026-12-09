@@ -1,7 +1,7 @@
 // Where a rule actually lands: one body, many surfaces, plus the pointer files.
 //
-// Split out of project.mjs, which had grown past the 400-line review trigger in
-// ADR-005 because this concern arrived with surface support (ADR-020) and had
+// Split out of project.mjs, which had grown past the file-length review trigger
+// (ADR-300) because this concern arrived with surface support (ADR-020) and had
 // nowhere else to live. The split is by question, not by convenience: project.mjs
 // answers *which rules apply*, this module answers *what files that produces*.
 // Neither imports the other's decision, so neither can quietly change it.

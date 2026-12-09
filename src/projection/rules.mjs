@@ -1,6 +1,6 @@
 // Which rules apply to a repo.
 //
-// Split from project.mjs, which crossed the 400-line review trigger (ADR-005)
+// Split from project.mjs, which crossed the file-length review trigger (ADR-300)
 // twice while gaining two unrelated concerns. The rule is that a module answers
 // one question: this one answers *which rules*, project.mjs answers *what files
 // that produces*, targets.mjs answers *how a rule is rendered per surface*.

@@ -85,18 +85,18 @@ test('every decision record yields a ruling, so a citation can never dead-end', 
   }
 });
 
-test('a superseded record answers with what replaced it, not with the reversal', async () => {
+test('whole-superseded records are deleted, and no record names a missing replacement (ADR-305)', async () => {
   // ADR-011 ruled that Windows is supported; ADR-012 reversed it the same day.
-  // Printing the old ruling under a SUPERSEDED banner is a reversed instruction with
-  // a warning attached.
+  // Printing the old ruling under a SUPERSEDED banner is a reversed instruction
+  // with a warning attached, so the loser is deleted and git keeps the history.
   const { loadDecisions } = await import('../src/decisions/index.mjs');
   const { decisions } = await loadDecisions();
   const superseded = decisions.filter((d) => d.supersededBy);
-  assert.ok(superseded.length > 0, 'no superseded record to check; the estate has one');
-  for (const d of superseded) {
-    const replacement = decisions.find((x) => x.id === d.supersededBy);
-    assert.ok(replacement, `${d.id} names a replacement that does not exist`);
-    assert.ok(replacement.summary.ruled.length > 0, `${replacement.id} has no extractable ruling`);
+  assert.deepEqual(superseded.map((d) => d.id), [], 'a whole-superseded record must be deleted, not shipped');
+  for (const d of decisions) {
+    for (const target of d.supersedes ?? []) {
+      assert.ok(decisions.some((x) => x.id === target), `${d.id} names a superseded record that does not exist`);
+    }
   }
 });
 

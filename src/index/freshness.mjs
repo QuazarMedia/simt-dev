@@ -9,7 +9,7 @@
 // this split exists for.
 //
 // The module is separate from `store.mjs` because the walk and its provenance
-// together crossed the file ceiling (ADR-005); it imports the tree listing and
+// together crossed the file ceiling (ADR-300); it imports the tree listing and
 // the format, and the store does not import it back.
 
 import { readBuildMeta, treeDigest } from './persist.mjs';

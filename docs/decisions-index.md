@@ -16,14 +16,12 @@ in [architecture/history.md](architecture/history.md).
 | [002](decisions/ADR-002-refactor-blast-radius.md) | Blast radius bounds refactoring; a third copy is a defect | accepted · 2026-10-05 · affects all repos |
 | [003](decisions/ADR-003-test-breadth.md) | Focused tests are the default; a full suite needs a named trigger | accepted · 2026-10-05 · affects all repos |
 | [004](decisions/ADR-004-hook-owns-format.md) | The hook owns format and lint for staged files | accepted · 2026-10-05 · affects all repos |
-| [005](decisions/ADR-005-file-length.md) | File length is two tiers: 400 review trigger, 1000 hard ceiling | superseded by ADR-300 · 2026-10-05 · affects all repos |
 | [006](decisions/ADR-006-coverage-bar.md) | Evidence discipline is central; the numeric bar is per-repo | accepted · 2026-10-05 · affects all repos |
 | [007](decisions/ADR-007-section-skeleton.md) | One canonical section skeleton | accepted · 2026-10-05 · affects all repos |
 | [008](decisions/ADR-008-verdict-vocabulary.md) | One review verdict vocabulary: three values | accepted · 2026-10-05 · affects all repos |
 | [009](decisions/ADR-009-skill-layout.md) | Skills are `<name>/SKILL.md` with mandatory frontmatter | accepted · 2026-10-05 · affects all repos · ruling 4 superseded by ADR-112 |
 | [010](decisions/ADR-010-runner-invocation.md) | Invoke tools through the repo's own runner, never a package runner | accepted · 2026-10-05 · affects all repos |
-| [011](decisions/ADR-011-windows-support.md) | Windows is supported from v1 | superseded by ADR-012 · 2026-10-05 |
-| [012](decisions/ADR-012-drop-windows-support.md) | Windows support is dropped; POSIX only | accepted · 2026-10-05 · supersedes ADR-011 |
+| [012](decisions/ADR-012-drop-windows-support.md) | Windows support is dropped; POSIX only | accepted · 2026-10-05 |
 | [013](decisions/ADR-013-genericity-by-facts-and-local-profiles.md) | Genericity comes from emitted facts and repo-local profiles, not from a bigger hardcoded tag table | accepted · 2026-10-05 |
 | [014](decisions/ADR-014-workspace-is-configuration.md) | The workspace is configuration, and a single repo is a first-class case | accepted · 2026-10-05 · ruling 1 superseded by ADR-119 |
 | [015](decisions/ADR-015-a-source-is-content-not-a-location.md) | A source is identified by its content; the repository is a location, not a precondition | accepted · 2026-10-05 |
@@ -62,7 +60,6 @@ in [architecture/history.md](architecture/history.md).
 | [049](decisions/ADR-049-a-ruling-that-a-later-record-moved-says-so-where-it-is-printed.md) | a ruling that a later record moved says so where it is printed | accepted · 2026-10-09 |
 | [050](decisions/ADR-050-a-byte-count-is-not-a-region-and-updated-is-not-a-change-of-rules.md) | a byte count is not a region, and `updated` is not a change of rules | accepted · 2026-10-09 |
 | [051](decisions/ADR-051-a-pointer-is-the-readers-only-route-so-it-is-not-a-convenience.md) | a pointer is the reader's only route, so it is not a convenience | accepted · 2026-10-09 |
-| [052](decisions/ADR-052-a-dependency-is-counted-against-the-budget-and-there-is-one-budget.md) | a dependency is counted against the budget, and there is one budget | superseded by ADR-226 · 2026-10-09 |
 | [053](decisions/ADR-053-the-node-floor-is-22-20-0.md) | The Node floor is 22.20.0 | accepted · 2026-10-10 · ruling 1 superseded by ADR-271 |
 | [054](decisions/ADR-054-the-digest-covers-every-byte-that-leaves-the-package.md) | The digest covers every byte that leaves the package, and a cause is read off the body | accepted · 2026-10-10 · amends ADR-032 |
 | [055](decisions/ADR-055-a-status-line-travels-so-it-may-not-name-a-location.md) | A status line travels, so it may not name a location; prose is the record's own argument | accepted · 2026-10-10 · filed as S54 · affects a file in this tool |
@@ -122,7 +119,6 @@ in [architecture/history.md](architecture/history.md).
 | [110](decisions/ADR-110-the-lock-file-follows-the-manifest-name-and-the-old-name-is-read-until-the-next-write.md) | the lock is `simt.lock.json`, and the old name is read until the next write | accepted · 2026-10-30 · supersedes ADR-086 ruling 3's file name |
 | [111](decisions/ADR-111-the-tool-ships-one-agent-rendered-per-harness-and-installs-it-with-init-and-a-command.md) | the tool ships one agent, rendered per harness, and installs it with init and a command | accepted · 2026-10-30 |
 | [112](decisions/ADR-112-the-registry-is-what-simt-dev-ships-and-a-repo-owns-its-own-skills.md) | the registry is what simt-dev ships, and a repo owns its own skills | accepted · 2026-10-31 · filed as S4 (plan 0005) · supersedes ADR-009 ruling 4 |
-| [113](decisions/ADR-113-a-pre-push-that-carries-only-documentation-skips-the-test-gate-and-says-so.md) | a pre-push that carries only documentation skips the test gate, and says so | superseded by ADR-147 · 2026-10-31 |
 | [114](decisions/ADR-114-the-bench-pairs-at-the-task-level-a-missing-cost-is-not-zero-and-an-unasked-cross-group-compare-is-refused.md) | the bench pairs at the task level, a missing cost is not zero, and an unasked cross-group compare is refused | accepted · 2026-10-31 |
 | [115](decisions/ADR-115-the-index-stamps-its-schema-version-migrates-older-databases-in-place-and-serves-newer-ones-from-a-sidecar.md) | the index stamps its schema version, migrates older databases in place, serves newer ones from a sidecar, and names a corrupt index | accepted · 2026-10-31 · filed as review 0003 Q44 · ruling 4 extended by ADR-229 |
 | [116](decisions/ADR-116-rust-support-reaches-the-example-path-the-indent-and-the-bench-runner.md) | Rust support reaches the example path, the indent and the bench runner | accepted · 2026-10-31 |
@@ -307,7 +303,7 @@ in [architecture/history.md](architecture/history.md).
 | [297](decisions/ADR-297-the-trainer-ships-with-the-embed-package-and-resolves-through-the-installed-copy.md) | The trainer ships with the embed package and resolves through the installed copy | accepted · 2026-12-06 |
 | [298](decisions/ADR-298-a-fine-tuned-model-is-declared-in-the-repository-and-served-from-its-own-store.md) | A fine-tuned model is declared in the repository and served from its own store | accepted · 2026-12-06 |
 | [299](decisions/ADR-299-the-fine-tuned-bundle-keeps-int8.md) | The fine-tuned bundle keeps INT8; FP16 is runnable but not worth its cost | accepted · 2026-12-06 |
-| [300](decisions/ADR-300-the-default-file-length-review-trigger-is-800.md) | The default file-length review trigger is 800; the hard ceiling stays at 1000 | accepted · 2026-12-08 · supersedes ADR-005 |
+| [300](decisions/ADR-300-the-default-file-length-review-trigger-is-800.md) | The default file-length review trigger is 800; the hard ceiling stays at 1000 | accepted · 2026-12-08 |
 | [301](decisions/ADR-301-the-attribution-trailer-names-simt-dev-dev-simt-app.md) | The attribution trailer names SIMT Dev <dev@simt.app> | accepted · 2026-12-08 · supersedes ADR-230 ruling 2 |
 | [302](decisions/ADR-302-research-milestones-are-tracked-rows-and-each-milestone-owns-a-plan.md) | Research milestones are tracked rows; each milestone owns a plan | accepted · 2026-12-09 |
 | [303](decisions/ADR-303-one-acceptance-vocabulary-scaffolds-carry-the-data-the-engine-reads.md) | One acceptance vocabulary; scaffolds carry the data the engine reads | accepted · 2026-12-09 |

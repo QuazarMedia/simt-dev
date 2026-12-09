@@ -1,11 +1,11 @@
 ---
 simt-affects: ["src/projection/manifest.mjs", "src/kernel/checks.mjs", "src/agenthooks/post.mjs", "src/projection/conflicts.mjs", "src/explain.mjs", "src/gates/index.mjs", "src/commands/init-render.mjs", "rules/core.md", "rules/stacks/connectiq.md", "test/checks.test.mjs", "test/init.test.mjs", "test/conflicts.test.mjs", "test/agenthooks-delivery.test.mjs"]
-simt-supersedes: [{ adr: "ADR-005", kind: "superseded" }]
+simt-supersedes: []
 ---
 
 # ADR-300 — The default file-length review trigger is 800; the hard ceiling stays at 1000
 
-Status: accepted · 2026-12-08 · supersedes ADR-005
+Status: accepted · 2026-12-08
 
 ## Context
 

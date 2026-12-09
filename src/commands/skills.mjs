@@ -328,7 +328,7 @@ export async function findCommand(args, flags) {
  * `skills brief` and MCP's `skills_brief` render the packet's SKILLS section.
  *
  * The tier-1 loop this command owned had its own 20 KB default and its own budget
- * arithmetic, which is why ADR-052 exists: the two surfaces drifted. The view now
+ * arithmetic, which is why ADR-226 exists: the two surfaces drifted. The view now
  * delegates to `brief --only skills`, so one packer, one budget and one document answer
  * the question (ADR-226).
  */

@@ -6,9 +6,9 @@
 //
 // The load-bearing one is `why`. Every rule body cites the ADR that settled it,
 // so the citation can be resolved: title, status, and - the part that matters -
-// whether the record is still in force. ADR-011 was accepted and reversed by
-// ADR-012 the same day; printing 011's ruling without that would hand a reader a
-// decision nobody is following.
+// whether the record is still in force. A record accepted and reversed by a
+// later one the same day must not print its old ruling as current; that would
+// hand a reader a decision nobody is following.
 //
 // A rule that cites nothing is a finding, not an empty answer. It is reported as
 // one, because "this rule has no decision behind it" is exactly the fact a

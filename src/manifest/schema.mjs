@@ -152,7 +152,7 @@ export const KEYS = [
   { key: 'stack', owner: 'tool', since: '0.7.0', check: (v) => (isStringList(v) ? null : 'stack must be a list of profile ids') },
   { key: 'architecture', owner: 'repo', since: '0.13.0', check: architectureProblem },
   { key: 'limits', owner: 'repo', since: '0.7.0', check: (v) => (isObject(v) ? null : 'limits must be an object') },
-  // {warn, error, excludeTextFiles, exclude} - ADR-005's two tiers plus the paths a
+  // {warn, error, excludeTextFiles, exclude} - ADR-300's two tiers plus the paths a
   // repository opts out of, all of which the repository owns and `init` keeps.
   { key: 'limits.fileLines', owner: 'repo', since: '0.7.0', check: (v) => (isObject(v) && isPositiveInt(v.warn) && isPositiveInt(v.error) && v.error >= v.warn ? null : 'limits.fileLines must be {warn, error} with error >= warn') },
   { key: 'limits.graph', owner: 'repo', since: '0.13.0', check: graphLimitsProblem },

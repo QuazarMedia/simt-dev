@@ -4,8 +4,10 @@ Status: **queued**
 
 ## 1. Scope
 
-- Delete the four whole-record superseded records (ADR-005, ADR-011,
-  ADR-052, ADR-113) and strip the edges/prose naming them from their winners.
+- Delete the four whole-record superseded losers (file-length, Windows
+  support, single dependency budget, docs-only pre-push skip) and strip the
+  edges/prose naming them from their winners ADR-300, ADR-012, ADR-226,
+  ADR-147.
 - Move implementation records (~102) to `docs/dev-decisions/`, declared as
   `decisions.sources` id `dev`; the directory does not ship (npm `files` and
   wheel force-include unchanged).
@@ -41,11 +43,13 @@ Status: **queued**
 
 ### DC01 — delete whole-superseded records; winners drop the naming edges/prose; corpus tests follow
 
-ADR-005 (→300), ADR-011 (→012), ADR-052 (→226), ADR-113 (→147) are deleted.
+The four losers — file-length (winner ADR-300), Windows support (ADR-012),
+single dependency budget (ADR-226), docs-only pre-push skip (ADR-147) — are
+deleted; git history is their archive.
 The winners' `simt-supersedes` entries and Status prose naming them are
 removed in the same change; a structured edge to a missing target is a
 blocking authority error. Tests asserting the old not-accepted set and the
-011→012 / 113→147 pairs are updated to the new corpus.
+old loser→winner pairs are updated to the new corpus.
 
 **Accept.** `loadDecisions` reports no superseded whole records and no
 errors; the authority check has no missing-target findings; the decisions

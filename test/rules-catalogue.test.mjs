@@ -152,11 +152,10 @@ test('rules why <ADR>: lists the rules that restate a decision', async () => {
   assert.ok(restates[1].includes('core'), 'core cites ADR-010');
 });
 
-test('rules why <ADR>: a superseded record warns rather than handing back a dead ruling', async () => {
-  const { code, stdout } = await run(['rules', 'why', 'ADR-011']);
-  assert.equal(code, 0, 'a superseded record is not a failure; the supersession rule is working');
-  assert.match(stdout, /SUPERSEDED by simt:ADR-012/);
-  assert.match(stdout, /retained as evidence, not as policy/);
+test('rules why <ADR>: a deleted whole-superseded record exits USAGE (ADR-305)', async () => {
+  const { code, stderr } = await run(['rules', 'why', 'ADR-011']);
+  assert.equal(code, 2, 'the loser was deleted with its supersession; git is the archive');
+  assert.match(stderr, /no decision record ADR-011/);
 });
 
 test('rules why <ADR>: an unknown record exits USAGE', async () => {

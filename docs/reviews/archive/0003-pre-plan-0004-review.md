@@ -1078,7 +1078,7 @@ their own file (`touchesRegion`, `generatedFact`, `isTestKind`, `readCandidates`
 - **Effort:** L.
 
 ### Q80 — Split oversized modules (P2)
-- **Evidence (VERIFIED `wc`):** src over the repo's own 1000-line ceiling (ADR-005):
+- **Evidence (VERIFIED `wc`):** src over the repo's own 1000-line ceiling (ADR-300):
   `projection/rules.mjs` 1374 (`desiredRegion` alone ~450 lines, `:464-914`; variants → inferable →
   checks pipeline duplicated at `:548-560` and `:1137-1144`), `bench/probes.mjs` 1348,
   `bench/run.mjs` 1034, `mcp/tools.mjs` 1007; near it: `projection/manifest.mjs` 873 (gate planning

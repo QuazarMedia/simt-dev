@@ -2,7 +2,7 @@
 // evidence both of them rest on (ADR-147, ADR-120).
 //
 // Extracted from `dispatcher.mjs` when the per-revision push work pushed that file past
-// the 1,000-line ceiling (ADR-005). Nothing here runs a gate: it answers "may `test` be
+// the 1,000-line ceiling (ADR-300). Nothing here runs a gate: it answers "may `test` be
 // skipped for this push, and on what evidence", which is a question about commits, not
 // about the tree the gates then run in.
 

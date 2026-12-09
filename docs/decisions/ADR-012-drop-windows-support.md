@@ -1,6 +1,6 @@
 # ADR-012 — Windows support is dropped; POSIX only
 
-Status: **accepted** · 2026-10-05 · supersedes [ADR-011](ADR-011-windows-support.md)
+Status: **accepted** · 2026-10-05
 Affects: the `simt-dev` CLI
 
 ## Context

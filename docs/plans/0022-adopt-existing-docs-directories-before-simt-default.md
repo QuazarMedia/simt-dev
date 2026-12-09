@@ -32,7 +32,7 @@ Status: **queued**
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | AD01 | omitted path adopts existing docs/<kind> or doc/<kind>, then derives the default; tests | — | M | — | Complete | d029f16f · test: node --test test/template.test.mjs test/config.test.mjs test/plan-author.test.mjs test/plan.test.mjs |
-| AD02 | guidance, conf text, and changelog describe adoption and the override | — | S | AD01 | Queued | — |
+| AD02 | guidance, conf text, and changelog describe adoption and the override | — | S | AD01 | Complete | b3db3080 · test: node --test test/agent-references.test.mjs test/shipped.test.mjs test/mdc.test.mjs test/docs.test.mjs test/agents.test.mjs |
 
 ### AD01 — omitted path adopts existing docs/<kind> or doc/<kind>, then derives the default; tests
 

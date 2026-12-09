@@ -1,6 +1,6 @@
 # Plan 0020 — Templates carry the data the engine reads
 
-Status: **queued**
+Status: **closed** — 4 row(s): 4 Complete · 2026-12-09
 
 ## 1. Scope
 

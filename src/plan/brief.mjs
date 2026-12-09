@@ -78,7 +78,9 @@ export function parseSliceSection(sectionText) {
   }
 
   const acceptance = [];
-  const accMatch = /(?:^|\n)(?:\*\*Acceptance\.?\*\*|Acceptance:?)\s*([\s\S]*?)(?=\n#{1,6}\s|\n\*\*[A-Z]|\n*$)/i.exec(text);
+  // The same vocabulary lint's hasAcceptance reads: the scaffolds write **Accept.**,
+  // and a reader that cannot read what the writer writes loses the criteria (ADR-303).
+  const accMatch = /(?:^|\n)(?:\*\*Accept(?:ance)?\.?\*\*|Accept(?:ance)?\s*[:.])\s*([\s\S]*?)(?=\n#{1,6}\s|\n\*\*[A-Z]|\n*$)/i.exec(text);
   if (accMatch) {
     for (const rawLine of accMatch[1].split('\n')) {
       const cleaned = rawLine.replace(/^\s*[-*+]\s+/, '').replace(/\s+/g, ' ').trim();

@@ -75,6 +75,26 @@ test('PS11: parseSliceSection extracts paths, symbols, ADRs, commands, and accep
   assert.deepEqual(parsed.acceptance, ['`node --test test/engine.test.mjs` passes cleanly.']);
 });
 
+test('PS11: parseSliceSection reads the Accept spelling the scaffolds write (ADR-303)', () => {
+  const scaffold = [
+    '**Accept.** The tracker parses milestone rows and `plan lint` passes.',
+    '',
+    '**Files.** Name the paths this slice owns, each in backticks.',
+    '',
+    '**Verify.** Name the focused commands that prove it, in backticks.',
+  ].join('\n');
+  const parsed = parseSliceSection(scaffold);
+  assert.deepEqual(parsed.acceptance, ['The tracker parses milestone rows and `plan lint` passes.']);
+  assert.deepEqual(parsed.commands, []);
+  assert.deepEqual(parsed.paths, []);
+
+  const bare = parseSliceSection('Accept: the gate fails past the ceiling.');
+  assert.deepEqual(bare.acceptance, ['the gate fails past the ceiling.']);
+
+  const neither = parseSliceSection('A section with no acceptance label at all.');
+  assert.deepEqual(neither.acceptance, []);
+});
+
 test('PS11: slice start builds SLICE CONTRACT with section paths, ADRs, predecessor SHAs, and strict byte budget', async () => {
   const root = await setupBriefRepo();
   const started = await capture(() => sliceCommand('start', ['B2'], { root, yes: true, budget: 1200 }));

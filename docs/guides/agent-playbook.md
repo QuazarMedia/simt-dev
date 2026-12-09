@@ -104,7 +104,11 @@ Need live flags or a newly added command? Run `simt help <group>`, `simt help <c
    its own plan (`simt plan new "<milestone title>" --kind plan --yes`) recorded in the
    milestone's Plan column; the plan breaks the milestone into slices. `--slices` keeps a
    small research document as a direct slice tracker, and `--milestones` forces the
-   milestone shape in any directory.
+   milestone shape in any directory. A slice section carries the data the tool reads:
+   **Accept.** criteria for the slice contract, **Files.** paths in backticks for leases
+   and overlap exclusion, and **Verify.** commands in backticks — `simt slice verify`
+   runs the commands a section names. Review documents scaffold Verdict and
+   reviewed-baseline front matter, a Priority column, and Observed/Change findings.
 4. **Run the full slice worktree lifecycle:**
    - **Start:** `simt slice start <id> --yes` (or prompt mode
      `simt slice start -- "<task>" --yes`) creates a branch, worktree, and `SLICE CONTRACT`

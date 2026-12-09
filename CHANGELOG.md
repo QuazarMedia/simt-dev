@@ -23,6 +23,7 @@ All notable changes to this package are recorded here. The format follows
   - Out-of-fold margin-entropy top-1 calibration (`CORD`/`ZAEC`) & conformal sizing, `VRisker` CVaR risk-minimizing tail diversification (ranks 4..30), anchor-first two-tier exact leximin submodular packer, and precision-gated role projection with inter-subtask nugget deduplication.
 - Typed `plans` configuration, external tracker templates, and lifecycle rulings (`ADR-279`, `ADR-280`): `simt.json` `plans` is validated against one shared key table with `simt conf`, templates resolve as built-in presets or repo-contained JSON data files, and the default tracker template adds optional `files`/`priority` columns and a `blocked` state role.
 - Milestone research template (`ADR-302`): research directories declare `shape: "milestones"`, `plan new --kind research` scaffolds a milestone tracker (Milestone/Plan columns, Kind/Condition/Accept sections) by default, and each milestone owns a plan that breaks it into slices. `--slices` keeps the direct slice tracker for small research, `--milestones` forces the shape in any directory, and existing documents parse unchanged.
+- Scaffolds carry the data the engine reads (`ADR-303`): slice sections prompt for **Accept.** criteria, **Files.** paths, and **Verify.** commands; the plan tracker scaffolds a Files column (and Reviewer when `plans.slice.reviewGate` is true); review directories declare `skeleton: "review"` and scaffold Verdict/reviewed-baseline front matter, a Priority column, and Observed/Change findings; `plan add` extends milestone and review tables with their own section vocabulary.
 - Standalone static multi-language landing site under `landing/` for `dev.simt.app` (EN/FR/AR with RTL support, interactive SVG illustrations, and Cloudflare Workers static assets).
 
 ### Changed
@@ -32,6 +33,7 @@ All notable changes to this package are recorded here. The format follows
 
 ### Fixed
 
+- The slice brief reads the acceptance spelling the scaffolds write: `parseSliceSection` accepts `**Accept.**` and `Accept:` alongside `**Acceptance.**`, so the SLICE CONTRACT acceptance line is no longer empty for scaffolded slices (`ADR-303`).
 - Retrieval v4/v5 fixes: decoupled the GAM fallback cliff, isolated R09 preload, wired qualification suite v5, and broke a circular `V4_METADATA` initialization.
 - Git test fixtures (`test/fixture.mjs`, `test/isolate.mjs`) strip inherited `GIT_DIR`/`GIT_WORK_TREE` selectors and require `ensureGit` to create repository-local ownership rather than adopting an ancestor repository (`ADR-031`).
 - Builtin embeddings: `[CLS]`/`[SEP]` resolved as the ids of the tokens named "101"/"102", accented text tokenized to `[UNK]`, an unavailable adapter stored zero vectors the cache accepted as answers, `simt local doctor` reported builtin mode as an unreachable server, and `map --recall` reported an empty dense arm as a +0.0 delta (`ADR-292`). `simt index --embed` now exits 1 with the cause and a remedy when the builtin model cannot load, and a model name this build does not bundle is named as such rather than reported as a missing adapter.

@@ -312,3 +312,4 @@ in [architecture/history.md](architecture/history.md).
 | [302](decisions/ADR-302-research-milestones-are-tracked-rows-and-each-milestone-owns-a-plan.md) | Research milestones are tracked rows; each milestone owns a plan | accepted · 2026-12-09 |
 | [303](decisions/ADR-303-one-acceptance-vocabulary-scaffolds-carry-the-data-the-engine-reads.md) | One acceptance vocabulary; scaffolds carry the data the engine reads | accepted · 2026-12-09 |
 | [304](decisions/ADR-304-document-directories-default-to-simt-kind.md) | Document directories default to .simt/docs/<kind>; a repository files them where it declares | accepted · 2026-12-09 |
+| [305](decisions/ADR-305-shipped-decisions-are-tool-contracts.md) | Shipped decisions are tool contracts; implementation records live in a declared repository source | accepted · 2026-12-10 |

@@ -1,6 +1,6 @@
 # Plan 0022 — Undeclared directories adopt existing docs/<kind> before the .simt default
 
-Status: **queued**
+Status: **closed** — 2 row(s): 2 Complete · 2026-12-09
 
 ## 1. Scope
 

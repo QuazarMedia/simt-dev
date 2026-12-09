@@ -28,6 +28,7 @@ All notable changes to this package are recorded here. The format follows
 
 ### Changed
 
+- Document directories default to `.simt/docs/<kind>` (`ADR-304`): a tracker directory entry may omit `path`, and the default is derived from its kind — `.simt/docs/plans`, `.simt/docs/research`, `.simt/docs/reviews`. The `.simt/docs/` namespace is reserved for tracked content, so document kinds cannot collide with runtime names. A repository files elsewhere by declaring `plans.directories` in `simt.json`; declared paths win. Everything under `.simt/docs/` is repository content and the rest of `.simt/` is runtime: the PR body, brief, fingerprint cache and decision memory share that one boundary, and plan writes stay journaled for `simt undo` in the default layout.
 - `agents/simt-agent.md` gives explicit precedence to `simt` commands (`plan status`, `plan list`, `plan next`, `why`) over raw file searches when `simt` directly answers the question (`simt.lock.json` updated to match).
 - `docs/research/0004`–`0008` status lines updated to reflect current plan completion state.
 

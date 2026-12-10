@@ -1,6 +1,6 @@
 ---
 simt-affects: ["src/index/calibrate.mjs", "src/index/cord-calibrate.mjs", "src/index/ranker.mjs", "src/index/ranker-guard.mjs", "src/brief/conformal.mjs"]
-simt-supersedes: [{ adr: "ADR-290", ruling: 4, kind: "superseded", digest: "sha256:3b31a9e0c7932deff9c172bb4ff8aeea2a068a355a7b15556bd981dd0a05ccea" }]
+simt-supersedes: [{ adr: "ADR-290", ruling: 4, kind: "superseded", digest: "sha256:f1e6fcfcf594a61328cd78eaa8aecdd808e80da15fd0eaf54409bde3dcf6e285" }]
 ---
 # ADR-294 — Require causal learning evidence for retrieval confidence
 

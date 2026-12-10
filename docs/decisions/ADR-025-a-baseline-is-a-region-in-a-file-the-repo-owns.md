@@ -1,6 +1,6 @@
 # ADR-025 — a baseline is a region in a file the repo owns, and only a file that can hold one
 
-Status: accepted · 2026-10-06 · rulings 1 and 2 narrowed by ADR-026 · ruling 8 withdrawn by ADR-048
+Status: accepted · 2026-10-06
 **Affects:** `src/projection/baselines.mjs`, `src/projection/markers.mjs`,
 `src/projection/project.mjs`, `src/commands/init.mjs`, `test/baselines.test.mjs`,
 `test/leaks.mjs`, `test/surfaces.test.mjs`. Settles §3.1 row 5 and row 7 of

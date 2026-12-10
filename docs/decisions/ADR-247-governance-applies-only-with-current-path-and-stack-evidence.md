@@ -4,7 +4,7 @@ simt-supersedes: [{ adr: "ADR-093", ruling: 2 }, { adr: "ADR-093", ruling: 3 }]
 ---
 # ADR-247 — Governance applies only with current path and stack evidence
 
-Status: accepted · 2026-11-22 · supersedes ADR-093 ruling 2 · supersedes ADR-093 ruling 3
+Status: accepted · 2026-11-22
 
 ## Context
 

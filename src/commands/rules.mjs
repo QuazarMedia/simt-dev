@@ -324,13 +324,7 @@ function decisionFacts(record, view, decisions) {
   partialClaims.sort((a, b) => (a.ruling ?? 0) - (b.ruling ?? 0) || a.kind.localeCompare(b.kind) || String(a.byKey).localeCompare(String(b.byKey)));
   const summary = {
     ...record.summary,
-    ruled: (record.summary?.ruled ?? []).map((text, index) => {
-      const number = record.summary?.rulingNumbers?.[index];
-      const hit = partial.find((entry) => entry.ruling === number);
-      const by = hit && hit.byKey.startsWith(`${record.source}:`) ? parseDecisionKey(hit.byKey)?.localId ?? hit.by : hit?.by;
-      const annotation = hit ? ` (${hit.kind} by ${by})` : '';
-      return annotation && !new RegExp(`\\(${hit.kind} by [^)]+\\)$`).test(text) ? `${text}${annotation}` : text;
-    }),
+    ruled: record.summary?.ruled ?? [],
   };
   const effective = effectiveDecision(record, view, decisions);
   const replacing = incoming.filter((edge) => edge.scope === 'record' && edge.kind !== 'narrowed');
@@ -605,19 +599,6 @@ function adrDirection(facts, flags) {
   for (const conflict of d.conflicts ?? []) lines.push(`conflict  ${conflict}`);
   if (d.supersededBy) lines.push(`SUPERSEDED by ${d.supersededBy} - this record is retained as evidence, not as policy.`);
   if (d.supersedes.length > 0) lines.push(`supersedes  ${d.supersedes.join(', ')}`);
-  const partialForward = (d.supersedesRulings ?? []).filter((s) => s.ruling !== null);
-  if (partialForward.length > 0) {
-    lines.push(
-      `supersedes  ${partialForward.map((s) => `${s.source === d.source ? s.adr : s.targetKey ?? s.adr} ruling ${s.ruling} (${s.kind})`).join('; ')}`,
-    );
-  }
-  if (d.partial.length > 0) {
-    lines.push(
-      `partial    ${d.partial
-        .map((p) => `ruling ${p.ruling ?? '(not numbered)'} ${p.kind} by ${p.by ?? 'an unnamed record'}`)
-        .join('; ')}`,
-    );
-  }
 
   const replacement = facts.inForce && facts.inForce.key !== d.key ? facts.inForce : null;
   if (!facts.inForce && d.effective === false) {

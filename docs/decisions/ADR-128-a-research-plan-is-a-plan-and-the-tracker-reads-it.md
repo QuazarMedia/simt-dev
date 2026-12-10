@@ -5,7 +5,7 @@ simt-supersedes: [{ adr: "ADR-082", ruling: 1 }]
 
 # ADR-128 — A research plan is a plan, and the tracker reads it
 
-Status: **accepted** · 2026-11-01 · supersedes ADR-082 ruling 1
+Status: **accepted** · 2026-11-01
 
 ## Context
 

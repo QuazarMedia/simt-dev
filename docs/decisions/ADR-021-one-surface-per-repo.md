@@ -1,6 +1,6 @@
 # ADR-021 — One surface per repo, chosen or defaulted
 
-Status: accepted · 2026-10-07 · ruling 3 superseded by ADR-046
+Status: accepted · 2026-10-07
 **Affects:** `simt-dev init`, `sync`, `check`, `compare`, `skills install`, `src/projection/surfaces.mjs`, `src/projection/rules.mjs`
 
 > **Ruling 3 superseded by ADR-046.** It rested on a factual claim about Cursor — that a Cursor

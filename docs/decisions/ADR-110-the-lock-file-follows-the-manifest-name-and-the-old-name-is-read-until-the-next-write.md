@@ -5,7 +5,7 @@ simt-supersedes: [{ adr: "ADR-086", ruling: 3, kind: "superseded" }]
 
 # ADR-110 — the lock is `simt.lock.json`, and the old name is read until the next write
 
-Status: **accepted** · 2026-10-30 · supersedes ADR-086 ruling 3's file name
+Status: **accepted** · 2026-10-30
 
 ## Context
 

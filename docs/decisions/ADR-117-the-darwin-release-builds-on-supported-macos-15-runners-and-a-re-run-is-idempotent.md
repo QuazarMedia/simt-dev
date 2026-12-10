@@ -5,7 +5,7 @@ simt-supersedes: [{ adr: "ADR-099", ruling: 1, kind: "superseded" }]
 
 # ADR-117 — the darwin release builds on supported macOS 15 runners, and a re-run is idempotent
 
-Status: **accepted** · 2026-10-31 · supersedes ADR-099 ruling 1
+Status: **accepted** · 2026-10-31
 
 ## Context
 

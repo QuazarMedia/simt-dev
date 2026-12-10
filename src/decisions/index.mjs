@@ -206,22 +206,6 @@ export function proseSupersessionClaims(status) {
   return claims;
 }
 
-function partialSupersessions(status) {
-  return proseSupersessionClaims(status)
-    .filter((claim) => claim.direction === 'passive')
-    .map(({ adr, source, ruling, kind }) => ({
-      ruling,
-      kind: normaliseProseKind(kind),
-      by: adr ? (source ? decisionKey(source, adr) : adr) : null,
-    }));
-}
-
-function normaliseProseKind(kind) {
-  if (kind.startsWith('narrow')) return 'narrowed';
-  if (kind.startsWith('withdraw')) return 'withdrawn';
-  return 'superseded';
-}
-
 /** Citations keep bare legacy IDs unless a source binding is supplied. */
 export function citations(text, source = null) {
   const found = new Set();
@@ -255,7 +239,6 @@ export function parseDecision(file, text, { all = false, profile = null, source 
     return { ok: false, error: `${file}: no ${activeProfile.status.label}: line, so currency cannot be reported` };
   }
   const status = stripMarkdown(rawStatus);
-  const prosePartial = partialSupersessions(status);
   const proseSupersedes = [...status.matchAll(/\bsupersedes\s+(?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})(?!\s+[Ss]?rulings?\b)/gi)]
     .map((match) => match[1] ? decisionKey(match[1], `ADR-${match[2]}`) : `ADR-${match[2]}`);
   const structuredSupersedes = fm.supersedes
@@ -287,8 +270,10 @@ export function parseDecision(file, text, { all = false, profile = null, source 
       frontmatter: fm.hasFrontmatter
         ? { affects: fm.affects, supersedes: fm.supersedes, source: fm.source, digest: fm.digest }
         : null,
-      partial: prosePartial,
-      summary: summarise(body, prosePartial, { all, file, sections: activeProfile.sections }),
+      // A status line states no claim about a ruling (ADR-308). The edges in
+      // `simt-supersedes` are the only record of a ruling-level move.
+      partial: [],
+      summary: summarise(body, [], { all, file, sections: activeProfile.sections }),
       bytes: Buffer.byteLength(raw),
     },
   };
@@ -566,17 +551,6 @@ const section = (names) => {
       .filter((p) => p.text.length > 40 && !p.text.startsWith('|'));
   };
 
-  // A ruling that a later record moved says so where it is printed. Without this the
-  // only place the fact existed was the status line, and ADR-023's status line is the
-  // one the parser used to truncate - so the reversed ruling and the sentence saying it
-  // was reversed were lost by the same line of code.
-  const mark = (text2, number) => {
-    const hit = partial.find((p) => p.ruling === number);
-    if (!hit) return text2;
-    const by = hit.by ? ` by ${hit.by}` : ' by a record this status line does not name';
-    return `${text2} (${hit.kind}${by})`;
-  };
-
   const rejected = units(section(sections?.rejected ?? ['Rejected']))
     .slice(0, 3)
     .map((p) => sentence(redactCommand(p.text)));
@@ -597,7 +571,7 @@ const section = (names) => {
   // id. So `--all` is the command the excerpt points at, and this is what it reads.
   const printed = all ? withLead : withLead.slice(0, 2);
   return {
-    ruled: printed.map((p) => mark(sentence(redactCommand(p.text)), p.number)),
+    ruled: printed.map((p) => sentence(redactCommand(p.text))),
     // How many rulings the record carries. Parallel to `ruled`: "two of eight" and "two"
     // are different answers to the same question and only one of them is true.
     rulingCount: withLead.length,

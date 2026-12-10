@@ -1,6 +1,6 @@
 # ADR-016 — A divergent rule is retired, not merged
 
-Status: **accepted** · 2026-10-06 · one ruling narrowed by [ADR-045](ADR-045-a-dashboard-that-counts-a-defect.md)
+Status: **accepted** · 2026-10-06
 Affects: `rules/mdc/*.mdc`, `projection/mdc.mjs`, `projection/project.mjs`, `projection/conflicts.mjs`, `sync`, `check`, `init`
 
 > **Narrowed by ADR-045.** The bullet below that says `compare` reports "using `AGENTS.md`

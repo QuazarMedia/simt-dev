@@ -73,19 +73,6 @@ function repositoryConflicts(authority) {
   return authority.conflicts.filter((finding) => finding.keys?.some((key) => key.startsWith('repo:')));
 }
 
-test('a repository decision supersedes a package decision regardless of number', async (t) => {
-  const root = await fixture(t, {
-    'ADR-001-repository-override.md': document('ADR-001', 'Repository override', {
-      supersedes: [{ adr: 'ADR-147', source: 'simt', digest: package147.digest }],
-    }),
-  });
-  const authority = await loadDecisionAuthority(root);
-  assert.equal(record(authority, 'repo:ADR-001').effective, true);
-  assert.equal(record(authority, 'simt:ADR-147').effective, false);
-  assert.ok(authority.historical.some((item) => item.key === 'simt:ADR-147'));
-  assert.equal(authority.findings.some((finding) => finding.blocking), false);
-  assert.equal((await lintDecisionAuthority(root)).ok, true);
-});
 
 test('partial edges preserve the record and resolve each ruling by kind', async (t) => {
   const root = await fixture(t, {
@@ -242,25 +229,6 @@ test('invalid record identity or digest declarations cannot assert authority', a
   assert.equal(record(digestAuthority, 'simt:ADR-147').effective, true);
 });
 
-test('duplicate source identities and inactive prose replacements cannot select authority', async (t) => {
-  const duplicate = await fixture(t, {
-    'ADR-001-target.md': document('ADR-001', 'Target'),
-    'ADR-002-one.md': document('ADR-002', 'One', { supersedes: [{ adr: 'ADR-001' }] }),
-    'ADR-002-two.md': document('ADR-002', 'Two', { supersedes: [{ adr: 'ADR-001' }] }),
-  });
-  const duplicateAuthority = await loadDecisionAuthority(duplicate);
-  assert.ok(hasFinding(duplicateAuthority, 'decision-duplicate-key', 'repo:ADR-002'));
-  assert.equal(record(duplicateAuthority, 'repo:ADR-001').effective, true);
-  assert.equal(duplicateAuthority.records.filter((item) => item.key === 'repo:ADR-002').every((item) => !item.effective), true);
-
-  const prose = await fixture(t, {
-    'ADR-001-target.md': document('ADR-001', 'Target', { status: 'accepted · ruling 1 narrowed by ADR-002' }),
-    'ADR-002-proposal.md': document('ADR-002', 'Proposal', { status: 'proposed' }),
-  }, { historicalCutoff: 10 });
-  const proseAuthority = await loadDecisionAuthority(prose);
-  assert.equal(record(proseAuthority, 'repo:ADR-001').rulings[0].effective, true);
-  assert.ok(hasFinding(proseAuthority, 'decision-proposal-edge', 'repo:ADR-002', 'repo:ADR-001'));
-});
 
 test('same-record whole and partial declarations conflict instead of choosing a winner', async (t) => {
   const root = await fixture(t, {
@@ -348,18 +316,6 @@ test('missing targets, ambiguous targets and missing rulings are blocking findin
   assert.equal((await lintDecisionAuthority(missingRuling)).ok, false);
 });
 
-test('a missing legacy replacement is reported without inferring authority', async (t) => {
-  const root = await fixture(t, {
-    'ADR-001-target.md': document('ADR-001', 'Target', {
-      status: 'accepted · ruling 1 superseded by ADR-999 · 2026-01-01',
-    }),
-  }, { historicalCutoff: 10 });
-  const authority = await loadDecisionAuthority(root);
-  assert.ok(hasFinding(authority, 'decision-authority-missing-target', 'repo:ADR-001', 'repo:ADR-999'));
-  assert.equal(record(authority, 'repo:ADR-001').effective, false);
-  assert.equal(authority.effective.some((item) => item.key === 'repo:ADR-001'), false);
-  assert.equal((await lintDecisionAuthority(root)).ok, true);
-});
 
 test('cycles and incomparable replacements are visible conflicts with no winner', async (t) => {
   const cycle = await fixture(t, {

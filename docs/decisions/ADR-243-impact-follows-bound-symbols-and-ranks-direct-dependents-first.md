@@ -4,7 +4,7 @@ simt-supersedes: [{ adr: "ADR-096", ruling: 1 }, { adr: "ADR-096", ruling: 2 }]
 ---
 # ADR-243 — Impact follows bound symbols and ranks direct dependents first
 
-Status: accepted · 2026-11-22 · supersedes ADR-096 ruling 1 · supersedes ADR-096 ruling 2
+Status: accepted · 2026-11-22
 
 ## Context
 

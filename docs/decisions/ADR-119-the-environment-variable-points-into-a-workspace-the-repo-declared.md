@@ -5,7 +5,7 @@ simt-supersedes: [{ adr: "ADR-014", ruling: 1, kind: "superseded" }]
 
 # ADR-119 — the environment variable points into a workspace the repo declared
 
-Status: **accepted** · 2026-10-31 · supersedes ADR-014 ruling 1
+Status: **accepted** · 2026-10-31
 
 ## Context
 

@@ -36,12 +36,12 @@ simt-supersedes:
   proposals without altering the effective set.
 - Multiple incomparable replacements, cycles, missing targets, and stale digests produce
   explicit conflict findings rather than choosing a winner by number, recency, or rank.
-- A status line that states a ruling was superseded, narrowed or withdrawn must name the
-  record that did it. A claim with no target is `decision-authority-missing-target` and is
-  blocking in every source, not only in the package (`ADR-307`).
+- A status line states no ruling claim (`ADR-309`). `simt-supersedes` is the only record of a
+  ruling-level move; `simt rules why` reports the record, its rulings and the record that
+  replaced it, and it appends no per-ruling verdict.
 - A shipped record (`docs/decisions/`) may name only a record the package ships. A consumer has
-  the tarball and not `docs/dev-decisions/`, so a citation of a development record is a
-  citation the consumer cannot follow; the shipped set is the set a shipped record may cite.
+  the tarball and not `docs/dev-decisions/`, so a target that lives only in the dev source is
+  a target the consumer cannot follow.
 
 ## Parser profiles and custom templates
 

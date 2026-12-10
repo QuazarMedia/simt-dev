@@ -1,6 +1,6 @@
 ---
 simt-affects: ["src/commands/map.mjs", "src/commands/gate.mjs", "src/brief/assemble.mjs", "src/index/impact.mjs", "src/commands/why.mjs"]
-simt-supersedes: [{ adr: "ADR-091", ruling: 1, kind: "narrowed", source: "simt", digest: "sha256:7e6635d0778f846a0154a821752433f0b1b1ac50617373389f0a9d57928658e4" }, { adr: "ADR-094", ruling: 1, kind: "narrowed", source: "simt", digest: "sha256:d9b0806756de6d4f9af468a4f668a7e5c7f5517d0f075f06d24acbb9ad263fae" }]
+simt-supersedes: [{ adr: "ADR-091", ruling: 1, kind: "narrowed", source: "simt", digest: "sha256:d7c7c8acac2910f4efcc4c7c97b05689ef5271e9ac27c738d77cfa09a4a73b06" }, { adr: "ADR-094", ruling: 1, kind: "narrowed", source: "simt", digest: "sha256:c6b49f9104fd0110a4f3ae361702303c694b0d6073deb73e26fe17cfe64d2887" }]
 ---
 # ADR-252 — Retrieval defaults follow paired evidence
 

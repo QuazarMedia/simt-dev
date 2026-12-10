@@ -4,7 +4,7 @@ simt-supersedes: [{ adr: "ADR-089", ruling: 2, kind: "narrowed" }]
 ---
 # ADR-201 — the index records the inputs it was built from, and unknown freshness is a state
 
-Status: accepted · 2026-11-21 · filed as review 0005 PR23 · narrows ADR-089 ruling 2
+Status: accepted · 2026-11-21 · filed as review 0005 PR23
 
 ## Context
 

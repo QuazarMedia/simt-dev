@@ -4,7 +4,7 @@ simt-affects: ["rules/mdc/slice-commit.mdc", "AGENTS.md"]
 
 # ADR-230 — a commit message carries what the diff cannot
 
-Status: accepted · 2026-11-22 · ruling 2 superseded by ADR-301
+Status: accepted · 2026-11-22
 
 ## Context
 

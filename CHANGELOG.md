@@ -4,6 +4,12 @@ All notable changes to this package are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- A status line states no ruling claim (`ADR-309`): the 29 status clauses that named a ruling are gone, `simt-supersedes` is the only record of a ruling-level move, and `simt rules why` no longer appends `(superseded by ADR-NNN)` to a ruling or prints a `partial` line. The per-ruling edge and the authority computation are unchanged; seven digest pins were re-pinned because the records those edges target changed.
+
 ## [0.16.0] — 2026-12-10
 
 ### Added

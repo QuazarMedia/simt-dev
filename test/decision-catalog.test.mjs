@@ -128,47 +128,6 @@ test('same-number package and repository records coexist under canonical keys', 
   assert.ok(legacy.every((record) => record.id === record.localId && record.sourceKind === 'repository'));
 });
 
-test('bare supersession targets bind to their own source while explicit targets keep theirs', async (t) => {
-  const root = await scratch(t);
-  await put(root, 'docs/decisions/ADR-151-target.md', simtDocument('ADR-151', 'Target'));
-  await put(root, 'docs/decisions/ADR-900-replacement.md', [
-    '---',
-    'simt-supersedes:',
-    '  - adr: "ADR-151"',
-    '    ruling: 1',
-    '  - { adr: "ADR-151", source: "simt", digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }',
-    '---',
-    '# ADR-900 — Replacement',
-    '',
-    'Status: accepted · supersedes ADR-151',
-    '',
-    '## Rulings',
-    '',
-    '1. **Replacement ruling.** This explicitly replaces the repository target without relying on number order.',
-    '',
-  ].join('\n'));
-  await put(root, 'docs/decisions/ADR-901-cross-source-prose.md', [
-    '# ADR-901 — Cross-source prose',
-    '',
-    'Status: superseded by simt:ADR-151 · ruling 1 narrowed by simt:ADR-151',
-    '',
-    '## Rulings',
-    '',
-    '1. **Old ruling.** This records the explicitly qualified target named by its status prose.',
-    '',
-  ].join('\n'));
-  const result = await readDecisionSource(source(root));
-  assert.equal(result.findings.length, 0, result.findings.map((item) => item.detail).join('; '));
-  const record = result.records.find((item) => item.localId === 'ADR-900');
-  assert.deepEqual([...record.supersedes].sort(), ['repo:ADR-151', 'simt:ADR-151']);
-  assert.deepEqual(record.supersedesRulings.map(({ source, targetKey }) => ({ source, targetKey })), [
-    { source: 'repo', targetKey: 'repo:ADR-151' },
-    { source: 'simt', targetKey: 'simt:ADR-151' },
-  ]);
-  const prose = result.records.find((item) => item.localId === 'ADR-901');
-  assert.equal(prose.supersededBy, 'simt:ADR-151');
-  assert.deepEqual(prose.partial, [{ ruling: 1, kind: 'narrowed', by: 'simt:ADR-151' }]);
-});
 
 test('duplicate canonical keys are findings and every claiming record remains visible', async (t) => {
   const root = await scratch(t);

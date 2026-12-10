@@ -1,6 +1,6 @@
 # ADR-047 — A profile selects on what a repository runs on, not on what it is written in
 
-Status: **accepted** · 2026-10-09 · refines ADR-013 ruling 1
+Status: **accepted** · 2026-10-09 · refines ADR-013
 
 ## Context
 

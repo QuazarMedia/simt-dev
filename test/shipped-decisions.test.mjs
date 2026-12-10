@@ -13,7 +13,7 @@
 
 import assert from 'node:assert/strict';
 import { CLI } from '../src/name.mjs';
-import { loadDecisions, proseSupersessionClaims } from '../src/decisions/index.mjs';
+import { loadDecisions } from '../src/decisions/index.mjs';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -22,7 +22,6 @@ import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { loadRules, LOCAL_PROFILE_DIR } from '../src/projection/project.mjs';
 import { DECISIONS_DIR } from '../src/decisions/index.mjs';
-import { PACKAGE_SOURCE_ID } from '../src/decisions/config.mjs';
 import { PREFIX_ARGUING, TOOL_WORDS } from '../src/toolwords.mjs';
 
 import { ROOT, collect } from './shipped-fixture.mjs';
@@ -101,33 +100,6 @@ test('whole-superseded records are deleted, and no record names a missing replac
   }
 });
 
-test('every claim a shipped status states names a record the package ships (ADR-307)', async () => {
-  // A shipped status line that says a ruling moved is a citation, and a citation a
-  // consumer cannot follow is a dead end. ADR-305 put five winners in the dev source and
-  // the status lines either named them or said nothing; both forms left the reader stuck,
-  // so the rule is now: name a record, and that record ships.
-  // The sweep reads the STATUS TEXT, not the merged record: a winner's structured edge
-  // would otherwise supply the name the status line forgot, and the reader who needs the
-  // sentence would still be stuck. Both directions count - "ruling 2 superseded by X" and
-  // "supersedes X ruling 2" - because both are citations a consumer has to follow.
-  const { decisions } = await loadDecisions();
-  const shipped = new Set(decisions.map((d) => d.id));
-  const claims = [];
-  for (const d of decisions) {
-    for (const claim of proseSupersessionClaims(d.status)) {
-      claims.push({ from: d.id, adr: claim.adr, source: claim.source, ruling: claim.ruling, kind: claim.kind, raw: claim.raw.trim() });
-    }
-  }
-  assert.ok(claims.length > 0, 'no shipped record states a supersession, so this sweep proves nothing');
-  for (const claim of claims) {
-    assert.ok(claim.adr, `${claim.from} states "${claim.raw}" and names no record`);
-    assert.ok(
-      !claim.source || claim.source === PACKAGE_SOURCE_ID,
-      `${claim.from} states "${claim.raw}", which names ${claim.source}:${claim.adr}, and that source does not ship`,
-    );
-    assert.ok(shipped.has(claim.adr), `${claim.from} states "${claim.raw}", and no shipped record holds ${claim.adr}`);
-  }
-});
 
 test('a decision record names the repositories it was written about, so the reader knows what to discount', async () => {
   // The records are evidence: they say which repositories used to hold which rule, and

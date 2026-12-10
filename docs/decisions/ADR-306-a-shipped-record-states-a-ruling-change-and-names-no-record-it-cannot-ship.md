@@ -3,7 +3,7 @@ simt-affects: ["src/decisions/index.mjs", "src/decisions/authority.mjs", "test/r
 ---
 # ADR-306 — A shipped record states a ruling change and names no record it cannot ship
 
-Status: accepted · 2026-12-10 · ruling 3 superseded by ADR-307
+Status: accepted · 2026-12-10
 
 ## Context
 

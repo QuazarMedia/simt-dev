@@ -1,6 +1,6 @@
 # ADR-038 — The gate filter belongs to every writer of a manifest, not to `init`
 
-Status: **accepted** · 2026-10-08 · amends [ADR-017](ADR-017-a-declared-gate-must-be-runnable.md) ruling 1 · affects every code path that calls `buildManifest`
+Status: **accepted** · 2026-10-08 · amends [ADR-017](ADR-017-a-declared-gate-must-be-runnable.md) · affects every code path that calls `buildManifest`
 
 ## Context
 

@@ -225,20 +225,20 @@ test('R34: scaffoldDecision and simt decide generate an ADR that parses with ful
     { ruling: 3, kind: 'narrowed', by: 'ADR-002' },
     { ruling: 2, kind: 'superseded', by: 'ADR-002' },
   ]);
-  assert.match(adr1.summary.ruled[1], /\(superseded by ADR-002\)$/);
-
-  // `simt rules why ADR-001 --root <root>` reads the frontmatter supersession and
-  // reports both the annotated ruling and the partial line.
+  // The edge is still declared, and nothing renders it as a note beside the ruling or as
+  // a per-ruling line in the record's own output (`ADR-309`).
+  assert.doesNotMatch(adr1.summary.ruled[1], /\(superseded by/);
   const why1 = await runCli(['rules', 'why', 'ADR-001', '--root', root]);
   assert.equal(why1.code, 0, why1.stderr);
-  assert.match(why1.stdout, /ruling 2 superseded by ADR-002/);
-  assert.match(why1.stdout, /ruling 3 narrowed by ADR-002/);
-  assert.match(why1.stdout, /\(superseded by ADR-002\)/);
+  assert.match(why1.stdout, /Keep the second rule/);
+  assert.doesNotMatch(why1.stdout, /\(superseded by ADR-002\)/);
+  assert.doesNotMatch(why1.stdout, /^partial /m);
 
-  // `simt rules why ADR-002 --root <root>` shows what ADR-002 supersedes.
+  // `simt rules why ADR-002 --root <root>` still names the record it replaces.
   const why2 = await runCli(['rules', 'why', 'ADR-002', '--root', root]);
   assert.equal(why2.code, 0, why2.stderr);
-  assert.match(why2.stdout, /supersedes\s+ADR-001 ruling 2 \(superseded\); ADR-001 ruling 3 \(narrowed\)/);
+  assert.match(why2.stdout, /supersedes\s+ADR-001/);
+  assert.doesNotMatch(why2.stdout, /ruling 2 \(superseded\)/);
 
   // `affectsTokens` and `simt why src/engine.mjs` read `simt-affects:` frontmatter first.
   assert.deepEqual(affectsTokens(generatedText), ['src/engine.mjs']);

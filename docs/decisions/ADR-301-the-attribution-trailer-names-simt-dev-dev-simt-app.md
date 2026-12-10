@@ -5,7 +5,7 @@ simt-supersedes: [{ adr: "ADR-230", ruling: 2, kind: "superseded" }]
 
 # ADR-301 — The attribution trailer names SIMT Dev <dev@simt.app>
 
-Status: accepted · 2026-12-08 · supersedes ADR-230 ruling 2
+Status: accepted · 2026-12-08
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-059 — The version a repository runs is the one it pinned, and the gate refuses otherwise
 
-Status: **accepted** · 2026-10-12 · affects all repos · ruling 3 superseded by ADR-098: a repository without npm installs the single-file binary, and its remedy names that file
+Status: **accepted** · 2026-10-12 · affects all repos
 
 ## Context
 

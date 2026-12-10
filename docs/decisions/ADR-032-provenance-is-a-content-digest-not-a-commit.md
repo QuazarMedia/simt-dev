@@ -1,6 +1,6 @@
 # ADR-032 — provenance is a digest of the content that leaves this package, not a commit id
 
-Status: accepted · 2026-10-08 · ruling 1 narrowed by ADR-054
+Status: accepted · 2026-10-08
 **Affects:** `src/projection/rules.mjs`, `src/projection/markers.mjs`, `test/upgrade.test.mjs`,
 `test/install.test.mjs`, `test/project.test.mjs`. **Implements:** proposal P1 in
 `docs/reviews/archive/0002-full-review-adoption-and-public-release.md` §10. **Relates to:**

@@ -1,6 +1,6 @@
 # ADR-053 — The Node floor is 22.20.0
 
-Status: **accepted** · 2026-10-10 · ruling 1 superseded by ADR-271
+Status: **accepted** · 2026-10-10
 **Affects:** `package.json`, `src/ci/workflow.mjs`, `src/resolve/resolve.mjs`.
 
 ## Context

@@ -4,7 +4,7 @@ simt-supersedes: []
 ---
 # ADR-290 — Mode-isolated v4/v5 training, margin-preserving fusion, directed HyperCodeWalk, and recency-recalibrated CORD
 
-Status: accepted · 2026-12-02 · ruling 4 superseded by [ADR-294](ADR-294-require-causal-learning-evidence-for-retrieval-confidence.md)
+Status: accepted · 2026-12-02
 
 ## Context
 

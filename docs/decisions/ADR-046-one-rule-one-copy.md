@@ -1,6 +1,6 @@
 # ADR-046 — One rule, one copy: a reader that reads AGENTS.md must not also get the file
 
-Status: **accepted** · 2026-10-08 · supersedes ADR-021 ruling 3 · settles P7's context-budget question
+Status: **accepted** · 2026-10-08 · settles P7's context-budget question
 
 ## Context
 

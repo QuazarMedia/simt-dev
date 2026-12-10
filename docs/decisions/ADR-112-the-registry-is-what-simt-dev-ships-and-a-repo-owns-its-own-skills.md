@@ -5,7 +5,7 @@ simt-supersedes: [{ adr: "ADR-009", ruling: 4 }]
 
 # ADR-112 — the registry is what simt-dev ships, and a repo owns its own skills
 
-Status: **accepted** · 2026-10-31 · filed as S4 (plan 0005) · supersedes ADR-009 ruling 4
+Status: **accepted** · 2026-10-31 · filed as S4 (plan 0005)
 
 ## Context
 

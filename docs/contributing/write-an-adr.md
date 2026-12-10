@@ -16,14 +16,13 @@ simt decide lint          # the structure a supersession needs
 3. **Context, Rulings, Consequences, Rejected.** The rulings are numbered, because later
    records supersede *rulings*, not documents. Rejected alternatives earn their place by
    recording the option that looked right and was not.
-4. **Supersede in two places.** Write the new record, and edit the superseded one's status to
-   say which ruling moved and to where. `simt decide lint` reads both; a claim only the newer
-   record makes is a claim the parser cannot find. After the colon, state the rule that
-   replaced it, so a reader does not have to open a second record to learn what holds now.
-   A claim must name the record, and a shipped record may name only a record the package
-   ships: `docs/dev-decisions/` is not in the tarball, so a status that cites it is a claim a
-   consumer cannot resolve. A test fails the gate on either defect (`ADR-307`); move the
-   cited record to `docs/decisions/` or drop the claim.
+4. **Declare the move in `simt-supersedes`, and say nothing about it in the status.** The
+   edge names the record, the ruling and the kind, and it is the only record of a
+   ruling-level move (`ADR-309`). A status line states acceptance, the date and the fields
+   an author needs; it carries no "ruling N superseded by" sentence. `simt decide lint`
+   reads the edge, so a move the edge does not declare is a move nothing sees.
+   When the whole record is replaced, delete it: a record kept as a loser is a record a
+   reader can mistake for policy (`ADR-305`).
 5. **Regenerate the index.** `simt rules decisions --yes` rewrites `docs/decisions-index.md`;
    a test fails when it is stale. `simt rules why ADR-NNN` prints a record, including whether
    it is still in force.

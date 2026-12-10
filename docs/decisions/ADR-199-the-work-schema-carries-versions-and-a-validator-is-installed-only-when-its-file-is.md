@@ -1,10 +1,10 @@
 ---
 simt-affects: ["src/work/config.mjs", "src/work/effective.mjs", "src/work/capabilities.mjs", "src/work/facets.mjs", "src/work/artifacts.mjs", "src/manifest/schema.mjs", "src/commands/work.mjs", "test/work-config.test.mjs", "test/work-artifacts.test.mjs", "test/work-capabilities.test.mjs", "test/work-facets.test.mjs"]
-simt-supersedes: [{ adr: "ADR-144", ruling: 1, source: "simt", digest: "sha256:13b343bead761f99cdac94fe83fd9e5628e756a10b8810dfcc368693d5145d21" }]
+simt-supersedes: [{ adr: "ADR-144", ruling: 1, source: "simt", digest: "sha256:9afc5741670fc0c1665f96f2be302031360f9bbd82e8de72d9ed327ecad010a8" }]
 ---
 # ADR-199 — the work schema carries versions, and a validator is installed only when its file is
 
-Status: accepted · 2026-11-19 · supersedes simt:ADR-144 ruling 1
+Status: accepted · 2026-11-19
 
 ## Context
 

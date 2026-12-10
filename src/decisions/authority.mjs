@@ -272,14 +272,19 @@ export function resolveDecisionAuthority(catalog) {
     }
     for (const entry of record.partial) {
       if (!entry.by) {
+        // A shipped record states that a ruling moved and names nothing when the winner is a
+        // record the package does not ship (ADR-306); that is the whole claim a consumer can
+        // use, so it is not a conflict. A repository record that names nothing is a gap in
+        // its own corpus, and only that one is reported.
+        if (source?.kind === 'package') continue;
         report(
           'decision-authority-missing-target',
           `${record.key} names a ruling supersession without identifying the replacing record`,
           [record.key],
           {
-            blocking: source?.kind !== 'package',
+            blocking: true,
             withhold: true,
-            invalidateOrigin: source?.kind !== 'package' ? record.key : null,
+            invalidateOrigin: record.key,
             source: record.source,
             path: record.path,
             remedy: 'Name the replacing decision explicitly in the status line.',
@@ -433,14 +438,15 @@ export function resolveDecisionAuthority(catalog) {
     for (const entry of record.partial) {
       const from = entry.by ? boundTarget(record.source, entry.by) : null;
       if (!from) {
+        if (source?.kind === 'package') continue;
         report(
           'decision-authority-missing-target',
           `${record.key} names a ruling supersession without identifying the replacing record`,
           [record.key],
           {
-            blocking: source?.kind !== 'package',
+            blocking: true,
             withhold: true,
-            invalidateOrigin: source?.kind !== 'package' ? record.key : null,
+            invalidateOrigin: record.key,
             source: record.source,
             path: record.path,
             remedy: 'Name the replacing decision explicitly in the status line.',

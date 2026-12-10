@@ -150,10 +150,11 @@ test('every partial supersession in the corpus is found, with its kind and its r
   // ADR-082 joined when ADR-128 landed: its status line now states that ruling 1
   // is superseded, and the parser reads the claim there.
   //
-  // Six shipped records are absent on purpose: ADR-059, ADR-091, ADR-094, ADR-108,
-  // ADR-117 and ADR-144 each state that a ruling was changed, and the record that changed
-  // it now lives in the dev source, so the status line names no target and the parser
-  // finds no claim to read. That is a gap in the shipped text, not in this test.
+  // Five shipped records state the move and name no record: ADR-059, ADR-091, ADR-094,
+  // ADR-108 and ADR-144 were changed by records the package does not ship, so their
+  // status lines carry the replacement rule and no id (ADR-306). They are listed here
+  // because a claim with no target is still a claim, and a parser that dropped it would
+  // print a superseded ruling as in force.
   assert.deepEqual(shapes, [
     'ADR-009',
     'ADR-014',
@@ -170,6 +171,9 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // superseded, and the parser reads the claim on the changed record.
     'ADR-053',
     'ADR-058',
+    // ADR-059's ruling 3 names no record: the channel that replaced its install does not
+    // ship, so the status line states the replacement and stops there (ADR-306).
+    'ADR-059',
     'ADR-073',
     'ADR-077',
     'ADR-081',
@@ -181,14 +185,18 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // record is where the parser reads the claim, so the corpus lists it there.
     'ADR-089',
     'ADR-090',
+    'ADR-091',
     'ADR-093',
+    'ADR-094',
     'ADR-096',
     'ADR-097',
     'ADR-098',
     'ADR-099',
+    'ADR-108',
     // ADR-120 joined when ADR-197 landed: its status line states that ruling 1's evidence
     // matching is superseded, which is the claim the parser reads on the changed record.
     'ADR-120',
+    'ADR-144',
     // ADR-187 joined when ADR-212 landed: its status line states that ruling 5's
     // no-socket guarantee is narrowed for the explicitly invoked studio, which is the
     // claim the parser reads on the changed record.

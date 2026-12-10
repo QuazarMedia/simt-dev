@@ -5,7 +5,7 @@ simt-supersedes: []
 
 # ADR-108 — an adoption builds the index, and a command that reads it refreshes it on read
 
-Status: **accepted** · 2026-10-30 · ruling 2 superseded
+Status: **accepted** · 2026-10-30 · ruling 2 superseded: a read merges working-tree edits over the staged graph and re-reads missing evidence from git, and `simt index` refreshes the stored cache
 
 ## Context
 

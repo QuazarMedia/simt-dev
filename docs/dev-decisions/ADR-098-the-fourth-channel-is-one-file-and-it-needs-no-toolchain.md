@@ -1,6 +1,6 @@
 ---
 simt-affects: ["scripts/build-sea.mjs", "src/distribute/release.mjs", "src/locate.mjs", "src/package-version.mjs", "src/hooks/shim.mjs", "src/ci/workflow.mjs", ".github/workflows/publish.yml", ".github/workflows/publish-channels.yml", "Formula/simt-dev.rb", "scripts/release-formula.mjs", "scripts/publish-local.mjs", ".gitignore", "test/binary.test.mjs", "test/ci.test.mjs", "test/packaging.test.mjs"]
-simt-supersedes: [{ adr: "ADR-058", ruling: 5 }, { adr: "ADR-058", ruling: 7, kind: "narrowed" }, { adr: "ADR-059", ruling: 3, source: "simt", digest: "sha256:2bfcf745c9b44657e600d12a8e60ec4238adf30c7f8d0ce8e3038c974708bba9" }, { adr: "ADR-097", ruling: 3, kind: "narrowed" }]
+simt-supersedes: [{ adr: "ADR-058", ruling: 5 }, { adr: "ADR-058", ruling: 7, kind: "narrowed" }, { adr: "ADR-059", ruling: 3, source: "simt", digest: "sha256:06c85b03ef949a836453eddaaf1d9c0ff85a384935498819b3ad2f8ecf361c39" }, { adr: "ADR-097", ruling: 3, kind: "narrowed" }]
 ---
 
 # ADR-098 — The fourth channel is one file, and it needs no toolchain

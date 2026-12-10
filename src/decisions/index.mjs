@@ -149,6 +149,15 @@ export function proseSupersessionClaims(status) {
     `\\b(?:one ruling|rulings?\\s+(\\d+(?:\\s*(?:,|and)\\s*\\d+)*))\\s+(superseded|narrowed|withdrawn)\\s+by\\s+${source}(ADR-\\d{3,}|the same record)\\b`,
     'gi',
   );
+  // A shipped record may state that a ruling moved without naming the record that moved it,
+  // because the winner can be one the package does not ship and an id a reader cannot
+  // resolve is the same defect as a sentence with no object (ADR-306). The claim is still
+  // about currency, so it is carried with `by: null` rather than dropped: dropping it would
+  // print a superseded ruling as in force, which is what ADR-049 exists to prevent.
+  const passiveUntargeted = new RegExp(
+    `\\brulings?\\s+(\\d+(?:\\s*(?:,|and)\\s*\\d+)*)\\s+(?:is\\s+|are\\s+)?(superseded|narrowed|withdrawn)\\b(?!\\s+by\\s)`,
+    'gi',
+  );
   const activeAfter = new RegExp(
     `\\b(supersedes?|narrows|narrowed|withdraws|withdrawn)\\s+${source}(ADR-\\d{3,})\\s+rulings?\\s+(\\d+(?:\\s*(?:,|and)\\s*\\d+)*)\\b`,
     'gi',
@@ -170,6 +179,12 @@ export function proseSupersessionClaims(status) {
     const rulings = list ? list.split(/\D+/).filter(Boolean).map(Number) : [null];
     for (const ruling of rulings) {
       claims.push({ direction: 'passive', adr: named?.adr ?? null, source: named?.source ?? null, ruling, kind: kind.toLowerCase(), raw });
+    }
+  }
+  for (const match of clean.matchAll(passiveUntargeted)) {
+    const [raw, list, kind] = match;
+    for (const ruling of list.split(/\D+/).filter(Boolean).map(Number)) {
+      claims.push({ direction: 'passive', adr: null, source: null, ruling, kind: kind.toLowerCase(), raw });
     }
   }
   for (const match of clean.matchAll(activeAfter)) {
@@ -332,6 +347,10 @@ export async function loadDecisions({ all = false, dir = DECISIONS_DIR } = {}) {
         target.supersededBy = decision.id;
         target.accepted = false;
       } else if (!target.partial.some((partial) => partial.ruling === entry.ruling && partial.by === decision.id)) {
+        // The status may state the move without naming a record it cannot ship (ADR-306).
+        // When a claim in this corpus does name the record, that is the claim to print.
+        const unnamed = target.partial.find((partial) => partial.ruling === entry.ruling && partial.by === null);
+        if (unnamed) target.partial.splice(target.partial.indexOf(unnamed), 1);
         target.partial.unshift({
           ruling: entry.ruling,
           kind: entry.kind ?? 'superseded',

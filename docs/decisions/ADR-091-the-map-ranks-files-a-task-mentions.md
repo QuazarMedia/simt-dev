@@ -1,6 +1,6 @@
 # ADR-091 — The map ranks the files a task mentions, and the files next to them
 
-Status: **accepted** · 2026-10-18 · filed as R22 (plan 0003) · measurement updated and ruling 1 narrowed by later records
+Status: **accepted** · 2026-10-18 · filed as R22 (plan 0003) · ruling 1 narrowed: the order below is one channel of the default ranking, which adds commit, concept and directional signals, and `simt map --retrieval` selects another mode
 
 **Affects:** `src/index/map.mjs`, `src/commands/map.mjs`, `src/commands/bench.mjs`,
 `test/map.test.mjs`
@@ -49,8 +49,10 @@ denominator.
 comparison against the mined patches is a property of this checkout's index
 and of the vault on this machine. A checkout with no index, or no vault,
 reports the figure as unmeasured. On the 20 mined tasks available here, mean
-recall@10 is 55.6% of gold files. The bar is 60%, and this ranking does not
-meet it.
+recall@10 is 62.1% of gold files at `3976c0eb`, the commit that shipped this
+ranking, and the bar is 60%. A figure names the tree it measured: on the same
+365-file set, later code measures 58.0%, below the bar. 55.6% is the
+PageRank-only figure before the hybrid ranking replaced it.
 
 ## Rejected
 

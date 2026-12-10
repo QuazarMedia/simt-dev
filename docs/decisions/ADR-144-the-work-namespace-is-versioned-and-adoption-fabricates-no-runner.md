@@ -4,7 +4,7 @@ simt-supersedes: []
 ---
 # ADR-144 — the work namespace is versioned, and adoption fabricates no runner
 
-Status: accepted · 2026-11-02 · ruling 1 is superseded
+Status: accepted · 2026-11-02 · ruling 1 superseded: `work` carries a set of versions, and a field names the version that carries it, so a version-2 field under version 1 is refused at its own path with the version bump as the remedy
 
 ## Context
 

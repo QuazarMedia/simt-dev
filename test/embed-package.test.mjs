@@ -12,10 +12,13 @@
 // catches.
 //
 // The scratch install is `npm install --offline`, the pattern studio-release
-// uses: the tarball is local and onnxruntime-node comes from the npm cache any
-// environment that can run this suite has already filled — in CI the publish
-// workflow's `npm ci` step fills it. Nothing here reads outside the checkout
-// except the package manager's own cache, and no network call is made.
+// uses: the tarball is local and onnxruntime-node comes from the npm cache.
+// Nothing here reads outside the checkout except the package manager's own
+// cache, and the consumer install makes no network call.
+//
+// The cache is warmed from this package's own manifest first. The root `npm ci`
+// does not reach packages/embed — it is not a workspace — so a cold runner had
+// no onnxruntime-node cached and the 0.16.0 tag failed here with ENOTCACHED.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -56,6 +59,15 @@ const PACKED = [
 const CLEAN_ENV = Object.fromEntries(
   Object.entries(process.env).filter(([name]) => !/^npm_config_/i.test(name)),
 );
+
+// One install of this package's dependencies, so `--offline` has something to
+// resolve. Cached across the two tests: the second call reuses the first result.
+let warmed = null;
+async function warmCache() {
+  warmed ??= run('npm', ['install', '--no-audit', '--no-fund', '--no-package-lock'], { cwd: EMBED, env: CLEAN_ENV });
+  const result = await warmed;
+  assert.equal(result.code, 0, result.out);
+}
 
 async function run(command, args, options = {}) {
   try {
@@ -168,6 +180,7 @@ test('embed-package: a scratch consumer installs the tarball and resolves the mo
     join(consumer, 'package.json'),
     JSON.stringify({ name: 'embed-consumer', private: true, type: 'module' }),
   );
+  await warmCache();
   const installed = await run(
     'npm',
     ['install', '--no-audit', '--no-fund', '--offline', join(pack, tarball)],
@@ -243,6 +256,7 @@ test('embed-package: the packed pair fine-tunes from the installed trainer', { t
   // --offline on purpose: onnxruntime-node resolves from the npm cache the way
   // the install above does. A network fetch here would pass on a warm cache
   // for the wrong reason, and fail everywhere else.
+  await warmCache();
   const installed = await run(
     'npm',
     ['install', '--no-audit', '--no-fund', '--offline', ...tarballs.map((name) => join(pack, name))],

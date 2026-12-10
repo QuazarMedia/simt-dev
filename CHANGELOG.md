@@ -6,6 +6,10 @@ All notable changes to this package are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The embed package test warms the npm cache from `packages/embed` before its `--offline` installs. The root `npm ci` does not reach that package, so a cold runner had no `onnxruntime-node` cached and the 0.16.0 tag failed with `ENOTCACHED`.
+
 ### Changed
 
 - A status line states no ruling claim (`ADR-309`): the 29 status clauses that named a ruling are gone, `simt-supersedes` is the only record of a ruling-level move, and `simt rules why` no longer appends `(superseded by ADR-NNN)` to a ruling or prints a `partial` line. The per-ruling edge and the authority computation are unchanged; seven digest pins were re-pinned because the records those edges target changed.

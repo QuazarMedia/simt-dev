@@ -554,6 +554,24 @@ export function resolveDecisionAuthority(catalog) {
       continue;
     }
     const target = targets[0];
+    // The package is the baseline a repository decides against; a package record that
+    // replaced a repository's own ruling would let an upgrade silently reverse it.
+    if (sourceById.get(from.source)?.kind === 'package' && sourceById.get(target.source)?.kind === 'repository') {
+      edge.valid = false;
+      edge.reason = 'package-over-repository';
+      report(
+        'decision-authority-package-over-repository',
+        `${edge.from} is a package decision and cannot ${edge.kind} the repository decision ${edge.target}`,
+        [edge.from, edge.target],
+        {
+          source: from.source,
+          path: from.path,
+          remedy: 'Withdraw the edge; only a repository decision may supersede a package decision, never the reverse.',
+          invalidateOrigin: edge.from,
+        },
+      );
+      continue;
+    }
     if (edge.from.split(':', 1)[0] !== edge.target.split(':', 1)[0] && !edge.digest) {
       edge.valid = false;
       edge.reason = 'missing-pin';

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { loadDecisionAuthority, lintDecisionAuthority } from '../src/decisions/authority.mjs';
+import { loadDecisionAuthority, lintDecisionAuthority, resolveDecisionAuthority } from '../src/decisions/authority.mjs';
 import { loadDecisionCatalog } from '../src/decisions/catalog.mjs';
 import { rulesWhyFacts, whyCommand as rulesWhyCommand } from '../src/commands/rules.mjs';
 import { capture } from './fixture.mjs';
@@ -526,4 +526,23 @@ test('bullet rulings have implicit numbers for ruling-level authority', async (t
   const authority = await loadDecisionAuthority(root);
   assert.deepEqual(record(authority, 'repo:ADR-001').rulings.map((ruling) => ruling.status), ['effective', 'superseded']);
   assert.equal(repositoryConflicts(authority).length, 0);
+});
+
+test('a package decision can never supersede a repository decision', async (t) => {
+  const root = await fixture(t, {
+    'ADR-001-repository-ruling.md': document('ADR-001', 'Repository ruling'),
+  });
+  const catalog = await loadDecisionCatalog(root, { all: true });
+  const repository = catalog.records.find((item) => item.key === 'repo:ADR-001');
+  const baseline = catalog.records.find((item) => item.key === 'simt:ADR-147');
+  baseline.frontmatter = {
+    ...baseline.frontmatter,
+    supersedes: [{ adr: 'ADR-001', source: 'repo', kind: 'superseded', digest: repository.digest }],
+  };
+  const authority = resolveDecisionAuthority(catalog);
+  assert.ok(hasFinding(authority, 'decision-authority-package-over-repository', 'simt:ADR-147', 'repo:ADR-001'));
+  assert.equal(record(authority, 'repo:ADR-001').effective, true);
+  assert.equal(authority.findings.some((finding) => (
+    finding.code === 'decision-authority-package-over-repository' && finding.blocking
+  )), true);
 });

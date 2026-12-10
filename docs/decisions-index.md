@@ -220,3 +220,4 @@ in [architecture/history.md](architecture/history.md).
 | [307](decisions/ADR-307-a-shipped-ruling-winner-ships-so-every-shipped-claim-resolves.md) | A shipped ruling's winner ships, so every shipped claim resolves | accepted · 2026-12-10 |
 | [309](decisions/ADR-309-a-status-line-states-no-ruling-claim.md) | A status line states no ruling claim | accepted · 2026-12-10 · affects simt-supersedes, rules why, every decision record |
 | [310](decisions/ADR-310-a-package-decision-never-supersedes-a-repository-decision.md) | a package decision never supersedes a repository decision | accepted · 2026-12-10 |
+| [311](decisions/ADR-311-a-gate-run-is-recorded-by-the-command-that-ran-it.md) | a gate run is recorded by the command that ran it | accepted · 2026-12-10 |

@@ -8,8 +8,9 @@
 // branch with no remote history, a manual run with no upstream - fails closed to the full
 // suite with the reason it runs.
 
-import { gateConfigDigest, readLedgerTail, recordRun } from '../ledger/index.mjs';
+import { gateConfigDigest, readLedgerTail } from '../ledger/index.mjs';
 import { noteEvent } from '../state/events.mjs';
+import { FOCUSED_KIND, recordFocusedRun } from '../testing/focused-ledger.mjs';
 import { runFocused } from '../testing/focused-run.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { tail } from '../util/text.mjs';
@@ -174,7 +175,7 @@ export async function focusedGate({
     kind: 'gate.started',
     tree: treeSnapshot?.worktreeTree ?? null,
     subject: cmdHint,
-    data: { gate: name, kind: 'test-focused', ...(phase !== null ? { phase } : {}), gateConfigDigest: configDigest },
+    data: { gate: name, kind: FOCUSED_KIND, ...(phase !== null ? { phase } : {}), gateConfigDigest: configDigest },
   });
   let hunks = null;
   if (precise && Array.isArray(pushRanges) && pushRanges.length === 1) {
@@ -187,29 +188,16 @@ export async function focusedGate({
     // The full suite runs in its place; the run below says what the gate did.
   }
   if (focused === null || focused.selected.length === 0) return null;
-  const passed = focused.code === 0 && focused.unproven.length === 0;
-  const exitCode = passed ? 0 : focused.code === 0 ? 1 : focused.code;
-  const failedTests = passed ? [] : [...new Set(focused.runs.flatMap((run) => run.failed ?? []))];
-  try {
-    await recordRun(ledgerRoot, {
-      cmd: focused.runs.map((run) => run.command).join(' | '),
-      exit: exitCode,
-      ms: Date.now() - started,
-      output: focused.output,
-      gate: name,
-      kind: 'test-focused',
-      ...(failedTests.length > 0 ? { failedTests } : {}),
-      subject: root,
-      revision: subjectRevision,
-      toolchain,
-      outcome: passed ? 'passed' : 'failed',
-      ...(treeSnapshot ? { worktreeTree: treeSnapshot.worktreeTree, indexTree: treeSnapshot.indexTree } : {}),
-      ...(phase !== null ? { phase } : {}),
-      gateConfigDigest: configDigest,
-    });
-  } catch {
-    // Recorded by absence: the next evidence read for this tree has no line.
-  }
+  const { passed, exit: exitCode } = await recordFocusedRun(ledgerRoot, focused, {
+    gate: name,
+    ms: Date.now() - started,
+    gateConfigDigest: configDigest,
+    subject: root,
+    revision: subjectRevision,
+    toolchain,
+    treeSnapshot,
+    phase,
+  });
   const modeNote = focused.selection?.mode === 'precise' ? ' (precise)' : '';
   return {
     name,

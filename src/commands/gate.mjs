@@ -8,12 +8,15 @@
 
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
 import { EXIT, emit, emitJson, fail, isJson, present } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { runnerSpecProblem, reportPathProblem } from '../testing/contract.mjs';
+import { recordFocusedRun } from '../testing/focused-ledger.mjs';
 import { executeFocused, FocusedRunError, focusedRunTimeoutMs } from '../testing/focused-run.mjs';
+import { gateConfigDigest } from '../ledger/index.mjs';
+import { toolchainIdentity } from '../util/gates.mjs';
 import { loadManifest } from '../manifest/schema.mjs';
 import { coverage, preciseCoverage } from '../index/coverage.mjs';
 import { readGateGraph } from '../index/gate.mjs';
@@ -33,7 +36,7 @@ export async function gateCommand(args, flags) {
     : flags.strict === true ? 'strict mode requires full file reach' : null;
   const listed = await tracked(root);
   if (listed.error) return listed.error;
-  let changed = args.filter(Boolean);
+  let changed = args.filter(Boolean).map((path) => repoRelative(root, path));
   let renames = [];
   let deleted = [];
   if (flags.changed === true) {
@@ -73,7 +76,8 @@ export async function gateCommand(args, flags) {
   // point of it: it still selects the tests that imported it. Existence is only
   // required of a path the caller typed.
   const gone = new Set([...deleted, ...renames.map((rename) => rename.from)]);
-  const unknown = changed.filter((p) => !listed.files.includes(p) && !gone.has(p) && !existsSync(join(root, p)));
+  const known = new Set(listed.files);
+  const unknown = changed.filter((p) => !known.has(p) && !gone.has(p) && !existsSync(join(root, p)));
   if (unknown.length > 0) {
     return fail(
       `no such file: ${unknown.join(', ')}`,
@@ -81,7 +85,7 @@ export async function gateCommand(args, flags) {
       `pass a path git tracks, or ${CLI} gate --changed`,
     );
   }
-  const files = new Set(listed.files);
+  const files = new Set(known);
   for (const file of changed) files.add(file);
   // The repository's own declaration answers before the detection chain does, and an
   // invalid one is refused here rather than in the child: a runner that cannot be built
@@ -115,7 +119,7 @@ export async function gateCommand(args, flags) {
   // a tracked file (the Kotlin estate: thousands of specs, zero resolutions);
   // `verdict` says the empty set out loud instead of leaving `selected: []` to
   // be read as either safe or blind. `ok` stays as is until a versioned opt-in.
-  const unmatched = changed.filter((p) => !listed.files.includes(p));
+  const unmatched = changed.filter((p) => !known.has(p));
   const graph = graphState(edges, files, root);
   if (selected.length === 0) {
     // `--strict` is the opt-in versioned verdict (ADR-198): a code change with no reachable
@@ -169,11 +173,6 @@ function selectionText(selection) {
 }
 
 /**
- * `resolved` unless some language present in the edges has total edges but
- * zero reaching a tracked file. A language with no edges at all is not
- * evidence of anything - an unimported file needs no resolution.
- */
-/**
  * Whether a changed path is prose rather than code.
  *
  * A docs-only change legitimately selects no test, and strict mode must not fail the one
@@ -185,6 +184,11 @@ function isDocPath(file) {
   return /(^|\/)(docs?|decisions)\/|\.(md|mdx|txt|rst|adoc)$/i.test(file);
 }
 
+/**
+ * `resolved` unless some language present in the edges has total edges but
+ * zero reaching a tracked file. A language with no edges at all is not
+ * evidence of anything - an unimported file needs no resolution.
+ */
 function graphState(edges, files, root = null) {
   const byLang = new Map();
   for (const edge of edges) {
@@ -211,6 +215,7 @@ async function runSelected(
   // threshold runs the same loop over its own selection (ADR-002), so neither
   // caller re-implements runner detection, the bounded spawn, or report handling.
   let result;
+  const started = Date.now();
   try {
     result = await executeFocused(root, { selected, spec, timeoutMs: focusedRunTimeoutMs(), concurrency });
   } catch (error) {
@@ -219,6 +224,17 @@ async function runSelected(
     }
     throw error;
   }
+  // The run is evidence about this tree whoever started it, so it lands in the ledger the
+  // hooks read. A distinct digest keeps it from standing in for a push's own focused run:
+  // that one is keyed on the pushed files, this one on what the caller named.
+  await recordFocusedRun(root, result, {
+    gate: 'test-focused',
+    ms: Date.now() - started,
+    gateConfigDigest: gateConfigDigest({ source: 'gate', spec, files: selected }),
+    subject: root,
+    toolchain: toolchainIdentity(null),
+    phase: 'gate',
+  });
   let { code, runs, output, unproven } = result;
   const text = [...selectionText(selection), ...result.text];
   // `--strict` is the opt-in versioned verdict (ADR-198). The default stays compatible:
@@ -237,9 +253,7 @@ async function runSelected(
       text.push('', `strict  the runner never ran: ${unproven.join(', ')}`);
       code = code === 0 ? EXIT.FAIL : code;
     }
-    if (selected.length === 0 || unproven.length > 0) {
-      if (!docOnly) text.push('', 'strict  this change has no proven test selection');
-    }
+    if (unproven.length > 0 && !docOnly) text.push('', 'strict  this change has no proven test selection');
   }
   const raw = await writeRaw(root, output);
   if (raw) text.push('', `raw  ${raw}`);
@@ -281,6 +295,18 @@ async function writeRaw(root, body) {
   } catch {
     return '';
   }
+}
+
+/**
+ * A typed path as git names it: relative to the repository, with no `./` and no absolute
+ * prefix. Selection and the tracked-file check compare against git's spelling, so
+ * `./src/a.mjs` and `/abs/repo/src/a.mjs` named a file the gate then reported as missing.
+ * A path that leaves the repository is returned as typed, so the missing-file error names
+ * what the caller wrote.
+ */
+function repoRelative(root, path) {
+  const rel = relative(root, resolve(root, path));
+  return rel === '' || rel === '..' || rel.startsWith('../') ? path : rel;
 }
 
 async function tracked(root) {

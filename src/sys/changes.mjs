@@ -1,5 +1,9 @@
 import { git, gitPaths } from './git.mjs';
 import { cmp } from '../util/sort.mjs';
+import { LOCAL_DIR } from '../state.mjs';
+
+/** Machine-local state (the ledger, raw gate logs) is output of this tool, never a change to gate. */
+const isLocalState = (path) => path.startsWith(`${LOCAL_DIR}/`);
 
 /** Parse NUL-delimited name status so renames and filenames with whitespace survive. */
 export async function readChanges(root, { staged = false } = {}) {
@@ -22,7 +26,7 @@ export async function readChanges(root, { staged = false } = {}) {
   }
   if (!staged) {
     const untracked = await gitPaths(root, ['ls-files', '--others', '--exclude-standard'], { maxBuffer: 8 << 20 });
-    for (const path of untracked) files.add(path);
+    for (const path of untracked) if (!isLocalState(path)) files.add(path);
   }
   return { files: [...files].sort(), renames, deleted };
 }
@@ -64,7 +68,7 @@ export async function readChangeHunks(root, { staged = false, from = null, to = 
     }
   }
   for (const path of additions) {
-    if (!path.split('/').some((part) => /^\.env(?:\.|$)/u.test(part))) rows.set(path, { path, status: '?', hunks: [] });
+    if (!isLocalState(path) && !path.split('/').some((part) => /^\.env(?:\.|$)/u.test(part))) rows.set(path, { path, status: '?', hunks: [] });
   }
   return [...rows.values()].sort((a, b) => cmp(a.path, b.path));
 }

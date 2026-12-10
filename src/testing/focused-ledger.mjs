@@ -1,0 +1,71 @@
+// The ledger line a focused test run leaves behind.
+//
+// Two callers run a focused selection and owe the ledger a record of it: the pre-push
+// focused threshold and `simt gate`. They read the same `executeFocused` result and must
+// agree on what counts as a pass, or a run the hook calls green is one the command calls
+// red. The verdict and the line therefore live here, once (ADR-002).
+
+import { recordRun } from '../ledger/index.mjs';
+
+/** The ledger kind of a run that covered a selection, not the whole suite. A reader
+ *  that wants full-suite proof does not accept it (`hasTestEvidence`). */
+export const FOCUSED_KIND = 'test-focused';
+
+/**
+ * What a focused run proved.
+ *
+ * A zero exit is not enough: a runner that never mentioned a selected file passed nothing
+ * about it, and a cancelled or timed-out run proved nothing either way.
+ *
+ * @param {{code: number, cancelled?: boolean, runs: object[], unproven?: string[]}} result an `executeFocused` result
+ * @returns {{passed: boolean, exit: number, outcome: string, failedTests: string[]}}
+ */
+export function focusedVerdict(result) {
+  const cancelled = result.cancelled === true;
+  const timedOut = result.runs.some((run) => run.timedOut === true);
+  const passed = result.code === 0 && (result.unproven ?? []).length === 0 && !cancelled;
+  const outcome = cancelled ? 'cancelled' : timedOut ? 'timeout' : passed ? 'passed' : 'failed';
+  const exit = passed ? 0 : result.code === 0 ? 1 : result.code;
+  const failedTests = passed ? [] : [...new Set(result.runs.flatMap((run) => run.failed ?? []))];
+  return { passed, exit, outcome, failedTests };
+}
+
+/**
+ * Append the run to the ledger and return its verdict.
+ *
+ * Recording is best effort: a ledger that cannot be written leaves no line, which the next
+ * evidence read treats as no evidence, and must not change what the caller reports about
+ * the tests themselves. The verdict is returned either way for that reason.
+ *
+ * @param {string} ledgerRoot the repository whose ledger receives the line
+ * @param {{code: number, cancelled?: boolean, runs: object[], unproven?: string[], output: string}} result an `executeFocused` result
+ * @param {{gate: string, ms: number, gateConfigDigest: string, subject?: string|null, revision?: string|null,
+ *   toolchain?: object|null, treeSnapshot?: {worktreeTree: string|null, indexTree: string|null}|null,
+ *   phase?: string|null}} context who ran it, how long it took, and what the line is keyed on
+ * @returns {Promise<{passed: boolean, exit: number, outcome: string, failedTests: string[]}>}
+ */
+export async function recordFocusedRun(ledgerRoot, result, context) {
+  const verdict = focusedVerdict(result);
+  const { gate, ms, gateConfigDigest, subject = null, revision = null, toolchain = null, treeSnapshot = null, phase = null } = context;
+  try {
+    await recordRun(ledgerRoot, {
+      cmd: result.runs.map((run) => run.command).join(' | '),
+      exit: verdict.exit,
+      ms,
+      output: result.output,
+      gate,
+      kind: FOCUSED_KIND,
+      ...(verdict.failedTests.length > 0 ? { failedTests: verdict.failedTests } : {}),
+      ...(subject !== null ? { subject } : {}),
+      revision,
+      toolchain,
+      outcome: verdict.outcome,
+      ...(treeSnapshot ? { worktreeTree: treeSnapshot.worktreeTree, indexTree: treeSnapshot.indexTree } : {}),
+      ...(phase !== null ? { phase } : {}),
+      gateConfigDigest,
+    });
+  } catch {
+    // Recorded by absence.
+  }
+  return verdict;
+}

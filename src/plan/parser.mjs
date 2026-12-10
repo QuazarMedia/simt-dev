@@ -461,9 +461,103 @@ function findDocsByRef(docs, ref) {
   return hits;
 }
 
-function resolveDeps(doc, cell, docs, byKey, fmt) {
+const targetOf = (slice) => ({ id: slice.id, doc: slice.docName, path: slice.docPath, key: slice.key });
+
+/**
+ * The lookups a dependency cell is resolved against, built once per set of slices.
+ *
+ * `byKey` holds the first row of each `<document, id>`; `byId` groups those rows by id across
+ * documents, so "does this bare id name exactly one row anywhere" is a map read, not a scan
+ * of every slice per reference; `byDoc` keeps each document's rows in row order for ranges.
+ */
+export function indexSlices(slices) {
+  const byKey = new Map();
+  for (const slice of slices) {
+    const key = sliceKey(slice.docPath, slice.id);
+    if (!byKey.has(key)) byKey.set(key, slice);
+  }
+  const byId = new Map();
+  const byDoc = new Map();
+  for (const slice of byKey.values()) {
+    if (!byId.has(slice.id)) byId.set(slice.id, new Map());
+    byId.get(slice.id).set(slice.docPath, slice);
+    if (!byDoc.has(slice.docPath)) byDoc.set(slice.docPath, []);
+    byDoc.get(slice.docPath).push(slice);
+  }
+  return { byKey, byId, byDoc };
+}
+
+/**
+ * The one row a bare id names from `home`: the row of that id in `home` itself, or, when the
+ * caller did not name a document, the only row of that id in any document (ADR-279).
+ * Two documents holding the id is ambiguous and resolves to nothing, so the lint can say
+ * which documents compete instead of the linker picking one.
+ */
+function locate(id, home, index, anywhere) {
+  const own = index.byKey.get(sliceKey(home.path, id));
+  if (own) return own;
+  if (!anywhere) return null;
+  const hits = index.byId.get(id);
+  return hits?.size === 1 ? hits.values().next().value : null;
+}
+
+/** Ways a tracker writes "every row from here to there". `-` is last so `U02–U16` and `A-1–A-5` split at the dash that separates ids. */
+const RANGE_OPERATOR = /\s*(?:–|—|…|\.{2,3}|\bto\b|-)\s*/g;
+
+function rangeEnds(token, fmt) {
+  const ends = [];
+  for (const operator of token.matchAll(RANGE_OPERATOR)) {
+    const left = token.slice(0, operator.index).trim();
+    const right = token.slice(operator.index + operator[0].length).trim();
+    if (fmt.idRe.test(left) && fmt.idRe.test(right)) ends.push({ left, right });
+  }
+  return ends;
+}
+
+/**
+ * `U02–U16`: every row of that prefix between the two ids, in the document that holds them.
+ *
+ * The endpoints must exist, and a reversed or mixed-prefix range is refused rather than
+ * guessed at, but a gap between them is not an error: the range names the rows that are
+ * there. Returns null when the token is not shaped like a range at all.
+ */
+function expandRange(token, home, index, fmt, anywhere) {
+  const ends = rangeEnds(token, fmt);
+  for (const { left, right } of ends) {
+    const from = locate(left, home, index, anywhere);
+    if (!from) continue;
+    const to = index.byKey.get(sliceKey(from.docPath, right));
+    if (!to) return { targets: [], unknown: [right] };
+    if (from.prefix !== to.prefix || from.number > to.number) return { targets: [], unknown: [token] };
+    const members = index.byDoc.get(from.docPath)
+      .filter((slice) => slice.prefix === from.prefix && slice.number >= from.number && slice.number <= to.number);
+    return { targets: members.map(targetOf), unknown: [] };
+  }
+  return ends.length > 0 ? { targets: [], unknown: [ends[0].left] } : null;
+}
+
+function lookup(token, home, index, fmt, anywhere) {
+  const hit = locate(token, home, index, anywhere);
+  if (hit) return { targets: [targetOf(hit)], unknown: [] };
+  return expandRange(token, home, index, fmt, anywhere);
+}
+
+/**
+ * Resolve one Depends-on cell to the rows it names.
+ *
+ * Every consumer reads this: the linker (readiness), the lint (unknown and ambiguous
+ * dependencies) and `plan add` (refusing a dependency that names nothing), so a reference
+ * one accepts is a reference all three accept.
+ *
+ * @returns {{targets: object[], unknown: string[]}}
+ */
+export function resolveDependencies(fmt, doc, cell, docs, index) {
   const targets = [];
   const unknown = [];
+  const take = (found) => {
+    targets.push(...found.targets);
+    unknown.push(...found.unknown);
+  };
   for (const clause of splitDepClauses(fmt, cell)) {
     let scope = null;
     for (const token of clause) {
@@ -480,40 +574,44 @@ function resolveDeps(doc, cell, docs, byKey, fmt) {
         const wave = fmt.groupRe.exec(rest);
         if (wave) {
           const ids = wavesByLabel(target, wave[1]);
-          if (ids) pushWave(ids, target, byKey, targets, unknown);
+          if (ids) pushWave(ids, target, index.byKey, targets, unknown);
           else unknown.push(token);
-        } else if (byKey.has(sliceKey(target.path, rest))) {
-          targets.push({ id: rest, doc: target.name, path: target.path, key: `${target.name}:${rest}` });
-        } else {
-          unknown.push(rest);
+          continue;
         }
+        const found = lookup(rest, target, index, fmt, false);
+        if (found) take(found);
+        else unknown.push(rest);
         continue;
       }
       const wave = fmt.groupRe.exec(token);
       const home = scope ?? doc;
       if (wave) {
         const ids = wavesByLabel(home, wave[1]);
-        if (ids) pushWave(ids, home, byKey, targets, unknown);
+        if (ids) pushWave(ids, home, index.byKey, targets, unknown);
         else unknown.push(token);
         continue;
       }
-      if (byKey.has(sliceKey(home.path, token))) {
-        targets.push({ id: token, doc: home.name, path: home.path, key: `${home.name}:${token}` });
+      // A clause that named a document keeps to it; a bare id with no document named may
+      // live in any one document, provided it lives in only one.
+      const found = lookup(token, home, index, fmt, scope === null);
+      if (found) {
+        take(found);
       } else if (token.includes(':')) {
         const colon = token.indexOf(':');
         const docRef = token.slice(0, colon).trim();
         const sliceId = token.slice(colon + 1).trim();
         const matching = docRef && sliceId ? findDocsByRef(docs, docRef) : [];
-        if (matching.length === 1 && byKey.has(sliceKey(matching[0].path, sliceId))) {
+        const qualified = matching.length === 1 ? lookup(sliceId, matching[0], index, fmt, false) : null;
+        if (qualified) {
           scope = matching[0];
-          targets.push({ id: sliceId, doc: matching[0].name, path: matching[0].path, key: `${matching[0].name}:${sliceId}` });
+          take(qualified);
         } else {
           unknown.push(token);
         }
-      } else if (scope && byKey.has(sliceKey(doc.path, token))) {
-        targets.push({ id: token, doc: doc.name, path: doc.path, key: `${doc.name}:${token}` });
       } else {
-        unknown.push(token);
+        const own = scope ? lookup(token, doc, index, fmt, false) : null;
+        if (own) take(own);
+        else unknown.push(token);
       }
     }
   }
@@ -587,11 +685,12 @@ export function linkSlices(docs, fmt) {
     }
   }
   const diagnostics = [...duplicateMap.values()];
+  const index = indexSlices(slices);
   for (const slice of slices) {
-    const { targets, unknown } = resolveDeps(slice.doc, slice.dependsOn, docs, byKey, fmt);
+    const { targets, unknown } = resolveDependencies(fmt, slice.doc, slice.dependsOn, docs, index);
     slice.resolvedDeps = targets;
     slice.unknownDeps = unknown;
-    slice.depsComplete = unknown.length === 0 && targets.every((dep) => fmt.satisfies.has(byKey.get(sliceKey(dep.path, dep.id))?.state));
+    slice.depsComplete = unknown.length === 0 && targets.every((dep) => fmt.satisfies.has(index.byKey.get(sliceKey(dep.path, dep.id))?.state));
     slice.ready = !slice.duplicate && slice.state === fmt.ready && slice.depsComplete;
   }
   return { slices, diagnostics };

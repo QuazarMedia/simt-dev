@@ -14,10 +14,11 @@ import {
   docMatchRank,
   findColumn,
   hitsFor,
+  indexSlices,
   isSeparator,
   keysOf,
   parseDocument,
-  splitDepClauses,
+  resolveDependencies,
   splitRow,
 } from './parser.mjs';
 import { loadPlanState } from './state.mjs';
@@ -611,26 +612,23 @@ export async function planAdd(
   }
 
   if (depends && !force) {
-    for (const clause of splitDepClauses(format, depends)) {
-      for (const token of clause) {
-        if (format.groupRe.test(token)) continue;
-        const found = hitsFor(slices, token, token.includes(':') ? null : targetDoc.name, { includeArchived: true });
-        const cross = found.length > 0 ? found : hitsFor(slices, token, null, { includeArchived: true });
-        if (cross.length === 0) {
-          return {
-            root,
-            error: `unknown dependency "${token}"`,
-            remedy: `add "${token}" first, fix the dependency, or pass --force`,
-          };
-        }
-        if (cross.length > 1) {
-          return {
-            root,
-            error: `ambiguous dependency "${token}" matches ${cross.map((h) => h.docName).join(', ')}`,
-            remedy: `qualify as <doc>:${token} or pass --force`,
-          };
-        }
+    // The same resolver the linker reads, so a dependency `plan add` accepts is one `plan lint`
+    // accepts: a unique id in another document, a qualified id, a wave, a range.
+    const { unknown } = resolveDependencies(format, targetDoc, depends, docs, indexSlices(slices));
+    for (const token of unknown) {
+      const competing = hitsFor(slices, token, null, { includeArchived: true });
+      if (competing.length > 1) {
+        return {
+          root,
+          error: `ambiguous dependency "${token}" matches ${competing.map((h) => h.docName).join(', ')}`,
+          remedy: `qualify as <doc>:${token} or pass --force`,
+        };
       }
+      return {
+        root,
+        error: `unknown dependency "${token}"`,
+        remedy: `add "${token}" first, fix the dependency, or pass --force`,
+      };
     }
   }
 

@@ -5,11 +5,31 @@
 // agree on what counts as a pass, or a run the hook calls green is one the command calls
 // red. The verdict and the line therefore live here, once (ADR-002).
 
-import { recordRun } from '../ledger/index.mjs';
+import { emitGateStarted, recordRun } from '../ledger/index.mjs';
 
 /** The ledger kind of a run that covered a selection, not the whole suite. A reader
  *  that wants full-suite proof does not accept it (`hasTestEvidence`). */
 export const FOCUSED_KIND = 'test-focused';
+
+/**
+ * Announce a focused run before it executes, so a consumer tailing the event log sees the
+ * same started/finished pair the full-suite gate writes. The command is not known yet, so
+ * the subject names the selection.
+ *
+ * @param {string} ledgerRoot
+ * @param {{gate: string, files: string[], gateConfigDigest: string,
+ *   treeSnapshot?: {worktreeTree: string|null}|null, phase?: string|null}} run
+ */
+export async function startFocusedRun(ledgerRoot, { gate, files, gateConfigDigest, treeSnapshot = null, phase = null }) {
+  return emitGateStarted(ledgerRoot, {
+    tree: treeSnapshot?.worktreeTree ?? null,
+    cmd: `focused:${files.length} file(s)`,
+    gate,
+    kind: FOCUSED_KIND,
+    phase,
+    gateConfigDigest,
+  });
+}
 
 /**
  * What a focused run proved.

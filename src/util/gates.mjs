@@ -27,3 +27,35 @@ export function gateTimeoutMs(declared, name) {
   if (Number.isInteger(value) && value > 0) return value * 1000;
   return DEFAULT_GATE_TIMEOUT_SECONDS * 1000;
 }
+
+/**
+ * The gates whose ledger `kind` names what they check, not how they are dispatched.
+ * `coverage` is a test run with a bar on top: the suite ran, so it reads as `test`.
+ */
+const CATEGORY_BY_GATE = new Map([
+  ['test', 'test'],
+  ['coverage', 'test'],
+  ['lint', 'lint'],
+  ['format', 'format'],
+  ['typecheck', 'typecheck'],
+]);
+
+/**
+ * The `kind` a gate's ledger line and `gate.started` event carry.
+ *
+ * One function, because the hook dispatcher and the watch loop each write lines for the
+ * same gate and the pre-commit skip matches them by a digest that includes the kind: two
+ * spellings of one gate's kind meant a watch pass could never satisfy the hook that reads it.
+ *
+ * Only the unscoped gate names are categories. A scoped id (`test@go`) falls through to the
+ * dispatch kind (`command`) on purpose: `hasTestEvidence` accepts a passing `test` line from
+ * ANY gate identity, so labelling one scope `test` would let a green Go suite earn the push
+ * skip for a repository whose Node suite never ran.
+ *
+ * @param {string} name the gate id as declared
+ * @param {{kind?: string}|null|undefined} gate the resolved gate, when there is one
+ * @returns {string}
+ */
+export function gateRunKind(name, gate) {
+  return CATEGORY_BY_GATE.get(name) ?? gate?.kind ?? name;
+}

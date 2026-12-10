@@ -13,7 +13,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, present } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { runnerSpecProblem, reportPathProblem } from '../testing/contract.mjs';
-import { recordFocusedRun } from '../testing/focused-ledger.mjs';
+import { recordFocusedRun, startFocusedRun } from '../testing/focused-ledger.mjs';
 import { executeFocused, FocusedRunError, focusedRunTimeoutMs } from '../testing/focused-run.mjs';
 import { gateConfigDigest } from '../ledger/index.mjs';
 import { toolchainIdentity } from '../util/gates.mjs';
@@ -214,8 +214,17 @@ async function runSelected(
   // The execution half lives in the shared focused-run core: the pre-push focused
   // threshold runs the same loop over its own selection (ADR-002), so neither
   // caller re-implements runner detection, the bounded spawn, or report handling.
-  let result;
+  // Both halves of the run are keyed on one digest. It is not the digest a push computes
+  // from its pushed files: a hand-run selection must never stand in for the focused run a
+  // push owes for its own files.
+  const ledger = {
+    gate: 'test-focused',
+    gateConfigDigest: gateConfigDigest({ source: 'gate', spec, files: selected }),
+    phase: 'gate',
+  };
+  await startFocusedRun(root, { ...ledger, files: selected });
   const started = Date.now();
+  let result;
   try {
     result = await executeFocused(root, { selected, spec, timeoutMs: focusedRunTimeoutMs(), concurrency });
   } catch (error) {
@@ -224,16 +233,11 @@ async function runSelected(
     }
     throw error;
   }
-  // The run is evidence about this tree whoever started it, so it lands in the ledger the
-  // hooks read. A distinct digest keeps it from standing in for a push's own focused run:
-  // that one is keyed on the pushed files, this one on what the caller named.
   await recordFocusedRun(root, result, {
-    gate: 'test-focused',
+    ...ledger,
     ms: Date.now() - started,
-    gateConfigDigest: gateConfigDigest({ source: 'gate', spec, files: selected }),
     subject: root,
     toolchain: toolchainIdentity(null),
-    phase: 'gate',
   });
   let { code, runs, output, unproven } = result;
   const text = [...selectionText(selection), ...result.text];

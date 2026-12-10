@@ -14,6 +14,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 
 import { gateCommand } from '../src/commands/gate.mjs';
+import { readEvents } from '../src/state/events.mjs';
 import { hasFocusedTestEvidence, hasTestEvidence, readLedger } from '../src/ledger/index.mjs';
 import { focusedVerdict } from '../src/testing/focused-ledger.mjs';
 import { capture } from './fixture.mjs';
@@ -56,6 +57,17 @@ test('a passing gate run is recorded as a focused test line, not as full-suite p
     assert.match(line.cmd, /node/);
     assert.match(line.gateConfigDigest, /^sha256-/);
     assert.equal(line.failedTests, undefined);
+
+    // The event log carries the same started/finished pair the full-suite gate writes,
+    // both keyed on the digest the ledger line holds.
+    const { events } = await readEvents(root);
+    const started = events.filter((event) => event.kind === 'gate.started');
+    const finished = events.filter((event) => event.kind === 'gate.finished');
+    assert.equal(started.length, 1);
+    assert.equal(finished.length, 1);
+    assert.equal(started[0].data.kind, 'test-focused');
+    assert.equal(started[0].data.phase, 'gate');
+    assert.equal(started[0].data.gateConfigDigest, line.gateConfigDigest);
 
     // Partial proof stays partial: it neither satisfies a full-suite question nor a push's
     // own focused digest, which is keyed on the pushed files.

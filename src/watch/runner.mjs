@@ -23,7 +23,7 @@ import { createTreeSnapshotter, gateConfigDigest, recordRun } from '../ledger/in
 import { readManifest } from '../projection/manifest.mjs';
 import { appendEvent } from '../state/events.mjs';
 import { FocusedRunError, focusedRunTimeoutMs, runFocused } from '../testing/focused-run.mjs';
-import { gateTimeoutMs, toolchainIdentity } from '../util/gates.mjs';
+import { gateRunKind, gateTimeoutMs, toolchainIdentity } from '../util/gates.mjs';
 import { createWatcher } from './fs-watch.mjs';
 import { extractFileDiagnostics, writeDiagnostics } from './diagnostics.mjs';
 import { WATCH_PID_FILE, readWatchPid, stopWatchDaemon, writeWatchPid } from './pid.mjs';
@@ -46,13 +46,6 @@ async function readPkgAndRunner(root) {
     packageManager: typeof pkg?.packageManager === 'string' ? pkg.packageManager : null,
   }).id;
   return { pkg, runner };
-}
-
-function gateKind(name, gate) {
-  if (name === 'test' || name === 'coverage') return 'test';
-  if (name === 'lint') return 'lint';
-  if (name === 'format') return 'format';
-  return gate?.kind ?? name;
 }
 
 async function refreshIndexIfStale(root, manifest) {
@@ -166,7 +159,7 @@ export async function startWatchRunner({
         : gateTimeoutMs(freshManifest?.gates?.timeouts, gateName);
       const cmd = typeof resolution.command === 'string' ? resolution.command : (resolution.argv ?? []).join(' ');
       if (!cmd) continue;
-      const kind = gateKind(gateName, gate);
+      const kind = gateRunKind(gateName, gate);
       const gateStarted = Date.now();
       const outcome = await runGate(resolution, cwd, timeoutMs, { signal });
       const elapsed = Date.now() - gateStarted;

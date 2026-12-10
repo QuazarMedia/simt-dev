@@ -9,8 +9,7 @@
 // suite with the reason it runs.
 
 import { gateConfigDigest, readLedgerTail } from '../ledger/index.mjs';
-import { noteEvent } from '../state/events.mjs';
-import { FOCUSED_KIND, recordFocusedRun } from '../testing/focused-ledger.mjs';
+import { recordFocusedRun, startFocusedRun } from '../testing/focused-ledger.mjs';
 import { runFocused } from '../testing/focused-run.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { tail } from '../util/text.mjs';
@@ -168,15 +167,9 @@ export async function focusedGate({
   concurrency = null,
 }) {
   const started = Date.now();
-  const cmdHint = `focused:${files.length} file(s)`;
   const precise = focusedMode === 'precise';
   const configDigest = gateConfigDigest({ gate: name, spec, files, ...(precise ? { focusedMode } : {}) });
-  await noteEvent(ledgerRoot, {
-    kind: 'gate.started',
-    tree: treeSnapshot?.worktreeTree ?? null,
-    subject: cmdHint,
-    data: { gate: name, kind: FOCUSED_KIND, ...(phase !== null ? { phase } : {}), gateConfigDigest: configDigest },
-  });
+  await startFocusedRun(ledgerRoot, { gate: name, files, gateConfigDigest: configDigest, treeSnapshot, phase });
   let hunks = null;
   if (precise && Array.isArray(pushRanges) && pushRanges.length === 1) {
     hunks = await readChangeHunks(ledgerRoot, { from: pushRanges[0].from, to: pushRanges[0].to }).catch(() => null);

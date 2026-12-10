@@ -7,7 +7,7 @@ import { renderFindings, scanStaged } from '../secrets.mjs';
 import { focusedGate, rerunGate } from './focused-push.mjs';
 import { focusedRunTimeoutMs } from '../testing/focused-run.mjs';
 import { parseTestReport } from '../testing/parsers.mjs';
-import { gateTimeoutMs, toolchainIdentity } from '../util/gates.mjs';
+import { gateRunKind, gateTimeoutMs, toolchainIdentity } from '../util/gates.mjs';
 import { tail } from '../util/text.mjs';
 import { restage } from './restage.mjs';
 import { runGate } from './runner.mjs';
@@ -53,13 +53,6 @@ async function runBuiltinGate(name, { root, staged, options }) {
   };
 }
 
-function gateKind(name, gate) {
-  if (name === 'test' || name === 'coverage') return 'test';
-  if (name === 'lint') return 'lint';
-  if (name === 'format') return 'format';
-  return gate.kind ?? name;
-}
-
 export async function executeBuiltinTask(task, ctx) {
   const { name, gate, resolution } = task;
   const {
@@ -75,6 +68,7 @@ export async function executeBuiltinTask(task, ctx) {
     getPreCommitEntries,
   } = ctx;
   const startedBuiltin = Date.now();
+  const kind = gateRunKind(name, gate);
   const snapshot = await treeSnapshotter.get();
   const builtinOpts = { ...(manifest?.gates?.secretScan ?? {}), ...(diffRange ? { range: diffRange } : {}) };
   const configDigest = gateConfigDigest({ gate: name, builtin: resolution.builtin, options: builtinOpts });
@@ -93,7 +87,7 @@ export async function executeBuiltinTask(task, ctx) {
     tree: snapshot?.worktreeTree ?? null,
     cmd: `builtin:${resolution.builtin}`,
     gate: name,
-    kind: 'builtin',
+    kind,
     phase: event,
     gateConfigDigest: configDigest,
   });
@@ -105,7 +99,7 @@ export async function executeBuiltinTask(task, ctx) {
       ms: Date.now() - startedBuiltin,
       output: outcome.output,
       gate: name,
-      kind: 'builtin',
+      kind,
       subject: root,
       revision: subjectRevision,
       toolchain: toolchainIdentity(null),
@@ -194,7 +188,7 @@ export async function executeProcessTask(task, ctx, { signal = null } = {}) {
   const timeoutMs =
     typeof resolution.timeout === 'number' ? resolution.timeout * 1000 : gateTimeoutMs(timeouts, name);
   const cmd = typeof resolution.command === 'string' ? resolution.command : resolution.argv.join(' ');
-  const kind = gateKind(name, gate);
+  const kind = gateRunKind(name, gate);
   const snapshot = await treeSnapshotter.get();
   const configDigest = gateConfigDigest({ gate: name, kind, cmd, cwd: cwd !== root ? cwd : null, staged: gate.kind === 'staged' || resolution.staged === true });
   const skipHit = await maybePreCommitSkip({

@@ -215,10 +215,10 @@ export const EXPLAIN_CODES = {
     example: '`ADR-002-first.md` and `ADR-002-second.md` in the same source.',
   },
   'decision-authority-missing-target': {
-    what: 'A `simt-supersedes` edge points to a decision key that does not exist.',
-    why: 'ADR-269: an explicit supersession edge must resolve to an existing target.',
-    fix: 'Correct the target `adr` and `source` in `simt-supersedes`.',
-    example: '`simt-supersedes: [{ adr: "ADR-999", kind: "superseded" }]` when no `ADR-999` exists.',
+    what: 'A `simt-supersedes` edge points to a decision key that does not exist, or a status line states that a ruling was superseded, narrowed or withdrawn and names no record. Both are blocking in every source.',
+    why: 'ADR-269, ADR-307: an explicit supersession edge must resolve to an existing target, and a stated claim must name a record the reader can resolve, whatever the source.',
+    fix: 'Correct the target `adr` and `source` in `simt-supersedes`, or name the record after "by" in the status line.',
+    example: '`simt-supersedes: [{ adr: "ADR-999", kind: "superseded" }]` when no `ADR-999` exists; `Status: accepted · 2026-12-10 · ruling 2 superseded` with no record named.',
   },
   'decision-authority-ambiguous-target': {
     what: 'A supersession edge resolves to more than one target.',

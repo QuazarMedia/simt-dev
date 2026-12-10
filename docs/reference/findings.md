@@ -20,7 +20,7 @@ the command that fixes it, and what a reader sees.
 | `DECISION-AUTHORITY-DIGEST-DRIFT` | A pinned `simt-supersedes` target’s bytes changed since the edge was recorded. |
 | `DECISION-AUTHORITY-MISSING-PIN` | A cross-source supersession edge does not pin the target’s raw-byte `sha256` digest. |
 | `DECISION-AUTHORITY-MISSING-RULING` | A ruling-level `simt-supersedes` edge names a ruling number absent from the target record. |
-| `DECISION-AUTHORITY-MISSING-TARGET` | A `simt-supersedes` edge points to a decision key that does not exist. |
+| `DECISION-AUTHORITY-MISSING-TARGET` | A `simt-supersedes` edge points to a decision key that does not exist, or a status line states that a ruling was superseded, narrowed or withdrawn and names no record. Both are blocking in every source. |
 | `DECISION-AUTHORITY-WARNING` | An advisory decision-authority finding (such as an unpinned legacy edge, proposal, or stale generated index). |
 | `DECISION-CONFIG-INVALID` | The repository `decisions` configuration in `simt.json` is malformed or names an unknown key. |
 | `DECISION-DUPLICATE-KEY` | Multiple files in one source claim the same `<source>:ADR-NNN` key. |

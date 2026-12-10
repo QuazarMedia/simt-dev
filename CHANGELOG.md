@@ -25,12 +25,15 @@ All notable changes to this package are recorded here. The format follows
 - Milestone research template (`ADR-302`): research directories declare `shape: "milestones"`, `plan new --kind research` scaffolds a milestone tracker (Milestone/Plan columns, Kind/Condition/Accept sections) by default, and each milestone owns a plan that breaks it into slices. `--slices` keeps the direct slice tracker for small research, `--milestones` forces the shape in any directory, and existing documents parse unchanged.
 - Scaffolds carry the data the engine reads (`ADR-303`): slice sections prompt for **Accept.** criteria, **Files.** paths, and **Verify.** commands; the plan tracker scaffolds a Files column (and Reviewer when `plans.slice.reviewGate` is true); review directories declare `skeleton: "review"` and scaffold Verdict/reviewed-baseline front matter, a Priority column, and Observed/Change findings; `plan add` extends milestone and review tables with their own section vocabulary.
 - Standalone static multi-language landing site under `landing/` for `dev.simt.app` (EN/FR/AR with RTL support, interactive SVG illustrations, and Cloudflare Workers static assets).
+- A shipped decision record that states a ruling was superseded, narrowed or withdrawn must name a record the package ships; a test sweeps every shipped status line and fails the gate when a claim names nothing, names another source, or names a record the package does not carry (`ADR-307`).
 
 ### Changed
 
 - Document directories resolve without configuration (`ADR-304`): a tracker directory entry may omit `path`; the compiler adopts an existing `docs/<kind>` directory, then `doc/<kind>`, and otherwise derives `.simt/docs/<kind>` from the kind. The `.simt/docs/` namespace is reserved for tracked content, so document kinds cannot collide with runtime names. A repository files elsewhere by declaring `plans.directories` in `simt.json`; declared paths win. Everything under `.simt/docs/` is repository content and the rest of `.simt/` is runtime: the PR body, brief, fingerprint cache and decision memory share that one boundary, and plan writes stay journaled for `simt undo` in the default layout.
 - `agents/simt-agent.md` gives explicit precedence to `simt` commands (`plan status`, `plan list`, `plan next`, `why`) over raw file searches when `simt` directly answers the question (`simt.lock.json` updated to match).
 - `docs/research/0004`–`0008` status lines updated to reflect current plan completion state.
+- The shipped decision set grew from 196 to 205 records (`ADR-307`): `ADR-058`, `ADR-097`, `ADR-098`, `ADR-099`, `ADR-117`, `ADR-199`, `ADR-225`, `ADR-237` and `ADR-252` ship again, so every record a shipped status names can be read by someone who has only the package. The five statuses that stated a change with no id name it again, and `ADR-306` ruling 3 is superseded by `ADR-307`.
+- A status claim that names no target is a blocking `DECISION-AUTHORITY-MISSING-TARGET` finding in every source, not only in the package (`ADR-307`). The parser keeps the targetless form so the finding is visible rather than dropped.
 
 ### Fixed
 

@@ -8,8 +8,8 @@
 // branch with no remote history, a manual run with no upstream - fails closed to the full
 // suite with the reason it runs.
 
-import { gateConfigDigest, readLedgerTail } from '../ledger/index.mjs';
-import { recordFocusedRun, startFocusedRun } from '../testing/focused-ledger.mjs';
+import { readLedgerTail } from '../ledger/index.mjs';
+import { focusedConfigDigest, recordFocusedRun, startFocusedRun } from '../testing/focused-ledger.mjs';
 import { runFocused } from '../testing/focused-run.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { tail } from '../util/text.mjs';
@@ -168,7 +168,7 @@ export async function focusedGate({
 }) {
   const started = Date.now();
   const precise = focusedMode === 'precise';
-  const configDigest = gateConfigDigest({ gate: name, spec, files, ...(precise ? { focusedMode } : {}) });
+  const configDigest = focusedConfigDigest({ spec, files, focusedMode });
   await startFocusedRun(ledgerRoot, { gate: name, files, gateConfigDigest: configDigest, treeSnapshot, phase });
   let hunks = null;
   if (precise && Array.isArray(pushRanges) && pushRanges.length === 1) {

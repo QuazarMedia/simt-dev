@@ -13,9 +13,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, present } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { runnerSpecProblem, reportPathProblem } from '../testing/contract.mjs';
-import { recordFocusedRun, startFocusedRun } from '../testing/focused-ledger.mjs';
+import { focusedConfigDigest, recordFocusedRun, startFocusedRun } from '../testing/focused-ledger.mjs';
 import { executeFocused, FocusedRunError, focusedRunTimeoutMs } from '../testing/focused-run.mjs';
-import { gateConfigDigest } from '../ledger/index.mjs';
 import { toolchainIdentity } from '../util/gates.mjs';
 import { loadManifest } from '../manifest/schema.mjs';
 import { coverage, preciseCoverage } from '../index/coverage.mjs';
@@ -214,12 +213,16 @@ async function runSelected(
   // The execution half lives in the shared focused-run core: the pre-push focused
   // threshold runs the same loop over its own selection (ADR-002), so neither
   // caller re-implements runner detection, the bounded spawn, or report handling.
-  // Both halves of the run are keyed on one digest. It is not the digest a push computes
-  // from its pushed files: a hand-run selection must never stand in for the focused run a
-  // push owes for its own files.
+  // Both halves of the run are keyed on one digest, built the way a push builds it from its
+  // pushed files: the same tree, files, runner and selection mode prove the same tests, so
+  // a green run here is the run the push's focused skip looks for (ADR-313).
   const ledger = {
     gate: 'test-focused',
-    gateConfigDigest: gateConfigDigest({ source: 'gate', spec, files: selected }),
+    gateConfigDigest: focusedConfigDigest({
+      spec,
+      files: changed,
+      focusedMode: selection?.mode === 'precise' ? 'precise' : 'file',
+    }),
     phase: 'gate',
   };
   await startFocusedRun(root, { ...ledger, files: selected });

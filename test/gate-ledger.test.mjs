@@ -13,10 +13,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 
+import { evidenceCommand } from '../src/commands/evidence.mjs';
 import { gateCommand } from '../src/commands/gate.mjs';
 import { readEvents } from '../src/state/events.mjs';
-import { hasFocusedTestEvidence, hasTestEvidence, readLedger } from '../src/ledger/index.mjs';
-import { focusedVerdict } from '../src/testing/focused-ledger.mjs';
+import { hasFocusedTestEvidence, hasPassingTestRun, hasTestEvidence, readLedger } from '../src/ledger/index.mjs';
+import { resolveFocusedPassedSkip } from '../src/hooks/push-skip.mjs';
+import { statusSnapshot } from '../src/status-snapshot.mjs';
+import { focusedConfigDigest, focusedVerdict } from '../src/testing/focused-ledger.mjs';
 import { capture } from './fixture.mjs';
 
 const exec = promisify(execFile);
@@ -40,7 +43,7 @@ async function fixtureRepo() {
   return root;
 }
 
-test('a passing gate run is recorded as a focused test line, not as full-suite proof', async () => {
+test('a passing gate run is recorded as a focused test line: a test run, not the full suite', async () => {
   const root = await fixtureRepo();
   try {
     const ran = await capture(() => gateCommand(['src/keep.mjs'], { root }));
@@ -69,8 +72,10 @@ test('a passing gate run is recorded as a focused test line, not as full-suite p
     assert.equal(started[0].data.phase, 'gate');
     assert.equal(started[0].data.gateConfigDigest, line.gateConfigDigest);
 
-    // Partial proof stays partial: it neither satisfies a full-suite question nor a push's
-    // own focused digest, which is keyed on the pushed files.
+    // A test ran and passed on this tree, which is what a claim or a status line asks. It
+    // was not the full suite, which is what a push skip asks, and it does not answer for a
+    // push that carries other files.
+    assert.equal(hasPassingTestRun(entries, line.tree), true);
     assert.equal(hasTestEvidence(entries, line.tree), false);
     assert.equal(hasFocusedTestEvidence(entries, line.tree, { gateConfigDigest: 'sha256-0000000000000000' }), false);
   } finally {
@@ -154,4 +159,73 @@ test('the verdict refuses a pass the runner did not earn', () => {
 
   assert.equal(focusedVerdict(run({ cancelled: true })).outcome, 'cancelled');
   assert.equal(focusedVerdict(run({ code: 124, runs: [{ timedOut: true }] })).outcome, 'timeout');
+});
+
+test('a green gate run on the files a commit carries is the run the push\'s focused skip looks for', async () => {
+  const root = await fixtureRepo();
+  try {
+    await writeFile(join(root, 'src', 'keep.mjs'), 'export const keep = 1; // edited\n');
+    const ran = await capture(() => gateCommand([], { root, changed: true }));
+    assert.equal(ran.code, 0, ran.stdout);
+    await git(['-C', root, 'add', 'src']);
+    await git(['-C', root, 'commit', '-qm', 'edit']);
+
+    const pushed = focusedConfigDigest({ spec: null, files: ['src/keep.mjs'], focusedMode: 'file' });
+    const skip = await resolveFocusedPassedSkip(root, 'HEAD', { gateConfigDigest: pushed });
+    assert.ok(skip, 'the push finds the run the author already made');
+    assert.match(skip.reason, /focused test gate ran green/);
+
+    // The same tree pushed with another file, or selected another way, is owed its own run.
+    const wider = focusedConfigDigest({ spec: null, files: ['src/keep.mjs', 'src/other.mjs'], focusedMode: 'file' });
+    assert.equal(await resolveFocusedPassedSkip(root, 'HEAD', { gateConfigDigest: wider }), null);
+    const precise = focusedConfigDigest({ spec: null, files: ['src/keep.mjs'], focusedMode: 'precise' });
+    assert.equal(await resolveFocusedPassedSkip(root, 'HEAD', { gateConfigDigest: precise }), null);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a failing gate run is not a test run that passed', async () => {
+  const root = await fixtureRepo();
+  try {
+    await writeFile(join(root, 'src', 'keep.mjs'), 'export const keep = 2;\n');
+    await capture(() => gateCommand(['src/keep.mjs'], { root }));
+    const { entries } = await readLedger(root);
+    assert.equal(hasPassingTestRun(entries, entries[0].tree), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the focused digest ignores file order and repeats, and keys on the selection mode', () => {
+  const a = focusedConfigDigest({ spec: null, files: ['b.mjs', 'a.mjs', 'a.mjs'] });
+  assert.equal(a, focusedConfigDigest({ spec: null, files: ['a.mjs', 'b.mjs'] }));
+  assert.notEqual(a, focusedConfigDigest({ spec: null, files: ['a.mjs', 'b.mjs'], focusedMode: 'precise' }));
+  assert.notEqual(a, focusedConfigDigest({ spec: { runner: { command: ['x'] } }, files: ['a.mjs', 'b.mjs'] }));
+});
+
+test('a green gate run supports a commit message that says the tests pass, and shows in status', async () => {
+  const root = await fixtureRepo();
+  try {
+    await writeFile(join(root, 'simt.json'), '{ "gates": { "evidence": "block" } }\n');
+    const message = join(root, '.git', 'CLAIM_MSG');
+    await writeFile(message, 'fix keep\n\ntests pass\n');
+    await git(['-C', root, 'add', 'simt.json']);
+    await git(['-C', root, 'commit', '-qm', 'config']);
+
+    await writeFile(join(root, 'src', 'keep.mjs'), 'export const keep = 1; // edited\n');
+    await git(['-C', root, 'add', 'src']);
+    assert.equal(await evidenceCommand(['check', message], { root }), 1, 'nothing ran yet');
+
+    const ran = await capture(() => gateCommand([], { root, changed: true }));
+    assert.equal(ran.code, 0, ran.stdout);
+    assert.equal(await evidenceCommand(['check', message], { root }), 0, 'the gate run is the test run the claim names');
+
+    await git(['-C', root, 'commit', '-qm', 'edit']);
+    const quiet = await capture(() => gateCommand(['src/keep.mjs'], { root }));
+    assert.equal(quiet.code, 0, quiet.stdout);
+    assert.equal((await statusSnapshot(root)).evidence.testsRecorded, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

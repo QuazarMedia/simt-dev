@@ -6,7 +6,7 @@
 // kind or outcome; it is rendered as local-only instead of being read as a v2 verdict.
 
 import { GATES } from '../hooks/gates.mjs';
-import { claimsVerification, hasTestEvidence, indexTreeId, readLedger, treeId } from '../ledger/index.mjs';
+import { claimsVerification, hasPassingTestRun, indexTreeId, readLedger, treeId } from '../ledger/index.mjs';
 
 function outcomeOf(entry) {
   if (typeof entry.outcome === 'string') return entry.outcome;
@@ -42,7 +42,7 @@ export function gateCatalog() {
  * Every ledger run grouped by its subject tree.
  *
  * `claim` is an optional message typed into the view. The verdict uses the same
- * `claimsVerification` and `hasTestEvidence` functions as `evidence check`; this reader
+ * `claimsVerification` and `hasPassingTestRun` functions as `evidence check`; this reader
  * never treats a typed claim as evidence on its own.
  */
 export async function evidenceChains(root, { claim = null } = {}) {
@@ -75,7 +75,7 @@ export async function evidenceChains(root, { claim = null } = {}) {
     verdict = {
       message: claim,
       claims: claimsVerification(claim),
-      supported: hasTestEvidence(entries, indexTree, { basis: 'index' }),
+      supported: hasPassingTestRun(entries, indexTree, { basis: 'index' }),
       tree: indexTree,
     };
   }

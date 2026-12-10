@@ -12,7 +12,7 @@ import { CLI, MANIFEST_FILE } from '../name.mjs';
 import {
   claimsVerification,
   evidenceMode,
-  hasTestEvidence,
+  hasPassingTestRun,
   indexTreeId,
   readLedger,
   readLedgerTail,
@@ -91,7 +91,7 @@ async function checkClaim(root, file, flags) {
     return fail(`could not name this tree (${error.message})`, EXIT.UNSUPPORTED, 'run this inside a git repository');
   }
   const { entries } = await readLedgerTail(root, { entries: 1000, bytes: 512 * 1024 });
-  const supported = hasTestEvidence(entries, tree, { basis: 'index' });
+  const supported = hasPassingTestRun(entries, tree, { basis: 'index' });
   const payload = { ok: supported || mode === 'warn', command: 'evidence check', claim: true, supported, mode, tree };
   if (supported) {
     if (isJson(flags)) emitJson(payload, { pretty: flags.pretty === true });

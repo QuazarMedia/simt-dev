@@ -5,11 +5,29 @@
 // agree on what counts as a pass, or a run the hook calls green is one the command calls
 // red. The verdict and the line therefore live here, once (ADR-002).
 
-import { emitGateStarted, recordRun } from '../ledger/index.mjs';
+import { FOCUSED_KIND, emitGateStarted, gateConfigDigest, recordRun } from '../ledger/index.mjs';
 
-/** The ledger kind of a run that covered a selection, not the whole suite. A reader
- *  that wants full-suite proof does not accept it (`hasTestEvidence`). */
-export const FOCUSED_KIND = 'test-focused';
+/**
+ * The digest a focused run is keyed on: the files that named it and how the selection was
+ * made. The push skip asks for exactly this digest, so every writer of a focused line, the
+ * hook and `simt gate`, builds it here; two spellings of one run would make a green run
+ * invisible to the skip that is meant to find it.
+ *
+ * The selection is a function of the tree, these files and the mode, so a run on the same
+ * tree with the same inputs proved the same tests. The order files arrive in is not part of
+ * that, and `precise` is the only mode that narrows the file-level selection.
+ *
+ * @param {{spec?: object|null, files: Iterable<string>, focusedMode?: string}} run
+ * @returns {string}
+ */
+export function focusedConfigDigest({ spec = null, files, focusedMode = 'file' }) {
+  return gateConfigDigest({
+    gate: 'test',
+    spec,
+    files: [...new Set(files)].sort(),
+    ...(focusedMode === 'precise' ? { focusedMode } : {}),
+  });
+}
 
 /**
  * Announce a focused run before it executes, so a consumer tailing the event log sees the

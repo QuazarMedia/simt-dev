@@ -222,3 +222,4 @@ in [architecture/history.md](architecture/history.md).
 | [310](decisions/ADR-310-a-package-decision-never-supersedes-a-repository-decision.md) | a package decision never supersedes a repository decision | accepted · 2026-12-10 |
 | [311](decisions/ADR-311-a-gate-run-is-recorded-by-the-command-that-ran-it.md) | a gate run is recorded by the command that ran it | accepted · 2026-12-10 |
 | [312](decisions/ADR-312-a-gate-run-has-one-kind-whoever-writes-it.md) | a gate run has one kind, whoever writes the line | accepted · 2026-12-10 |
+| [313](decisions/ADR-313-a-focused-run-is-a-test-run-and-the-push-finds-it.md) | a focused run is a test run, and the push finds the one the author made | accepted · 2026-12-10 |

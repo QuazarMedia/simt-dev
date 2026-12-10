@@ -18,7 +18,7 @@ import {
 import { focusedThreshold, rerunFailures, resolveBaseBranch } from './focused-push.mjs';
 import { EVENT_KEYS, prepareDeclaration } from './profiles.mjs';
 import { runGatesAt } from './phases.mjs';
-import { gateConfigDigest } from '../ledger/index.mjs';
+import { focusedConfigDigest } from '../testing/focused-ledger.mjs';
 
 export { DEFAULT_SKIP_EXTENSIONS, classifyPush, parsePushedRefs } from './push-skip.mjs';
 export { stagedFiles } from './restage.mjs';
@@ -268,12 +268,7 @@ async function runPushTarget(root, callerManifest, target, pushed, notes, opts =
     }
     rerun = await rerunFailures(root, revision);
     if (focusTest !== null && rerun === null) {
-      const focusedDigest = gateConfigDigest({
-        gate: 'test',
-        spec: basisManifest?.test?.runner ?? null,
-        files: focusTest,
-        ...(focusedMode === 'precise' ? { focusedMode } : {}),
-      });
+      const focusedDigest = focusedConfigDigest({ spec: basisManifest?.test?.runner ?? null, files: focusTest, focusedMode });
       const focusedSkip = await resolveFocusedPassedSkip(root, revision, { gateConfigDigest: focusedDigest });
       if (focusedSkip !== null) {
         skipTest = focusedSkip;

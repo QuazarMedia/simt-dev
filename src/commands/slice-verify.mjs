@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { hasTestEvidence, treeId } from '../ledger/index.mjs';
+import { hasPassingTestRun, treeId } from '../ledger/index.mjs';
 import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
 import { parseSliceSection } from '../plan/brief.mjs';
@@ -334,7 +334,7 @@ export async function verifySlice(root, id, flags) {
   }
 
   if (changedFiles.length > 0 && seenCmds.size === 0 && coveredFiles.size === 0) {
-    if (hasTestEvidence(entries, currentTree)) {
+    if (hasPassingTestRun(entries, currentTree)) {
       proved.push({ kind: 'test-evidence', item: `tree ${currentTree.slice(0, 7)}`, reason: 'passing test evidence in ledger' });
     } else {
       unverified.push({

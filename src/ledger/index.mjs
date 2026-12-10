@@ -23,6 +23,9 @@ import { git, gitText } from '../sys/git.mjs';
 
 export const LEDGER_FILE = localRel(LEDGER_FILE_REL);
 
+/** The ledger kind of a run that covered a selection of tests, not the whole suite. */
+export const FOCUSED_KIND = 'test-focused';
+
 /** Phrases that claim a run happened. `unverified` and `not verified` are removed
  *  first, because both contain the word and neither is a claim. Trailers
  *  (Signed-off-by and friends) are ignored, because they describe the commit,
@@ -460,60 +463,72 @@ export function passEntryForGate(entries, gate, tree, { toolchain = null, gateCo
   return null;
 }
 
-/** A passing test-kind entry whose last run of the gate on `tree` succeeded. `basis` names
- *  which tree the question is about: `subject` is where the gate executed, `index` is the
- *  index the run recorded. v1 lines (no `kind`) keep their reading, so old ledgers do not
- *  go red (ADR-197). */
-export function hasTestEvidence(entries, tree, { basis = 'subject' } = {}) {
-  // Which tree a question is about depends on who is asking. A pre-push skip is about the
-  // tree the gate EXECUTED in, and matching `indexTree` there was the defect this binding
-  // prevents: a pass recorded on a working tree with a different index matched the
-  // staged tree, so a tree no gate had run against earned the skip. A commit message's
-  // claim is about the index the commit records, and the run's own `indexTree` is that
-  // index at the moment it ran - so that path asks for `basis: 'index'` and gets it.
+/**
+ * The runs that decide a question about `tree`: the latest run of each identity.
+ *
+ * `basis` names which tree the question is about: `subject` is where the gate executed,
+ * `index` is the index the run recorded. Which one depends on who is asking. A pre-push
+ * skip is about the tree the gate EXECUTED in, and matching `indexTree` there was the defect
+ * this binding prevents: a pass recorded on a working tree with a different index matched
+ * the staged tree, so a tree no gate had run against earned the skip. A commit message's
+ * claim is about the index the commit records, and the run's own `indexTree` is that index
+ * at the moment it ran - so that path asks for `basis: 'index'` and gets it.
+ *
+ * The identity of a run is its gate when it named one, its command otherwise. The LAST run
+ * of an identity decides: a later failure, a timeout, or a re-run with a different command
+ * supersedes the pass. Reading the earliest pass and asking whether anything later failed
+ * let a stale green line outlive the command the repository runs now.
+ */
+function decidingRuns(entries, tree, basis) {
   const subjectOf = (entry) => (typeof entry?.subjectTree === 'string' ? entry.subjectTree : entry?.tree);
   const indexOf = (entry) => (typeof entry?.indexTree === 'string' ? entry.indexTree : subjectOf(entry));
   const basisOf = basis === 'index' ? indexOf : subjectOf;
-  const scoped = entries.filter((e) => basisOf(e) === tree);
-  // The identity of a run: its gate when it named one, its command otherwise. The LAST
-  // run of an identity decides: a later failure, a timeout, or a re-run with a different
-  // command supersedes the pass. Reading the earliest pass and asking whether anything
-  // later failed let a stale green line outlive the command the repository runs now.
   const identityOf = (entry) => (typeof entry?.gate === 'string' ? `gate:${entry.gate}` : `cmd:${entry?.cmd}`);
   const latest = new Map();
-  for (const entry of scoped) latest.set(identityOf(entry), entry);
-  for (const entry of latest.values()) {
-    if (entry.exit !== 0) continue;
-    if (entry.outcome === 'timeout' || entry.outcome === 'cancelled') continue;
-    const legacy = !(entry.v >= 2) || entry.kind === undefined || entry.kind === null;
-    if (!legacy && !isTestKind(entry)) continue;
-    if (legacy && !/\btest/.test(String(entry.cmd))) continue;
-    return true;
-  }
-  return false;
+  for (const entry of entries.filter((e) => basisOf(e) === tree)) latest.set(identityOf(entry), entry);
+  return [...latest.values()].filter(
+    (entry) => entry.exit === 0 && entry.outcome !== 'timeout' && entry.outcome !== 'cancelled',
+  );
+}
+
+/** A full-suite run. v1 lines (no `kind`) keep their reading, so old ledgers do not go
+ *  red (ADR-197): a command naming test counts. */
+function isFullSuiteRun(entry) {
+  const legacy = !(entry.v >= 2) || entry.kind === undefined || entry.kind === null;
+  return legacy ? /\btest/.test(String(entry.cmd)) : isTestKind(entry);
+}
+
+/**
+ * Whether the FULL suite passed on `tree`. This is the question a push skip asks: a focused
+ * pass proved a subset, and a push that changes one more file is owed the rest (ADR-258).
+ * For "did any tests run and pass here", which a claim, a status line or a slice
+ * acceptance asks, see `hasPassingTestRun`.
+ */
+export function hasTestEvidence(entries, tree, { basis = 'subject' } = {}) {
+  return decidingRuns(entries, tree, basis).some(isFullSuiteRun);
 }
 
 /**
  * Whether `entries` carry a qualifying passing focused-test run for the exact `tree`
  * and `gateConfigDigest` (without relaxing `hasTestEvidence` for full-suite evidence).
+ * A full-suite pass qualifies too: it covers any selection.
  */
 export function hasFocusedTestEvidence(entries, tree, { basis = 'subject', gateConfigDigest: digest = null } = {}) {
-  const subjectOf = (entry) => (typeof entry?.subjectTree === 'string' ? entry.subjectTree : entry?.tree);
-  const indexOf = (entry) => (typeof entry?.indexTree === 'string' ? entry.indexTree : subjectOf(entry));
-  const basisOf = basis === 'index' ? indexOf : subjectOf;
-  const scoped = entries.filter((e) => basisOf(e) === tree);
-  const identityOf = (entry) => (typeof entry?.gate === 'string' ? `gate:${entry.gate}` : `cmd:${entry?.cmd}`);
-  const latest = new Map();
-  for (const entry of scoped) latest.set(identityOf(entry), entry);
-  for (const entry of latest.values()) {
-    if (entry.exit !== 0) continue;
-    if (entry.outcome === 'timeout' || entry.outcome === 'cancelled') continue;
-    if (entry.kind === 'test') return true;
-    if (entry.kind !== 'test-focused') continue;
-    if (typeof digest === 'string' && entry.gateConfigDigest !== digest) continue;
-    return true;
-  }
-  return false;
+  return decidingRuns(entries, tree, basis).some(
+    (entry) => entry.kind === 'test'
+      || (entry.kind === FOCUSED_KIND && !(typeof digest === 'string' && entry.gateConfigDigest !== digest)),
+  );
+}
+
+/**
+ * Whether any test run passed on `tree`, whatever its breadth: the full suite, or the tests
+ * a focused gate selected. Focused tests are the repository's default gate (ADR-003, ADR-094),
+ * so a claim of "the tests pass", a status line and a slice's acceptance check must not
+ * require the one run the default never makes. Whether the run was ENOUGH to skip a push's
+ * own tests is a different question, and `hasTestEvidence` still answers it.
+ */
+export function hasPassingTestRun(entries, tree, { basis = 'subject' } = {}) {
+  return decidingRuns(entries, tree, basis).some((entry) => isFullSuiteRun(entry) || entry.kind === FOCUSED_KIND);
 }
 
 export function claimsVerification(message) {

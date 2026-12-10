@@ -22,7 +22,7 @@ import { repoContext } from './context.mjs';
 import { gateList } from './manifest/schema.mjs';
 import { listJournalSets } from './journal.mjs';
 import { activeLeases, readLeases } from './lease.mjs';
-import { hasTestEvidence, readLedger } from './ledger/index.mjs';
+import { hasPassingTestRun, readLedger } from './ledger/index.mjs';
 import { CLI } from './name.mjs';
 import { planStatus } from './plan/index.mjs';
 import { collectSliceStatus } from './commands/slice-ops.mjs';
@@ -128,7 +128,7 @@ async function evidenceSlot(root, headInfo) {
     entries: entries.length,
     errors: errors.length,
     headTree: tree,
-    testsRecorded: tree === null ? null : hasTestEvidence(entries, tree),
+    testsRecorded: tree === null ? null : hasPassingTestRun(entries, tree),
   };
 }
 

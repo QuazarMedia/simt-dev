@@ -118,7 +118,12 @@ test('the status is the whole paragraph, not the line it starts on', async () =>
 });
 
 test('every partial supersession in the corpus is found, with its kind and its record', async () => {
-  const { decisions } = await loadDecisions();
+  // The corpus this repository reads is the shipped set plus the dev source it declares
+  // (ADR-305). A record moved out of the package still carries the claim it made, and a
+  // claim asserted only while the record shipped is a claim that can be dropped silently.
+  const shipped = await loadDecisions();
+  const dev = await loadDecisions({ dir: resolve(HERE, '..', 'docs', 'dev-decisions') });
+  const decisions = [...shipped.decisions, ...dev.decisions];
   const byId_ = byId(decisions);
   const shapes = decisions.filter((d) => d.partial.length > 0).map((d) => d.id).sort();
   // Measured before the fix: eight clauses across four records, of which the parser
@@ -144,6 +149,11 @@ test('every partial supersession in the corpus is found, with its kind and its r
   // precedence is superseded, and the parser reads the claim there.
   // ADR-082 joined when ADR-128 landed: its status line now states that ruling 1
   // is superseded, and the parser reads the claim there.
+  //
+  // Six shipped records are absent on purpose: ADR-059, ADR-091, ADR-094, ADR-108,
+  // ADR-117 and ADR-144 each state that a ruling was changed, and the record that changed
+  // it now lives in the dev source, so the status line names no target and the parser
+  // finds no claim to read. That is a gap in the shipped text, not in this test.
   assert.deepEqual(shapes, [
     'ADR-009',
     'ADR-014',
@@ -160,7 +170,6 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // superseded, and the parser reads the claim on the changed record.
     'ADR-053',
     'ADR-058',
-    'ADR-059',
     'ADR-073',
     'ADR-077',
     'ADR-081',
@@ -172,25 +181,14 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // record is where the parser reads the claim, so the corpus lists it there.
     'ADR-089',
     'ADR-090',
-    'ADR-091',
     'ADR-093',
-    'ADR-094',
     'ADR-096',
     'ADR-097',
     'ADR-098',
     'ADR-099',
-    // ADR-108 joined when ADR-237 landed: its status line states that ruling 2 is
-    // superseded, and the parser reads the claim on the changed record.
-    'ADR-108',
-    // ADR-099 carries a structured claim against ADR-117.
-    'ADR-117',
     // ADR-120 joined when ADR-197 landed: its status line states that ruling 1's evidence
     // matching is superseded, which is the claim the parser reads on the changed record.
     'ADR-120',
-    // ADR-144 joined when ADR-198 landed: its status line states that ruling 1's single
-    // exact version is superseded by a set of readable versions, which is the claim the
-    // parser reads on the changed record.
-    'ADR-144',
     // ADR-187 joined when ADR-212 landed: its status line states that ruling 5's
     // no-socket guarantee is narrowed for the explicitly invoked studio, which is the
     // claim the parser reads on the changed record.
@@ -277,11 +275,9 @@ test('the prose locations left in place are counted, so the decision cannot go u
   // record that stops quoting a location moves this count, and a record that starts
   // quoting one is visible in the same diff. ADR-055 is on the list for the same reason
   // the others are: the record that explains the ruling quotes the collision it turned on.
-  // ADR-058 joined for the same reason, and its addition is this line. The record is
-  // ABOUT three files - pyproject.toml, the formula and the two release scripts - and
-  // an argument about which file a rule lives in that declines to name any file is not
-  // an argument. The paths resolve here and nowhere else, and the ADR ships, so this
-  // list is the price of writing a record that has to be located to be understood.
+  // A record in the dev source is not counted: it does not ship, so the paths its prose
+  // names reach no consumer. ADR-041, ADR-058, ADR-097, ADR-098, ADR-099, ADR-133,
+  // ADR-137, ADR-214, ADR-228, ADR-259 and ADR-260 left this list with ADR-305.
   const root = resolve(HERE, '..');
   const { decisions } = await loadDecisions();
   const leaking = [];
@@ -308,14 +304,7 @@ test('the prose locations left in place are counted, so the decision cannot go u
   // are its evidence rather than decoration. ADR-081 and ADR-082 name the directories
   // and the template file the tracker reads, which exist in this package and in the
   // repository that adopts it; the count moves because the records have to name them.
-  // ADR-097 joined because its consequence is ABOUT the two release workflows and the
-  // manual twin they replace, so it names the files a maintainer edits. ADR-098 joined
-  // for the same reason one channel later: a ruling that replaces the artefact a channel
-  // downloads has to name the build script, the channel module, the workflows and the
-  // formula it changes, or it is not an argument a maintainer can act on. ADR-099
-  // joined for the same reason again: narrowing the determinism ruling without naming
-  // the workflow, the build script, the verifier and the formula it rewrites would
-  // not be an argument a maintainer can act on either. ADR-104 joined for the same
+  // ADR-104 joined for the same
   // reason once more: the ruling is ABOUT the normaliser, and a decision that the
   // command is read the way a shell reads it without naming the module that does the
   // reading would not be an argument a maintainer can act on. ADR-106 joined for the
@@ -340,15 +329,8 @@ test('the prose locations left in place are counted, so the decision cannot go u
   // a maintainer can act on. ADR-131 joined because the ruling is ABOUT where the vector
   // path lives: a decision that it is one module, reached only by a caller that asks for
   // embeddings, without naming the module would not be an argument a maintainer can act on.
-  // ADR-133 joined for the same reason once more: the ruling is ABOUT where the .github
-  // refresh lives, and a decision that a writer leaves the shipped surface without naming
-  // the script that replaces it would not be an argument a maintainer can act on.
   // ADR-134 does not join: its prose names no package path, because the files it rules on
   // (`.editorconfig`, `.gitattributes`) exist in every repository rather than in this one.
-  // ADR-137 joined for the same reason once more: the ruling is ABOUT which tier a test file
-  // is in, and a decision that the tier is a property of the file rather than a list, without
-  // naming the classifier, the runner and the assertion that holds the partition, would not
-  // be an argument a maintainer can act on.
   // ADR-202 joined because the ruling is ABOUT where a repository keeps its registry and
   // which module answers a source's identity, so it names the path those sources live at and
   // the files that implement the rule; a record that named neither would not be actionable.
@@ -369,16 +351,7 @@ test('the prose locations left in place are counted, so the decision cannot go u
   // ADR-211 joined because its ruling is ABOUT the package boundary, so it names the two
   // core modules whose imports close it, the grammar module they move to, the bench
   // package and the build script that ships it; a record that named none of them could
-  // not be followed to the edge it forbids. ADR-214 joined for the same reason once more:
-  // the ruling is ABOUT the acceptance matrix as one inventory, so it names the data
-  // module, its publication and the test that pins them together; a record that named
-  // none of the three could not be followed when the page and the module drift.
-  // ADR-228 joined because its ruling is ABOUT the packed-install evidence, so it names
-  // the release test, the two transcripts, the surface module and the generated page; a
-  // record that named none of them could not be followed to the tree it qualifies.
-  // ADR-260 joined because its ruling is ABOUT the release-kind gate, so it names the
-  // classifier module, the script that supplies the git facts and the workflow job it
-  // gates; a record that named none of them could not be followed to the build it skips.
+  // not be followed to the edge it forbids.
   // ADR-257 joined because its ruling is ABOUT the MCP registry's declaration and
   // install, so it names the registry file beside the skill graph and the modules that
   // render from the same closed entry shape; a record that named none of them could not
@@ -389,16 +362,11 @@ assert.deepEqual(leaking, [
     'ADR-023',
     'ADR-026',
     'ADR-035',
-    'ADR-041',
     'ADR-055',
     'ADR-056',
-    'ADR-058',
     'ADR-080',
     'ADR-081',
     'ADR-082',
-    'ADR-097',
-    'ADR-098',
-    'ADR-099',
     'ADR-104',
     'ADR-106',
     'ADR-110',
@@ -407,10 +375,8 @@ assert.deepEqual(leaking, [
     'ADR-124',
     'ADR-128',
     'ADR-131',
-    'ADR-133',
     'ADR-135',
     'ADR-136',
-    'ADR-137',
     'ADR-202',
     'ADR-204',
     'ADR-205',
@@ -418,16 +384,12 @@ assert.deepEqual(leaking, [
     'ADR-207',
     'ADR-208',
     'ADR-211',
-    'ADR-214',
-    'ADR-228',
     // ADR-257 joined when plan 0009 landed: it names the package paths its ruling is
     // about, and the count moves because the record has to name them.
     'ADR-257',
-    // ADR-258 names the dispatcher and schema modules its ruling settles; ADR-259
-    // names the gate-view modules. Both leak like the others.
+    // ADR-258 names the dispatcher and schema modules its ruling settles, so it leaks
+    // like the others.
     'ADR-258',
-    'ADR-259',
-    'ADR-260',
     // ADR-261 names the rule file its ruling lives in and the rendered surface it
     // projects into; both are package paths, so it leaks like the others.
     'ADR-261',
@@ -642,7 +604,11 @@ test('every package ADR cited in docs/ is a package record that exists', async (
     for (const name of await readdir(resolve(HERE, '..', dir.path))) {
       if (!name.endsWith('.md')) continue;
       const path = join(HERE, '..', dir.path, name);
-      for (const id of citations(await readFile(path, 'utf8'))) {
+      // A link destination is a path, not a citation: `(.../dev-decisions/ADR-224-x.md)`
+      // names a file in another source, and counting its id as a bare `simt:` citation
+      // reported a package record that the link never claimed.
+      const prose = (await readFile(path, 'utf8')).replace(/\]\([^)]*\)/g, ']');
+      for (const id of citations(prose)) {
         const qualified = parseDecisionKey(id);
         if (qualified && qualified.source !== 'simt') continue;
         const key = qualified ? id : `simt:${id}`;

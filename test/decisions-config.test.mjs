@@ -273,8 +273,22 @@ test('the package checkout is not also loaded as a duplicate repository source',
   const root = fileURLToPath(new URL('../', import.meta.url));
   const resolved = await resolveDecisionSources(root);
   assert.equal(resolved.ok, true, resolved.problems.join('; '));
-  assert.deepEqual(sourceIds(resolved), [PACKAGE_SOURCE_ID]);
-  assert.equal(await decisionsDir(root), 'docs/decisions');
-  const loaded = await loadManifest(root);
-  assert.equal(await decisionsCutoff(root), loaded.manifest.decisions.historicalCutoff);
+
+  // The baseline ships once. A source this checkout declares may add its own records, but
+  // it may not name the package's directory: the same record would then arrive under two
+  // keys, and a ruling would have two authorities.
+  const baseline = resolved.sources.filter((source) => source.kind === 'package');
+  assert.equal(baseline.length, 1);
+  assert.equal(baseline[0].id, PACKAGE_SOURCE_ID);
+  for (const source of resolved.sources.filter((item) => item.kind === 'repository')) {
+    assert.notEqual(await realpath(source.path), await realpath(baseline[0].path), `${source.id} declares the package baseline a second time`);
+  }
+  assert.equal(new Set(sourceIds(resolved)).size, resolved.sources.length, 'a source id is claimed twice');
+
+  // This repository reads its own dev decisions as a declared repository source, so the
+  // legacy single-source readers answer from it rather than from the shipped baseline.
+  const declared = (await loadManifest(root)).manifest.decisions.sources;
+  assert.deepEqual(resolved.sources.filter((source) => source.kind === 'repository').map((source) => source.dir), declared.map((source) => source.dir));
+  assert.equal(await decisionsDir(root), declared[0].dir);
+  assert.equal(await decisionsCutoff(root), declared[0].historicalCutoff);
 });

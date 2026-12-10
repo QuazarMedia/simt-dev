@@ -112,17 +112,19 @@ test('numbered profiles load simt-social-style 001-*.md working-tree records unc
 
 test('same-number package and repository records coexist under canonical keys', async (t) => {
   const root = await scratch(t);
-  await put(root, 'docs/decisions/ADR-151-repository-override.md', simtDocument('ADR-151', 'Repository override'));
+  // ADR-001, because the number must also exist in the shipped baseline; a record that
+  // lives only in a repository source has no `simt:` counterpart to collide with.
+  await put(root, 'docs/decisions/ADR-001-repository-override.md', simtDocument('ADR-001', 'Repository override'));
   await manifest(root, { dir: 'docs/decisions' });
   const catalog = await loadDecisionCatalog(root);
   assert.equal(catalog.ok, true, catalog.errors.join('; '));
   const index = byKey(catalog.records);
-  assert.equal(index.get('simt:ADR-151').length, 1);
-  assert.equal(index.get('repo:ADR-151').length, 1);
-  assert.notEqual(index.get('simt:ADR-151')[0].text, index.get('repo:ADR-151')[0].text);
+  assert.equal(index.get('simt:ADR-001').length, 1);
+  assert.equal(index.get('repo:ADR-001').length, 1);
+  assert.notEqual(index.get('simt:ADR-001')[0].text, index.get('repo:ADR-001')[0].text);
   const legacy = await decisionRecords(root);
-  assert.equal(legacy.filter((record) => record.localId === 'ADR-151').length, 1);
-  assert.equal(legacy.find((record) => record.localId === 'ADR-151').source, 'repo');
+  assert.equal(legacy.filter((record) => record.localId === 'ADR-001').length, 1);
+  assert.equal(legacy.find((record) => record.localId === 'ADR-001').source, 'repo');
   assert.ok(legacy.every((record) => record.id === record.localId && record.sourceKind === 'repository'));
 });
 

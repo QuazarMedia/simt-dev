@@ -30,15 +30,17 @@ test('MCP resources resolve legacy and source-qualified URIs and refuse traversa
   );
   await ensureGit(root);
 
+  // ADR-002, because a legacy URI resolves against the records the package ships today;
+  // a number that lives only in a repository source lists no `simt://decisions/ADR-NNN`.
   const listed = await listResources(root);
-  assert.ok(listed.some((entry) => entry.uri === 'simt://decisions/ADR-151'));
+  assert.ok(listed.some((entry) => entry.uri === 'simt://decisions/ADR-002'));
   assert.ok(listed.some((entry) => entry.uri === 'simt://decisions/repo/ADR-001'));
 
-  const legacyPkg = await readResource('simt://decisions/ADR-151', root);
-  const qualifiedPkg = await readResource('simt://decisions/simt/ADR-151', root);
+  const legacyPkg = await readResource('simt://decisions/ADR-002', root);
+  const qualifiedPkg = await readResource('simt://decisions/simt/ADR-002', root);
   assert.ok(legacyPkg && qualifiedPkg);
-  assert.match(legacyPkg.text, /^---\nkey: simt:ADR-151\nsource: simt\nauthority: baseline/m);
-  assert.match(qualifiedPkg.text, /^---\nkey: simt:ADR-151\nsource: simt\nauthority: baseline/m);
+  assert.match(legacyPkg.text, /^---\nkey: simt:ADR-002\nsource: simt\nauthority: baseline/m);
+  assert.match(qualifiedPkg.text, /^---\nkey: simt:ADR-002\nsource: simt\nauthority: baseline/m);
 
   const localRes = await readResource('simt://decisions/repo/ADR-001', root);
   assert.ok(localRes);

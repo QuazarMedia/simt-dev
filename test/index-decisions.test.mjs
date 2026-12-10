@@ -85,8 +85,9 @@ test('schema 8 persists package and repository decisions, authority, conflicts, 
     assert.deepEqual(local.filter(({ key }) => key === 'repo:ADR-001').map(({ effective }) => effective), [0]);
     assert.deepEqual(local.filter(({ key }) => key === 'repo:ADR-002').map(({ effective }) => effective), [1], JSON.stringify(local.filter(({ key }) => key.startsWith('repo:'))));
     assert.equal(local.filter(({ key }) => key === 'repo:ADR-003').length, 2);
-    assert.ok(local.some(({ key }) => key === 'simt:ADR-151'), 'the package baseline is persisted');
-    const packageRecord = db.prepare(`select path from decision_records where key = 'simt:ADR-151'`).get();
+    // ADR-002, because the baseline assertion needs a record the package still ships.
+    assert.ok(local.some(({ key }) => key === 'simt:ADR-002'), 'the package baseline is persisted');
+    const packageRecord = db.prepare(`select path from decision_records where key = 'simt:ADR-002'`).get();
     assert.equal(db.prepare(`select count(*) as count from sources where kind = 'blob' and path = ?`).get(packageRecord.path).count, 0);
     assert.match(db.prepare(`select key from decision_fts where source = 'simt' limit 1`).get().key, /^simt:ADR-/);
     const edge = db.prepare(`select src_key, dst_key, kind from decision_edges

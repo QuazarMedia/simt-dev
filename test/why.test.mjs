@@ -63,9 +63,12 @@ test('why resolves an Affects token and names the decisions on the dispatcher', 
   await ensureGit(root);
   const listed = await capture(() => whyCommand(['src/hooks/dispatcher.mjs'], { root }, commands));
   assert.equal(listed.code, 0);
-  assert.match(listed.stdout, /decision {2}repo:ADR-017 {2}A declared gate must be one the repo can actually run/);
-  assert.match(listed.stdout, /decision {2}repo:ADR-066 /);
-  assert.match(listed.stdout, /decision {2}repo:ADR-087 /);
+  // These three ship, and the copy declares only the dev source as its repository set, so
+  // the baseline answers for them (ADR-305). A record in docs/dev-decisions would print
+  // as `repo:` instead - that prefix marks the copy's own rulings, not the package's.
+  assert.match(listed.stdout, /decision {2}simt:ADR-017 {2}A declared gate must be one the repo can actually run/);
+  assert.match(listed.stdout, /decision {2}simt:ADR-066 /);
+  assert.match(listed.stdout, /decision {2}simt:ADR-087 /);
   assert.match(listed.stdout, /gate {6}format /);
 });
 

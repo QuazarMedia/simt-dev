@@ -1,6 +1,6 @@
 ---
 simt-affects: ["src/index/retrieval-mode.mjs", "src/index/store.mjs", "src/commands/repoindex.mjs", "src/commands/map.mjs", "src/commands/brief.mjs", "src/commands/knowledge.mjs", "src/commands/impact.mjs", "src/brief/assemble.mjs", "src/agenthooks/prompt.mjs"]
-simt-supersedes: [{ adr: "ADR-252", ruling: 1, kind: "superseded" }]
+simt-supersedes: [{ adr: "ADR-252", ruling: 1, kind: "superseded", source: "simt", digest: "sha256:de12586b4e59d6fbb815a5829b653d8137535923d8510ad6af71edfab86bcb99" }]
 ---
 # ADR-256 — Retrieval v2 is the default
 

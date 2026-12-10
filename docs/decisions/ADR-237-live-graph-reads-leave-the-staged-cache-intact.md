@@ -1,6 +1,6 @@
 ---
 simt-affects: ["src/index/live.mjs", "src/index/overlay.mjs", "src/index/graph-read.mjs", "src/commands/map.mjs", "src/commands/impact.mjs", "src/commands/gate.mjs", "src/brief/assemble.mjs"]
-simt-supersedes: [{ adr: "ADR-108", ruling: 2, source: "simt", digest: "sha256:bffca5419d3d8fa749b4ac866950454d7c4b733407187ba4b946d00180bb4ea5" }]
+simt-supersedes: [{ adr: "ADR-108", ruling: 2, source: "simt", digest: "sha256:53e5ca43c99890920124e8a56ed2e72a93bf86118a48050705b8aea3e877bda9" }]
 ---
 # ADR-237 — Live graph reads leave the staged cache intact
 

@@ -150,11 +150,9 @@ test('every partial supersession in the corpus is found, with its kind and its r
   // ADR-082 joined when ADR-128 landed: its status line now states that ruling 1
   // is superseded, and the parser reads the claim there.
   //
-  // Five shipped records state the move and name no record: ADR-059, ADR-091, ADR-094,
-  // ADR-108 and ADR-144 were changed by records the package does not ship, so their
-  // status lines carry the replacement rule and no id (ADR-306). They are listed here
-  // because a claim with no target is still a claim, and a parser that dropped it would
-  // print a superseded ruling as in force.
+  // ADR-059, ADR-091, ADR-094, ADR-108 and ADR-144 are listed because the records that
+  // moved their rulings ship beside them (ADR-307): a shipped claim names a record the
+  // package holds, and this list is what makes a claim that loses that name visible.
   assert.deepEqual(shapes, [
     'ADR-009',
     'ADR-014',
@@ -171,8 +169,8 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // superseded, and the parser reads the claim on the changed record.
     'ADR-053',
     'ADR-058',
-    // ADR-059's ruling 3 names no record: the channel that replaced its install does not
-    // ship, so the status line states the replacement and stops there (ADR-306).
+    // ADR-059's ruling 3 moved with the channel record that replaced its install, and that
+    // record ships, so the status line names it.
     'ADR-059',
     'ADR-073',
     'ADR-077',
@@ -208,9 +206,6 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // ADR-230 joined when ADR-301 landed: its status line states that ruling 2's
     // pinned trailer identity is superseded, and the parser reads the claim there.
     'ADR-230',
-    // ADR-252 joined when ADR-256 landed: its frontmatter supersedes ruling 1's opt-in
-    // default for retrieval v2 once Track A qualification passed.
-    'ADR-252',
     'ADR-256',
     'ADR-267',
     // ADR-290 joined when ADR-294 landed: its status line states that ruling 4 is
@@ -219,6 +214,9 @@ test('every partial supersession in the corpus is found, with its kind and its r
     // ADR-296 joined when ADR-297 landed: its status line states that ruling 3 is
     // superseded and ruling 2 narrowed, both read on the changed record.
     'ADR-296',
+    // ADR-306 joined when ADR-307 landed: its status line states that ruling 3 is
+    // superseded, which is the claim that reverses the unnamed form it introduced.
+    'ADR-306',
   ]);
   for (const d of decisions) {
     for (const p of d.partial) {
@@ -284,8 +282,9 @@ test('the prose locations left in place are counted, so the decision cannot go u
   // quoting one is visible in the same diff. ADR-055 is on the list for the same reason
   // the others are: the record that explains the ruling quotes the collision it turned on.
   // A record in the dev source is not counted: it does not ship, so the paths its prose
-  // names reach no consumer. ADR-041, ADR-058, ADR-097, ADR-098, ADR-099, ADR-133,
-  // ADR-137, ADR-214, ADR-228, ADR-259 and ADR-260 left this list with ADR-305.
+  // names reach no consumer. ADR-041, ADR-133, ADR-137, ADR-214, ADR-228, ADR-259 and
+  // ADR-260 stay out on that rule; the channel family (ADR-058, ADR-097, ADR-098 and
+  // ADR-099) came back to this list with ADR-307, which ships the records its claims name.
   const root = resolve(HERE, '..');
   const { decisions } = await loadDecisions();
   const leaking = [];
@@ -372,9 +371,13 @@ assert.deepEqual(leaking, [
     'ADR-035',
     'ADR-055',
     'ADR-056',
+    'ADR-058',
     'ADR-080',
     'ADR-081',
     'ADR-082',
+    'ADR-097',
+    'ADR-098',
+    'ADR-099',
     'ADR-104',
     'ADR-106',
     'ADR-110',
@@ -413,6 +416,9 @@ assert.deepEqual(leaking, [
     // ADR-305 names the two decision directories its split ruling is about; both are
     // package-checkout paths, so it leaks like the others.
     'ADR-305',
+    // ADR-307 names the record and the guard file its ruling is about, so it leaks like
+    // the others.
+    'ADR-307',
   ]);
 });
 

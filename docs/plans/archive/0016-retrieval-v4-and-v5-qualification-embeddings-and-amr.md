@@ -1,6 +1,6 @@
 # Plan 0016 — Retrieval v4 and v5 qualification, embeddings and AMR
 
-Status: **queued**
+Status: **closed** — 10 row(s): 10 Complete · 2026-12-10
 
 ## 1. What the last qualification establishes
 

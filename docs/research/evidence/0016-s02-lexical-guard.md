@@ -1,6 +1,6 @@
 # Plan 0016 S02 — Historical evidence and lexical leads
 
-The development replay paired the same 135 internal and 66 external queries against the frozen v3 arm. Every arm had zero missing observations. The task list captures the historical bases available in the initial sparse cache. It overrepresents some time blocks, so the comparison guides this repair and the full panels remain the qualification gate. [Task IDs](0016-s02-task-ids.json) · [Full qualification plan](../../plans/0016-retrieval-v4-and-v5-qualification-embeddings-and-amr.md)
+The development replay paired the same 135 internal and 66 external queries against the frozen v3 arm. Every arm had zero missing observations. The task list captures the historical bases available in the initial sparse cache. It overrepresents some time blocks, so the comparison guides this repair and the full panels remain the qualification gate. [Task IDs](0016-s02-task-ids.json) · [Full qualification plan](../../plans/archive/0016-retrieval-v4-and-v5-qualification-embeddings-and-amr.md)
 
 The control was the S01 landed tree at `f0c27f5b`, with external history pinned to `e4131f13c381436335435c51cd39ecdbb880036e`. All candidates read the control's prebuilt sparse indexes to isolate serving behavior. The parity tests below separately exercised the change in training.
 

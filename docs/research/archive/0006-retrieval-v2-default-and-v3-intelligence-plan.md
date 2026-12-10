@@ -657,7 +657,7 @@ CREATE INDEX IF NOT EXISTS idx_sig_term ON file_signatures(term, weight DESC);
 Read-only diagnostics executed on `simt-dev` at `95466b3`:
 - Live 30-commit mined comparison of `rankMapV2` (raw, `!isTestPath`, RRF-only) vs `v1` `map` across `listCandidates(root)`.
 - Per-channel `--explain` trace of `rankMapV2` confirming `src/mcp/schema.mjs#check@25` Tier-2 hijack, `enclosed_by` self-loop, and PRF `exact-anchor` suppression.
-- Source audit of `src/index/{map-v2,bm25f,entities,prf,directional,lexical,cochange,why-graph,live,store,bind,impact,retrieval-mode}.mjs`, `src/brief/{multi,submodular,render,decompose}.mjs`, `src/text/identifiers.mjs`, `packages/bench/src/{retrieval-ablation,multitask-corpus}.mjs`, `scripts/qualify-retrieval.mjs`, `docs/research/evidence/0005-benchmark-report.md`, and `docs/dev-decisions/ADR-252-retrieval-defaults-follow-paired-evidence.md`.
+- Source audit of `src/index/{map-v2,bm25f,entities,prf,directional,lexical,cochange,why-graph,live,store,bind,impact,retrieval-mode}.mjs`, `src/brief/{multi,submodular,render,decompose}.mjs`, `src/text/identifiers.mjs`, `packages/bench/src/{retrieval-ablation,multitask-corpus}.mjs`, `scripts/qualify-retrieval.mjs`, `docs/research/evidence/0005-benchmark-report.md`, and `docs/decisions/ADR-252-retrieval-defaults-follow-paired-evidence.md`.
 
 Authoring validation checks to run on this document:
 - `node bin/simt.mjs plan status --json`

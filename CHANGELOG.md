@@ -400,7 +400,7 @@ next write, so the migration is idempotent.
 - A pre-push whose tree already passed the full suite skips the test gate on that evidence and says so, naming the push kind; the hook runs in a clone, and main is gated with a timeout that fits the run. — [ADR-120](docs/decisions/ADR-120-a-pre-push-whose-tree-is-already-proven-green-skips-the-test-gate-on-that-evidence.md)
 - The decisions index is rendered from the decision records and leaves the shipped records directory, so it cannot drift from what the records say.
 - The bench corpus is keyed on history, append-only, and portable as a sealed document; a re-mine no longer silently replaces it, and the Gradle and Maven graders read nothing from the corpus. — [ADR-118](docs/dev-decisions/ADR-118-the-bench-corpus-is-keyed-on-history-is-append-only-and-is-portable-as-a-sealed-document.md)
-- The publish workflow's version input may be `latest`, resolved before the guard runs, and the darwin release targets build on supported macOS 15 runners. — [ADR-117](docs/dev-decisions/ADR-117-the-darwin-release-builds-on-supported-macos-15-runners-and-a-re-run-is-idempotent.md)
+- The publish workflow's version input may be `latest`, resolved before the guard runs, and the darwin release targets build on supported macOS 15 runners. — [ADR-117](./docs/decisions/ADR-117-the-darwin-release-builds-on-supported-macos-15-runners-and-a-re-run-is-idempotent.md)
 - The npm tarball excludes the decisions index, and the shipped surface is linted before publish.
 
 ### Fixed
@@ -448,13 +448,13 @@ next write, so the migration is idempotent.
 
 ### Fixed
 
-- The v0.6.1 tag run failed its own tests step: two decision-corpus lists in `test/rules.test.mjs` were not moved with ADR-099 (the partial-supersession shapes and the leaking-paths count, both designed to move with the corpus). — [ADR-099](docs/dev-decisions/ADR-099-the-release-verifies-served-bytes-and-the-formula-mirrors-them.md)
+- The v0.6.1 tag run failed its own tests step: two decision-corpus lists in `test/rules.test.mjs` were not moved with ADR-099 (the partial-supersession shapes and the leaking-paths count, both designed to move with the corpus). — [ADR-099](./docs/decisions/ADR-099-the-release-verifies-served-bytes-and-the-formula-mirrors-them.md)
 
 ## [0.6.1] — 2026-10-27 (tagged, never published to npm)
 
 ### Fixed
 
-- The release automation, which the v0.6.0 tag proved broken in two places. — [ADR-099](docs/dev-decisions/ADR-099-the-release-verifies-served-bytes-and-the-formula-mirrors-them.md)
+- The release automation, which the v0.6.0 tag proved broken in two places. — [ADR-099](./docs/decisions/ADR-099-the-release-verifies-served-bytes-and-the-formula-mirrors-them.md)
 
 ## [0.6.0] — 2026-10-27
 
@@ -478,7 +478,7 @@ next write, so the migration is idempotent.
 - The entry point file is renamed from `bin/simt-dev.mjs` to `bin/simt.mjs`, matching the command it installs: the command has been `simt` for a long time, the package is still `simt-dev`, and the file path was the last place that carried the
 - The hook shim's remedy and the generated CI workflow now install the release binary for a repository without npm, instead of the pinned global npm install (`npm i -g`) that needed the npm that repository kind is defined by not having.
 - The locator resolves `.simt/bin/simt` between `node_modules` and `PATH`, so the bytes a repository downloaded are the bytes its gate runs and a machine-wide install cannot shadow them.
-- Homebrew's formula downloads the release binaries rather than the npm tarball — one `url`/`sha256` pair per target, chosen at install time — and no longer declares `depends_on "node"`. — [ADR-098](docs/dev-decisions/ADR-098-the-fourth-channel-is-one-file-and-it-needs-no-toolchain.md)
+- Homebrew's formula downloads the release binaries rather than the npm tarball — one `url`/`sha256` pair per target, chosen at install time — and no longer declares `depends_on "node"`. — [ADR-098](./docs/decisions/ADR-098-the-fourth-channel-is-one-file-and-it-needs-no-toolchain.md)
 
 ## [0.5.0] — 2026-10-25
 
@@ -634,7 +634,7 @@ next write, so the migration is idempotent.
 
 ## [0.2.0] — 2026-10-11
 
-- **Publishable from PyPI and Homebrew as well as npm** — simt-dev is a *repository* tool, and the people who adopt a repository are not all Node developers. — [ADR-058](docs/dev-decisions/ADR-058-one-tool-three-channels-and-the-order-is-forced.md)
+- **Publishable from PyPI and Homebrew as well as npm** — simt-dev is a *repository* tool, and the people who adopt a repository are not all Node developers. — [ADR-058](./docs/decisions/ADR-058-one-tool-three-channels-and-the-order-is-forced.md)
 
 ## [0.1.1] — 2026-10-11
 

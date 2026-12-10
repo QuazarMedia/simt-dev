@@ -4,7 +4,7 @@ Status: **accepted** · 2026-10-25
 
 **Affects:** `.github/workflows/publish.yml`,
 `.github/workflows/publish-channels.yml`, `scripts/publish-local.mjs`,
-`docs/dev-decisions/ADR-058-one-tool-three-channels-and-the-order-is-forced.md`
+`docs/decisions/ADR-058-one-tool-three-channels-and-the-order-is-forced.md`
 
 ## Context
 

@@ -260,6 +260,7 @@ export const API_EXPORTS = [
  */
 export const LEGACY_DEEP_IMPORTS = [
   'brief/assemble.mjs',
+  'brief/kind.mjs',
   'brief/packet.mjs',
   'commands/doc-input.mjs',
   'commands/skills.mjs',

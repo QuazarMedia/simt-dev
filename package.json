@@ -65,6 +65,7 @@
     ".": "./src/api.mjs",
     "./package.json": "./package.json",
     "./src/brief/assemble.mjs": "./src/brief/assemble.mjs",
+    "./src/brief/kind.mjs": "./src/brief/kind.mjs",
     "./src/brief/packet.mjs": "./src/brief/packet.mjs",
     "./src/commands/doc-input.mjs": "./src/commands/doc-input.mjs",
     "./src/commands/skills.mjs": "./src/commands/skills.mjs",

@@ -257,6 +257,7 @@ next major, and removing one is a deprecation with a window like any other name.
 | `.` | stable | the library surface above |
 | `./package.json` | stable | so a consumer can read the version and engines floor |
 | `./src/brief/assemble.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
+| `./src/brief/kind.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/brief/packet.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/commands/doc-input.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/commands/skills.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |

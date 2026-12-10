@@ -83,3 +83,20 @@ advisory, with its residual race.
   is at-least-once, and the report says so.
 - A model that decides policy. Advice is a candidate; a reviewed record and the repository's own
   policy decide.
+
+## Filing a decision
+
+A ruling about what the tool or the repository believes. Read the existing records first; scaffold
+a new one with the decisions profile's `decide` command where it is installed.
+
+```sh
+simt rules decisions
+simt rules why <source:ADR-NNN>
+```
+
+A record belongs to a source: the package's own (`simt:ADR-NNN`, the contracts a consumer can rely
+on) or one the repository declares under `decisions.sources` in `simt.json` (for example
+`dev:ADR-NNN`, kept in a directory that is not published). File a ruling about the repository's
+own code, release or suite in its source, not in the package's set. An edge that crosses sources
+names the target's `source` and its digest, so a changed target stops the edge rather than
+silently keeping it.

@@ -1,6 +1,6 @@
 # Plan 0023 — Ship tool-contract decisions; file implementation records in a repository source
 
-Status: **queued**
+Status: **closed** — 3 row(s): 3 Complete · 2026-12-10
 
 ## 1. Scope
 
@@ -38,8 +38,8 @@ Status: **queued**
 | ID | Slice | Lane | Tier | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | DC01 | delete whole-superseded records; winners drop the naming edges/prose; corpus tests follow | — | M | — | Complete | 35db09f3 · test: node --test test/rules.test.mjs test/rules-catalogue.test.mjs test/shipped-decisions.test.mjs test/decisions-index.test.mjs test/decisions.test.mjs test/decision-authority.test.mjs test/decide.test.mjs test/conflicts.test.mjs test/why-graph.test.mjs |
-| DC02 | move implementation records to docs/dev-decisions; declare dev source; pin cross-source edges; tests and citation sweep follow | — | L | DC01 | Queued | — |
-| DC03 | guidance and changelog name the split; packed install ships contracts only | — | S | DC02 | Queued | — |
+| DC02 | move implementation records to docs/dev-decisions; declare dev source; pin cross-source edges; tests and citation sweep follow | — | L | DC01 | Complete | 4d51db1e · test: node --test test/decide.test.mjs test/decision-authority.test.mjs test/decisions-index.test.mjs test/decisions.test.mjs; rules why dev:ADR-264 answers; npm pack --dry-run lists no dev-decisions file; gate suite fails only baseline test/api.test.mjs |
+| DC03 | guidance and changelog name the split; packed install ships contracts only | — | S | DC02 | Complete | test: node --test test/work-release.test.mjs test/decisions-index.test.mjs test/packaging.test.mjs test/shipped-decisions.test.mjs; simt docs commands reports current |
 
 ### DC01 — delete whole-superseded records; winners drop the naming edges/prose; corpus tests follow
 

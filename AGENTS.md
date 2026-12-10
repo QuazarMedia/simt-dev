@@ -50,6 +50,14 @@ Two corollaries that are easy to get wrong:
   a rule requires, how a conflict is classified — is a ruling, and rulings live in
   `docs/decisions/` as a numbered record with a `Status:` line. Supersede by writing a new
   record and editing the old one's status, never by rewriting history in place.
+- **Two homes, two ways to file.** This repository is the author of the library, so it has
+  two decision sources (ADR-305). A ruling a consumer can rely on (a tool contract) is a
+  *package* decision: write it by hand in `docs/decisions/` under the next shipped number,
+  because `simt decide` files into the repository's own source (`docs/dev-decisions`, `dev`) and
+  numbers it there, which would collide with a shipped number. A ruling about this repository's
+  own code, release or suite is a *repository* decision: file it with `simt decide`. Authority
+  runs one way: a repository decision may supersede a package decision, never the reverse
+  (ADR-310).
 - **Content is data; the engine is code.** A new ecosystem must arrive as a new profile file
   and, where detection cannot see it, a new `has-*` fact. If you are editing
   `src/projection/project.mjs` or `src/resolve/fingerprint.mjs` to make a *product* work, the

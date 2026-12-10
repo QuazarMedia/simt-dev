@@ -167,6 +167,13 @@ jobs:
           if npm view "${embed_name}@${embed_version}" version >/dev/null 2>&1; then
             echo "::notice::${embed_name}@${embed_version} is already published; nothing to publish"
             embed_skip=true
+          elif ! npm view "${embed_name}" version >/dev/null 2>&1; then
+            # Trusted publishing exchanges this run's identity for a grant on a package
+            # that already exists; npm answers a create with 404 and no grant. The first
+            # publish of a new package is an owner action with a token, so this run names
+            # that instead of failing the release on a 404 it cannot fix.
+            echo "::notice::${embed_name} is not on npm yet; its first publish is an owner action, so this run skips it"
+            embed_skip=true
           fi
           echo "SKIP=${skip}" >> "$GITHUB_ENV"
           echo "BENCH_SKIP=${bench_skip}" >> "$GITHUB_ENV"

@@ -9,6 +9,7 @@ All notable changes to this package are recorded here. The format follows
 ### Fixed
 
 - The embed package test warms the npm cache from `packages/embed` before its `--offline` installs. The root `npm ci` does not reach that package, so a cold runner had no `onnxruntime-node` cached and the 0.16.0 tag failed with `ENOTCACHED`.
+- `publish.yml` skips `@simt-dev/embed` with a notice while the package does not exist on npm. Trusted publishing cannot create a package, so the first publish is an owner action with a token; the release no longer fails on that 404.
 
 ### Changed
 

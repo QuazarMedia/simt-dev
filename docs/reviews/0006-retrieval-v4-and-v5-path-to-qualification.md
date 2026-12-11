@@ -647,6 +647,10 @@ On the full panel, v5 holds at 28/31 gates and 18 severe rows. v4 rises from 23 
 
 **Verify.** `node --test test/retrieval-v5-separation.test.mjs test/index-query-terms.test.mjs test/index-ccae.test.mjs`.
 
+**Outcome.** RV20 removed `margin-calib`, which no code read and no record defined. The three limited ranking queries now break bm25 ties by path, and CCAE takes its 120 candidates by bm25 rank. On the rebuilt internal panel, all 876 v4 and v5 rows were identical to `main`.
+
+Accept is only partly met. A new test proves that the source reads every lever. But six levers change nothing on the separation fixture, because they need trained state, a corpus past the stage-1 cap, or a multi-part brief: `two-stage`, `change-grammar`, `conformal-brief`, `res-lambda-gam`, `vrisker` and `anchor-pack`.
+
 ### RV21 — Gate the dense channel by its own confidence
 
 **Observed.** Dense has a fixed weight of 1.5 ([channels.mjs](../../src/index/channels.mjs#L158)), while translation, code-lsa and commit-walk back off when the lexical match is strong.

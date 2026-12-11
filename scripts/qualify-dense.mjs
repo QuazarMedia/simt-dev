@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { cmp } from '../src/util/sort.mjs';
 import { manifestPath, readManifest } from '../src/projection/manifest.mjs';
 import { SQLITE_FILE } from '../src/index/store.mjs';
 import { describeEncoder, embeddingIdentity } from '../src/index/encoder.mjs';
+import { git } from '../src/sys/git.mjs';
 
 // The bundled model qualification measures by default; a fine-tuned bundle is measured
 // by naming it (ADR-296). The receipt carries the model, and the qualification cache
@@ -24,7 +25,30 @@ export async function configureQualificationEmbedding(root, model = DEFAULT_EMBE
   const { manifest, error } = await readManifest(root);
   if (error) throw new Error(`cannot configure qualification embeddings: ${error}`);
   const local = { ...manifest?.local, embed: { mode: 'builtin', model } };
-  await writeFile(await manifestPath(root), JSON.stringify({ ...manifest, local }, null, 2) + '\n');
+  const file = await manifestPath(root);
+  await writeFile(file, JSON.stringify({ ...manifest, local }, null, 2) + '\n');
+  await hideFromStatus(root, relative(root, file));
+}
+
+// Ranking reads uncommitted edits as a working-set signal, and this setting is the harness's,
+// not the task's: left visible, it put every arm of a dense run, v3 included, on a tree no
+// sparse run sees (RV37). Hidden, both runs rank the same tree.
+async function hideFromStatus(root, path) {
+  if ((await git(root, ['ls-files', '--', path])).trim()) {
+    await git(root, ['update-index', '--skip-worktree', '--', path]);
+    return;
+  }
+  const exclude = resolve(root, (await git(root, ['rev-parse', '--git-path', 'info/exclude'])).trim());
+  await mkdir(dirname(exclude), { recursive: true });
+  await appendFile(exclude, `/${path}\n`);
+}
+
+// A forced checkout refuses to replace a skip-worktree entry, so the flag comes off first.
+export async function checkoutQualificationBase(root, sha) {
+  const hidden = (await git(root, ['ls-files', '-v'])).split('\n')
+    .filter((line) => line.startsWith('S ')).map((line) => line.slice(2));
+  if (hidden.length) await git(root, ['update-index', '--no-skip-worktree', '--', ...hidden]);
+  await git(root, ['checkout', '-q', '-f', '--detach', sha]);
 }
 
 export function denseIndexReceipt(root, model = DEFAULT_EMBED_MODEL) {

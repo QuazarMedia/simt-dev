@@ -4,8 +4,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { cpus } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
 
 import { reindex } from '../src/index/store.mjs';
 import { git, gitText } from '../src/sys/git.mjs';
@@ -59,18 +58,18 @@ export async function preindexBaseShas(baselinePath, directory, simtCacheDir, ba
   const buckets = Array.from({ length: workerCount }, (_, idx) => ordered.slice(idx * chunkSize, (idx + 1) * chunkSize))
     .filter((b) => b.length > 0);
   const qualifierUrl = import.meta.url;
-  const gitUrl = pathToFileURL(resolve(dirname(new URL(import.meta.url).pathname), '../src/sys/git.mjs')).href;
+  const denseUrl = new URL('./qualify-dense.mjs', import.meta.url).href;
   const workerScript = `
     import { rm } from 'node:fs/promises';
     import { join } from 'node:path';
     import { buildQualificationIndex, saveQualificationIndex } from ${JSON.stringify(qualifierUrl)};
-    import { git } from ${JSON.stringify(gitUrl)};
+    import { checkoutQualificationBase } from ${JSON.stringify(denseUrl)};
     const [workerDir, cacheDir, workerIdx, ...shas] = process.argv.slice(1);
     const embed = process.env.SIMT_PREINDEX_EMBED === '1';
     const model = process.env.SIMT_PREINDEX_EMBED_MODEL;
     for (let i = 0; i < shas.length; i += 1) {
       const sha = shas[i];
-      await git(workerDir, ['checkout', '-q', '-f', '--detach', sha]);
+      await checkoutQualificationBase(workerDir, sha);
       await rm(join(workerDir, '.simt'), { recursive: true, force: true });
       await buildQualificationIndex(workerDir, embed, model);
       await saveQualificationIndex(workerDir, join(cacheDir, sha));

@@ -74,7 +74,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Complete | 4a299f0e5db16348050953cc4fb3138679074ddd |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Queued | — |
 | RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30 | Queued | — |
-| RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Queued | — |
+| RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | In progress | — |
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
@@ -85,6 +85,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs` | RV33 | Queued | — |
 | RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Complete | 99c455abb5ff5b76dc441636e2fdc8fc6aae9fb9 |
 | RV37 | Rank dense and sparse runs on the same working tree | P0 | qualification | S | `scripts/qualify-dense.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs` | — | Complete | fe5508b1131b67495ed1ab0285017ca4e116f072 |
+| RV38 | Keep shard workers from pruning the cache | P1 | qualification | S | `scripts/qualify-retrieval.mjs` | RV34 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -1004,3 +1005,20 @@ So every dense panel ranked every arm, v3 included, on a tree with an edit no sp
 **Files.** `scripts/qualify-dense.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`.
 
 **Verify.** `node --test test/qualify-dense.test.mjs`.
+
+### RV38 — Keep shard workers from pruning the cache
+
+**Observed.** A panel run with `--cache-keep 6` deleted two cache keys it should have kept: the sparse bases of `main` (287 bases, about 24 GB) and 17 freshly built ones. No log line reported it.
+
+- **The parent prunes once, then spawns shard workers.** `parallelShardEvaluation` runs each worker as `qualify-retrieval.mjs` with `--observations-out`, and does not pass `--cache-keep`.
+- **Each worker prunes again at the default of 2.** It keeps its own key and the one most recently used, and removes every other key. A worker's stderr is not forwarded, so the removal is silent.
+
+So `--cache-keep` holds only for runs too small to shard, under 64 tasks.
+
+**Change.** A shard worker leaves the cache alone. The parent owns its lifetime and has already pruned it before the workers start.
+
+**Accept.** A sharded run with `--cache-keep n` keeps `n` keys, and a test runs a worker against a cache root that holds other keys and finds them all still there.
+
+**Files.** `scripts/qualify-retrieval.mjs`.
+
+**Verify.** `node --test test/retrieval-ablation.test.mjs`.

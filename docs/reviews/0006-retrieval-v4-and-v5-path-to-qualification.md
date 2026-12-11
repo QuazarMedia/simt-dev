@@ -50,7 +50,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | RV01 | Attribute ledger displacement inside the candidate's own fusion | P0 | qualification | M | `packages/bench/src/retrieval-ablation.mjs`, `src/index/explain.mjs` | — | Complete | a839887f4b81a34aa1996d1f507e754bb3c2c05e |
 | RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | Complete | 3f90ae3ad8a10a506c206ced947422a9dadb20de |
-| RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | In progress | — |
+| RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Complete | 6872945b52a23ed5130ad88f53f99d990233c9e6 |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
 | RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
 | RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Queued | — |

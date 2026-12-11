@@ -63,6 +63,7 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA } = {}
   const fused = new Map();
   const bestScore = new Map();
   const confidentSum = new Map();
+  const byChannel = new Map();
   const channelStats = {};
 
   for (const list of lists ?? []) {
@@ -96,6 +97,9 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA } = {}
         : (items.length === 1 && metrics.maxScore > 0 ? 1 : (metrics.maxScore > 0 ? 0.5 : 0));
       const contrib = metrics.effectiveWeight * (0.7 / (k + i + 1) + 0.3 * normScore);
       fused.set(path, (fused.get(path) ?? 0) + contrib);
+      const perChannel = byChannel.get(path) ?? {};
+      perChannel[id] = (perChannel[id] ?? 0) + contrib;
+      byChannel.set(path, perChannel);
       if (metrics.phi >= CONFIDENT_PHI) {
         confidentSum.set(path, (confidentSum.get(path) ?? 0) + metrics.phi);
       }
@@ -105,9 +109,13 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA } = {}
     }
   }
 
+  // The multiplier scales the whole sum, so each channel's share is scaled by it too: the shares then
+  // add up to the `rank` the path is sorted on.
+  const contribs = new Map();
   const ranked = [...fused.entries()]
     .map(([path, base]) => {
       const mnz = 1 + gamma * (confidentSum.get(path) ?? 0);
+      contribs.set(path, Object.fromEntries(Object.entries(byChannel.get(path)).map(([id, value]) => [id, round(value * mnz)])));
       return {
         path,
         rank: Math.round(base * mnz * 1e9) / 1e9,
@@ -116,5 +124,5 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA } = {}
     })
     .sort((a, b) => (a.rank !== b.rank ? (a.rank < b.rank ? 1 : -1) : cmp(a.path, b.path)));
 
-  return { ranked, qpp: channelStats };
+  return { ranked, qpp: channelStats, contribs };
 }

@@ -50,14 +50,18 @@ test('buildRegressionLedger records deterministic per-task deltas, max log-odds 
     { id: 't2', stratum: 'lexical-heldout', metrics: { reciprocalRank: 0.25 } },
     { id: 't3', stratum: 'vocabulary-gap', metrics: { reciprocalRank: 0.5 } },
   ];
+  const gold = { t2: { files: ['src/gold.mjs'] } };
   const baselineObs = {
-    t2: { ranking: ['src/gold.mjs'], channelLogOdds: { 'src/other.mjs': { bm25f: 0.2, translation: 0.0 } } },
+    t2: { ranking: ['src/gold.mjs'] },
   };
   const candidateObs = {
-    t2: { ranking: ['src/other.mjs', 'src/gold.mjs'], channelLogOdds: { 'src/other.mjs': { bm25f: 0.3, translation: 1.4 } } },
+    t2: {
+      ranking: ['src/other.mjs', 'src/gold.mjs'],
+      contributions: { unit: 'calibrated-nats', byPath: { 'src/other.mjs': { bm25f: 0.3, translation: 1.4 }, 'src/gold.mjs': { bm25f: 0.3 } } },
+    },
   };
-  const first = buildRegressionLedger(baselineRows, candidateRows, { baselineObs, candidateObs });
-  const second = buildRegressionLedger([...baselineRows].reverse(), [...candidateRows].reverse(), { baselineObs, candidateObs });
+  const first = buildRegressionLedger(baselineRows, candidateRows, { baselineObs, candidateObs, gold });
+  const second = buildRegressionLedger([...baselineRows].reverse(), [...candidateRows].reverse(), { baselineObs, candidateObs, gold });
   assert.deepEqual(first, second);
   assert.equal(first.total, 3);
   assert.equal(first.severeCount, 2);
@@ -66,7 +70,8 @@ test('buildRegressionLedger records deterministic per-task deltas, max log-odds 
   assert.equal(t2.v3Rr, 1);
   assert.equal(t2.v4Rr, 0.25);
   assert.equal(t2.delta, -0.75);
-  assert.equal(t2.maxLogOddsChannel, 'translation');
+  assert.equal(t2.displacingChannel, 'translation');
+  assert.equal(t2.displacingUnit, 'calibrated-nats');
   assert.equal(t2.reasonCode, 'regression-severe');
   assert.equal(t2.severe, true);
 });

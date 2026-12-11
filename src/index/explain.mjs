@@ -54,6 +54,36 @@ export function explainRanks(
   return [...evidence.values()];
 }
 
+// Each fusion path scores a candidate in its own unit, so a per-channel number means something only
+// next to another number from the same path. The unit travels with the numbers for that reason.
+export const FUSED_UNITS = Object.freeze({ phase: 'phase-contrib', calibrated: 'calibrated-nats', qpp: 'qpp-rank' });
+
+/**
+ * Each ranked path's per-channel share of the fused score, in the unit of the fusion that produced
+ * the ranking; null where that fusion reports no shares (plain RRF). It is returned beside the
+ * evidence rather than inside it because the explain table is a frozen, user-visible contract.
+ */
+export function fusedContributions(ranked, { phaseContribs = null, calibrated = null, qppContribs = null }) {
+  const unit = phaseContribs ? FUSED_UNITS.phase : calibrated?.contributions ? FUSED_UNITS.calibrated
+    : qppContribs ? FUSED_UNITS.qpp : null;
+  if (!unit) return null;
+  const byPath = {};
+  for (const { path } of ranked) {
+    let channels = null;
+    if (unit === FUSED_UNITS.phase) {
+      const row = phaseContribs.get(path)?.channels;
+      channels = row ? Object.fromEntries(Object.entries(row).map(([id, { contrib }]) => [id, contrib])) : null;
+    } else if (unit === FUSED_UNITS.calibrated) {
+      const row = calibrated.contributions.get(path)?.channels;
+      channels = row ? Object.fromEntries(Object.entries(row).map(([id, { nats }]) => [id, nats])) : null;
+    } else {
+      channels = qppContribs.get(path) ?? null;
+    }
+    if (channels) byPath[path] = channels;
+  }
+  return { unit, byPath };
+}
+
 export function lexicalNqc(rows) {
   if (!Array.isArray(rows) || rows.length < 2) return 0;
   const k = Math.min(10, rows.length);

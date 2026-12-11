@@ -20,22 +20,34 @@ import {
   renderCommandBlock,
   renderCommandPages,
   renderReferencePages,
-} from '../src/docs/commands.mjs';
+} from '../scripts/docs/commands.mjs';
 
 const exec = promisify(execFile);
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const README = join(ROOT, 'README.md');
 const BIN = fileURLToPath(new URL('../bin/simt.mjs', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('../scripts/docs-commands.mjs', import.meta.url));
+const REMEDY = 'run: node scripts/docs-commands.mjs --yes';
+
+/** Run the renderer against `root`, answering with the exit code rather than throwing. */
+async function render(root, ...args) {
+  try {
+    const { stdout, stderr } = await exec(process.execPath, [SCRIPT, '--root', root, ...args]);
+    return { code: 0, stdout, stderr };
+  } catch (error) {
+    return { code: error.code ?? 1, stdout: error.stdout ?? '', stderr: error.stderr ?? '' };
+  }
+}
 
 test('docs/commands is exactly what the spec renders', async () => {
   const pages = renderCommandPages();
   const onDisk = new Set((await readdir(join(ROOT, 'docs/commands'))).map((name) => `docs/commands/${name}`));
-  assert.deepEqual([...onDisk].sort(), [...pages.keys()].sort(), 'run: simt docs commands --yes');
+  assert.deepEqual([...onDisk].sort(), [...pages.keys()].sort(), REMEDY);
   for (const [path, text] of renderReferencePages()) {
-    assert.equal(await readFile(join(ROOT, path), 'utf8'), text, `${path} is stale: run simt docs commands --yes`);
+    assert.equal(await readFile(join(ROOT, path), 'utf8'), text, `${path} is stale: ${REMEDY}`);
   }
   for (const [path, text] of pages) {
-    assert.equal(await readFile(join(ROOT, path), 'utf8'), text, `${path} is stale: run simt docs commands --yes`);
+    assert.equal(await readFile(join(ROOT, path), 'utf8'), text, `${path} is stale: ${REMEDY}`);
   }
 });
 
@@ -81,35 +93,68 @@ test('every relative link in the README resolves', async () => {
   assert.deepEqual(broken, [], 'the README links to files that are not there');
 });
 
-test('docs commands previews without --yes and writes with it', async () => {
+test('the renderer previews without --yes and writes with it', async () => {
   // A writer is behaviour, not a rendering: the plan has to be the bytes `--yes` would
   // write, and a run without the flag has to leave the tree exactly as it found it.
   const dir = await mkdtemp(join(tmpdir(), 'simt-docs-'));
   try {
-    const first = await exec(process.execPath, [BIN, 'docs', 'commands'], { cwd: dir });
-    assert.match(first.stdout, /plan {2}docs\/commands/);
+    const first = await render(dir);
+    assert.equal(first.code, 0, first.stderr);
+    assert.match(first.stdout, /plan {3}docs\/commands\/README\.md {2}\(create\)/);
     await assert.rejects(stat(join(dir, 'docs', 'commands', 'README.md')));
 
-    await exec(process.execPath, [BIN, 'docs', 'commands', '--yes'], { cwd: dir });
-    const written = await readFile(join(dir, 'docs', 'commands', 'README.md'), 'utf8');
-    assert.equal(written, renderCommandPages().get('docs/commands/README.md'));
+    const written = await render(dir, '--yes');
+    assert.equal(written.code, 0, written.stderr);
+    assert.match(written.stdout, /write {2}docs\/commands\/README\.md/);
+    assert.equal(await readFile(join(dir, 'docs', 'commands', 'README.md'), 'utf8'), renderCommandPages().get('docs/commands/README.md'));
 
-    const again = await exec(process.execPath, [BIN, 'docs', 'commands'], { cwd: dir });
+    const again = await render(dir);
     assert.match(again.stdout, /current {2}docs\/commands/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test('a page that is not there yet is created, not refused', async () => {
+test('--check fails on a stale page and passes on a current one, writing nothing', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'simt-docs-'));
   try {
-    await writeFile(join(dir, 'README.md'), '# t\n');
-    const run = await exec(process.execPath, [BIN, 'docs', 'commands', '--yes'], { cwd: dir });
-    assert.match(run.stdout, /write {2}docs\/commands/);
+    const stale = await render(dir, '--check');
+    assert.equal(stale.code, 1, 'a missing reference is stale');
+    assert.match(stale.stdout, /apply with: node scripts\/docs-commands\.mjs --yes/);
+    await assert.rejects(stat(join(dir, 'docs', 'commands')));
+
+    await render(dir, '--yes');
+    const current = await render(dir, '--check');
+    assert.equal(current.code, 0, current.stdout);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('a page the spec no longer renders is removed, not left to fail the suite', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'simt-docs-'));
+  try {
+    await render(dir, '--yes');
+    await writeFile(join(dir, 'docs', 'commands', 'retired.md'), '# simt retired\n');
+    const run = await render(dir, '--yes');
+    assert.match(run.stdout, /write {2}docs\/commands\/retired\.md {2}\(remove\)/);
+    await assert.rejects(stat(join(dir, 'docs', 'commands', 'retired.md')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the renderer is not a command the binary ships', async () => {
+  // The pages describe simt-dev itself; an adopting repository has no use for them, so
+  // the writer is a script in this checkout and the binary answers `unknown command`.
+  const failed = await exec(process.execPath, [BIN, 'docs', 'commands']).then(
+    () => null,
+    (error) => error,
+  );
+  assert.ok(failed, '`simt docs commands` still dispatches');
+  assert.equal(failed.code, 2);
+  assert.match(failed.stderr, /unknown command `docs/);
+  assert.ok(!SPEC.some((row) => row.path.split(' ')[0] === 'docs'), 'the spec still declares a docs group');
 });
 
 test('the support page lists every command and every library export (PR29)', async () => {

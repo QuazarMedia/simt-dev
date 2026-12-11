@@ -1,6 +1,6 @@
 # Supported surface and deprecations
 
-Rendered from `src/surface.mjs` by `simt docs commands --yes`; do not edit by hand.
+Rendered from `src/surface.mjs` by `node scripts/docs-commands.mjs --yes`; do not edit by hand.
 Every dispatchable path resolves to exactly one disposition, and the test that holds this
 page to the module fails when a new group, export or tool is left unclassified.
 
@@ -45,7 +45,7 @@ promise, a shipping decision, a prototype without one, and a frozen experimental
 
 ## Command inventory
 
-145 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
+144 dispatchable paths, one row each in `src/commands/spec.mjs`. The generated
 command pages carry the flags; this table carries the promise.
 
 | Command | Stability | Owner | Writes | MCP tool | Aliases |
@@ -78,7 +78,6 @@ command pages carry the flags; this table carries the promise.
 | `simt decide lint` | stable | adoption | none | — | — |
 | `simt decide new` | stable | adoption | repo | — | — |
 | `simt distill` | optional | distill | none | — | — |
-| `simt docs commands` | stable | adoption | repo | — | — |
 | `simt doctor` | stable | adoption | repo | `doctor` | — |
 | `simt evidence` | stable | adoption | none | — | `evidence show` |
 | `simt evidence check` | stable | adoption | none | — | — |

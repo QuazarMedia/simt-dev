@@ -10,7 +10,6 @@
 | `.simt/hooks/` and `core.hooksPath` | the shared dispatcher. It fails closed |
 | `docs/decisions/ADR-NNN-<slug>.md` | numbered decision records scaffolded by `simt decide --yes` with `simt-affects` and `simt-supersedes` frontmatter |
 | `docs/lessons/NNNN-<slug>.md` | reviewed lessons promoted by `simt lessons review <id> --yes` with `simt-trigger`, `simt-evidence`, and `simt-expires` frontmatter |
-| `docs/commands/` | the command reference, rendered by `simt docs commands --yes` from the spec. A stale page is a failing test, not a stale page |
 
 Text outside the markers is left alone. A regeneration does not revert it.
 

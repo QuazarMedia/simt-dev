@@ -73,7 +73,7 @@ the reference pages are indexed from the [README](README.md#where-to-read-next).
 ## Release checklist
 
 1. `npm test` green on the tree being released, and the recorded evidence cited.
-2. `node bin/simt.mjs docs commands --yes` and `simt rules decisions --yes` run, and their
+2. `node scripts/docs-commands.mjs --yes` and `node bin/simt.mjs rules decisions --yes` run, and their
    diff committed.
 3. Version bumped in `package.json` and the wheel's metadata, and the CHANGELOG entry
    written with one line per change and its ADR link.

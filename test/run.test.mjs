@@ -58,9 +58,9 @@ test('a superseded flag is named in the run result, as it is on stderr (A13)', a
 test('a writer previews into the result and writes nothing without --yes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'simt-run-'));
   try {
-    const result = await run('docs commands', { flags: { root } });
+    const result = await run('plan new', { args: ['A first plan'], flags: { root } });
     assert.equal(result.code, 0);
-    assert.match(renderText(result), /plan/);
+    assert.match(renderText(result), /dry-run {2}\.simt\/docs\/plans\/0001-a-first-plan\.md/);
     assert.deepEqual(await readdir(root), [], 'no file was written');
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -70,11 +70,11 @@ test('a writer previews into the result and writes nothing without --yes', async
 test('the same writer applies when asked, through the same call', async () => {
   const root = await mkdtemp(join(tmpdir(), 'simt-run-'));
   try {
-    const result = await run('docs commands', { flags: { root, yes: true } });
+    const result = await run('plan new', { args: ['A first plan'], flags: { root, yes: true } });
     assert.equal(result.code, 0);
-    assert.match(renderText(result), /write/);
-    const page = await readFile(join(root, 'docs', 'commands', 'README.md'), 'utf8');
-    assert.ok(page.includes('simt status'));
+    assert.match(renderText(result), /created/);
+    const page = await readFile(join(root, '.simt', 'docs', 'plans', '0001-a-first-plan.md'), 'utf8');
+    assert.ok(page.includes('A first plan'));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

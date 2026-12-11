@@ -14,13 +14,13 @@
 // so the output must contain zero internal repo paths, zero estate names, and zero
 // author-addressed prose.
 
-import { MCP_ONLY } from '../commands/spec.mjs';
-import { PROMPTS } from '../mcp/prompts.mjs';
-import { RESOURCE_TEMPLATES, STATIC_RESOURCES } from '../mcp/resources.mjs';
-import { TOOLS } from '../mcp/tools.mjs';
-import { CLI } from '../name.mjs';
-import { EXIT } from '../output/index.mjs';
-import { classifyWrites, groupedCommands } from './capabilities.mjs';
+import { MCP_ONLY } from '../../src/commands/spec.mjs';
+import { PROMPTS } from '../../src/mcp/prompts.mjs';
+import { RESOURCE_TEMPLATES, STATIC_RESOURCES } from '../../src/mcp/resources.mjs';
+import { TOOLS } from '../../src/mcp/tools.mjs';
+import { CLI } from '../../src/name.mjs';
+import { EXIT } from '../../src/output/index.mjs';
+import { classifyWrites, groupedCommands } from '../../src/docs/capabilities.mjs';
 
 export const SKILL_PATH = 'skills/simt-commands/SKILL.md';
 

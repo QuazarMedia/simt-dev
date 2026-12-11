@@ -21,6 +21,10 @@ All notable changes to this package are recorded here. The format follows
 - Shipped decisions are tool contracts (`ADR-305`): 102 implementation records (retrieval research, qualification, the bench corpus, the release pipeline, the repository's own suite) moved to `docs/dev-decisions`, a repository source declared as `dev` that does not ship, and four whole-superseded records were deleted. The shipped set drops from 297 to 195 records, and `simt rules why dev:ADR-NNN` still reads the moved ones in the source checkout.
 - A status line states no ruling claim (`ADR-309`): the 29 status clauses that named a ruling are gone, `simt-supersedes` is the only record of a ruling-level move, and `simt rules why` no longer appends `(superseded by ADR-NNN)` to a ruling or prints a `partial` line. The per-ruling edge and the authority computation are unchanged; seven digest pins were re-pinned because the records those edges target changed.
 
+### Removed
+
+- `simt docs commands` is no longer a command: every page it rendered described simt-dev itself, so in any other repository it only wrote pages about this tool. Its renderers left `src/` with it, so they no longer ship in the tarball, wheel or binary. simt-dev renders its own reference with `node scripts/docs-commands.mjs --yes` (`--check` fails on drift), and the shipped `simt-commands` skill drops the line. No adopting repository loses a capability.
+
 ## [0.16.0] — 2026-12-10
 
 ### Added

@@ -1,6 +1,6 @@
 # Commands
 
-Rendered from the command spec by `simt docs commands --yes`; do not edit by hand.
+Rendered from the command spec by `node scripts/docs-commands.mjs --yes`; do not edit by hand.
 Every path this binary dispatches is listed here, and nowhere else in the docs.
 
 | Group | Commands |
@@ -18,7 +18,6 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [conf](conf.md) | 4 |
 | [decide](decide.md) | 2 |
 | [distill](distill.md) | 1 |
-| [docs](docs.md) | 1 |
 | [doctor](doctor.md) | 1 |
 | [evidence](evidence.md) | 3 |
 | [explain](explain.md) | 1 |
@@ -59,7 +58,7 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 ## Every command
 
 <!-- simt:commands:begin -->
-<!-- Rendered from the spec by `simt docs commands --yes`; do not edit by hand. -->
+<!-- Rendered from the spec by `node scripts/docs-commands.mjs --yes`; do not edit by hand. -->
 
 ```sh
 # action
@@ -129,9 +128,6 @@ simt decide new "<title>" [--source <id>] --yes                                 
 
 # distill
 simt distill <skill|doc>                                                                                                                        # turn a repository into a skill or rule proposal
-
-# docs
-simt docs commands                                                                                                                              # render the command reference, reference pages and command skill from the spec
 
 # doctor
 simt doctor [--fix]                                                                                                                             # report what is wrong with this installation

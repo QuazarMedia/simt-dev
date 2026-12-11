@@ -3,19 +3,20 @@
 // The feature is only repository-agnostic if a foreign repository's agent can find and
 // act on it. The commands are carried by three generated pages — the command reference,
 // the shipped command skill, and the surface table — and every one of them is written by
-// `simt docs commands`, never by hand. These tests read the rendered pages the way a
+// `node scripts/docs-commands.mjs`, never by hand. These tests read the rendered pages the way a
 // reader in another repository would: every command named there must exist under the
 // shipped name, every flag the spec declares must be on the page, and the pages must be
 // current (the generator, run again, must have nothing to write).
 
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { test } from 'node:test';
 
 import { ALIASES, SPEC } from '../src/commands/spec.mjs';
-import { simt } from './fixture.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const FINETUNE = SPEC.filter((row) => row.path.startsWith('finetune '));
@@ -87,12 +88,13 @@ test('the fine-tune pages name no path that only resolves in this checkout', asy
 });
 
 test('the generated pages are current: the generator has nothing to write', async () => {
-  // No --yes: the writer previews, and an empty plan is the proof that the pages on
-  // disk are the pages the spec renders. The run is against this checkout because that
-  // is where the pages and the skill registry live; a fixture renders them from here
-  // anyway, so it would prove nothing about the bytes under test.
-  const result = await simt(['docs', 'commands', '--json'], { cwd: ROOT });
-  assert.equal(result.code, 0, result.stderr);
-  const doc = JSON.parse(result.stdout);
-  assert.equal(doc.action, 'unchanged', 'a page written by hand drifts from the spec the next run would render');
+  // `--check` writes nothing and exits 1 on any plan, so an exit of 0 is the proof that
+  // the pages on disk are the pages the spec renders. The run is against this checkout
+  // because that is where the pages and the skill registry live; a fixture renders them
+  // from here anyway, so it would prove nothing about the bytes under test.
+  const script = join(ROOT, 'scripts', 'docs-commands.mjs');
+  const { stdout } = await promisify(execFile)(process.execPath, [script, '--root', ROOT, '--check', '--json']).catch((error) => {
+    assert.fail(`a page written by hand drifts from the spec the next run would render:\n${error.stdout}`);
+  });
+  assert.equal(JSON.parse(stdout).action, 'unchanged');
 });

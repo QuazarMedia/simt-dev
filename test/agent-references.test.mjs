@@ -18,7 +18,7 @@ import {
   domainOf,
   validateCapabilities,
 } from '../src/docs/capabilities.mjs';
-import { renderCommandsSkill } from '../src/docs/skill.mjs';
+import { renderCommandsSkill } from '../scripts/docs/skill.mjs';
 import { checkSkill } from '../src/graph/spec.mjs';
 import { PROMPTS, getPrompt } from '../src/mcp/prompts.mjs';
 import { RESOURCE_TEMPLATES, STATIC_RESOURCES } from '../src/mcp/resources.mjs';
@@ -89,7 +89,7 @@ test('simt-commands skill: generated, synced, complete, undeferred, Agent Skills
   const adopted = await readFile(join(ROOT, '.agents', 'skills', 'simt-commands', 'SKILL.md'), 'utf8');
   const rendered = renderCommandsSkill();
 
-  assert.equal(shipped, rendered, 'skills/simt-commands/SKILL.md is stale: run simt docs commands --yes');
+  assert.equal(shipped, rendered, 'skills/simt-commands/SKILL.md is stale: run node scripts/docs-commands.mjs --yes');
   assert.equal(adopted, shipped, '.agents/skills/simt-commands/SKILL.md differs from skills/simt-commands/SKILL.md');
 
   // Must stay below the 20 KB deferral ceiling in graph/skills.graph.json.
@@ -160,7 +160,7 @@ test('help --json: exposes structured discovery metadata for every command', asy
   }
 });
 
-test('docs commands --yes atomically syncs skill registry digest and self-adopted skill when present', async () => {
+test('the renderer syncs the skill registry digest and the self-adopted skill in one write when present', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'simt-docs-sync-'));
   try {
     await mkdir(join(dir, 'graph'), { recursive: true });
@@ -173,7 +173,7 @@ test('docs commands --yes atomically syncs skill registry digest and self-adopte
     await writeFile(join(dir, 'graph', 'skills.graph.json'), `${JSON.stringify(registry, null, 2)}\n`);
     await writeFile(join(dir, '.agents', 'skills', 'simt-commands', 'SKILL.md'), 'stale\n');
 
-    await exec(process.execPath, [BIN, 'docs', 'commands', '--yes'], { cwd: dir });
+    await exec(process.execPath, [join(ROOT, 'scripts', 'docs-commands.mjs'), '--root', dir, '--yes']);
     const syncedSkill = await readFile(join(dir, 'skills', 'simt-commands', 'SKILL.md'), 'utf8');
     const syncedAdopted = await readFile(join(dir, '.agents', 'skills', 'simt-commands', 'SKILL.md'), 'utf8');
     const syncedRegistry = JSON.parse(await readFile(join(dir, 'graph', 'skills.graph.json'), 'utf8'));

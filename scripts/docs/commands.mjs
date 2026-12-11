@@ -1,27 +1,29 @@
-// The README's command list, rendered from the spec.
+// simt-dev's own command reference, rendered from the spec.
 //
-// The README carried the fifth copy of the command list this review found. The other
-// four now come from `spec.mjs`; this one could not, because a README line is a sentence
-// for a reader rather than a table row for a parser. It does not need to be: a row's
-// `path` is the command and its `summary` is already one phrase, written for help. So the
-// list is rendered from those two fields, and `test/docs.test.mjs` fails when the README
-// and the spec stop agreeing.
+// The README once carried the fifth copy of the command list. The other four came from
+// `spec.mjs`; this one could not, because a README line is a sentence for a reader rather
+// than a table row for a parser. It does not need to be: a row's `path` is the command and
+// its `summary` is already one phrase, written for help. So the list is rendered from those
+// two fields into `docs/commands/`, and `test/docs.test.mjs` fails when the pages and the
+// spec stop agreeing.
+//
+// This lives under `scripts/`, not `src/`, because the pages describe simt-dev itself:
+// no adopting repository has a use for them, so the renderer does not ship.
 //
 // The group comment is the first word of the path, which is what a reader scans for. The
 // order is the order the spec lists groups in, so a new group lands where its author put
 // it rather than wherever it sorts.
-import { SPEC } from '../commands/spec.mjs';
+import { SPEC } from '../../src/commands/spec.mjs';
 import { renderMcpPage, renderModulesPage, renderSurfacePage } from './reference.mjs';
 import { SKILL_PATH, renderCommandsSkill } from './skill.mjs';
-import { EXPLAIN_CODES } from '../explain.mjs';
-import { CLI } from '../name.mjs';
+import { EXPLAIN_CODES } from '../../src/explain.mjs';
+import { CLI } from '../../src/name.mjs';
 
-const README_FILE = 'README.md';
 export const DOCS_DIR = 'docs/commands';
 export const BEGIN = '<!-- simt:commands:begin -->';
 export const END = '<!-- simt:commands:end -->';
 
-/** The fenced command list, markers included, exactly as the README must carry it. */
+/** The fenced command list, markers included, exactly as the index page carries it. */
 export function renderCommandBlock() {
   const groups = new Map();
   for (const row of SPEC) {
@@ -45,7 +47,7 @@ export function renderCommandBlock() {
   if (lines[0] === '') lines.shift();
   return [
     BEGIN,
-    '<!-- Rendered from the spec by `simt docs commands --yes`; do not edit by hand. -->',
+    '<!-- Rendered from the spec by `node scripts/docs-commands.mjs --yes`; do not edit by hand. -->',
     '',
     '```sh',
     ...lines,
@@ -79,7 +81,7 @@ export function renderCommandPages() {
   const index = [
     '# Commands',
     '',
-    'Rendered from the command spec by `simt docs commands --yes`; do not edit by hand.',
+    'Rendered from the command spec by `node scripts/docs-commands.mjs --yes`; do not edit by hand.',
     'Every path this binary dispatches is listed here, and nowhere else in the docs.',
     '',
     '| Group | Commands |',
@@ -96,7 +98,7 @@ export function renderCommandPages() {
     const body = [
       `# simt ${group}`,
       '',
-      `Rendered from the command spec by \`simt docs commands --yes\`; do not edit by hand.`,
+      `Rendered from the command spec by \`node scripts/docs-commands.mjs --yes\`; do not edit by hand.`,
       '',
       '| Command | Flags | What it does |',
       '| --- | --- | --- |',
@@ -129,7 +131,7 @@ function renderFindingsPage() {
   return [
     '# Finding codes',
     '',
-    'Rendered from `src/explain.mjs` by `simt docs commands --yes`; do not edit by hand.',
+    'Rendered from `src/explain.mjs` by `node scripts/docs-commands.mjs --yes`; do not edit by hand.',
     '`simt explain <CODE>` prints the full record for each: the defect, the ruling behind it,',
     'the command that fixes it, and what a reader sees.',
     '',

@@ -13,7 +13,7 @@ description: "Complete command, MCP tool, prompt, and resource reference for sim
 
 ### Mutating commands (require `--yes` to write)
 
-`agent-hooks install`, `agents install`, `bench export|mine|probes|run`, `conf set|unset`, `decide new`, `docs commands`, `doctor`, `finetune env|evaluate|export|import|train`, `hooks install|run`, `ignore`, `init`, `knowledge build`, `lease`, `lessons review`, `mcp install`, `pack migrate|new|publish`, `plan add|archive|done|new`, `plugin`, `rules decisions`, `skills compile|install`, `slice abandon|block|finish|gc|handoff|resume|start|sync`, `sync`, `undo`, `verify run`, `work setup`, `workspace install|share|upgrade`
+`agent-hooks install`, `agents install`, `bench export|mine|probes|run`, `conf set|unset`, `decide new`, `doctor`, `finetune env|evaluate|export|import|train`, `hooks install|run`, `ignore`, `init`, `knowledge build`, `lease`, `lessons review`, `mcp install`, `pack migrate|new|publish`, `plan add|archive|done|new`, `plugin`, `rules decisions`, `skills compile|install`, `slice abandon|block|finish|gc|handoff|resume|start|sync`, `sync`, `undo`, `verify run`, `work setup`, `workspace install|share|upgrade`
 
 Every other command below is read-only and safe to run without `--yes`.
 
@@ -157,7 +157,6 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt tokens`: count tokens per instruction file and per skill
 - `simt plugin --yes`: generate a harness package from the same tables the hooks use
 - `simt completions`: print a bash, zsh or fish completion script generated from this spec
-- `simt docs commands --yes`: render the command reference, reference pages and command skill from the spec
 - `simt workspace compare` [mcp: `compare`]: the adoption and drift matrix across every sibling repository
 - `simt workspace share --yes`: what repeated rules in a workspace cost to carry, and where they would go
 - `simt workspace install --yes`: carry those rules once per reader, at user level

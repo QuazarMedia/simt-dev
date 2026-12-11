@@ -117,9 +117,10 @@ Two corollaries that are easy to get wrong:
 | `rules/work/*.md` | Optional work profiles (knowledge, procedures, remote operations), projected only on an explicit `work` declaration (ADR-146) |
 | `rules/mdc/*.mdc` | Canonical Cursor rule files, projected with per-repo substitutions |
 | `agents/simt-agent.md` | Canonical `Simt-Agent` instructions, projected per harness by `simt agents install` |
-| `skills/simt-commands/SKILL.md` | Generated agent capability, CLI, MCP tool, prompt, and resource reference (`simt docs commands --yes`) |
+| `skills/simt-commands/SKILL.md` | Generated agent capability, CLI, MCP tool, prompt, and resource reference (`node scripts/docs-commands.mjs --yes`) |
 | `graph/skills.graph.json` | The skill registry: capabilities, variants, byte sizes |
-| `src/docs/` | Capability taxonomy (`capabilities.mjs`) and generators for `docs/commands/`, `docs/reference/`, and `skills/simt-commands/SKILL.md` |
+| `src/docs/` | Capability taxonomy (`capabilities.mjs`): the domain every command belongs to, read by `help --json` |
+| `scripts/` | Writers that only maintain this checkout and do not ship: `docs-commands.mjs` renders `docs/commands/`, `docs/reference/` and `skills/simt-commands/SKILL.md` (renderers in `scripts/docs/`); `ci.mjs` refreshes the two `.github` files |
 | `src/projection/` | Generated-region markers, rule selection, manifest, conflict scanning |
 | `src/ci/` | The two `.github` files simt-dev ships: the gate and the Dependabot config |
 | `src/tsconfig.mjs` | The TypeScript base file, its floor, and the checks it cannot replace |

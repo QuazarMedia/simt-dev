@@ -92,9 +92,9 @@ export const CAPABILITY_DOMAINS = [
   {
     id: 'harnesses',
     name: 'Harnesses, Agents, MCP & Workspaces',
-    paths: ['tokens', 'plugin', 'completions', 'docs commands', 'workspace compare', 'workspace share', 'workspace install'],
+    paths: ['tokens', 'plugin', 'completions', 'workspace compare', 'workspace share', 'workspace install'],
     groups: ['agents', 'harness', 'mcp'],
-    when: 'Installing shipped agents and MCP configs per harness (`agents`, `mcp`), auditing startup token budgets (`tokens`, `harness`), building harness plugins (`plugin`), comparing/sharing workspace rules (`workspace`), or regenerating command docs (`docs commands`)',
+    when: 'Installing shipped agents and MCP configs per harness (`agents`, `mcp`), auditing startup token budgets (`tokens`, `harness`), building harness plugins (`plugin`), or comparing/sharing workspace rules (`workspace`)',
   },
   {
     id: 'measure',

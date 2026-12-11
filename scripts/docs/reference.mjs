@@ -3,11 +3,11 @@
 // Hand-maintained reference tables drifted silently: `mcp.md` lagged behind tools, prompts,
 // and `simt://` resources, and `modules.md` missed 20+ commands. Everything here renders
 // directly from `src/docs/capabilities.mjs`, `src/mcp/*.mjs`, and `src/surface.mjs` so
-// `simt docs commands --yes` and `test/docs.test.mjs` keep the whole surface in lockstep.
+// `node scripts/docs-commands.mjs --yes` and `test/docs.test.mjs` keep the whole surface in lockstep.
 
-import { PROMPTS } from '../mcp/prompts.mjs';
-import { RESOURCE_TEMPLATES, STATIC_RESOURCES } from '../mcp/resources.mjs';
-import { TOOLS } from '../mcp/tools.mjs';
+import { PROMPTS } from '../../src/mcp/prompts.mjs';
+import { RESOURCE_TEMPLATES, STATIC_RESOURCES } from '../../src/mcp/resources.mjs';
+import { TOOLS } from '../../src/mcp/tools.mjs';
 import {
   API_EXPORTS,
   DEPRECATIONS,
@@ -17,8 +17,8 @@ import {
   STABILITY,
   aliasInventory,
   commandInventory,
-} from '../surface.mjs';
-import { groupedCommands } from './capabilities.mjs';
+} from '../../src/surface.mjs';
+import { groupedCommands } from '../../src/docs/capabilities.mjs';
 
 const cell = (text) => String(text ?? '').replace(/\|/g, '\\|');
 const commandText = (row) => '`simt ' + row.path + (row.usage === undefined ? '' : ' ' + row.usage) + '`';
@@ -46,7 +46,7 @@ export function renderMcpPage() {
   return [
     '# MCP surface',
     '',
-    'Rendered from the command spec and MCP registries by `simt docs commands --yes`; do not edit by hand.',
+    'Rendered from the command spec and MCP registries by `node scripts/docs-commands.mjs --yes`; do not edit by hand.',
     '',
     '`simt mcp` serves JSON-RPC over stdio. The surface is read-only: a tool answers from the same',
     "functions the commands call, and a flag absent from a tool's allowlist is not reachable",
@@ -94,7 +94,7 @@ export function renderSurfacePage() {
   return [
     '# Supported surface and deprecations',
     '',
-    'Rendered from `src/surface.mjs` by `simt docs commands --yes`; do not edit by hand.',
+    'Rendered from `src/surface.mjs` by `node scripts/docs-commands.mjs --yes`; do not edit by hand.',
     'Every dispatchable path resolves to exactly one disposition, and the test that holds this',
     'page to the module fails when a new group, export or tool is left unclassified.',
     '',
@@ -169,7 +169,7 @@ export function renderModulesPage() {
   return [
     '# Module and MCP reference',
     '',
-    'Rendered from the command spec and capability taxonomy by `simt docs commands --yes`; do not edit by hand.',
+    'Rendered from the command spec and capability taxonomy by `node scripts/docs-commands.mjs --yes`; do not edit by hand.',
     '',
     '| Module | CLI commands | Read-only MCP tools | When an agent should use it |',
     '| --- | --- | --- | --- |',

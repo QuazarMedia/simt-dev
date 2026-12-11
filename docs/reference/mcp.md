@@ -1,6 +1,6 @@
 # MCP surface
 
-Rendered from the command spec and MCP registries by `simt docs commands --yes`; do not edit by hand.
+Rendered from the command spec and MCP registries by `node scripts/docs-commands.mjs --yes`; do not edit by hand.
 
 `simt mcp` serves JSON-RPC over stdio. The surface is read-only: a tool answers from the same
 functions the commands call, and a flag absent from a tool's allowlist is not reachable

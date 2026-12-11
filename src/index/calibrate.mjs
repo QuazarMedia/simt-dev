@@ -4,7 +4,9 @@ import {
   fitCordAlphaT, fitPlattMarginLogistic, inferFamilyCount, logit, predictTop1Cord,
   recalibrateRecentBlock, round4, round6, sigmoid,
 } from './cord-calibrate.mjs';
-import { commitViewWeights, groupCommitViews, meanByCommit, temporalViews } from './learning-views.mjs';
+import {
+  commitViewWeights, groupCommitViews, meanByCommit, reachabilitySummary, restrictToReachable, temporalViews,
+} from './learning-views.mjs';
 import { readSqliteRows } from './persist.mjs';
 import { computeQppMetrics, fuseQppChannels } from './qpp.mjs';
 import { pairedBootstrapLower95, recallAtK, reciprocalRank } from './ranker-guard.mjs';
@@ -187,7 +189,9 @@ export function binaryLogLoss(probs, labels, weights = null) {
   return totalWeight > 0 ? round6(loss / totalWeight) : 0;
 }
 
-function fitPavCore(fitSet, valSet, channels) {
+function fitPavCore(allFitSet, allValSet, channels) {
+  const fitSet = restrictToReachable(allFitSet);
+  const valSet = restrictToReachable(allValSet);
   const fitWeights = commitViewWeights(groupCommitViews(fitSet));
   const valWeights = commitViewWeights(groupCommitViews(valSet));
   let posTotal = 0;
@@ -449,6 +453,7 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
     curves: pav.curves,
     shrinkage: pav.shrinkage,
     cord,
+    reachability: reachabilitySummary(fitSet),
     metrics: {
       holdoutEce: expectedCalibrationError(holdProbs, holdLabels, 10, holdWeights),
       holdoutTop1Ece: expectedCalibrationError(top1Probs, top1Labels, 10, top1Weights),

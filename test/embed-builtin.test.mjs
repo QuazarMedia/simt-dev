@@ -21,6 +21,7 @@ import {
 } from '../src/index/embed-builtin.mjs';
 import { readEmbeddings, reindex, SQLITE_FILE } from '../src/index/store.mjs';
 import { embedTaskQuery, rankByCosine } from '../src/index/vectors.mjs';
+import { describeEncoder, embeddingIdentity } from '../src/index/encoder.mjs';
 import { indexCommand } from '../src/commands/repoindex.mjs';
 import { capture, git, tempDir } from './fixture.mjs';
 
@@ -137,6 +138,76 @@ describe('embedBuiltinBatch: contract', () => {
     assert.ok(results[2].every((v) => v === 0));
     assert.ok(results[1].some((v) => v !== 0));
     assert.ok(results[3].some((v) => v !== 0));
+  });
+});
+
+describe('embedBuiltinBatch: input independence', () => {
+  // The INT8 model quantises each tensor with one scale, so padding or batch neighbours
+  // used to move a vector (cosine 0.99 between conditions). Vectors must be bit-identical.
+  const target = 'export function resolveWorkspace(root) { return join(root, "packages"); }';
+  const others = [
+    'fix the auth bug in the login handler',
+    'a',
+    'x '.repeat(300),
+    'database migration for the sessions table that adds an expiry column and an index',
+  ];
+  const bits = (vector) => Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength).toString('hex');
+
+  it('encodes the same text to identical bytes alone and in batches of any size or position', async () => {
+    const [alone] = await embedBuiltinBatch(MODEL, [target]);
+    const single = await embedBuiltin(MODEL, target);
+    const many = Array.from({ length: 40 }, (_, i) => `${others[i % others.length]} ${i}`);
+    const batches = [
+      [target, ...others],
+      [...others, target],
+      [others[2], target, others[1]],
+      [...many.slice(0, 20), target, ...many.slice(20)],
+    ];
+    assert.equal(bits(single), bits(alone), 'embed and embedBatch disagree for the same text');
+    for (const batch of batches) {
+      const results = await embedBuiltinBatch(MODEL, batch);
+      assert.equal(bits(results[batch.indexOf(target)]), bits(alone), `batch of ${batch.length} changed the vector`);
+    }
+  });
+});
+
+describe('describeModel: encoder identity', () => {
+  const dir = new URL('../packages/embed/models/simt-embed-v1-int8/', import.meta.url).pathname;
+
+  it('binds the input policy and the onnxruntime version', async () => {
+    const real = await describeModel(dir);
+    assert.equal(real.inputPolicy, 'single-exact-v1');
+    assert.match(real.runtime.onnxruntime, /^\d+\.\d+\.\d+/);
+    const bumped = await describeModel(dir, { runtimeVersion: '99.0.0' });
+    assert.equal(bumped.runtime.onnxruntime, '99.0.0');
+    assert.notDeepEqual(bumped, real);
+    assert.deepEqual(await describeModel(dir, { runtimeVersion: real.runtime.onnxruntime }), real);
+  });
+
+  it('changes the encoder key and vector identity when the runtime version changes', async () => {
+    const policyFor = (runtimeVersion) => describeModel(dir, { runtimeVersion });
+    const endpoint = { mode: 'builtin', model: MODEL };
+    const keyFor = async (runtimeVersion) => {
+      await setBuiltinAdapterLoader(async () => ({
+        MODELS: { [MODEL]: { dir } },
+        MODEL_NAME: MODEL,
+        MODEL_DIR: dir,
+        describeModel: (modelDir) => describeModel(modelDir, { runtimeVersion }),
+        createEmbedder: async () => ({ embed: async () => new Float32Array(384), release: async () => {} }),
+      }));
+      const encoder = await describeEncoder(endpoint, {});
+      return { key: encoder.key, identity: embeddingIdentity(encoder, 384) };
+    };
+    try {
+      const a = await keyFor('1.21.0');
+      const b = await keyFor('1.22.0');
+      assert.deepEqual(await keyFor('1.21.0'), a);
+      assert.notEqual(a.key, b.key);
+      assert.notEqual(a.identity, b.identity);
+      assert.notDeepEqual(await policyFor('1.21.0'), await policyFor('1.22.0'));
+    } finally {
+      await setBuiltinAdapterLoader(null);
+    }
   });
 });
 

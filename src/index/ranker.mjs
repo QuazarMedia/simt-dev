@@ -13,10 +13,13 @@ import {
   fuseCalibratedChannels, predictTop1Cord, scoreExampleCandidates,
 } from './calibrate.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
-import { commitViewWeights, groupCommitViews, temporalViews } from './learning-views.mjs';
+import {
+  commitViewWeights, groupCommitViews, reachabilitySummary, reachableCandidates, temporalViews,
+} from './learning-views.mjs';
 import { readSqliteRows } from './persist.mjs';
 import {
   DEFAULT_FAMILY_WEIGHTS,
+  FAMILY_WEIGHTS_V5_KEY,
   FILE_RECENCY_KEY,
   SHRINKAGE_ETA,
   SIMPLEX_ALPHA,
@@ -24,6 +27,7 @@ import {
   parseFileRecencySummary,
   recallAtK,
   reciprocalRank,
+  servedFamilyWeights,
   tuneFamilyWeights,
 } from './ranker-guard.mjs';
 import {
@@ -286,6 +290,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
   const trainExamples = examples.filter((ex) => ex.fold === 'train');
   const fitExamples = trainExamples.length ? trainExamples : examples;
   const precisionPriors = computeHistoricalPrecisionPriors(fitExamples);
+  const reachability = reachabilitySummary(fitExamples);
 
   // Build each block's precision prior from completed blocks only.
   const hasOof = fitExamples.some((ex) => ex.oofFold !== null && ex.oofFold !== undefined);
@@ -312,6 +317,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
       l2,
       tables: emptyTables,
       precisionPriors,
+      reachability,
     };
   }
 
@@ -323,7 +329,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
 
   const fitWeights = commitViewWeights(groupCommitViews(fitExamples));
   for (const [index, ex] of fitExamples.entries()) {
-    const cands = ex.candidates ?? [];
+    const cands = reachableCandidates(ex);
     if (!cands.length) continue;
     let hasPos = false;
     let hasNeg = false;
@@ -479,6 +485,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
     l2,
     tables: featureTables,
     precisionPriors,
+    reachability,
   };
 }
 
@@ -540,7 +547,7 @@ export function evaluateGamAdoption(examples, model, _calibration = null, {
       const fv = buildFeatureVector(c, pStats, model.precisionPriors, recencyMap);
       const baseScore = Number(c.baseScore ?? c.v3Score ?? 0);
       const res = scoreResLambdaCandidate(baseScore, fv, model, { deltaMax: pStats.deltaMax, eta: 1 });
-      return { path: c.path, baseScore, residualDelta: res.residualDelta };
+      return { path: c.path, baseScore, residualDelta: res.residualDelta, tier1: fv.tier1Anchor === 1 };
     });
     return {
       ex,
@@ -558,7 +565,7 @@ export function evaluateGamAdoption(examples, model, _calibration = null, {
 export async function readRankerState(root, { mode = 'v4' } = {}) {
   if (!root) return null;
   const keys = mode === 'v5'
-    ? [RANKER_V5_STATE_KEY, RANKER_V5_ADOPTION_KEY, RANKER_STATE_KEY, RANKER_ADOPTION_KEY, FILE_RECENCY_KEY]
+    ? [RANKER_V5_STATE_KEY, RANKER_V5_ADOPTION_KEY, RANKER_STATE_KEY, RANKER_ADOPTION_KEY, FILE_RECENCY_KEY, FAMILY_WEIGHTS_V5_KEY]
     : [RANKER_STATE_KEY, RANKER_ADOPTION_KEY, FILE_RECENCY_KEY];
   const placeholders = keys.map(() => '?').join(', ');
   const { rows, error } = await readSqliteRows(
@@ -581,7 +588,9 @@ export async function readRankerState(root, { mode = 'v4' } = {}) {
       adopted: adoption ? (adoption.adopted === 1 || adoption.adopted === true) : false,
       adoption,
       model,
-      familyWeights: adoption?.familyWeights ?? model?.familyWeights ?? null,
+      familyWeights: useV5 && byKey.get(FAMILY_WEIGHTS_V5_KEY)
+        ? servedFamilyWeights(JSON.parse(byKey.get(FAMILY_WEIGHTS_V5_KEY)))
+        : null,
       recencyMap,
       commitCountMap,
       mode: useV5 ? 'v5' : 'v4',
@@ -597,10 +606,7 @@ function fitModeLearning(examples, { mode = 'v4' } = {}) {
   const familyTune = mode === 'v5'
     ? tuneFamilyWeights(examples)
     : { familyWeights: { ...DEFAULT_FAMILY_WEIGHTS }, alphaMix: 0, adopted: 0, reason: 'not-applicable' };
-  const ranker = {
-    ...fitMonotoneGam(examples, calibration),
-    familyWeights: familyTune.familyWeights,
-  };
+  const ranker = fitMonotoneGam(examples, calibration);
   const adoption = evaluateGamAdoption(examples, ranker, calibration);
   const holdoutGroups = temporalViews(examples.filter((ex) => ex.fold === 'holdout'));
   const split = Math.ceil(holdoutGroups.length / 2);
@@ -630,8 +636,6 @@ function fitModeLearning(examples, { mode = 'v4' } = {}) {
   const summary = {
     ...adoption,
     calAdopted: calAdoption.adopted,
-    familyWeights: familyTune.familyWeights,
-    familyAlphaMix: familyTune.alphaMix,
     holdoutEce: calibration.metrics.holdoutEce,
     holdoutTop1Ece: calibration.metrics.holdoutTop1Ece,
     conformalTau: conformal.tau,
@@ -640,7 +644,7 @@ function fitModeLearning(examples, { mode = 'v4' } = {}) {
     conformalEvaluationCommits: conformal.empirical?.total ?? 0,
     conformalCalibrationCommits: conformal.sampleCount,
   };
-  return { calibration, calAdoption, ranker, conformal, summary };
+  return { calibration, calAdoption, ranker, conformal, summary, familyTune };
 }
 
 /**
@@ -673,7 +677,7 @@ export function fitAndPersistLearning(db, {
       adopted: prevAdopt?.adopted ?? 0,
       calAdopted: prevCalAdopt?.adopted ?? 0,
       eta: prevAdopt?.eta ?? 0,
-      familyWeights: prevAdopt?.familyWeights ?? null,
+      familyWeights: servedFamilyWeights(readLearningState(db, FAMILY_WEIGHTS_V5_KEY)),
       holdoutEce: prevAdopt?.holdoutEce ?? null,
       deltaMrrLower95: prevAdopt?.deltaMrrLower95 ?? null,
       regressionRate: prevAdopt?.regressionRate ?? null,
@@ -711,9 +715,11 @@ export function fitAndPersistLearning(db, {
   writeLearningState(db, RANKER_V5_STATE_KEY, v5.ranker);
   writeLearningState(db, RANKER_V5_ADOPTION_KEY, v5.summary);
   writeLearningState(db, CONFORMAL_V5_STATE_KEY, v5.conformal);
+  writeLearningState(db, FAMILY_WEIGHTS_V5_KEY, v5.familyTune);
 
   return {
     reused: false,
+    familyWeights: servedFamilyWeights(v5.familyTune),
     calAdoption: v4.calAdoption,
     v4: v4.summary,
     v5: v5.summary,

@@ -1,19 +1,26 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { MODEL_FILE, INFERENCE_BATCH_SIZE } from './inference.mjs';
+import { MODEL_FILE, INPUT_POLICY } from './inference.mjs';
 
 const files = [MODEL_FILE, 'config.json', 'tokenizer.json', 'tokenizer_config.json'];
 const codeFiles = ['tokenizer.mjs', 'bert-controls.json', 'inference.mjs'];
 let cached = null;
 
-export async function describeModel(modelDir) {
+// The INT8 kernels are the runtime's, so a different onnxruntime can produce different
+// vectors from identical model bytes; package.json lets it float within a major.
+function installedRuntimeVersion() {
+  return createRequire(import.meta.url)('onnxruntime-node/package.json').version;
+}
+
+export async function describeModel(modelDir, { runtimeVersion = installedRuntimeVersion() } = {}) {
   const paths = files.map((file) => join(modelDir, file));
   const stamps = await Promise.all(paths.map(async (path) => {
     const { ino, size, mtimeNs, ctimeNs } = await stat(path, { bigint: true });
     return `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
   }));
-  const key = JSON.stringify([modelDir, stamps]);
+  const key = JSON.stringify([modelDir, stamps, runtimeVersion]);
   if (cached?.key === key) return cached.result;
 
   const result = Promise.all([
@@ -28,7 +35,7 @@ export async function describeModel(modelDir) {
     const digests = Object.fromEntries([...files, ...codeFiles].map((file, i) => [
       file, createHash('sha256').update(bytes[i]).digest('hex'),
     ]));
-    return { dimensions, sequenceLength, pooling: 'attention-mask-mean+l2', batchSize: INFERENCE_BATCH_SIZE, digests };
+    return { dimensions, sequenceLength, pooling: 'attention-mask-mean+l2', inputPolicy: INPUT_POLICY, runtime: { onnxruntime: runtimeVersion }, digests };
   }).catch((error) => {
     if (cached?.key === key) cached = null;
     throw error;

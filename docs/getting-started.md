@@ -47,6 +47,21 @@ brew install QuazarMedia/homebrew-tap/simt-dev
 The formula downloads the single-file binary for this machine, which carries its own
 runtime: the command works with no Node installed.
 
+## As a Claude Code plugin
+
+```text
+/plugin marketplace add QuazarMedia/simt-dev
+/plugin install simt@simt-dev
+```
+
+Then run `/simt:adopt` in the repository. It pins the latest release through the same
+channel the git hooks look in: a devDependency where there is a `package.json`, and
+otherwise the binary described in the next section. It then runs `simt init`, and
+`simt hooks install` if you choose to. It also offers two opt-in add-ons:
+[SIMT Design](https://design.simt.app), as a project agent skill, and Simt Font. It
+shows each plan and asks before writing anything. The
+[plugin's README](../plugins/simt/README.md) lists every file it writes.
+
 ## As a single-file binary
 
 Each release carries one executable per platform — macOS arm64 and x64, Linux x64 —

@@ -6,6 +6,10 @@ All notable changes to this package are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A Claude Code plugin, `simt`, in the `simt-dev` marketplace at this repository's root (install with `/plugin marketplace add QuazarMedia/simt-dev`). `/simt:adopt` installs the latest simt-dev, pinned exactly, through the channel the git hooks look in: a devDependency where there is a `package.json`, otherwise the checksum-verified release binary in `.simt/bin`. It then runs `simt init --harness claude`. `/simt:design` and `/simt:font` are opt-in add-ons. They pin the current SIMT Design agent skill (plus token CSS for a web project) and the newest Simt Font webfonts, and record each file's sha256 in `.simt/addons.lock`. The plugin is not part of the npm tarball.
+
 ### Fixed
 
 - The embed package test warms the npm cache from `packages/embed` before its `--offline` installs. The root `npm ci` does not reach that package, so a cold runner had no `onnxruntime-node` cached and the 0.16.0 tag failed with `ENOTCACHED`.

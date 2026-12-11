@@ -1,0 +1,17 @@
+{
+  "name": "simt-dev",
+  "owner": {
+    "name": "Said Elimam"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for simt-dev."
+  },
+  "plugins": [
+    {
+      "name": "simt",
+      "source": "./plugins/simt",
+      "description": "Adopt any repository into simt-dev at the latest release, pinned, with SIMT Design and Simt Font as opt-in add-ons.",
+      "category": "development"
+    }
+  ]
+}

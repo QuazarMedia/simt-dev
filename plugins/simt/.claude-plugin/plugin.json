@@ -1,0 +1,12 @@
+{
+  "name": "simt",
+  "version": "0.1.0",
+  "description": "Adopt any repository into simt-dev at the latest release, pinned, with SIMT Design and Simt Font as opt-in add-ons.",
+  "author": {
+    "name": "Said Elimam"
+  },
+  "homepage": "https://github.com/QuazarMedia/simt-dev/tree/main/plugins/simt",
+  "repository": "https://github.com/QuazarMedia/simt-dev",
+  "license": "Apache-2.0",
+  "keywords": ["simt-dev", "adopt", "agents", "rules", "git-hooks", "design-system", "fonts"]
+}

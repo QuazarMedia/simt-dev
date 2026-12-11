@@ -347,40 +347,55 @@ const WRITERS = [
   },
 ];
 
+// --- 3. --diff prints the plan without writing, in preview and under --dry-run ---
+//
+// R50: every writer accepts `--diff`, which prints what it would change — or,
+// with `--yes`, what it changed — as unified diffs. A display flag: the
+// filesystem must be byte-identical with and without it, and the exit code must
+// agree with the same run without `--diff`. `undo` (empty) and `check` (a gate)
+// carry no file plan, so their diff is empty — which this pins rather than
+// excuses, so a writer that silently drops its diff goes red here.
+//
+// Sections 2 and 3 share one fixture and one plain run per mode: the run without
+// `--diff` is both the no-write evidence for section 2 and the exit code section 3
+// compares against. A write in either mode fails the row at that run, so the second
+// mode never reads a fixture the first one changed.
 for (const writer of WRITERS) {
-  test(`${writer.name} writes nothing without --yes, and nothing under --dry-run`, async (t) => {
+  test(`${writer.name} writes nothing without --yes or under --dry-run, and --diff shows the plan`, async (t) => {
     const install = writer.source ? ['skills', 'install', 'graphify', '--from', writer.source] : [writer.name];
+    const root = await consumer({ stack: writer.stack, noAgents: writer.noAgents });
+    t.after(() => rm(root, { recursive: true, force: true }));
+    if (writer.needsStalePin) await stalePin(root);
+    if (writer.needsStaleRegion) await staleRegion(root);
+    // `--root` is not optional here. `skills install` writes to `process.cwd()`
+    // when it is absent, so a version of this table that forgot it would install
+    // into the checkout running the suite and watch a fixture path that never
+    // changes - a test that passes because it inspected nothing. The assertion
+    // below is what makes that impossible rather than merely unlikely.
+    assert.ok(
+      root.startsWith(tmpdir()),
+      `the fixture root must be a temp directory, not the checkout: ${root}`,
+    );
+    // Which world this row runs in is stated per row rather than inherited. Left to
+    // the environment it was the estate for a developer at a checkout and absent
+    // for everyone else, and one of those two answers satisfied the row by
+    // refusing.
+    const env = writer.source ? workspaceEnv(WORKSPACE) : NO_WORKSPACE;
+    const before = await writer.verify(root);
 
     for (const mode of ['unauthorised', 'dry-run']) {
-      const root = await consumer({ stack: writer.stack, noAgents: writer.noAgents });
-      t.after(() => rm(root, { recursive: true, force: true }));
-      if (writer.needsStalePin) await stalePin(root);
-      if (writer.needsStaleRegion) await staleRegion(root);
-
-      const before = await writer.verify(root);
-      // `--root` is not optional here. `skills install` writes to `process.cwd()`
-      // when it is absent, so a version of this table that forgot it would install
-      // into the checkout running the suite and watch a fixture path that never
-      // changes - a test that passes because it inspected nothing. The assertion
-      // below is what makes that impossible rather than merely unlikely.
-      assert.ok(
-        root.startsWith(tmpdir()),
-        `the fixture root must be a temp directory, not the checkout: ${root}`,
-      );
-      const args = [...install, '--root', root, ...(mode === 'dry-run' ? [...writer.authorise, '--dry-run'] : [])];
-
-      // Which world this row runs in is stated per row rather than inherited. Left to
-      // the environment it was the estate for a developer at a checkout and absent
-      // for everyone else, and one of those two answers satisfied the row by
-      // refusing.
-      const { code, stderr } = await run(args, writer.source ? workspaceEnv(WORKSPACE) : NO_WORKSPACE);
-      const after = await writer.verify(root);
-
+      const base = [
+        ...install,
+        '--root',
+        root,
+        ...(mode === 'dry-run' ? [...writer.authorise, '--dry-run'] : []),
+      ];
+      const plain = await run(base, env);
       assert.equal(
-        after,
+        await writer.verify(root),
         before,
-        `${writer.name} changed the filesystem in ${mode} mode (exit ${code}). ` +
-          `A rehearsal and an unauthorised run are both no-write. ${stderr.slice(0, 200)}`,
+        `${writer.name} changed the filesystem in ${mode} mode (exit ${plain.code}). ` +
+          `A rehearsal and an unauthorised run are both no-write. ${plain.stderr.slice(0, 200)}`,
       );
       // The bytes alone are not enough, and the direction that costs a whole table is
       // the one where the command refuses instead of previewing: a refusal changes
@@ -398,50 +413,21 @@ for (const writer of WRITERS) {
       if (mode === 'unauthorised') {
         if (writer.previewFindsWork) {
           assert.notEqual(
-            code,
+            plain.code,
             0,
             `${writer.name} previewed a real change and exited 0, so a caller would read it as current`,
           );
         } else {
           assert.equal(
-            code,
+            plain.code,
             0,
-            `${writer.name} exited ${code} instead of previewing. A refusal leaves the ` +
+            `${writer.name} exited ${plain.code} instead of previewing. A refusal leaves the ` +
               'filesystem untouched, so this row would pass while testing the refusal.',
           );
         }
       }
-    }
-  });
-}
 
-// --- 3. --diff prints the plan without writing, in preview and under --dry-run ---
-//
-// R50: every writer accepts `--diff`, which prints what it would change — or,
-// with `--yes`, what it changed — as unified diffs. A display flag: the
-// filesystem must be byte-identical with and without it, and the exit code must
-// agree with the same run without `--diff`. `undo` (empty) and `check` (a gate)
-// carry no file plan, so their diff is empty — which this pins rather than
-// excuses, so a writer that silently drops its diff goes red here.
-for (const writer of WRITERS) {
-  test(`${writer.name} --diff shows the plan and writes nothing`, async (t) => {
-    const install = writer.source ? ['skills', 'install', 'graphify', '--from', writer.source] : [writer.name];
-    const root = await consumer({ stack: writer.stack, noAgents: writer.noAgents });
-    t.after(() => rm(root, { recursive: true, force: true }));
-    if (writer.needsStalePin) await stalePin(root);
-    if (writer.needsStaleRegion) await staleRegion(root);
-    const env = writer.source ? workspaceEnv(WORKSPACE) : NO_WORKSPACE;
-    const before = await writer.verify(root);
-
-    for (const mode of ['unauthorised', 'dry-run']) {
-      const base = [
-        ...install,
-        '--root',
-        root,
-        ...(mode === 'dry-run' ? [...writer.authorise, '--dry-run'] : []),
-      ];
       const text = await run([...base, '--diff'], env);
-      const plain = await run(base, env);
       // A display flag: the same exit code, the same filesystem.
       assert.equal(
         text.code,

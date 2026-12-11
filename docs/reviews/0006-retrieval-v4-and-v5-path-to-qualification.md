@@ -341,6 +341,18 @@ Ten consecutive internal runs have not been made yet. Incremental builds, concur
 - **v5 calibration adopted on 1/287.** Its MRR lower bound was above zero on 115/287 (40.1%).
 - **The ranker adopted on 1/287 bases in v4 and 6/287 in v5.** The rejections were no significant gain (244 and 242) and the regression budget (42 and 39).
 
+**Remeasured after the training fixes.** In the first full rebuild after RV06 keyed the cache on content, every training change through RV33 was trained into all 287 bases:
+
+| Learned state | Adopted | Rejected because |
+| --- | --- | --- |
+| v4 calibration | 0/287 | regression budget 244, holdout guard 43 |
+| v4 ranker | 0/287 | no significant gain 287 |
+| v5 calibration | 4/287 | regression budget 148, holdout guard 135 |
+| v5 ranker | 5/287 | no significant gain 282 |
+| v5 family weights | 7/287 | no significant gain 209, regression budget 61, no inner gain 10 |
+
+Against cached learned state, v4 was unchanged at 24/31 gates and 20 severe rows. v5 held at 28/31 gates and 18 severe rows, with severe gains up from 53 to 57. The training fixes are therefore not where v4 and v5 will improve until the guards can accept a fit.
+
 The binding constraint is [`deltaR10Lower95 >= 0`](../../src/index/calibrate.mjs#L772). A typical rejection: ΔMRR +0.050 (lower bound +0.026) refused on an R@10 lower bound of −0.00995 when the mean R@10 change was −0.00006. The S09 leave-one-out arms for calibrated fusion, the GAM ranker, res-λ-GAM and margin-calib therefore measured nearly nothing; their rows match the full arm.
 
 Simulation against the shipped guards shows why:

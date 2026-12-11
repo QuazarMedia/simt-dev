@@ -38,7 +38,9 @@ import { NON_RANKING_LEVERS } from '../packages/bench/src/retrieval-attribution.
 import {
   V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, retrievalArmFeatures, runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
-import { DEFAULT_EMBED_MODEL, configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder } from './qualify-dense.mjs';
+import {
+  DEFAULT_EMBED_MODEL, checkoutQualificationBase, configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder,
+} from './qualify-dense.mjs';
 import { commitFixture, fixtureCommit } from './qualify-fixture.mjs';
 import { DEFAULT_CACHE_KEEP, pruneCacheKeys } from './qualify-cache-prune.mjs';
 import { indexContentDigest, qualificationCacheKey } from './qualify-cache-key.mjs';
@@ -350,7 +352,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
         if (task.base && task.base !== currentBase) {
           currentBase = task.base;
           await Promise.all(histories.map((path) =>
-            git(path, ['checkout', '-q', '-f', '--detach', task.base])));
+            checkoutQualificationBase(path, task.base)));
           if (needsLegacyCheckout) await baseline.reindex(lexicalBefore);
           const cachedSimt = join(simtCacheDir, task.base);
           const targetSimt = join(lexicalAfter, '.simt');

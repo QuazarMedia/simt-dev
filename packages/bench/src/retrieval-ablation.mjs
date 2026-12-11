@@ -1,10 +1,13 @@
 import {
-  DEFAULT_BOOTSTRAP_SAMPLES, DEFAULT_BOOTSTRAP_SEED, MIN_PAIRD_TASKS, mean, pairedMeanCi,
+  DEFAULT_BOOTSTRAP_SAMPLES, DEFAULT_BOOTSTRAP_SEED, MIN_PAIRD_TASKS, createRng, mean, pairedMeanCi,
 } from '../../../src/measure/stats.mjs';
 import {
   V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS,
 } from '../../../src/index/retrieval-mode.mjs';
 import { cmp } from '../../../src/util/sort.mjs';
+import {
+  MARGIN_FLOOR, MARGIN_POLICY, PRIMARY_ENDPOINTS, gatePower, stratumMargin, summarizeLedgerUnits, unitOf,
+} from './retrieval-contract.mjs';
 import { publicRetrievalTask } from './multitask-corpus.mjs';
 import { attributeDisplacement, leaveOneOutRestoration, renderSevereLedgerRows } from './retrieval-attribution.mjs';
 import {
@@ -29,7 +32,7 @@ const arms = new Map([
 ]);
 
 export const RETRIEVAL_ARMS = Object.freeze([...arms.keys()]);
-export const V4_NON_INFERIORITY_MARGIN = 0.010;
+export const V4_NON_INFERIORITY_MARGIN = MARGIN_FLOOR;
 export const V4_BH_Q = 0.05;
 export const V4_LEDGER_SEVERE_DROP = 0.25;
 export const V4_LEDGER_MAX_SEVERE_SHARE = 0.02;
@@ -79,18 +82,8 @@ export function retrievalArmFeatures(suite, name) {
   return [...registry.get(name)];
 }
 
-function createBootstrapRng(seed = DEFAULT_BOOTSTRAP_SEED) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /**
- * Deterministic paired bootstrap non-inferiority & superiority check (R03, ADR-273).
+ * Deterministic paired bootstrap non-inferiority & superiority check (R03); dev:ADR-306 sets the margin.
  */
 export function nonInferior(deltas, {
   margin = V4_NON_INFERIORITY_MARGIN,
@@ -107,7 +100,7 @@ export function nonInferior(deltas, {
     belowMargin = center <= -margin ? samples : 0;
     belowZero = center <= 0 ? samples : 0;
   } else {
-    const rng = createBootstrapRng(seed);
+    const rng = createRng(seed);
     for (let iter = 0; iter < samples; iter += 1) {
       let sum = 0;
       for (let i = 0; i < deltas.length; i += 1) {
@@ -133,7 +126,7 @@ export function nonInferior(deltas, {
 }
 
 /**
- * Benjamini-Hochberg step-up FDR control at level `q` (R03, ADR-273).
+ * Benjamini-Hochberg step-up FDR control at level `q` (R03), over the gated family dev:ADR-306 names.
  */
 export function benjaminiHochberg(pValues, { q = V4_BH_Q } = {}) {
   if (!Array.isArray(pValues)) throw new Error('pValues must be an array');
@@ -164,7 +157,7 @@ export function benjaminiHochberg(pValues, { q = V4_BH_Q } = {}) {
   return { q, results };
 }
 
-function primaryTaskScore(stratum, metrics) {
+export function primaryTaskScore(stratum, metrics) {
   if (!metrics) return null;
   if (Number.isFinite(metrics.reciprocalRank)) return metrics.reciprocalRank;
   if (Number.isFinite(metrics['minSubtaskCoverage@2048'])) return metrics['minSubtaskCoverage@2048'];
@@ -185,7 +178,8 @@ function classifyLedgerReason(v3Rr, v4Rr, delta) {
  * Per-task regression ledger comparing candidate vs baseline RR (R03). A severe row names the
  * channel that lifted the wrong top-1 above the best gold file inside the candidate's own fusion
  * (`displacing*`, in the unit the fusion reports), and, when the caller re-ranked it, the levers
- * whose removal alone restores the baseline score (`counterfactual`).
+ * whose removal alone restores the baseline score (`counterfactual`). Severe rows are also counted per
+ * unit (`units` maps a task id to its commit), so a commit scored in several strata counts once (ADR-306).
  */
 export function buildRegressionLedger(baselineRows, candidateRows, {
   baselineObs = null,
@@ -193,6 +187,9 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
   gold = null,
   counterfactuals = null,
   severeDrop = V4_LEDGER_SEVERE_DROP,
+  units = null,
+  samples = DEFAULT_BOOTSTRAP_SAMPLES,
+  seed = DEFAULT_BOOTSTRAP_SEED,
 } = {}) {
   const baseMap = new Map(baselineRows.map((row) => [row.id, row]));
   const rows = [];
@@ -210,12 +207,14 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
     const displacement = attributeDisplacement(cObs, top1Path, gold?.[cand.id]?.files);
     const reasonCode = classifyLedgerReason(v3Rr, v4Rr, delta);
     const severe = delta <= -severeDrop;
+    const severeGain = delta >= severeDrop;
     const lostRank1 = v3Rr === 1 && v4Rr < 1;
     const counterfactual = severe
       ? counterfactuals?.get(cand.id) ?? { status: 'not-computed', reason: 'the run did not re-rank severe rows' }
       : null;
     rows.push({
       id: cand.id,
+      unit: unitOf(units, cand.id),
       stratum: cand.stratum,
       v3Rr: Math.round(v3Rr * 1e6) / 1e6,
       v4Rr: Math.round(v4Rr * 1e6) / 1e6,
@@ -230,6 +229,7 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
       counterfactual,
       reasonCode,
       severe,
+      severeGain,
       lostRank1,
     });
   }
@@ -275,6 +275,7 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
     total: rows.length,
     severeCount,
     severeShare: rows.length > 0 ? severeCount / rows.length : 0,
+    ...summarizeLedgerUnits(rows, { samples, seed }),
     lostRank1SaturatedCount: lostRank1Saturated.length,
     byStratum,
     byDisplacingChannel,
@@ -308,43 +309,60 @@ export function evaluateRetrievalGates(report, scale = null) {
   const gates = [];
   if (report?.suite === 'v4' || report?.suite === 'v5') {
     const q = report.bhQ ?? V4_BH_Q;
-    const margin = report.nonInferiorityMargin ?? V4_NON_INFERIORITY_MARGIN;
     const maxSevereShare = report.ledgerMaxSevereShare ?? V4_LEDGER_MAX_SEVERE_SHARE;
+    const pct = `${(maxSevereShare * 100).toFixed(0)}%`;
+    const unmeasured = (row) => row.favorableDelta === null;
     for (const arm of report.arms) {
       if (arm.name === (report.baselineArm ?? 'full-v3')) continue;
       for (const row of arm.comparisons ?? []) {
-        const isPrimaryMetric = row.metric === 'recallAt10' || row.metric === 'reciprocalRank'
-          || row.metric === 'minSubtaskCoverage@2048' || row.metric === 'precisionAt10' || row.metric === 'governanceRecall';
-        if (!isPrimaryMetric) continue;
+        if (PRIMARY_ENDPOINTS[row.stratum] !== row.metric) continue;
+        const margin = row.margin ?? MARGIN_FLOOR;
         const passNi = row.nonInferior === true && (row.bhNonInferiorRejected ?? true);
         gates.push({
           arm: arm.name,
-          gate: `non-inferior (margin=${margin}, q=${q}) ${row.stratum}:${row.metric}`,
+          gate: `non-inferior (margin=${margin.toFixed(3)}, q=${q}) ${row.stratum}:${row.metric}`,
           value: row.ci95?.[0] ?? row.favorableDelta ?? null,
-          verdict: row.favorableDelta === null ? 'unmeasured' : passNi ? 'pass' : 'fail',
+          margin,
+          power: row.power?.nonInferior ?? null,
+          verdict: unmeasured(row) ? 'unmeasured' : passNi ? 'pass' : 'fail',
         });
-        if (V4_TARGETED_SET.has(row.stratum) && (row.metric === 'recallAt10' || row.metric === 'reciprocalRank' || row.metric === 'minSubtaskCoverage@2048')) {
+        if (V4_TARGETED_SET.has(row.stratum)) {
           const passSup = row.superior === true && (row.bhSuperiorRejected ?? true);
           gates.push({
             arm: arm.name,
             gate: `superior (q=${q}) ${row.stratum}:${row.metric}`,
             value: row.ci95?.[0] ?? row.favorableDelta ?? null,
-            verdict: row.favorableDelta === null ? 'unmeasured' : passSup ? 'pass' : 'fail',
+            margin: null,
+            power: row.power?.superior ?? null,
+            verdict: unmeasured(row) ? 'unmeasured' : passSup ? 'pass' : 'fail',
           });
         }
       }
       if (arm.ledger) {
+        const empty = arm.ledger.total === 0;
         gates.push({
           arm: arm.name,
-          gate: `regression ledger severe <= ${(maxSevereShare * 100).toFixed(0)}%`,
-          value: arm.ledger.severeShare,
-          verdict: arm.ledger.total === 0 ? 'unmeasured' : arm.ledger.severeShare <= maxSevereShare ? 'pass' : 'fail',
+          gate: `severe-loss units <= ${pct} of units`,
+          value: arm.ledger.lossUnitShare,
+          margin: null,
+          power: null,
+          verdict: empty ? 'unmeasured' : arm.ledger.lossUnitShare <= maxSevereShare ? 'pass' : 'fail',
+        });
+        gates.push({
+          arm: arm.name,
+          gate: 'net harm upper 95% bound <= 0',
+          value: arm.ledger.netHarmUpper95,
+          margin: null,
+          power: null,
+          verdict: empty ? 'unmeasured' : arm.ledger.netHarmUpper95 <= 0 ? 'pass' : 'fail',
         });
         gates.push({
           arm: arm.name,
           gate: 'saturated strata rank-1 preservation',
           value: arm.ledger.lostRank1SaturatedCount,
-          verdict: arm.ledger.total === 0 ? 'unmeasured' : arm.ledger.lostRank1SaturatedCount === 0 ? 'pass' : 'fail',
+          margin: null,
+          power: null,
+          verdict: empty ? 'unmeasured' : arm.ledger.lostRank1SaturatedCount === 0 ? 'pass' : 'fail',
         });
       }
     }
@@ -432,8 +450,10 @@ function compareRetrieval(summary, baselineRows, candidateRows, options) {
       if (Number.isFinite(before) && Number.isFinite(after)) deltas.push(direction * (after - before));
       else if (Number.isFinite(before) || Number.isFinite(after)) unpaired += 1;
     }
-    const ni = nonInferior(deltas, options);
     const paired = deltas.length;
+    const primary = PRIMARY_ENDPOINTS[stratum] === metric;
+    const margin = primary ? stratumMargin(stratum, paired) : MARGIN_FLOOR;
+    const ni = nonInferior(deltas, { ...options, margin });
     const ci95 = ni?.ci95 ?? null;
     let verdict = 'insufficient-tasks';
     if (unpaired > 0 || baselineRows.length !== options.taskCount || candidateRows.length !== options.taskCount) {
@@ -444,6 +464,12 @@ function compareRetrieval(summary, baselineRows, candidateRows, options) {
     return {
       stratum,
       metric,
+      primary,
+      margin,
+      power: primary ? {
+        nonInferior: gatePower({ kind: 'non-inferior', stratum, n: paired, margin }),
+        superior: V4_TARGETED_SET.has(stratum) ? gatePower({ kind: 'superior', stratum, n: paired, margin }) : null,
+      } : null,
       paired,
       lowerIsBetter,
       favorableDelta: ni?.mean ?? null,
@@ -455,15 +481,25 @@ function compareRetrieval(summary, baselineRows, candidateRows, options) {
       pSuperior: ni?.pSuperior ?? null,
     };
   }));
-  if ((options.suite === 'v4' || options.suite === 'v5') && raw.length > 0) {
-    const bhNi = benjaminiHochberg(raw.map((r) => r.pNonInferior ?? 1), { q: options.bhQ ?? V4_BH_Q });
-    const bhSup = benjaminiHochberg(raw.map((r) => r.pSuperior ?? 1), { q: options.bhQ ?? V4_BH_Q });
-    raw.forEach((row, i) => {
-      row.qNonInferior = bhNi.results[i].qValue;
-      row.bhNonInferiorRejected = bhNi.results[i].rejected;
-      row.qSuperior = bhSup.results[i].qValue;
-      row.bhSuperiorRejected = bhSup.results[i].rejected;
-    });
+  if (options.suite === 'v4' || options.suite === 'v5') {
+    const q = options.bhQ ?? V4_BH_Q;
+    for (const row of raw) {
+      row.qNonInferior = null;
+      row.bhNonInferiorRejected = null;
+      row.qSuperior = null;
+      row.bhSuperiorRejected = null;
+    }
+    // Rows outside a gated family carry null, so nothing reads them as corrected (ADR-306 ruling 2).
+    const correct = (rows, pKey, qKey, rejectedKey) => {
+      const { results } = benjaminiHochberg(rows.map((row) => row[pKey] ?? 1), { q });
+      rows.forEach((row, i) => {
+        row[qKey] = results[i].qValue;
+        row[rejectedKey] = results[i].rejected;
+      });
+    };
+    const primaryRows = raw.filter((row) => row.primary);
+    correct(primaryRows, 'pNonInferior', 'qNonInferior', 'bhNonInferiorRejected');
+    correct(primaryRows.filter((row) => V4_TARGETED_SET.has(row.stratum)), 'pSuperior', 'qSuperior', 'bhSuperiorRejected');
   }
   return raw;
 }
@@ -472,7 +508,7 @@ export async function runRetrievalAblation({
   tasks, gold, files = {}, evaluate, selected = RETRIEVAL_ARMS,
   samples = DEFAULT_BOOTSTRAP_SAMPLES, seed = DEFAULT_BOOTSTRAP_SEED,
   suite = 'v2', baselineArm = (suite === 'v4' || suite === 'v5') ? 'full-v3' : BASELINE,
-  margin = V4_NON_INFERIORITY_MARGIN, bhQ = V4_BH_Q, determinismIds = null,
+  bhQ = V4_BH_Q, determinismIds = null,
 }) {
   if (!Array.isArray(tasks) || tasks.length === 0 || !gold || typeof evaluate !== 'function') {
     throw new Error('retrieval ablation requires public tasks, gold and a local evaluator');
@@ -536,6 +572,7 @@ export async function runRetrievalAblation({
   const baselineRows = rowsByArm.get(baselineArm);
   const baselineObs = obsByArm.get(baselineArm);
   const taskById = new Map(taskOrder.map((task) => [task.id, task]));
+  const units = new Map(taskOrder.map((task) => [task.id, task.sha ?? task.id]));
   const leverObservations = new Map();
   // A lever arm is observed once even when two ledgers (against v3 and against v4) both ask for it.
   const observeLever = async ({ arm, features }, task) => {
@@ -549,7 +586,7 @@ export async function runRetrievalAblation({
     return leverObservations.get(key);
   };
   const ledgerFor = async (candidateArm, baseRows, candidateRows, baseObs) => {
-    const inputs = { baselineObs: baseObs, candidateObs: obsByArm.get(candidateArm), gold };
+    const inputs = { baselineObs: baseObs, candidateObs: obsByArm.get(candidateArm), gold, units, samples, seed };
     const severe = buildRegressionLedger(baseRows, candidateRows, inputs).rows
       .filter((row) => row.severe)
       .map((row) => ({ task: taskById.get(row.id), target: row.v3Rr }));
@@ -578,7 +615,7 @@ export async function runRetrievalAblation({
       ...(Object.keys(denseByTask).length ? { denseByTask } : {}),
       summary,
       comparisons: isBase ? [] : compareRetrieval(summary, baselineRows, rows, {
-        samples, seed, taskCount: taskOrder.length, suite, margin, bhQ,
+        samples, seed, taskCount: taskOrder.length, suite, bhQ,
       }),
       ...(isV4Suite && !isBase ? { ledger: await ledgerFor(name, baselineRows, rows, baselineObs) } : {}),
     });
@@ -592,7 +629,7 @@ export async function runRetrievalAblation({
         summarizeRetrieval(rowsByArm.get('full-v5')),
         rowsByArm.get('full-v4'),
         rowsByArm.get('full-v5'),
-        { samples, seed, taskCount: taskOrder.length, suite, margin, bhQ },
+        { samples, seed, taskCount: taskOrder.length, suite, bhQ },
       ),
       ledger: await ledgerFor('full-v5', rowsByArm.get('full-v4'), rowsByArm.get('full-v5'), obsByArm.get('full-v4')),
     }
@@ -601,7 +638,7 @@ export async function runRetrievalAblation({
     tasks: taskOrder.length,
     samples,
     seed,
-    ...(isV4Suite ? { suite, baselineArm, nonInferiorityMargin: margin, bhQ } : {}),
+    ...(isV4Suite ? { suite, baselineArm, marginPolicy: MARGIN_POLICY, bhQ } : {}),
     ...(headToHead ? { headToHead } : {}),
     arms: results,
   };
@@ -641,10 +678,16 @@ export function renderRetrievalAblation(report, scale = null) {
   lines.push(...renderSevereLedgerRows(report.arms));
   const { gates, cleared } = evaluateRetrievalGates(report, scale);
   if (gates.length) {
+    // Only the v4 and v5 contract sizes its gates, so only its table carries a margin and a power.
+    const sized = gates.some((gate) => Object.hasOwn(gate, 'power'));
+    const cell = (value, digits) => (value === null || value === undefined ? '—' : value.toFixed(digits));
     lines.push('', `Promotion gates — ${cleared ? 'CLEARED' : 'NOT CLEARED'}`, '',
-      '| Arm | Gate | Value | Verdict |', '| --- | --- | ---: | --- |');
-    for (const { arm, gate, value, verdict } of gates) {
-      lines.push(`| ${arm} | ${gate} | ${value === null ? '—' : value.toFixed(6)} | ${verdict} |`);
+      sized ? '| Arm | Gate | Value | Margin | Power | Verdict |' : '| Arm | Gate | Value | Verdict |',
+      sized ? '| --- | --- | ---: | ---: | ---: | --- |' : '| --- | --- | ---: | --- |');
+    for (const { arm, gate, value, margin, power, verdict } of gates) {
+      lines.push(sized
+        ? `| ${arm} | ${gate} | ${cell(value, 6)} | ${cell(margin, 3)} | ${cell(power, 2)} | ${verdict} |`
+        : `| ${arm} | ${gate} | ${cell(value, 6)} | ${verdict} |`);
     }
   }
   return lines.join('\n');

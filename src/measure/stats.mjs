@@ -236,6 +236,11 @@ function erfc(x) {
   return x >= 0 ? poly : 2 - poly;
 }
 
+/** The standard normal cumulative distribution function. */
+export function normalCdf(x) {
+  return 0.5 * erfc(-x / Math.SQRT2);
+}
+
 /** Two-sided exact binomial p-value for discordant counts (b, c) under p = 0.5. */
 function exactBinomialTwoSided(b, c) {
   const m = b + c;

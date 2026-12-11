@@ -18,7 +18,8 @@
 // than the one that started it tests an interpreter nobody asked about.
 
 import { spawn } from 'node:child_process';
-import { basename } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 
 import { files, tiers, GATE, INTEGRATION } from '../test/tier.mjs';
 
@@ -54,6 +55,15 @@ if (coverage) {
   );
 }
 
+// Every test file, and every CLI a test spawns, is a fresh node process compiling the same
+// module graph again: the gate starts thousands of them. Node's compile cache keys an entry
+// by the source's hash and the node version, so an edited module recompiles and a stale
+// entry is never served - it changes what a run costs, not what it runs. A coverage run goes
+// without it, so the counts it reports are never a question about what a cache did, and an
+// operator's own NODE_COMPILE_CACHE is theirs to keep.
+const childEnv = { ...process.env };
+if (!coverage) childEnv.NODE_COMPILE_CACHE ??= join(tmpdir(), 'simt-dev-test-compile-cache');
+
 let next = 0;
 let failed = false;
 const children = new Set();
@@ -74,7 +84,7 @@ function spawnFile(file) {
     const fileFlags = NATIVE_TEARDOWN_FILES.has(basename(file))
       ? flags.filter((flag) => flag !== '--test-force-exit')
       : flags;
-    const child = spawn(process.execPath, [...fileFlags, file], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [...fileFlags, file], { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv });
     children.add(child);
     let stderr = '';
     child.stderr.on('data', (chunk) => { stderr += chunk; });

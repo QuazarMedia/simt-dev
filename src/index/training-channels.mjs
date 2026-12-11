@@ -490,7 +490,9 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       }
       if (candidateTransDocs.size) {
         translationHits = scoreTranslationModel([...candidateTransDocs], query, checkpoint.translationModel, {
-          collectionStats: staticCtx.fullTransStats,
+          // maxDl is left to the scorer: serving takes it over the candidate documents it
+          // fetched, so a corpus-wide maximum shifts every score by a per-query constant.
+          collectionStats: { ...staticCtx.fullTransStats, maxDl: 0 },
           byProseMap: checkpoint.transScoredByProse,
           includePairs: false,
           limit: STAGE1_CAPS.translation,
@@ -656,7 +658,8 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         const cent = computeCentrality(allowTests ? allowedSet : new Set([...allowedSet].filter(allowPath)), allowedEdges);
         if (cent.length) v4Lists.push({ id: 'centrality', weight: 1, items: cent });
       }
-      const v4QppFused = fuseQppChannels(v4Lists, poolsHistoryFamilies(exactAnchor, leadMargin) ? { families: CHANNEL_FAMILIES } : {});
+      const v4PoolsHistory = poolsHistoryFamilies(exactAnchor, leadMargin);
+      const v4QppFused = fuseQppChannels(v4Lists, v4PoolsHistory ? { families: CHANNEL_FAMILIES } : {});
       const v4Stage1Sorted = v4QppFused.ranked
         .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
         .sort(tierFirst((row) => tierMap.get(row.path) === 1));
@@ -667,6 +670,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         qTermInfo: coverageWeights,
         intent,
         lists: v4Lists,
+        poolsHistory: v4PoolsHistory,
         stage1Sorted: v4Stage1Sorted,
         phaseContribs: new Map(),
         tierMap,

@@ -616,7 +616,7 @@ function fitModeLearning(examples, { mode = 'v4' } = {}) {
   const getCandidateProb = (cand, ex) => {
     let map = cordProbCache.get(ex);
     if (!map) {
-      const sorted = scoreExampleCandidates(ex);
+      const sorted = scoreExampleCandidates(ex, calibration);
       const p1 = predictTop1Cord(calibration.cord?.weights, extractTop1Features(sorted));
       const probs = cordScaleProbabilities(sorted.map((s) => s.score), p1, calibration.cord?.alphaT ?? 1);
       map = new Map(sorted.map((s, idx) => [s.path, probs[idx]]));

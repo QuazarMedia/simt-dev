@@ -333,7 +333,34 @@ function fitTemporalPav(groups, channels) {
   return full;
 }
 
+/**
+ * A v4 example carries the lists serving fuses, so its CORD inputs are rebuilt by the served
+ * blend itself: the blended rank, the entity anchor and the bm25f score of every candidate in
+ * the lists, over the pool serving ranks. The stored baseline score is a different quantity.
+ */
+function servedCordCandidates(ex, pav) {
+  const model = pav.channels ? pav : { ...pav, channels: pav.activeChannels };
+  const fused = fuseCalibratedChannels(ex.v4Lists, model, { adopted: true, families: CHANNEL_FAMILIES });
+  if (!fused.cordInputs) return null;
+  const positives = new Set(ex.positives?.length
+    ? ex.positives
+    : (ex.candidates ?? []).filter((c) => c.label).map((c) => c.path));
+  return fused.cordInputs.map((row) => ({
+    path: row.path,
+    score: row.rank,
+    stage1Rank: 0,
+    label: positives.has(row.path) ? 1 : 0,
+    familyCount: row.familyCount,
+    tier1Anchor: row.tier1Anchor,
+    bm25fScore: row.bm25fScore,
+  }));
+}
+
 export function scoreExampleCandidates(ex, pav = null) {
+  if (pav?.curves && Array.isArray(ex.v4Lists) && ex.v4Lists.length) {
+    const served = servedCordCandidates(ex, pav);
+    if (served) return served;
+  }
   const scored = (ex.candidates ?? []).filter((candidate) => candidate.inStage1 !== false).map((cand) => {
     let score = cand.baseScore ?? cand.v3Score;
     if (!Number.isFinite(score)) {
@@ -662,19 +689,17 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false, fa
       channels: chContrib,
     };
     contributions.set(path, entry);
-    scored.push({ path, rank: entry.rank, score, prob: entry.prob, familyCount: entry.familyCount, tier1Anchor: entry.tier1Anchor });
+    scored.push({
+      path, rank: entry.rank, score, prob: entry.prob, familyCount: entry.familyCount, tier1Anchor: entry.tier1Anchor,
+      bm25fScore: bm25fRawScore.get(path) ?? 0,
+    });
   }
 
   scored.sort((a, b) => b.rank - a.rank || cmp(a.path, b.path));
   let top1Probability = scored[0]?.prob ?? 0;
 
   if (calibration.cord?.weights) {
-    const feat = extractTop1Features(scored.map((s) => ({
-      score: s.rank,
-      familyCount: s.familyCount,
-      tier1Anchor: s.tier1Anchor,
-      bm25fScore: bm25fRawScore.get(s.path) ?? 0,
-    })));
+    const feat = extractTop1Features(cordInputRows(scored));
     top1Probability = round4(predictTop1Cord(calibration.cord.weights, feat));
     const probs = cordScaleProbabilities(scored.map((s) => s.rank), top1Probability, calibration.cord.alphaT);
     for (let i = 0; i < scored.length; i += 1) {
@@ -688,11 +713,24 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false, fa
     ranked: scored.map(({ path, rank, score, prob }) => ({ path, rank, score, prob })),
     contributions,
     top1Probability,
+    cordInputs: scored,
   };
 }
 
+/** What CORD reads for each candidate: the blended rank, not the baseline's score. */
+function cordInputRows(scored) {
+  return scored.map((s) => ({
+    score: s.rank,
+    familyCount: s.familyCount,
+    tier1Anchor: s.tier1Anchor,
+    bm25fScore: s.bm25fScore,
+  }));
+}
+
 function listsFromExample(ex, allowedChannels) {
+  // A v5 example keeps the lists serving fuses under `lists`; v4 keeps them under `v4Lists`.
   if (Array.isArray(ex.v4Lists) && ex.v4Lists.length) return ex.v4Lists;
+  if (Array.isArray(ex.lists) && ex.lists.length) return ex.lists;
   const present = new Set();
   for (const c of ex.candidates ?? []) {
     for (const id of Object.keys(c.channels ?? {})) {
@@ -758,8 +796,12 @@ export function evaluateCalibrationAdoption(examples, calibration, { channels = 
       drops.push(0);
       continue;
     }
-    const qppOrder = fuseQppChannels(lists).ranked.map((r) => r.path);
-    const calOrder = fuseCalibratedChannels(lists, calibration, { adopted: true }).ranked.map((r) => r.path);
+    // An adopted calibration pools the history families on every query. The order it is judged
+    // against is what serving ranks without it, which pools only behind a confident leader; an
+    // example that does not record that decision is compared pooled.
+    const qppOrder = fuseQppChannels(lists, ex.v4PoolsHistory === false ? {} : { families: CHANNEL_FAMILIES })
+      .ranked.map((r) => r.path);
+    const calOrder = fuseCalibratedChannels(lists, calibration, { adopted: true, families: CHANNEL_FAMILIES }).ranked.map((r) => r.path);
     const dm = reciprocalRank(calOrder, positives) - reciprocalRank(qppOrder, positives);
     const dr = recallAtK(calOrder, positives, 10) - recallAtK(qppOrder, positives, 10);
     dMrr.push(dm);

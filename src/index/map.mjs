@@ -140,9 +140,9 @@ export function rankFiles({
 
   const embedRanked =
     queryVector && Array.isArray(embeddings) && embeddings.length > 0
-      ? rankByCosine(embeddings, queryVector)
-          .filter((row) => knownPaths.has(row.path) && !isTestPath(row.path))
-          .slice(0, 30)
+      ? rankByCosine(embeddings, queryVector, {
+        limit: 30, accept: (path) => knownPaths.has(path) && !isTestPath(path),
+      })
       : [];
 
   if (bm25Ranked.length === 0 && embedRanked.length === 0) {

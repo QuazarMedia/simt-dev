@@ -83,6 +83,8 @@ export function denseQueryReceipt(index, observations) {
     status: attempted.length ? 'measured' : 'no-query',
     attempted: attempted.length,
     succeeded: succeeded.length,
+    hits: succeeded.reduce((count, query) => count + (query.hits ?? 0), 0),
+    gated: succeeded.filter((query) => query.gated).length,
     candidates: succeeded.reduce((count, query) => count + query.candidates, 0),
     contributions: succeeded.flatMap((query) => query.contributions)
       .sort((a, b) => cmp(a.path, b.path) || a.score - b.score),

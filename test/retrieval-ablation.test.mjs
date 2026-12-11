@@ -199,7 +199,10 @@ test('qualification replays pinned historical tasks with independent sparse and 
       assert.equal(receipt.nonzero, receipt.eligible, stratum);
       assert.ok(receipt.attempted > 0, stratum);
       assert.equal(receipt.succeeded, receipt.attempted, stratum);
-      assert.ok(receipt.candidates > 0 && receipt.contributions.length > 0, stratum);
+      assert.ok(receipt.hits > 0, stratum);
+      // Two hits are always exactly two scan sigmas apart, which dev:ADR-304 weighs at zero; a
+      // query dense was not gated out of must reach fusion.
+      if (receipt.gated < receipt.attempted) assert.ok(receipt.candidates > 0 && receipt.contributions.length > 0, stratum);
     }
   }
   const workerManifest = JSON.parse(await readFile(join(output, 'warm', 'history-candidate', 'simt.json'), 'utf8'));

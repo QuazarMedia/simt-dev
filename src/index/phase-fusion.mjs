@@ -52,7 +52,7 @@ export const PHASE_MAX_PHI = Object.freeze({
   commit_ir: 2.0,
   code_lsa: 1.25,
   translation: 0.90,
-  embedding: 1.25,
+  embedding: 1.0,
   hyper_walk: 1.25,
   commit_walk: 1.25,
   directional: 1.0,
@@ -145,8 +145,9 @@ export function fusePhaseChannels(lists, {
       ? Math.min(list.maxPhi ?? Infinity, PHASE_MAX_PHI[id])
       : (list.maxPhi ?? 1.25);
     const lambda = list.lambda ?? PHASE_LAMBDA[id] ?? 0.50;
-    const rawQpp = computeQppMetrics(items, effectiveBaseWeight);
-    const phi = clamp(0.25, maxPhi, rawQpp.phi);
+    const minPhi = list.minPhi ?? 0.25;
+    const rawQpp = computeQppMetrics(items, effectiveBaseWeight, { minPhi });
+    const phi = clamp(minPhi, maxPhi, rawQpp.phi);
     const effectiveWeight = round6(effectiveBaseWeight * phi);
 
     const key = qppId ?? (Object.hasOwn(channelStats, id) ? `${id}_2` : id);

@@ -22,6 +22,48 @@ export const STAGE1_CAPS = Object.freeze({
   output: 200,
 });
 
+// Lexical-confidence back-off shared by the semantic channels: a confident lexical lead or an
+// exact anchor leaves little for them to add.
+const lexicallyConfident = (ctx) => Boolean(ctx.exactAnchor) || (ctx.top1Margin ?? 0) >= 0.30;
+
+// c = clamp01(((cos1 - cos5) / sigma - A) / B), fitted on the internal panel (dev:ADR-304): at
+// A = 1 dense moved 17 v4 rows, 13 of them down; at A = 2 it holds the sparse severe count.
+export const DENSE_CONFIDENCE_A = 2.0;
+export const DENSE_CONFIDENCE_B = 3.0;
+// Dense alone may overturn the sparse top-1 only above this confidence (dev:ADR-304).
+export const DENSE_TOP1_CONFIDENCE = 0.6;
+export const DENSE_BASE_WEIGHT = 1.5;
+// The mean ratio of confident to unconfident weight over translation, code_lsa and commit_walk.
+export const DENSE_LEXICAL_BACKOFF = 0.4;
+// Ranks beyond this feed the stage-1 pool only: fusion scores treat a flat cosine tail as evidence.
+export const DENSE_FUSED_LIMIT = 20;
+
+/**
+ * Confidence of a dense ranking from its cosine gap in units of the scan's own spread. `hits`
+ * carries the `stats` of `rankByCosine`; without it, or with fewer than two hits, there is no gap
+ * to read and the confidence is 0.
+ */
+export function denseConfidence(hits) {
+  const sigma = hits?.stats?.sigma ?? 0;
+  if (!Array.isArray(hits) || hits.length < 2 || !(sigma > 0)) return 0;
+  const gap = hits[0].score - hits[Math.min(4, hits.length - 1)].score;
+  return Math.min(1, Math.max(0, (gap / sigma - DENSE_CONFIDENCE_A) / DENSE_CONFIDENCE_B));
+}
+
+/**
+ * Counterfactual guard: when the fused top-1 differs from the top-1 without dense and dense is not
+ * confident, the sparse top-1 leads. The rest keeps the fused order.
+ */
+export function guardDenseTop1(ranked, sparseRanked, confidence) {
+  const lead = sparseRanked?.[0]?.path;
+  if (!lead || ranked[0]?.path === lead || confidence >= DENSE_TOP1_CONFIDENCE) return ranked;
+  const kept = ranked.find(({ path }) => path === lead);
+  return kept ? [kept, ...ranked.filter((row) => row !== kept)] : ranked;
+}
+
+// A channel reads a per-query bound from the context; the dense bounds apply only to a caller that measured confidence.
+const resolve = (value, context) => (typeof value === 'function' ? value(context) : value);
+
 export function createChannelRegistry(initial = []) {
   const entries = [];
   const registry = {
@@ -43,6 +85,10 @@ export function createChannelRegistry(initial = []) {
         if (!Array.isArray(items) || items.length === 0) continue;
         const weight = typeof channel.weight === 'function' ? channel.weight(context) : channel.weight;
         if (!(weight > 0)) continue;
+        const maxPhi = resolve(channel.maxPhi, context);
+        const minPhi = resolve(channel.minPhi, context);
+        const fusedLimit = resolve(channel.fusedLimit, context);
+        const fused = fusedLimit ? items.slice(0, fusedLimit) : items;
         for (const item of items) {
           const path = typeof item === 'string' ? item : item?.path;
           if (path) stage1Pool.add(path);
@@ -51,8 +97,9 @@ export function createChannelRegistry(initial = []) {
           id: channel.id,
           ...(channel.qppId ? { qppId: channel.qppId } : {}),
           weight,
-          ...(channel.maxPhi !== undefined ? { maxPhi: channel.maxPhi } : {}),
-          items,
+          ...(maxPhi !== undefined ? { maxPhi } : {}),
+          ...(minPhi !== undefined ? { minPhi } : {}),
+          items: fused,
         });
       }
       return { lists, stage1Pool };
@@ -142,7 +189,7 @@ export const CORE_V4_CHANNELS = Object.freeze([
   },
   {
     id: 'commit_walk',
-    weight: (ctx) => (ctx.exactAnchor || ((ctx.top1Margin ?? 0) >= 0.30) ? 0.25 : 0.65),
+    weight: (ctx) => (lexicallyConfident(ctx) ? 0.25 : 0.65),
     maxPhi: 1.25,
     produce: (ctx) => ctx.commitWalkHits ?? [],
   },
@@ -154,7 +201,7 @@ export const CORE_V4_CHANNELS = Object.freeze([
   },
   {
     id: 'code_lsa',
-    weight: (ctx) => (ctx.exactAnchor || ((ctx.top1Margin ?? 0) >= 0.30) ? 0.35 : 0.75),
+    weight: (ctx) => (lexicallyConfident(ctx) ? 0.35 : 0.75),
     maxPhi: 1.25,
     produce: (ctx) => ctx.codeLsaHits ?? [],
   },
@@ -166,7 +213,12 @@ export const CORE_V4_CHANNELS = Object.freeze([
   },
   {
     id: 'embedding',
-    weight: 1.5,
+    // No confidence in context means the caller never measured one (v3): keep the fixed weight.
+    weight: (ctx) => (ctx.embeddingConfidence === undefined ? DENSE_BASE_WEIGHT
+      : ctx.embeddingConfidence * DENSE_BASE_WEIGHT * (lexicallyConfident(ctx) ? DENSE_LEXICAL_BACKOFF : 1)),
+    maxPhi: (ctx) => (ctx.embeddingConfidence === undefined ? undefined : 1.0),
+    minPhi: (ctx) => (ctx.embeddingConfidence === undefined ? undefined : 0),
+    fusedLimit: (ctx) => (ctx.embeddingConfidence === undefined ? undefined : DENSE_FUSED_LIMIT),
     produce: (ctx) => ctx.embeddingHits,
   },
 ]);

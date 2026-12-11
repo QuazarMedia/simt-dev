@@ -9,7 +9,8 @@ const FAMILY_SECONDARY_DAMP = 0.5;
 const round = (value) => Math.round(value * 1e6) / 1e6;
 const clamp = (low, high, value) => Math.min(high, Math.max(low, value));
 
-export function computeQppMetrics(items, baseWeight) {
+// `minPhi` is the confidence floor; a channel that measures its own confidence passes 0.
+export function computeQppMetrics(items, baseWeight, { minPhi = 0.25 } = {}) {
   if (!Array.isArray(items) || !items.length || !(baseWeight > 0)) {
     return { count: 0, nqc: 0, topGap: 0, phi: 0, effectiveWeight: 0, minScore: 0, maxScore: 0 };
   }
@@ -24,7 +25,7 @@ export function computeQppMetrics(items, baseWeight) {
   const minScore = sorted[tailLen - 1];
 
   if (sorted.length === 1) {
-    const phi = maxScore > 0 ? 1 : 0.25;
+    const phi = maxScore > 0 ? 1 : minPhi;
     return {
       count: 1,
       nqc: 0,
@@ -47,7 +48,7 @@ export function computeQppMetrics(items, baseWeight) {
   const fifth = sorted[Math.min(4, sorted.length - 1)];
   const topGap = maxScore > 0 ? Math.max(0, (maxScore - fifth) / maxScore) : 0;
   const rawPhi = 0.6 * Math.min(2.0, nqc) + 0.4 * (2.0 * topGap);
-  const phi = round(clamp(0.25, 2.0, rawPhi));
+  const phi = round(clamp(minPhi, 2.0, rawPhi));
 
   return {
     count: sorted.length,
@@ -76,8 +77,9 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA, famil
   for (const list of lists ?? []) {
     const { id, qppId, items = [], weight = 1, maxPhi = 2.0 } = list;
     if (!Array.isArray(items) || !(weight > 0) || !items.length) continue;
-    const rawMetrics = computeQppMetrics(items, weight);
-    const phi = clamp(0.25, maxPhi, rawMetrics.phi);
+    const minPhi = list.minPhi ?? 0.25;
+    const rawMetrics = computeQppMetrics(items, weight, { minPhi });
+    const phi = clamp(minPhi, maxPhi, rawMetrics.phi);
     const metrics = {
       ...rawMetrics,
       phi,
@@ -141,8 +143,9 @@ function fuseQppByFamily(lists, { k, gamma, families, secondaryDamp }) {
   for (const list of lists ?? []) {
     const { id, qppId, items = [], weight = 1, maxPhi = 2.0 } = list;
     if (!Array.isArray(items) || !(weight > 0) || !items.length) continue;
-    const raw = computeQppMetrics(items, weight);
-    const phi = clamp(0.25, maxPhi, raw.phi);
+    const minPhi = list.minPhi ?? 0.25;
+    const raw = computeQppMetrics(items, weight, { minPhi });
+    const phi = clamp(minPhi, maxPhi, raw.phi);
     const effectiveWeight = round(weight * phi);
     const key = qppId ?? (Object.hasOwn(channelStats, id) ? `${id}_2` : id);
     channelStats[key] = { baseWeight: round(weight), nqc: raw.nqc, topGap: raw.topGap, phi, effectiveWeight };

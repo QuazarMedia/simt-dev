@@ -49,7 +49,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | ID | Slice | Priority | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | RV01 | Attribute ledger displacement inside the candidate's own fusion | P0 | qualification | M | `packages/bench/src/retrieval-ablation.mjs`, `src/index/explain.mjs` | — | Complete | a839887f4b81a34aa1996d1f507e754bb3c2c05e |
-| RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | Queued | — |
+| RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | In progress | — |
 | RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Queued | — |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
 | RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
@@ -63,7 +63,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/index/cord-calibrate.mjs`, `src/brief/conformal.mjs` | RV07,RV10,RV15 | Queued | — |
 | RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs` | RV10,RV15 | Queued | — |
 | RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | Complete | 2dc648b9229c208cfda1e0639c9bc36b0eb682d4 |
-| RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | In progress | — |
+| RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Complete | 06a55d617af96805c0807276c3757d5138acb81a |
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
 | RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Queued | — |
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Queued | — |

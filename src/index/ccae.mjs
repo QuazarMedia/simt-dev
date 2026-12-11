@@ -124,6 +124,7 @@ function prepareCcaeQuery(task, {
   exactAnchor = false,
   hasScope = false,
   directLexMatch = false,
+  top1Margin: sharedMargin = null,
   intent = 'default',
   isMeta = null,
 } = {}) {
@@ -133,7 +134,7 @@ function prepareCcaeQuery(task, {
     return { empty: true, result: { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0, mode: 'none', blocked: 'lexical-anchors' } };
   }
 
-  const top1Margin = computeTop1Margin(bm25fHits);
+  const top1Margin = sharedMargin ?? computeTop1Margin(bm25fHits);
   const cLex = Math.min(1, Math.max(0, top1Margin * 2.0));
 
 
@@ -251,6 +252,7 @@ export function runCcaeExpansionSync(task, {
   exactAnchor = false,
   hasScope = false,
   directLexMatch = false,
+  top1Margin = null,
   intent = 'default',
   isMeta = null,
 } = {}) {
@@ -265,6 +267,7 @@ export function runCcaeExpansionSync(task, {
     exactAnchor,
     hasScope,
     directLexMatch,
+    top1Margin,
     intent,
     isMeta,
   });
@@ -335,6 +338,7 @@ export async function runCcaeExpansion(root, task, {
   exactAnchor = false,
   hasScope = false,
   directLexMatch = false,
+  top1Margin = null,
   intent = 'default',
   isMeta = null,
 } = {}) {
@@ -362,6 +366,7 @@ export async function runCcaeExpansion(root, task, {
     exactAnchor,
     hasScope,
     directLexMatch,
+    top1Margin,
     intent,
     isMeta,
   });

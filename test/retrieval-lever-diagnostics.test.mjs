@@ -323,7 +323,7 @@ test('LF09(fix): phase-fusion restores bm25f maxPhi=2.0 and gates rank-15/19 con
     { path: 'src/noise.mjs', score: 0.4 },
   ];
   const res = fusePhaseChannels([
-    { id: 'bm25f', weight: 2.35, items: [{ path: 'src/gold.mjs', score: 20 }, { path: 'src/second.mjs', score: 5 }, ...Array.from({ length: 20 }, (_, i) => ({ path: i === 18 ? 'src/noise.mjs' : `src/pad${i}.mjs`, score: 0.5 }))] },
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'src/gold.mjs', score: 20 }, { path: 'src/second.mjs', score: 5 }, ...Array.from({ length: 20 }, (_, i) => ({ path: i === 18 ? 'src/noise.mjs' : `src/pad${i}.mjs`, score: 0.5 - i * 0.01 }))] },
     { id: 'commit_ir', weight: 0.70, items: tailList('c') },
     { id: 'code_lsa', weight: 0.75, items: tailList('l') },
     { id: 'directional', weight: 0.90, items: tailList('d') },

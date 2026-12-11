@@ -11,11 +11,8 @@ const EPS = 1e-9;
 const CONFIDENT_FAMILY_PHI = 0.70;
 const FAMILY_TOP_K = 10;
 const CONSENSUS_ALPHA = 0.14;
-const FAMILY_RESIDUAL_WEIGHT = 0.50;
-const HIST_FAMILY_RESIDUAL_WEIGHT = 0.65;
-const LEX_FAMILY_RESIDUAL_WEIGHT = 1.0;
 const CCAE_RESIDUAL_WEIGHT = 0.35;
-const GRAPH_FAMILY_RESIDUAL_WEIGHT = 1.0;
+const LEX_MARGIN_CHANNELS = new Set(['bm25f', 'entity']);
 const LEX_MARGIN_ATTEN_THRESHOLD = 0.25;
 const DBSF_TOP_M = 30;
 
@@ -37,6 +34,15 @@ export const CHANNEL_FAMILY = Object.freeze({
   directional: 'F_graph',
   pagerank: 'F_graph',
   coupling: 'F_graph',
+});
+
+// Each family pools as max + residual * rest. dev:ADR-303 keeps these measured weights over the
+// uniform 0.35 of dev:ADR-290: uniform 0.35 cost v5 reciprocal rank and severe rows on the panel.
+export const PHASE_FAMILY_RESIDUAL = Object.freeze({
+  F_lex: 1.0,
+  F_hist: 0.65,
+  F_sem: 0.50,
+  F_graph: 1.0,
 });
 
 export const PHASE_MAX_PHI = Object.freeze({
@@ -156,6 +162,12 @@ export function fusePhaseChannels(lists, {
     const rawScores = items.map((entry, idx) => extractItemScore(entry, idx));
     const stats = dbsfClipStats(rawScores);
     const span = rawQpp.maxScore - rawQpp.minScore;
+    // Competition ranking: equal scores share the first one's rank, so identical evidence
+    // earns identical utility whatever order the path tie-break left the items in.
+    const ranks = rawScores.map((_, idx) => idx);
+    for (let idx = 1; idx < ranks.length; idx += 1) {
+      if (rawScores[idx] === rawScores[idx - 1]) ranks[idx] = ranks[idx - 1];
+    }
 
     for (let i = 0; i < items.length; i += 1) {
       const entry = items[i];
@@ -168,7 +180,7 @@ export function fusePhaseChannels(lists, {
         ? clamp(0, 1, (rawScore - rawQpp.minScore) / span)
         : (items.length === 1 && rawQpp.maxScore > 0 ? 1 : (rawQpp.maxScore > 0 ? 0.5 : 0));
       const normScore = 0.95 * minMaxTop30 + 0.05 * dbsfTop30;
-      const rankKernel = 41 / (41 + i);
+      const rankKernel = 41 / (41 + ranks[i]);
       const utility = lambda * normScore + (1 - lambda) * rankKernel;
       const contrib = effectiveBaseWeight * phi * utility;
 
@@ -184,8 +196,8 @@ export function fusePhaseChannels(lists, {
       }
       chMap.set(id, (chMap.get(id) ?? 0) + contrib);
 
-      if (i < familyTopK && phi >= confidentPhi) {
-        const rankWeight = 1 / (1 + i / 3);
+      if (ranks[i] < familyTopK && phi >= confidentPhi) {
+        const rankWeight = 1 / (1 + ranks[i] / 3);
         let fams = docFamilyWeights.get(path);
         if (!fams) {
           fams = new Map();
@@ -223,38 +235,42 @@ export function fusePhaseChannels(lists, {
     }
   }
 
-  // Aggregate within each orthogonal family using max_contrib + 0.35 * sum(remaining_contribs)
-  // and measure F_lex top-1 margin to gate consensus amplification when lexical head is decisive.
+  // Aggregate within each orthogonal family using max_contrib + residual * sum(remaining_contribs)
+  // and measure the bm25f/entity top-1 margin to gate consensus amplification when lexical head is decisive.
   const docAgg = new Map();
   const lexEnergies = [];
   for (const [path, famMap] of docFamilyChannels) {
     let baseEnergy = 0;
-    let lexEnergy = 0;
+    let marginEnergy = 0;
     for (const [family, chMap] of famMap) {
       const expansion = family === 'F_lex' ? (chMap.get('ccae') ?? 0) : 0;
-      const contribs = expansion ? [...chMap].flatMap(([id, value]) => id === 'ccae' ? [] : [value]) : [...chMap.values()];
-      contribs.sort((a, b) => b - a);
-      const residualW = family === 'F_lex'
-        ? LEX_FAMILY_RESIDUAL_WEIGHT
-        : (family === 'F_graph'
-          ? GRAPH_FAMILY_RESIDUAL_WEIGHT
-          : (family === 'F_hist' ? HIST_FAMILY_RESIDUAL_WEIGHT : FAMILY_RESIDUAL_WEIGHT));
-      let famEnergy = contribs[0] ?? 0;
+      const entries = [...chMap].filter(([id]) => !(expansion && id === 'ccae'));
+      const residualW = PHASE_FAMILY_RESIDUAL[family] ?? 0.35;
+      const contribs = entries.map(([id, value]) => ({ id, value }))
+        .sort((a, b) => b.value - a.value || cmp(a.id, b.id));
+      let famEnergy = contribs[0]?.value ?? 0;
       for (let j = 1; j < contribs.length; j += 1) {
-        famEnergy += residualW * contribs[j];
+        famEnergy += residualW * contribs[j].value;
       }
       if (expansion) {
         // Expansion uses terms discovered through lexical evidence. Count it as
         // a residual when the candidate already has direct lexical evidence.
-        const pooled = contribs.length ? CCAE_RESIDUAL_WEIGHT * Math.min(expansion, contribs[0]) : expansion;
+        const pooled = contribs.length ? CCAE_RESIDUAL_WEIGHT * Math.min(expansion, contribs[0].value) : expansion;
         famEnergy += pooled;
         docChannelExplain.get(path).ccae.contrib = round6(pooled);
       }
       baseEnergy += famEnergy;
-      if (family === 'F_lex') lexEnergy += famEnergy;
+      if (family === 'F_lex') {
+        // Stem and expansion hits on a rival are weak evidence of its strength; measuring
+        // the margin with them let one stem hit cut it from 0.49 to 0.30.
+        const lexical = contribs.filter(({ id }) => LEX_MARGIN_CHANNELS.has(id)).map(({ value }) => value);
+        if (lexical.length) {
+          marginEnergy = lexical[0] + lexical.slice(1).reduce((sum, v) => sum + residualW * v, 0);
+        }
+      }
     }
     docAgg.set(path, baseEnergy);
-    if (lexEnergy > 0) lexEnergies.push(lexEnergy);
+    if (marginEnergy > 0) lexEnergies.push(marginEnergy);
   }
   lexEnergies.sort((a, b) => b - a);
   const lexTop1Margin = lexEnergies.length > 0 && lexEnergies[0] > 0

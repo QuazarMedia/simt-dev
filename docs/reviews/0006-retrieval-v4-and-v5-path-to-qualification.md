@@ -66,7 +66,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Complete | 06a55d617af96805c0807276c3757d5138acb81a |
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
 | RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Complete | 301aa6b4031c678f4e62e7feec9e63e40c71bba5 |
-| RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | In progress | — |
+| RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Complete | d3fe783ea9081a24728384be743d7c0154fb7169 |
 | RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Queued | — |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
 | RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Complete | 0d1105937c670a93c636925f34cc226ae616a1aa |
@@ -83,7 +83,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Complete | 14a7f8fab8bc4ae2376ede4b85d23e5638df8a8b |
 | RV34 | Build bases incrementally and bound the cache | P1 | qualification | M | `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs` | RV06 | Complete | 2ff90d8a9de800f0b8a700e628070cbaacf32d29 |
 | RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs` | RV33 | Queued | — |
-| RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Queued | — |
+| RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | In progress | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -600,6 +600,15 @@ Against main, v4 keeps 23/31 gates with severe losses down from 22 to 20, and v5
 **Files.** `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs`.
 
 **Verify.** `node --test test/index-phase-fusion.test.mjs test/retrieval-v5-determinism.test.mjs`.
+
+**Outcome.** RV19 landed the tie, margin and guard fixes, and dev:ADR-303 records why it kept the rest. Each proposal was measured on the 242 internal tasks any variant moved, using cached learned state:
+
+- **Uniform 0.35 residuals** cost `full-v5` 3.46 in summed reciprocal rank and 7 severe rows.
+- **A `commit_ir` cap of 1.0** cost a further 5.16 and 5 severe rows.
+- **Counting a commit once** in the history family cost 4.19.
+- **Scaling the cap by distinct commits** changed no task.
+
+On the full panel, v5 holds at 28/31 gates and 18 severe rows. v4 rises from 23 to 24 gates, because the tied-head guard is shared. Accept is met under dev:ADR-303: the residual weights are pinned to that record.
 
 ### RV20 — Remove no-op levers and unordered SQL limits
 

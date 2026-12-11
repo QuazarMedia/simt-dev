@@ -22,9 +22,10 @@ import {
   poolStatsForCandidates,
   readRankerState,
 } from '../src/index/ranker.mjs';
+import { RANKER_V5_ADOPTION_KEY } from '../src/index/calibrate.mjs';
 import { readRankerSupportBatch } from '../src/index/ranker-guard.mjs';
 import { reindex } from '../src/index/store.mjs';
-import { buildTrainingSet, readLearningState } from '../src/index/training.mjs';
+import { buildTrainingSet, readLearningState, writeLearningState } from '../src/index/training.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
 
 function makeShuffledNoisePool(seed, count = 80) {
@@ -141,6 +142,8 @@ test('LF11 serve-time GAM features match training.mjs within 1e-6 across all 12 
     const recencySummary = readLearningState(db, FILE_RECENCY_KEY);
     assert.ok(recencySummary['src/auth.mjs'], 'file_recency persisted in learning_state');
     assert.equal(recencySummary['src/auth.mjs'][1] >= 12, true);
+    // Recency is read for an adopted ranker only, so serve-time features are checked under one.
+    writeLearningState(db, RANKER_V5_ADOPTION_KEY, { ...readLearningState(db, RANKER_V5_ADOPTION_KEY), adopted: 1 });
   } finally {
     db.close();
   }

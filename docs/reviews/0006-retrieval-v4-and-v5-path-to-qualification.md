@@ -58,7 +58,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV08 | Fit learned curves and the ranker only on reachable candidates | P0 | learning | M | `src/index/ranker.mjs`, `src/index/calibrate.mjs`, `src/index/training.mjs` | — | Complete | 2642a444b344d6e85ba2c48b9ca5269cf093f1c4 |
 | RV09 | Judge adoption on the order that is served | P0 | learning | M | `src/index/ranker-guard.mjs`, `src/index/ranker.mjs` | RV08 | Complete | a38adeaa2abfcd4d6bd59e55c9ab297c274859e3 |
 | RV10 | Give the adoption guards the power to accept real gains | P1 | learning | L | `src/index/ranker-guard.mjs`, `src/index/calibrate.mjs` | RV04,RV07,RV09 | Queued | — |
-| RV11 | Select family weights on data the guard has not seen | P1 | learning | M | `src/index/ranker-guard.mjs` | RV09 | Queued | — |
+| RV11 | Select family weights on data the guard has not seen | P1 | learning | M | `src/index/ranker-guard.mjs` | RV09 | Complete | 35b7578712e4ff19d51cc56549ca5fd7d4b52451 |
 | RV12 | Remove train and serve skew from features, lists and pools | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV08 | Queued | — |
 | RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/index/cord-calibrate.mjs`, `src/brief/conformal.mjs` | RV07,RV10,RV15 | Queued | — |
 | RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs` | RV10,RV15 | Queued | — |
@@ -69,7 +69,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Queued | — |
 | RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Queued | — |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
-| RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Queued | — |
+| RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | In progress | — |
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
 | RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Queued | — |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Queued | — |

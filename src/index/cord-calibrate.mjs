@@ -14,7 +14,7 @@ export const CHANNEL_FAMILIES = Object.freeze({
   commit_ir: 'hist',
   commit_walk: 'hist',
   hyper_walk: 'hist',
-  translation: 'sem',
+  translation: 'hist',
   code_lsa: 'sem',
   embedding: 'sem',
   resolver: 'graph',

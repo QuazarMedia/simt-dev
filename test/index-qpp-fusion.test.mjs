@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { readGraph } from '../src/index/graph-read.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { computeQppMetrics, fuseQppChannels } from '../src/index/qpp.mjs';
+import { fuseCalibratedChannels } from '../src/index/calibrate.mjs';
+import { CHANNEL_FAMILIES } from '../src/index/cord-calibrate.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { ensureGit, tempDir } from './fixture.mjs';
 
@@ -89,4 +91,44 @@ test('rankMapV2 emits QPP channel diagnostics in --explain when qppFusion is ena
   }
   const ev = res.evidence.find((row) => row.path === 'src/retry.mjs');
   assert.ok(ev?.channels.bm25f?.qpp);
+});
+
+const sharpList = (top, ids) => [top, ...ids].map((path, i) => ({ path, score: 12 / (i + 1) ** 2 }));
+const historyLists = () => ['commit_ir', 'commit_walk', 'translation'].map((id) => ({
+  id, weight: 1, items: sharpList('src/distractor.mjs', [`src/${id}-1.mjs`, `src/${id}-2.mjs`, `src/${id}-3.mjs`, `src/${id}-4.mjs`]),
+}));
+const leaderList = { id: 'bm25f', weight: 2.35, items: sharpList('src/leader.mjs', ['src/l1.mjs', 'src/l2.mjs', 'src/l3.mjs', 'src/l4.mjs']) };
+
+test('family pooling keeps three correlated history lists from outvoting a lexical leader', () => {
+  const lists = [leaderList, ...historyLists()];
+  assert.equal(fuseQppChannels(lists).ranked[0].path, 'src/distractor.mjs');
+  const pooled = fuseQppChannels(lists, { families: CHANNEL_FAMILIES });
+  assert.equal(pooled.ranked[0].path, 'src/leader.mjs');
+  assert.deepEqual(Object.keys(pooled.qpp).sort(), ['bm25f', 'commit_ir', 'commit_walk', 'translation']);
+});
+
+test('family pooling counts a family once and damps its secondary lists', () => {
+  const [one] = historyLists();
+  const single = fuseQppChannels([one], { families: CHANNEL_FAMILIES }).ranked[0].rank;
+  const triple = fuseQppChannels(historyLists(), { families: CHANNEL_FAMILIES }).ranked[0].rank;
+  const unpooled = fuseQppChannels(historyLists()).ranked[0].rank;
+  assert.ok(triple > single && triple < 2.5 * single);
+  assert.ok(unpooled > 2.5 * single);
+});
+
+test('family pooling over lists that share no family equals the unpooled fusion in order', () => {
+  const lists = [leaderList, { id: 'directional', weight: 0.9, maxPhi: 1.0, items: sharpList('src/other.mjs', ['src/l1.mjs', 'src/l2.mjs']) }];
+  const plain = fuseQppChannels(lists).ranked;
+  const pooled = fuseQppChannels(lists, { families: CHANNEL_FAMILIES }).ranked;
+  assert.deepEqual(pooled.map((r) => r.path), plain.map((r) => r.path));
+  assert.deepEqual(pooled.map((r) => r.rank), plain.map((r) => r.rank));
+});
+
+test('an adopted calibration blends a family-pooled baseline when given the family table', () => {
+  // No fitted channels: the calibrated order is the blended QPP baseline alone.
+  const model = { curves: {}, channels: [], baseRate: 0.05 };
+  const lists = [leaderList, ...historyLists()];
+  assert.equal(fuseCalibratedChannels(lists, model, { adopted: true }).ranked[0].path, 'src/distractor.mjs');
+  const pooled = fuseCalibratedChannels(lists, model, { adopted: true, families: CHANNEL_FAMILIES });
+  assert.equal(pooled.ranked[0].path, 'src/leader.mjs');
 });

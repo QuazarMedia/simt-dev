@@ -951,3 +951,14 @@ Qualification measures cold builds, while a user's index is updated incrementall
 **Files.** `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs`.
 
 **Verify.** `node --test test/index-training.test.mjs test/index-ranker.test.mjs`.
+
+**Outcome.** The cause was index maintenance, not training. An incremental update left two doc-expansion fields in the `fts` rows different from a cold build:
+
+- **`anchor_terms`.** A file that held no terms before kept its own identifiers.
+- **`history_terms`.** Terms from commits that had left the window were never cleared.
+
+Training reads those rows, so every fitted model differed downstream. With both fixed in `src/index/doc-expansion.mjs`, a refit on an incrementally updated index matches a cold build in every `learning_state` key on this repository's history.
+
+Between refits, serving keeps the last fit until 25 new commits arrive. On this repository, a one-commit reindex that reuses the fit took 2.4 s; a forced refit took 37 to 43 s; a cold build took 48 to 58 s. So incremental preindexing would save little once each base must refit, which keeps RV34's cold builds.
+
+A separate finding: `rev-list --reverse` is not a linear ancestry across merges. A hop to a commit that is not a child of the current head makes `shouldRefitModels` report rewritten history and refit.

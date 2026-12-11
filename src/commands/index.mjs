@@ -1,10 +1,10 @@
 // Command registry and dispatch.
 //
-// Every command named in docs/research/0002-simt-dev-cli.md section 5 is registered
-// here from day one. A command that is declared but not yet implemented exits
-// UNSUPPORTED with a pointer to its implementation step; it never silently
-// succeeds. An agent that calls `simt compare` on an unreleased build must get a
-// failure, not an empty result it will read as "no drift".
+// `spec.mjs` declares what each path is; `ROUTES` below says where its handler lives and
+// how it is called; `dispatch` resolves an argv to one path, checks its flags against the
+// row, and runs it. A path is declared in both or in neither: a declared command with no
+// route would be documented and fail, and a routed one with no row would work and be
+// undiscoverable, so `test/spec.test.mjs` holds the two key sets equal.
 
 import {
   EXIT,
@@ -19,6 +19,7 @@ import {
   isJson,
   jsonFailMode,
   jsonIndentDefault,
+  maxBytesExceeded,
   maxBytesLimit,
   withOutputState,
 } from '../output/index.mjs';
@@ -27,9 +28,7 @@ import { ALIASES, GROUP_DEFAULTS, SPEC, SPEC_PATHS } from './spec.mjs';
 import { parse, rawJsonFlag } from '../argv.mjs';
 import { finaliseJson } from '../output/envelope.mjs';
 import { startProgress } from '../output/progress.mjs';
-import { maxBytesExceeded } from '../output/index.mjs';
 import { packageVersion } from '../package-version.mjs';
-
 
 /**
  * Groups whose subcommand may be omitted, and the default for each. Read from the spec
@@ -39,439 +38,288 @@ import { packageVersion } from '../package-version.mjs';
 export const GROUPS = GROUP_DEFAULTS;
 
 /** path -> the flags the spec declares for it. The parser knows every flag; this is
- * what one command reads, and the difference is what the caller is told . */
+ * what one command reads, and the difference is what the caller is told. */
 const DECLARED = new Map(SPEC.map((row) => [row.path, new Set(row.flags ?? [])]));
 
-/** Flags dispatch reads for every command: the envelope and the guard rails. */
 /** path -> the values a flag of that path accepts, where the set is closed. */
 const VALUES = new Map(SPEC.map((row) => [row.path, row.values ?? {}]));
 
+// Flags dispatch reads for every command: the envelope and the guard rails.
 // `dashdash` is the parser's record that `--` appeared, not a flag any reader typed:
 // it is an envelope fact like `root`, so the per-command declaration check skips it
 // and lets the one command that reads it (slice start) act on it.
 export const GLOBAL_FLAGS = new Set(['root', 'json', 'pretty', 'help', 'version', 'maxBytes', 'dashdash']);
 
 /**
- * Every command this binary dispatches, in one place.
+ * The module behind each command, one literal import per file.
  *
- * It was a literal inside `dispatch`, which is why `help` and the CLI could disagree:
- * nothing could enumerate the real list, so `--help` was a hand-maintained template and
- * three working commands (`graph lint`, `hooks status`, `hooks run`) were never written
- * into it. A list that cannot be read cannot be checked, and the reader of `--help` is
- * an agent choosing a command — the one consumer with no way to discover the omission
- * except by guessing.
+ * Literal on purpose: the import closure `gate --changed` and `impact` walk, and the lazy
+ * route check in `test/deadcode.test.mjs`, read these specifiers. A computed
+ * `import(`./${name}.mjs`)` would hide every command from both. A key is the file's own
+ * name, and `test/spec.test.mjs` holds the two together.
  *
- * Module scope so `test/cli.test.mjs` can assert help against it. Each value is a
- * loader rather than a handler: dispatch awaits the one the matched path names, so a
- * command pays for its own module graph and not for the other seventy-five
- *. A loader that never resolves is a command that cannot run, and `test/spec.test.mjs`
- * still holds the key set against the spec.
+ * A route imports only the module its path names, so a command pays for its own module
+ * graph and not for the other seventy-five: the registry used to import every command's
+ * graph before dispatch began, which cost 36.5 ms on a `status --line` that reads one file.
  */
-export const IMPLEMENTED = {
-  'action status': async () => (await import('./action.mjs')).actionStatusCommand,
-  'knowledge why': async () => {
-    const { knowledgeCommand } = await import('./knowledge.mjs');
-    return (args, flags) => knowledgeCommand('why', args, flags);
-  },
-  'knowledge export': async () => {
-    const { knowledgeCommand } = await import('./knowledge.mjs');
-    return (args, flags) => knowledgeCommand('export', args, flags);
-  },
-  'knowledge import': async () => {
-    const { knowledgeCommand } = await import('./knowledge.mjs');
-    return (args, flags) => knowledgeCommand('import', args, flags);
-  },
-  'work inspect': async () => (await import('./work.mjs')).workInspectCommand,
-  'work setup': async () => (await import('./work.mjs')).workSetupCommand,
-  'action review': async () => {
-    const { wireCommand } = await import('./wires.mjs');
-    return (args, flags) => wireCommand('action review', args, flags);
-  },
-  'adapter check': async () => {
-    const { wireCommand } = await import('./wires.mjs');
-    return (args, flags) => wireCommand('adapter check', args, flags);
-  },
-  'verify contracts': async () => {
-    const { wireCommand } = await import('./wires.mjs');
-    return (args, flags) => wireCommand('verify contracts', args, flags);
-  },
-  'verify documents': async () => {
-    const { wireCommand } = await import('./wires.mjs');
-    return (args, flags) => wireCommand('verify documents', args, flags);
-  },
-  'verify procedures': async () => {
-    const { wireCommand } = await import('./wires.mjs');
-    return (args, flags) => wireCommand('verify procedures', args, flags);
-  },
-  'lessons discover': async () => {
-    const { wireCommand } = await import('./wires.mjs');
-    return (args, flags) => wireCommand('lessons discover', args, flags);
-  },
-  'work packet': async () => {
-    const { wireCommand } = await import('./wires.mjs');
-    return (args, flags) => wireCommand('work packet', args, flags);
-  },
-  'index overlay': async () => {
-    const { wireCommand } = await import('./wires.mjs');
-    return (args, flags) => wireCommand('index overlay', args, flags);
-  },
-  'evidence validate': async () => {
-    const { wireCommand } = await import('./wires.mjs');
-    return (args, flags) => wireCommand('evidence validate', args, flags);
-  },
-  'bench compat': async () => (await import('./bench.mjs')).benchCompatCommand,
-  'bench corpus': async () => (await import('./bench.mjs')).benchCorpusCommand,
-  'bench world': async () => (await import('./bench.mjs')).benchWorldCommand,
-  'work schedule': async () => (await import('./work.mjs')).workScheduleCommand,
-  'work handoff': async () => (await import('./work.mjs')).workHandoffCommand,
-  'work resume': async () => (await import('./work.mjs')).workResumeCommand,
-  'work graduate': async () => (await import('./work.mjs')).workGraduateCommand,
-  'knowledge rank': async () => {
-    const { knowledgeCommand } = await import('./knowledge.mjs');
-    return (args, flags) => knowledgeCommand('rank', args, flags);
-  },
-  'knowledge derivations': async () => {
-    const { knowledgeCommand } = await import('./knowledge.mjs');
-    return (args, flags) => knowledgeCommand('derivations', args, flags);
-  },
-  'knowledge debt': async () => {
-    const { knowledgeCommand } = await import('./knowledge.mjs');
-    return (args, flags) => knowledgeCommand('debt', args, flags);
-  },
-  'knowledge impact': async () => {
-    const { knowledgeCommand } = await import('./knowledge.mjs');
-    return (args, flags) => knowledgeCommand('impact', args, flags);
-  },
-  'knowledge sections': async () => {
-    const { knowledgeCommand } = await import('./knowledge.mjs');
-    return (args, flags) => knowledgeCommand('sections', args, flags);
-  },
-  'knowledge build': async () => {
-    const { knowledgeCommand } = await import('./knowledge.mjs');
-    return (args, flags) => knowledgeCommand('build', args, flags);
-  },
-  'bench replay': async () => (await import('./bench.mjs')).benchReplayCommand,
-  'bench calibrate': async () => (await import('./bench.mjs')).benchCalibrateCommand,
-  // One group, two questions about one document: `plan` names the next observation and
-  // `status` reports closure over what was recorded. Neither writes.
-  'verify plan': async () => {
-    const { verifyCommand } = await import('./verify.mjs');
-    return (args, flags) => verifyCommand('plan', args, flags);
-  },
-  'verify select': async () => {
-    const { verifyCommand } = await import('./verify.mjs');
-    return (args, flags) => verifyCommand('select', args, flags);
-  },
-  'verify run': async () => {
-    const { verifyCommand } = await import('./verify.mjs');
-    return (args, flags) => verifyCommand('run', args, flags);
-  },
-  'verify status': async () => {
-    const { verifyCommand } = await import('./verify.mjs');
-    return (args, flags) => verifyCommand('status', args, flags);
-  },
-  brief: async () => {
-    const { briefCommand } = await import('./brief.mjs');
-    return (args, flags) => briefCommand(args, flags, COMMANDS);
-  },
-  doctor: async () => (await import('./doctor.mjs')).runDoctor,
-  // A bare command: the only mode is `--line`, so there is no
-  // group and no default subcommand to resolve.
-  status: async () => (await import('./status.mjs')).statusCommand,
-  studio: async () => (await import('./studio.mjs')).studioCommand,
-  'watch start': async () => (await import('./watch.mjs')).watchStartCommand,
-  'watch status': async () => (await import('./watch.mjs')).watchStatusCommand,
-  'watch stop': async () => (await import('./watch.mjs')).watchStopCommand,
-  'graph lint': async () => (await import('./graph.mjs')).lintCommand,
-  'skills index': async () => (await import('./skills.mjs')).indexCommand,
-  'skills find': async () => (await import('./skills.mjs')).findCommand,
-  'skills brief': async () => (await import('./skills.mjs')).briefCommand,
-  'skills show': async () => (await import('./skills.mjs')).showCommand,
-  'skills why': async () => (await import('./skills.mjs')).whyCommand,
-  'skills eval': async () => (await import('./skills.mjs')).evalCommand,
-  'skills install': async () => (await import('./skillsinstall.mjs')).installCommand,
-  'skills compile': async () => (await import('./skillscompile.mjs')).compileCommand,
-  'rules decisions': async () => (await import('./rules.mjs')).decisionsCommand,
-  'rules list': async () => (await import('./rules.mjs')).listCommand,
-  'rules show': async () => (await import('./rules.mjs')).showCommand,
-  'rules why': async () => (await import('./rules.mjs')).whyCommand,
-  sync: async () => (await import('./sync.mjs')).syncCommand,
-  check: async () => (await import('./sync.mjs')).checkCommand,
-  'plan status': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('status', args, flags);
-  },
-  'plan add': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('add', args, flags);
-  },
-  'plan archive': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('archive', args, flags);
-  },
-  'plan batch': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('batch', args, flags);
-  },
-  'plan graph': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('graph', args, flags);
-  },
-  'plan lint': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('lint', args, flags);
-  },
-  'plan show': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('show', args, flags);
-  },
-  'plan labels': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('labels', args, flags);
-  },
-  'plan list': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('list', args, flags);
-  },
-  'plan new': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('new', args, flags);
-  },
-  'plan next': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('next', args, flags);
-  },
-  'pack migrate': async () => {
-    const { packCommand } = await import('./pack.mjs');
-    return (args, flags) => packCommand('migrate', args, flags);
-  },
-  'plan done': async () => {
-    const { planCommand } = await import('./plan.mjs');
-    return (args, flags) => planCommand('done', args, flags);
-  },
-  // A group: `start` isolates the work on a branch with its brief,
-  // `finish` runs the gates, commits and records the evidence, and `abandon`
-  // takes the slice back down. All three take the slice id
-  // as a positional.
-  'slice start': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('start', args, flags);
-  },
-  'slice finish': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('finish', args, flags);
-  },
-  'slice abandon': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('abandon', args, flags);
-  },
-  'slice status': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('status', args, flags);
-  },
-  'slice block': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('block', args, flags);
-  },
-  'slice gc': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('gc', args, flags);
-  },
-  'slice brief': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('brief', args, flags);
-  },
-  'slice handoff': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('handoff', args, flags);
-  },
-  'slice resume': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('resume', args, flags);
-  },
-  'slice sync': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('sync', args, flags);
-  },
-  'slice verify': async () => {
-    const { sliceCommand } = await import('./slice.mjs');
-    return (args, flags) => sliceCommand('verify', args, flags);
-  },
-  // Two paths, not one: the preview that writes nothing exits 0, and the command that
-  // would act answers non-zero until it is allowed to. Folding them together lost that
-  // distinction, which is the one thing a caller scripting a rehearsal depends on.
-  'workspace share': async () => (await import('./shared.mjs')).sharedPlanCommand,
-  'workspace install': async () => (await import('./shared.mjs')).sharedInstallCommand,
-  evidence: async () => (await import('./evidence.mjs')).evidenceCommand,
-  index: async () => (await import('./repoindex.mjs')).indexCommand,
-  map: async () => (await import('./map.mjs')).mapCommand,
-  tests: async () => (await import('./tests.mjs')).testsCommand,
-  why: async () => {
-    const { whyCommand } = await import('./why.mjs');
-    return (args, flags) => whyCommand(args, flags, COMMANDS);
-  },
-  gate: async () => (await import('./gate.mjs')).gateCommand,
-  impact: async () => {
-    const { impactCommand } = await import('./impact.mjs');
-    return (args, flags) => impactCommand(args, flags, COMMANDS);
-  },
-  'lessons capture': async () => (await import('./lessons.mjs')).lessonsCaptureCommand,
-  'lessons list': async () => (await import('./lessons.mjs')).lessonsListCommand,
-  'lessons review': async () => (await import('./lessons.mjs')).lessonsReviewCommand,
-  'conf show': async () => (await import('./conf.mjs')).confShowCommand,
-  'conf set': async () => (await import('./conf.mjs')).confSetCommand,
-  'conf unset': async () => (await import('./conf.mjs')).confUnsetCommand,
-  'conf lint': async () => (await import('./conf.mjs')).confLintCommand,
-  'decide new': async () => (await import('./decide.mjs')).decideCommand,
-  // `decide lint` is the check that used to be `decide --check`. It routes through the
-  // same handler with the flag set, so the two spellings cannot answer differently.
-  'decide lint': async () => {
-    const { decideCommand } = await import('./decide.mjs');
-    return (args, flags) => decideCommand(args, { ...flags, check: true });
-  },
-  // A bare command: the code is a positional, so there is no
-  // group and no default subcommand to resolve.
-  explain: async () => (await import('./explain.mjs')).explainCommand,
-  // A two-word path whose first word is a new group, not yet a registered default: the pair
-  // is looked up in this registry, so `finetune export` dispatches while `finetune` alone
-  // stays the usage error it should be until a read subcommand earns the default.
-  'finetune export': async () => (await import('./finetune.mjs')).finetuneExportCommand,
-  'finetune env': async () => (await import('./finetune.mjs')).finetuneEnvCommand,
-  'finetune train': async () => (await import('./finetune.mjs')).finetuneTrainCommand,
-  'finetune import': async () => (await import('./finetune.mjs')).finetuneImportCommand,
-  'finetune evaluate': async () => (await import('./finetune.mjs')).finetuneEvaluateCommand,
-  // A bare command: restoring the last journaled set needs no
-  // subcommand, so there is no group and no default to resolve.
-  undo: async () => (await import('./undo.mjs')).undoCommand,
-  // A bare command: the body is derived from the tree, the
-  // ledger and the last check, so there is no subcommand to resolve and no
-  // write to confirm.
-  'pr-body': async () => (await import('./prbody.mjs')).prBodyCommand,
-  // A bare command: the one list is `.simtignore`, so there is no
-  // group and no default subcommand to resolve.
-  ignore: async () => (await import('./ignore.mjs')).ignoreCommand,
-  // A bare command: paths claim, no paths list, so the argument itself
-  // is the mode and there is no group to resolve.
-  lease: async () => (await import('./lease.mjs')).leaseCommand,
-  distill: async () => (await import('./distill.mjs')).distillCommand,
-  // machinery needs the runnable command names for Affects command tokens,
-  // same wiring `why` and `impact` get through their lambdas.
-  review: async () => {
-    const { reviewCommand } = await import('./review.mjs');
-    return (args, flags) => reviewCommand(args, flags, COMMANDS);
-  },
-  'local doctor': async () => (await import('./local.mjs')).localDoctorCommand,
-  'evidence check': async () => {
-    const { evidenceCommand } = await import('./evidence.mjs');
-    return (args, flags) => evidenceCommand(['check', ...args], flags);
-  },
-  init: async () => (await import('./init.mjs')).initCommand,
-  'hooks install': async () => {
-    const { hooksCommand } = await import('./hooks.mjs');
-    return (args, flags) => hooksCommand('install', args, flags);
-  },
-  'hooks status': async () => {
-    const { hooksCommand } = await import('./hooks.mjs');
-    return (args, flags) => hooksCommand('status', args, flags);
-  },
-  'hooks run': async () => {
-    const { hooksCommand } = await import('./hooks.mjs');
-    return (args, flags) => hooksCommand('run', args, flags);
-  },
-  'hooks timing': async () => {
-    const { hooksCommand } = await import('./hooks.mjs');
-    return (args, flags) => hooksCommand('timing', args, flags);
-  },
-  'agent-hook': async () => (await import('./agenthook.mjs')).agentHookCommand,
-  // The alias spelling of `hooks install --agent` / `hooks status --agent`. It routes
-  // through the same command so the two spellings cannot drift, and it says which one was
-  // typed in the report and the remedy.
-  'agent-hooks explain': async () => (await import('./agenthooks-explain.mjs')).agentHooksExplainCommand,
-  'agent-hooks install': async () => {
-    const { hooksCommand } = await import('./hooks.mjs');
-    return (args, flags) =>
-      hooksCommand('install', args, flags, {
-        agent: true,
-        command: 'agent-hooks install',
-        install: 'agent-hooks install',
-      });
-  },
-  'agent-hooks status': async () => {
-    const { hooksCommand } = await import('./hooks.mjs');
-    return (args, flags) =>
-      hooksCommand('status', args, flags, {
-        agent: true,
-        command: 'agent-hooks status',
-        install: 'agent-hooks install',
-      });
-  },
-  // ADR-111. The one agent this tool ships, written into each harness's own agents
-  // directory. A group like `agent-hooks`: `install` writes, `status` reads.
-  'agents install': async () => {
-    const { agentsCommand } = await import('./agent.mjs');
-    return (args, flags) => agentsCommand('install', args, flags);
-  },
-  'agents status': async () => {
-    const { agentsCommand } = await import('./agent.mjs');
-    return (args, flags) => agentsCommand('status', args, flags);
-  },
-  'workspace compare': async () => (await import('./compare.mjs')).compareCommand,
-  tokens: async () => (await import('./tokens.mjs')).tokensCommand,
-  'harness detect': async () => (await import('./harness.mjs')).harnessCommand,
-  'harness loaders': async () => (await import('./harness.mjs')).harnessLoadersCommand,
-  'bench mine': async () => (await import('./bench.mjs')).benchMineCommand,
-  'bench run': async () => (await import('./bench.mjs')).benchRunCommand,
-  'bench report': async () => (await import('./bench.mjs')).benchReportCommand,
-  'bench ablate': async () => (await import('./bench.mjs')).benchAblateCommand,
-  'bench probes': async () => (await import('./bench.mjs')).benchProbesCommand,
-  //. The critic's acceptance bench measures BLOCK-precision and
-  // recall over a labelled set; until it reports its floor, the critic entries
-  // stay advisory and no gate reads them. COMMANDS rides along so the brief
-  // resolves Affects command tokens the way `simt why` does.
-  'bench critic': async () => {
-    const { benchCriticCommand } = await import('./bench.mjs');
-    return (args, flags) => benchCriticCommand(args, flags, COMMANDS);
-  },
-  //. Sealed corpus transfer: export writes one signed JSON
-  // document carrying every task and both hidden patches; import verifies the
-  // seal before it touches the vault.
-  'bench export': async () => (await import('./bench.mjs')).benchExportCommand,
-  'bench import': async () => (await import('./bench.mjs')).benchImportCommand,
-  'workspace upgrade': async () => (await import('./upgrade.mjs')).upgradeCommand,
-  mcp: async () => (await import('./mcp.mjs')).mcpCommand,
-  'mcp status': async () => {
-    const { mcpCommand } = await import('./mcp.mjs');
-    return (args, flags) => mcpCommand(['status'], flags);
-  },
-  'mcp install': async () => {
-    const { mcpCommand } = await import('./mcp.mjs');
-    return (args, flags) => mcpCommand(['install'], flags);
-  },
-  //. A bare command: the kind is a positional, so there is no group and
-  // no default subcommand to resolve.
-  plugin: async () => (await import('./plugin.mjs')).pluginCommand,
-  // A bare command: the shell is a positional. `COMMANDS` rides in
-  // from here so the engine keeps no second copy of the registry it completes.
-  completions: async () => {
-    const { completionsCommand } = await import('./completions.mjs');
-    return (args, flags) => completionsCommand(args, flags, COMMANDS);
-  },
-  // A group, not a bare command: `new` and `publish` write (or
-  // publish) and `lint` reads, and the dispatcher routes all three through one
-  // subcommand switch the way `hooks` does.
-  'pack new': async () => {
-    const { packCommand } = await import('./pack.mjs');
-    return (args, flags) => packCommand('new', args, flags);
-  },
-  'pack lint': async () => {
-    const { packCommand } = await import('./pack.mjs');
-    return (args, flags) => packCommand('lint', args, flags);
-  },
-  'pack publish': async () => {
-    const { packCommand } = await import('./pack.mjs');
-    return (args, flags) => packCommand('publish', args, flags);
-  },
+const MODULES = {
+  action: () => import('./action.mjs'),
+  agent: () => import('./agent.mjs'),
+  agenthook: () => import('./agenthook.mjs'),
+  'agenthooks-explain': () => import('./agenthooks-explain.mjs'),
+  bench: () => import('./bench.mjs'),
+  brief: () => import('./brief.mjs'),
+  compare: () => import('./compare.mjs'),
+  completions: () => import('./completions.mjs'),
+  conf: () => import('./conf.mjs'),
+  decide: () => import('./decide.mjs'),
+  distill: () => import('./distill.mjs'),
+  doctor: () => import('./doctor.mjs'),
+  evidence: () => import('./evidence.mjs'),
+  explain: () => import('./explain.mjs'),
+  finetune: () => import('./finetune.mjs'),
+  gate: () => import('./gate.mjs'),
+  graph: () => import('./graph.mjs'),
+  harness: () => import('./harness.mjs'),
+  hooks: () => import('./hooks.mjs'),
+  ignore: () => import('./ignore.mjs'),
+  impact: () => import('./impact.mjs'),
+  init: () => import('./init.mjs'),
+  knowledge: () => import('./knowledge.mjs'),
+  lease: () => import('./lease.mjs'),
+  lessons: () => import('./lessons.mjs'),
+  local: () => import('./local.mjs'),
+  map: () => import('./map.mjs'),
+  mcp: () => import('./mcp.mjs'),
+  pack: () => import('./pack.mjs'),
+  plan: () => import('./plan.mjs'),
+  plugin: () => import('./plugin.mjs'),
+  prbody: () => import('./prbody.mjs'),
+  repoindex: () => import('./repoindex.mjs'),
+  review: () => import('./review.mjs'),
+  rules: () => import('./rules.mjs'),
+  shared: () => import('./shared.mjs'),
+  skills: () => import('./skills.mjs'),
+  skillscompile: () => import('./skillscompile.mjs'),
+  skillsinstall: () => import('./skillsinstall.mjs'),
+  slice: () => import('./slice.mjs'),
+  status: () => import('./status.mjs'),
+  studio: () => import('./studio.mjs'),
+  sync: () => import('./sync.mjs'),
+  tests: () => import('./tests.mjs'),
+  tokens: () => import('./tokens.mjs'),
+  undo: () => import('./undo.mjs'),
+  upgrade: () => import('./upgrade.mjs'),
+  verify: () => import('./verify.mjs'),
+  watch: () => import('./watch.mjs'),
+  why: () => import('./why.mjs'),
+  wires: () => import('./wires.mjs'),
+  work: () => import('./work.mjs'),
 };
+
+/**
+ * How a module's handler is called. Most take `(args, flags)`; a group served by one
+ * handler takes the subcommand first; a handler serving paths in several groups takes the
+ * whole path; and a command that resolves command names it is handed (`why`, `impact`,
+ * `review`) takes the registry as well, so it keeps no second copy of it.
+ */
+const CALLS = {
+  args: (handler) => handler,
+  sub: (handler, path) => (args, flags) => handler(path.slice(path.indexOf(' ') + 1), args, flags),
+  path: (handler, path) => (args, flags) => handler(path, args, flags),
+  registry: (handler) => (args, flags) => handler(args, flags, COMMANDS),
+};
+
+/**
+ * `agent-hooks install|status` are `hooks install|status --agent` under the name a reader
+ * looking at harness hooks types. One implementation, two spellings, and the report and
+ * the remedy name the spelling that was typed.
+ */
+const agentHooks = (handler, path) => (args, flags) =>
+  handler(path.split(' ')[1], args, flags, { agent: true, command: path, install: 'agent-hooks install' });
+
+/**
+ * path -> [module, export, call]: where each command's handler lives and how it is called.
+ *
+ * Sorted like the spec, and the same key set as the spec: `test/spec.test.mjs` fails when
+ * a path is declared and not routed, or routed and not declared. `call` defaults to
+ * `args`; a function in its place adapts a handler that answers more than one path.
+ *
+ * @type {Record<string, [keyof MODULES, string, (keyof CALLS | ((handler: Function, path: string) => Function))?]>}
+ */
+export const ROUTES = {
+  'action review': ['wires', 'wireCommand', 'path'],
+  'action status': ['action', 'actionStatusCommand'],
+  'adapter check': ['wires', 'wireCommand', 'path'],
+  'agent-hook': ['agenthook', 'agentHookCommand'],
+  'agent-hooks explain': ['agenthooks-explain', 'agentHooksExplainCommand'],
+  'agent-hooks install': ['hooks', 'hooksCommand', agentHooks],
+  'agent-hooks status': ['hooks', 'hooksCommand', agentHooks],
+  'agents install': ['agent', 'agentsCommand', 'sub'],
+  'agents status': ['agent', 'agentsCommand', 'sub'],
+  'bench ablate': ['bench', 'benchAblateCommand'],
+  'bench calibrate': ['bench', 'benchCalibrateCommand'],
+  'bench compat': ['bench', 'benchCompatCommand'],
+  'bench corpus': ['bench', 'benchCorpusCommand'],
+  // The critic's brief resolves `Affects` command tokens the way `why` does.
+  'bench critic': ['bench', 'benchCriticCommand', 'registry'],
+  'bench export': ['bench', 'benchExportCommand'],
+  'bench import': ['bench', 'benchImportCommand'],
+  'bench mine': ['bench', 'benchMineCommand'],
+  'bench probes': ['bench', 'benchProbesCommand'],
+  'bench replay': ['bench', 'benchReplayCommand'],
+  'bench report': ['bench', 'benchReportCommand'],
+  'bench run': ['bench', 'benchRunCommand'],
+  'bench world': ['bench', 'benchWorldCommand'],
+  brief: ['brief', 'briefCommand', 'registry'],
+  check: ['sync', 'checkCommand'],
+  completions: ['completions', 'completionsCommand', 'registry'],
+  'conf lint': ['conf', 'confLintCommand'],
+  'conf set': ['conf', 'confSetCommand'],
+  'conf show': ['conf', 'confShowCommand'],
+  'conf unset': ['conf', 'confUnsetCommand'],
+  // The check that used to be `decide --check`, through the same handler with the flag
+  // set, so the two spellings cannot answer differently.
+  'decide lint': ['decide', 'decideCommand', (handler) => (args, flags) => handler(args, { ...flags, check: true })],
+  'decide new': ['decide', 'decideCommand'],
+  distill: ['distill', 'distillCommand'],
+  doctor: ['doctor', 'runDoctor'],
+  evidence: ['evidence', 'evidenceCommand'],
+  'evidence check': ['evidence', 'evidenceCommand', (handler) => (args, flags) => handler(['check', ...args], flags)],
+  'evidence validate': ['wires', 'wireCommand', 'path'],
+  explain: ['explain', 'explainCommand'],
+  'finetune env': ['finetune', 'finetuneEnvCommand'],
+  'finetune evaluate': ['finetune', 'finetuneEvaluateCommand'],
+  'finetune export': ['finetune', 'finetuneExportCommand'],
+  'finetune import': ['finetune', 'finetuneImportCommand'],
+  'finetune train': ['finetune', 'finetuneTrainCommand'],
+  gate: ['gate', 'gateCommand'],
+  'graph lint': ['graph', 'lintCommand'],
+  'harness detect': ['harness', 'harnessCommand'],
+  'harness loaders': ['harness', 'harnessLoadersCommand'],
+  'hooks install': ['hooks', 'hooksCommand', 'sub'],
+  'hooks run': ['hooks', 'hooksCommand', 'sub'],
+  'hooks status': ['hooks', 'hooksCommand', 'sub'],
+  'hooks timing': ['hooks', 'hooksCommand', 'sub'],
+  ignore: ['ignore', 'ignoreCommand'],
+  impact: ['impact', 'impactCommand', 'registry'],
+  index: ['repoindex', 'indexCommand'],
+  'index overlay': ['wires', 'wireCommand', 'path'],
+  init: ['init', 'initCommand'],
+  'knowledge build': ['knowledge', 'knowledgeCommand', 'sub'],
+  'knowledge debt': ['knowledge', 'knowledgeCommand', 'sub'],
+  'knowledge derivations': ['knowledge', 'knowledgeCommand', 'sub'],
+  'knowledge export': ['knowledge', 'knowledgeCommand', 'sub'],
+  'knowledge impact': ['knowledge', 'knowledgeCommand', 'sub'],
+  'knowledge import': ['knowledge', 'knowledgeCommand', 'sub'],
+  'knowledge rank': ['knowledge', 'knowledgeCommand', 'sub'],
+  'knowledge sections': ['knowledge', 'knowledgeCommand', 'sub'],
+  'knowledge why': ['knowledge', 'knowledgeCommand', 'sub'],
+  lease: ['lease', 'leaseCommand'],
+  'lessons capture': ['lessons', 'lessonsCaptureCommand'],
+  'lessons discover': ['wires', 'wireCommand', 'path'],
+  'lessons list': ['lessons', 'lessonsListCommand'],
+  'lessons review': ['lessons', 'lessonsReviewCommand'],
+  'local doctor': ['local', 'localDoctorCommand'],
+  map: ['map', 'mapCommand'],
+  // Bare `mcp` serves stdio, the form an editor's config names; the two subcommands are
+  // the same handler asked for its report or its install instead.
+  mcp: ['mcp', 'mcpCommand'],
+  'mcp install': ['mcp', 'mcpCommand', (handler) => (args, flags) => handler(['install'], flags)],
+  'mcp status': ['mcp', 'mcpCommand', (handler) => (args, flags) => handler(['status'], flags)],
+  'pack lint': ['pack', 'packCommand', 'sub'],
+  'pack migrate': ['pack', 'packCommand', 'sub'],
+  'pack new': ['pack', 'packCommand', 'sub'],
+  'pack publish': ['pack', 'packCommand', 'sub'],
+  'plan add': ['plan', 'planCommand', 'sub'],
+  'plan archive': ['plan', 'planCommand', 'sub'],
+  'plan batch': ['plan', 'planCommand', 'sub'],
+  'plan done': ['plan', 'planCommand', 'sub'],
+  'plan graph': ['plan', 'planCommand', 'sub'],
+  'plan labels': ['plan', 'planCommand', 'sub'],
+  'plan lint': ['plan', 'planCommand', 'sub'],
+  'plan list': ['plan', 'planCommand', 'sub'],
+  'plan new': ['plan', 'planCommand', 'sub'],
+  'plan next': ['plan', 'planCommand', 'sub'],
+  'plan show': ['plan', 'planCommand', 'sub'],
+  'plan status': ['plan', 'planCommand', 'sub'],
+  plugin: ['plugin', 'pluginCommand'],
+  'pr-body': ['prbody', 'prBodyCommand'],
+  review: ['review', 'reviewCommand', 'registry'],
+  'rules decisions': ['rules', 'decisionsCommand'],
+  'rules list': ['rules', 'listCommand'],
+  'rules show': ['rules', 'showCommand'],
+  'rules why': ['rules', 'whyCommand'],
+  'skills brief': ['skills', 'briefCommand'],
+  'skills compile': ['skillscompile', 'compileCommand'],
+  'skills eval': ['skills', 'evalCommand'],
+  'skills find': ['skills', 'findCommand'],
+  'skills index': ['skills', 'indexCommand'],
+  'skills install': ['skillsinstall', 'installCommand'],
+  'skills show': ['skills', 'showCommand'],
+  'skills why': ['skills', 'whyCommand'],
+  'slice abandon': ['slice', 'sliceCommand', 'sub'],
+  'slice block': ['slice', 'sliceCommand', 'sub'],
+  'slice brief': ['slice', 'sliceCommand', 'sub'],
+  'slice finish': ['slice', 'sliceCommand', 'sub'],
+  'slice gc': ['slice', 'sliceCommand', 'sub'],
+  'slice handoff': ['slice', 'sliceCommand', 'sub'],
+  'slice resume': ['slice', 'sliceCommand', 'sub'],
+  'slice start': ['slice', 'sliceCommand', 'sub'],
+  'slice status': ['slice', 'sliceCommand', 'sub'],
+  'slice sync': ['slice', 'sliceCommand', 'sub'],
+  'slice verify': ['slice', 'sliceCommand', 'sub'],
+  status: ['status', 'statusCommand'],
+  studio: ['studio', 'studioCommand'],
+  sync: ['sync', 'syncCommand'],
+  tests: ['tests', 'testsCommand'],
+  tokens: ['tokens', 'tokensCommand'],
+  undo: ['undo', 'undoCommand'],
+  'verify contracts': ['wires', 'wireCommand', 'path'],
+  'verify documents': ['wires', 'wireCommand', 'path'],
+  'verify plan': ['verify', 'verifyCommand', 'sub'],
+  'verify procedures': ['wires', 'wireCommand', 'path'],
+  'verify run': ['verify', 'verifyCommand', 'sub'],
+  'verify select': ['verify', 'verifyCommand', 'sub'],
+  'verify status': ['verify', 'verifyCommand', 'sub'],
+  'watch start': ['watch', 'watchStartCommand'],
+  'watch status': ['watch', 'watchStatusCommand'],
+  'watch stop': ['watch', 'watchStopCommand'],
+  why: ['why', 'whyCommand', 'registry'],
+  'work graduate': ['work', 'workGraduateCommand'],
+  'work handoff': ['work', 'workHandoffCommand'],
+  'work inspect': ['work', 'workInspectCommand'],
+  'work packet': ['wires', 'wireCommand', 'path'],
+  'work resume': ['work', 'workResumeCommand'],
+  'work schedule': ['work', 'workScheduleCommand'],
+  'work setup': ['work', 'workSetupCommand'],
+  'workspace compare': ['compare', 'compareCommand'],
+  'workspace install': ['shared', 'sharedInstallCommand'],
+  'workspace share': ['shared', 'sharedPlanCommand'],
+  'workspace upgrade': ['upgrade', 'upgradeCommand'],
+};
+
+/**
+ * Every command this binary dispatches: path -> a loader that resolves to its handler.
+ *
+ * Derived from `ROUTES`, so nothing can be routed without a module and an export, and a
+ * loader whose module lacks the export it names throws when it is loaded rather than
+ * answering with a handler that fails at the moment a reader runs it.
+ * `--help`, completions, `why` and the library `run` all read this one table; the list
+ * was once a literal inside `dispatch`, so nothing could enumerate it and `--help` drifted.
+ *
+ * A plain object, because `test/run.test.mjs` routes a path of its own through it.
+ */
+export const IMPLEMENTED = Object.fromEntries(
+  Object.entries(ROUTES).map(([path, [module, name, call = 'args']]) => [
+    path,
+    async () => {
+      const handler = (await MODULES[module]())[name];
+      if (typeof handler !== 'function') throw new Error(`\`${path}\`: ./${module}.mjs exports no ${name}`);
+      return (typeof call === 'function' ? call : CALLS[call])(handler, path);
+    },
+  ]),
+);
 
 /**
  * The canonical dispatch key for a command spelling, or null.

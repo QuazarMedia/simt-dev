@@ -6,14 +6,13 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | Group | Commands |
 | --- | --- |
 | [action](action.md) | 2 |
+| [adapter](adapter.md) | 1 |
 | [agent-hook](agent-hook.md) | 1 |
 | [agent-hooks](agent-hooks.md) | 3 |
 | [agents](agents.md) | 2 |
 | [bench](bench.md) | 13 |
 | [brief](brief.md) | 1 |
 | [check](check.md) | 1 |
-| [work](work.md) | 7 |
-| [workspace](workspace.md) | 4 |
 | [completions](completions.md) | 1 |
 | [conf](conf.md) | 4 |
 | [decide](decide.md) | 2 |
@@ -31,10 +30,8 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [index](index.md) | 2 |
 | [init](init.md) | 1 |
 | [knowledge](knowledge.md) | 9 |
-| [adapter](adapter.md) | 1 |
-| [verify](verify.md) | 7 |
-| [lessons](lessons.md) | 4 |
 | [lease](lease.md) | 1 |
+| [lessons](lessons.md) | 4 |
 | [local](local.md) | 1 |
 | [map](map.md) | 1 |
 | [mcp](mcp.md) | 3 |
@@ -51,9 +48,12 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 | [sync](sync.md) | 1 |
 | [tests](tests.md) | 1 |
 | [tokens](tokens.md) | 1 |
-| [watch](watch.md) | 3 |
 | [undo](undo.md) | 1 |
+| [verify](verify.md) | 7 |
+| [watch](watch.md) | 3 |
 | [why](why.md) | 1 |
+| [work](work.md) | 7 |
+| [workspace](workspace.md) | 4 |
 
 ## Every command
 
@@ -64,6 +64,9 @@ Every path this binary dispatches is listed here, and nowhere else in the docs.
 # action
 simt action review --input <file>                                                                                                               # a reviewable bundle of contract, delta, target, authorization and postconditions
 simt action status --journal <file>                                                                                                             # where an operation stands from its journal, and what the state permits next
+
+# adapter
+simt adapter check --input <file>                                                                                                               # validate adapter descriptors as data, and separate observe-only from execute
 
 # agent-hook
 simt agent-hook <event> --harness                                                                                                               # the harness entry point: decide one tool call, or deliver the prompt packet
@@ -97,21 +100,6 @@ simt brief "<task>" [--only <section>] [--scope <id>] [--retrieval v1|v2|v3|v4|v
 
 # check
 simt check [--changed]                                                                                                                          # report stale or missing generated regions and every check finding
-
-# work
-simt work graduate (--input <file> | --scope <id>)                                                                                              # whether repeated traces can be proposed as a procedure, and what still blocks it
-simt work handoff (--input <file> | --scope <id> --task <id>)                                                                                   # build a resume capsule from ids and provenance, never from a transcript
-simt work inspect                                                                                                                               # what this repository's work consists of, and which validations are actually available
-simt work packet --input <file>                                                                                                                 # the proof-bearing task packet, inside its byte budget or explicitly incomplete
-simt work resume --input <file> [--scope <id>]                                                                                                  # revalidate permission, target, dependencies, authorization and lease before reuse
-simt work schedule (--input <file> | --scope <id> [--public])                                                                                   # which ready tasks can run together under capacity and resource constraints
-simt work setup --scope <id> --path <dir> [--kind <kind>] [--validator "<command>"]                                                             # declare one work scope in the manifest, previewed before it writes
-
-# workspace
-simt workspace compare                                                                                                                          # the adoption and drift matrix across every sibling repository
-simt workspace install --yes                                                                                                                    # carry those rules once per reader, at user level
-simt workspace share                                                                                                                            # what repeated rules in a workspace cost to carry, and where they would go
-simt workspace upgrade --yes                                                                                                                    # replace this installation with the pinned release
 
 # completions
 simt completions <bash|zsh|fish>                                                                                                                # print a bash, zsh or fish completion script generated from this spec
@@ -187,26 +175,14 @@ simt knowledge rank (--input <file> | --scope <id>) --query "<question>"        
 simt knowledge sections <file.md>                                                                                                               # the retrieval units a long document yields, with anchors and byte ranges
 simt knowledge why <claim-id> (--claims <file> | --scope <id>) [--limit <n>] [--page <n>]                                                       # what a claim derives from, what depends on it, what applied at a date, and where it conflicts
 
-# adapter
-simt adapter check --input <file>                                                                                                               # validate adapter descriptors as data, and separate observe-only from execute
-
-# verify
-simt verify contracts --input <file>                                                                                                            # evaluate obligations against observations, with the result states kept apart
-simt verify documents --input <file>                                                                                                            # check a generated document against its template, sections and source scope
-simt verify plan --input <file>                                                                                                                 # the next observation worth making, and the point at which there is not one
-simt verify procedures --input <file>                                                                                                           # check procedures for missing imports, calls and impossible prerequisites
-simt verify run --changed --scope <id> [--yes]                                                                                                  # run selected local validators and record scoped evidence
-simt verify select (--input <file> | (--changed | --staged) --scope <id>)                                                                       # the narrowest checks that prove a change, and whether a Git hook may run them
-simt verify status (--input <file> | --changed --scope <id> [--input <attestations>])                                                           # closure over recorded obligations, and what is unresolved
+# lease
+simt lease [<paths>] --session                                                                                                                  # claim files for one session, or list the claims
 
 # lessons
 simt lessons capture                                                                                                                            # scan the ledger and history for new lesson candidates
 simt lessons discover --input <file>                                                                                                            # deduplicate discovery candidates and report their authority
 simt lessons list                                                                                                                               # deterministic lesson candidates and the promoted lessons
 simt lessons review <id> --yes                                                                                                                  # promote one lesson candidate into docs/lessons
-
-# lease
-simt lease [<paths>] --session                                                                                                                  # claim files for one session, or list the claims
 
 # local
 simt local doctor [--allow-remote]                                                                                                              # the local model endpoints, and whether they answer
@@ -292,15 +268,39 @@ simt tests <path> [--cochange]  |  --run [--changed] [--precise]                
 # tokens
 simt tokens [--repos] [--session]                                                                                                               # count tokens per instruction file and per skill
 
+# undo
+simt undo --yes                                                                                                                                 # restore the last journaled set of writes, if untouched
+
+# verify
+simt verify contracts --input <file>                                                                                                            # evaluate obligations against observations, with the result states kept apart
+simt verify documents --input <file>                                                                                                            # check a generated document against its template, sections and source scope
+simt verify plan --input <file>                                                                                                                 # the next observation worth making, and the point at which there is not one
+simt verify procedures --input <file>                                                                                                           # check procedures for missing imports, calls and impossible prerequisites
+simt verify run --changed --scope <id> [--yes]                                                                                                  # run selected local validators and record scoped evidence
+simt verify select (--input <file> | (--changed | --staged) --scope <id>)                                                                       # the narrowest checks that prove a change, and whether a Git hook may run them
+simt verify status (--input <file> | --changed --scope <id> [--input <attestations>])                                                           # closure over recorded obligations, and what is unresolved
+
 # watch
 simt watch start [--daemon]                                                                                                                     # watch repository edits and pre-warm index, checks, and focused gates
 simt watch status                                                                                                                               # report background watcher state, PID, and cached diagnostics
 simt watch stop                                                                                                                                 # stop a running background watcher daemon
 
-# undo
-simt undo --yes                                                                                                                                 # restore the last journaled set of writes, if untouched
-
 # why
 simt why [<subject>...] | --changed                                                                                                             # what governs paths, symbols, rules, decisions, skills or finding codes
+
+# work
+simt work graduate (--input <file> | --scope <id>)                                                                                              # whether repeated traces can be proposed as a procedure, and what still blocks it
+simt work handoff (--input <file> | --scope <id> --task <id>)                                                                                   # build a resume capsule from ids and provenance, never from a transcript
+simt work inspect                                                                                                                               # what this repository's work consists of, and which validations are actually available
+simt work packet --input <file>                                                                                                                 # the proof-bearing task packet, inside its byte budget or explicitly incomplete
+simt work resume --input <file> [--scope <id>]                                                                                                  # revalidate permission, target, dependencies, authorization and lease before reuse
+simt work schedule (--input <file> | --scope <id> [--public])                                                                                   # which ready tasks can run together under capacity and resource constraints
+simt work setup --scope <id> --path <dir> [--kind <kind>] [--validator "<command>"]                                                             # declare one work scope in the manifest, previewed before it writes
+
+# workspace
+simt workspace compare                                                                                                                          # the adoption and drift matrix across every sibling repository
+simt workspace install --yes                                                                                                                    # carry those rules once per reader, at user level
+simt workspace share                                                                                                                            # what repeated rules in a workspace cost to carry, and where they would go
+simt workspace upgrade --yes                                                                                                                    # replace this installation with the pinned release
 ```
 <!-- simt:commands:end -->

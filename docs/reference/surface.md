@@ -50,7 +50,9 @@ command pages carry the flags; this table carries the promise.
 
 | Command | Stability | Owner | Writes | MCP tool | Aliases |
 | --- | --- | --- | --- | --- | --- |
+| `simt action review` | prototype | action | none | `action_review` | — |
 | `simt action status` | prototype | action | none | `action_status` | — |
+| `simt adapter check` | prototype | action | none | `adapter_check` | — |
 | `simt agent-hook` | stable | adoption | none | — | `harness hook` |
 | `simt agent-hooks explain` | stable | adoption | none | — | — |
 | `simt agent-hooks install` | stable | adoption | repo | — | `harness install` |
@@ -58,35 +60,38 @@ command pages carry the flags; this table carries the promise.
 | `simt agents install` | stable | adoption | repo | — | — |
 | `simt agents status` | stable | adoption | none | — | — |
 | `simt bench ablate` | optional | bench | none | — | — |
+| `simt bench calibrate` | optional | bench | none | — | — |
+| `simt bench compat` | optional | bench | none | — | — |
+| `simt bench corpus` | optional | bench | none | — | — |
 | `simt bench critic` | optional | bench | none | — | — |
 | `simt bench export` | optional | bench | repo | — | — |
 | `simt bench import` | optional | bench | none | — | — |
 | `simt bench mine` | optional | bench | repo | — | — |
 | `simt bench probes` | optional | bench | repo | — | — |
+| `simt bench replay` | optional | bench | none | — | — |
 | `simt bench report` | optional | bench | none | — | — |
 | `simt bench run` | optional | bench | repo | — | — |
+| `simt bench world` | optional | bench | none | — | — |
 | `simt brief` | stable | adoption | none | `brief` | — |
 | `simt check` | stable | adoption | none | `check` | — |
-| `simt work inspect` | prototype | work | none | `work_inspect` | — |
-| `simt work setup` | prototype | work | repo | — | — |
-| `simt workspace compare` | stable | adoption | none | `compare` | `compare` |
 | `simt completions` | stable | adoption | none | — | — |
-| `simt conf show` | stable | adoption | none | — | — |
-| `simt conf set` | stable | adoption | repo | — | — |
-| `simt conf unset` | stable | adoption | repo | — | — |
 | `simt conf lint` | stable | adoption | none | — | — |
+| `simt conf set` | stable | adoption | repo | — | — |
+| `simt conf show` | stable | adoption | none | — | — |
+| `simt conf unset` | stable | adoption | repo | — | — |
 | `simt decide lint` | stable | adoption | none | — | — |
 | `simt decide new` | stable | adoption | repo | — | — |
 | `simt distill` | optional | distill | none | — | — |
 | `simt doctor` | stable | adoption | repo | `doctor` | — |
 | `simt evidence` | stable | adoption | none | — | `evidence show` |
 | `simt evidence check` | stable | adoption | none | — | — |
+| `simt evidence validate` | stable | adoption | none | `evidence_validate` | — |
 | `simt explain` | stable | adoption | none | — | — |
-| `simt finetune export` | experimental | embed | repo | — | — |
 | `simt finetune env` | experimental | embed | repo | — | — |
-| `simt finetune train` | experimental | embed | repo | — | — |
-| `simt finetune import` | experimental | embed | repo | — | — |
 | `simt finetune evaluate` | experimental | embed | repo | — | — |
+| `simt finetune export` | experimental | embed | repo | — | — |
+| `simt finetune import` | experimental | embed | repo | — | — |
+| `simt finetune train` | experimental | embed | repo | — | — |
 | `simt gate` | stable | adoption | none | — | — |
 | `simt graph lint` | stable | adoption | none | — | `skills lint` |
 | `simt harness detect` | stable | adoption | none | — | — |
@@ -98,59 +103,43 @@ command pages carry the flags; this table carries the promise.
 | `simt ignore` | stable | adoption | repo | — | — |
 | `simt impact` | stable | adoption | none | `impact` | — |
 | `simt index` | stable | adoption | none | — | — |
+| `simt index overlay` | stable | adoption | none | `index_overlay` | — |
 | `simt init` | stable | adoption | repo | — | — |
-| `simt knowledge why` | prototype | knowledge | none | `knowledge_why` | — |
+| `simt knowledge build` | prototype | knowledge | repo | — | — |
+| `simt knowledge debt` | prototype | knowledge | none | — | — |
+| `simt knowledge derivations` | prototype | knowledge | none | — | — |
 | `simt knowledge export` | prototype | knowledge | none | `knowledge_export` | — |
+| `simt knowledge impact` | prototype | knowledge | none | — | — |
 | `simt knowledge import` | prototype | knowledge | none | `knowledge_import` | — |
 | `simt knowledge rank` | prototype | knowledge | none | — | — |
-| `simt knowledge derivations` | prototype | knowledge | none | — | — |
-| `simt knowledge debt` | prototype | knowledge | none | — | — |
-| `simt knowledge impact` | prototype | knowledge | none | — | — |
 | `simt knowledge sections` | prototype | knowledge | none | — | — |
-| `simt knowledge build` | prototype | knowledge | repo | — | — |
-| `simt work schedule` | prototype | work | none | — | — |
-| `simt work handoff` | prototype | work | none | — | — |
-| `simt work resume` | prototype | work | none | — | — |
-| `simt work graduate` | prototype | work | none | — | — |
-| `simt bench replay` | optional | bench | none | — | — |
-| `simt bench calibrate` | optional | bench | none | — | — |
-| `simt action review` | prototype | action | none | `action_review` | — |
-| `simt adapter check` | prototype | action | none | `adapter_check` | — |
-| `simt verify contracts` | prototype | verification | none | `verify_contracts` | — |
-| `simt verify documents` | prototype | verification | none | `verify_documents` | — |
-| `simt verify procedures` | prototype | verification | none | `verify_procedures` | — |
-| `simt lessons discover` | stable | adoption | none | `lessons_discover` | — |
-| `simt work packet` | prototype | work | none | `work_packet` | — |
-| `simt index overlay` | stable | adoption | none | `index_overlay` | — |
-| `simt evidence validate` | stable | adoption | none | `evidence_validate` | — |
-| `simt bench compat` | optional | bench | none | — | — |
-| `simt bench corpus` | optional | bench | none | — | — |
-| `simt bench world` | optional | bench | none | — | — |
+| `simt knowledge why` | prototype | knowledge | none | `knowledge_why` | — |
 | `simt lease` | stable | adoption | repo | — | — |
 | `simt lessons capture` | stable | adoption | none | — | — |
+| `simt lessons discover` | stable | adoption | none | `lessons_discover` | — |
 | `simt lessons list` | stable | adoption | none | — | — |
 | `simt lessons review` | stable | adoption | repo | — | — |
 | `simt local doctor` | optional | local | none | — | — |
 | `simt map` | stable | adoption | none | — | — |
 | `simt mcp` | stable | adoption | none | — | — |
-| `simt mcp status` | stable | adoption | none | — | — |
 | `simt mcp install` | stable | adoption | repo | — | — |
+| `simt mcp status` | stable | adoption | none | — | — |
 | `simt pack lint` | experimental | packs | none | — | — |
-| `simt pack new` | experimental | packs | repo | — | — |
 | `simt pack migrate` | experimental | packs | repo | — | — |
+| `simt pack new` | experimental | packs | repo | — | — |
 | `simt pack publish` | experimental | packs | registry | — | — |
-| `simt plan done` | stable | adoption | repo | `plan_done` | — |
-| `simt plan labels` | stable | adoption | none | — | — |
-| `simt plan list` | stable | adoption | none | — | — |
-| `simt plan next` | stable | adoption | none | `plan_next` | — |
-| `simt plan status` | stable | adoption | none | `plan_status` | — |
 | `simt plan add` | stable | adoption | repo | — | — |
 | `simt plan archive` | stable | adoption | repo | — | — |
 | `simt plan batch` | stable | adoption | none | `plan_batch` | — |
+| `simt plan done` | stable | adoption | repo | `plan_done` | — |
 | `simt plan graph` | stable | adoption | none | — | — |
+| `simt plan labels` | stable | adoption | none | — | — |
 | `simt plan lint` | stable | adoption | none | `plan_lint` | — |
+| `simt plan list` | stable | adoption | none | — | — |
 | `simt plan new` | stable | adoption | repo | — | — |
+| `simt plan next` | stable | adoption | none | `plan_next` | — |
 | `simt plan show` | stable | adoption | none | — | — |
+| `simt plan status` | stable | adoption | none | `plan_status` | — |
 | `simt plugin` | optional | distribution | repo | — | `harness plugin` |
 | `simt pr-body` | stable | adoption | none | `pr_body` | — |
 | `simt review` | stable | adoption | none | — | — |
@@ -158,8 +147,6 @@ command pages carry the flags; this table carries the promise.
 | `simt rules list` | stable | adoption | none | `rules_list` | — |
 | `simt rules show` | stable | adoption | none | — | — |
 | `simt rules why` | stable | adoption | none | `rules_why` | — |
-| `simt workspace share` | stable | workspace | repo | — | `shared plan` |
-| `simt workspace install` | stable | workspace | repo | — | `shared install` |
 | `simt skills brief` | stable | adoption | none | `skills_brief` | `skills select` |
 | `simt skills compile` | stable | adoption | repo | — | — |
 | `simt skills eval` | stable | adoption | none | — | — |
@@ -184,16 +171,29 @@ command pages carry the flags; this table carries the promise.
 | `simt sync` | stable | adoption | repo | — | — |
 | `simt tests` | stable | adoption | none | — | — |
 | `simt tokens` | stable | adoption | none | — | `harness cost` |
+| `simt undo` | stable | adoption | repo | — | — |
+| `simt verify contracts` | prototype | verification | none | `verify_contracts` | — |
+| `simt verify documents` | prototype | verification | none | `verify_documents` | — |
 | `simt verify plan` | prototype | verification | none | `verify_plan` | — |
-| `simt verify select` | prototype | verification | none | `verify_select` | — |
+| `simt verify procedures` | prototype | verification | none | `verify_procedures` | — |
 | `simt verify run` | prototype | verification | repo | — | — |
+| `simt verify select` | prototype | verification | none | `verify_select` | — |
 | `simt verify status` | prototype | verification | none | `verify_status` | — |
 | `simt watch start` | optional | watch | none | — | — |
 | `simt watch status` | optional | watch | none | `watch_status` | — |
 | `simt watch stop` | optional | watch | none | — | — |
-| `simt undo` | stable | adoption | repo | — | — |
-| `simt workspace upgrade` | stable | adoption | repo | — | `upgrade` |
 | `simt why` | stable | adoption | none | — | — |
+| `simt work graduate` | prototype | work | none | — | — |
+| `simt work handoff` | prototype | work | none | — | — |
+| `simt work inspect` | prototype | work | none | `work_inspect` | — |
+| `simt work packet` | prototype | work | none | `work_packet` | — |
+| `simt work resume` | prototype | work | none | — | — |
+| `simt work schedule` | prototype | work | none | — | — |
+| `simt work setup` | prototype | work | repo | — | — |
+| `simt workspace compare` | stable | adoption | none | `compare` | `compare` |
+| `simt workspace install` | stable | workspace | repo | — | `shared install` |
+| `simt workspace share` | stable | workspace | repo | — | `shared plan` |
+| `simt workspace upgrade` | stable | adoption | repo | — | `upgrade` |
 
 ## Compatibility aliases
 

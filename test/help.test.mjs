@@ -4,6 +4,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { COMMANDS } from '../src/commands/index.mjs';
+import { ENTRIES } from '../src/commands/help.mjs';
+import { SPEC_PATHS } from '../src/commands/spec.mjs';
 import { BOOL_FLAGS, REPEATABLE_FLAGS, VALUE_FLAGS } from '../src/argv.mjs';
 import { simt as simtCli } from './fixture.mjs';
 
@@ -66,6 +68,31 @@ test('--help documents nothing the binary will not run', async () => {
     if (code !== 0) bogus.push(`${path} (exit ${code})`);
   }
   assert.deepEqual(bogus, [], `--help advertises commands that do not run: ${bogus.join(', ')}`);
+});
+
+/**
+ * Each `--all` entry is keyed by the spec path it documents. The entries were one string in
+ * the order commands landed, so an entry for a renamed or retired command stayed on the page
+ * until a reader followed it; keyed, a stale key fails here before it reaches anyone.
+ */
+test('help: each --all entry is keyed by the spec path it documents, in path order', async () => {
+  const { CLI } = await import('../src/name.mjs');
+  const keys = Object.keys(ENTRIES);
+  assert.deepEqual(keys, [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), 'ENTRIES is not sorted by path');
+  assert.deepEqual(keys.filter((key) => !SPEC_PATHS.includes(key)), [], 'an entry names no spec path');
+  const misnamed = keys.filter((key) => !new RegExp(`^${CLI} ${key}(?: |$)`).test(ENTRIES[key]));
+  assert.deepEqual(misnamed, [], 'an entry documents a command other than its key');
+});
+
+test('help: --all prints the commands grouped by capability domain', async () => {
+  const text = await helpAll();
+  const { CLI } = await import('../src/name.mjs');
+  const { CAPABILITY_DOMAINS } = await import('../src/docs/capabilities.mjs');
+  const headers = [...text.matchAll(/^\[(.+)\]$/gm)].map((m) => m[1]);
+  assert.deepEqual(headers, CAPABILITY_DOMAINS.map((domain) => domain.name));
+  // A group's caveat follows its last entry, once.
+  assert.equal(text.match(/^pack is experimental/gm)?.length, 1);
+  assert.ok(text.indexOf('pack is experimental') > text.lastIndexOf(`${CLI} pack `));
 });
 
 test('a command path whose group is unknown is a usage error, not a silent default', async () => {

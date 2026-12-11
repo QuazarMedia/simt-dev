@@ -26,7 +26,7 @@ import {
   commandInventory,
   dispositionOf,
 } from '../src/surface.mjs';
-import { GLOBAL_FLAGS as PARSER_GLOBALS, GROUPS, IMPLEMENTED } from '../src/commands/index.mjs';
+import { GLOBAL_FLAGS as PARSER_GLOBALS, GROUPS, IMPLEMENTED, ROUTES } from '../src/commands/index.mjs';
 import { GLOBAL_FLAGS as HELP_GLOBALS } from '../src/commands/help.mjs';
 import { BOOL_FLAGS, REPEATABLE_FLAGS, VALUE_FLAGS } from '../src/argv.mjs';
 
@@ -36,6 +36,30 @@ const exec = promisify(execFile);
 test('spec: the registry and the spec name the same commands, both directions', () => {
   assert.deepEqual(SPEC_PATHS, Object.keys(IMPLEMENTED).sort());
   assert.equal(new Set(SPEC_PATHS).size, SPEC.length, 'a path is declared twice');
+});
+
+test('spec: rows and routes are sorted by path, and every row states its flags', () => {
+  // Rows were appended wherever their author stood, so `work inspect` sat between `check`
+  // and `workspace compare` and a group's subcommands were scattered over the file. Sorted,
+  // a group reads as one block and a new command has exactly one place to go.
+  const sorted = (keys) => [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const paths = SPEC.map((row) => row.path);
+  assert.deepEqual(paths, sorted(paths), 'SPEC is not sorted by path');
+  assert.deepEqual(Object.keys(ROUTES), sorted(Object.keys(ROUTES)), 'ROUTES is not sorted by path');
+  // An absent `flags` and an empty one mean the same to dispatch, so a row that omits it
+  // reads as unfinished rather than as a command that takes no flags.
+  assert.deepEqual(SPEC.filter((row) => !Array.isArray(row.flags)).map((row) => row.path), []);
+});
+
+test('spec: a route names its module by the file it imports', () => {
+  // The flag check below and the import closure both go from a route to a file, so a key
+  // that differs from its file would point either one at the wrong module.
+  const registry = readFileSync(new URL('../src/commands/index.mjs', import.meta.url), 'utf8');
+  const loaders = [...registry.matchAll(/^  '?([a-z][\w-]*)'?: \(\) => import\('\.\/([^']+)\.mjs'\),$/gm)];
+  assert.ok(loaders.length > 40, 'the module table was not found');
+  for (const [, key, file] of loaders) assert.equal(key, file, `module ${key} imports ./${file}.mjs`);
+  const modules = new Set(loaders.map(([, key]) => key));
+  for (const [path, [module]] of Object.entries(ROUTES)) assert.ok(modules.has(module), `${path} routes to unknown module ${module}`);
 });
 
 test('spec: every path has a loader that resolves to a handler', async () => {
@@ -109,11 +133,7 @@ test('spec: a command declares every flag its own module reads', () => {
   // reads must be declared by some path that uses it. The converse is not true - a
   // command may hand its flags to a facts function that reads keys the module text
   // never names - and asserting it failed for exactly that reason (review 0003 Q62).
-  const registry = readFileSync(new URL('../src/commands/index.mjs', import.meta.url), 'utf8');
-  const body = registry.slice(registry.indexOf('export const IMPLEMENTED = {'));
-  const moduleOf = new Map(
-    [...body.matchAll(/^  '?([a-z][a-z-]*(?: [a-z-]+)?)'?: [\s\S]*?await import\('\.\/([^']+)'\)/gm)].map((m) => [m[1], m[2]]),
-  );
+  const moduleOf = new Map(Object.entries(ROUTES).map(([path, [module]]) => [path, `${module}.mjs`]));
   const GLOBAL = new Set(['root', 'json', 'pretty', 'help', 'version', 'maxBytes', 'dashdash']);
   const byPath = new Map(SPEC.map((row) => [row.path, new Set(row.flags ?? [])]));
   const byModule = new Map();

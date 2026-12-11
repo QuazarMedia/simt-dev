@@ -27,6 +27,7 @@ import {
 } from './map-v2-channels.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
 import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
+import { CHANNEL_FAMILIES } from './cord-calibrate.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { resolveQueryTermWeights } from './query-terms.mjs';
 import { isV4OrHigher, resolveRetrievalLevers } from './retrieval-mode.mjs';
@@ -43,6 +44,7 @@ export {
 
 const LIMIT = 30;
 const SEED_CAP = 12;
+const CONFIDENT_LEADER_MARGIN = 0.30;
 const byScore = (a, b) => b.score - a.score || cmp(a.path, b.path);
 
 function arraysEqual(a, b) {
@@ -92,6 +94,14 @@ export async function rankMapV2(root, graph, task, {
     const evidence = explain ? explainRanks(ranked, [{ id: 'centrality', weight: 1, items: structural }], new Map()) : [];
     return { ranked, evidence, matched: 0, feedback: null };
   }
+  // The encoder's cold start (tens to hundreds of ms) overlaps the lexical work below
+  // instead of following it; the rejection is still delivered where the result is awaited.
+  const shouldEmbed = (explicitLevers === null
+    ? twoStage || retrieval === 'v3' : leverOn('dense-calibrated')) && embed;
+  const queryEmbedding = !queryVector && shouldEmbed && graph.embeddings?.length > 0
+    ? embedTaskQuery(root, task, { embed: true, allowRemote })
+    : null;
+  queryEmbedding?.catch(() => {});
   const fts = graph.nativeLexical ? undefined : graph.fieldedRows;
   const overlayRows = graph.nativeLexical ? (graph.fieldedRows ?? []) : [];
   const activeBm25Fields = leverOn('doc-expansion') ? BM25F_FIELDS : V3_BM25F_FIELDS;
@@ -380,7 +390,7 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitIrResult, commitWalkHits, translationHits, codeLsaHits, rawHits, supportBatch] = await Promise.all([
+  const [nativePartners, commitIrResult, rawCommitWalkHits, translationHits, codeLsaHits, rawHits, supportBatch] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
     commitIrPromise ?? Promise.resolve(useCommitSeeds ? { hits: [], seeds: [] } : []),
     commitWalkPromise ?? Promise.resolve([]),
@@ -413,15 +423,11 @@ export async function rankMapV2(root, graph, task, {
   const couplingList = coupling
     ? couplingHits(fts ?? overlayRows, changes, couplingAnchors, paths, nativePartners, stage1Limit('coupling'))
     : [];
-  const shouldEmbed = (explicitLevers === null
-    ? twoStage || retrieval === 'v3' : leverOn('dense-calibrated')) && embed;
-  const effectiveQueryVector = queryVector ?? (
-    shouldEmbed && graph.embeddings?.length > 0
-      ? await embedTaskQuery(root, task, { embed: true, allowRemote })
-      : null
-  );
+  const effectiveQueryVector = queryVector ?? await queryEmbedding;
   const embeddingHits = effectiveQueryVector && graph.embeddings?.length
-    ? rankByCosine(graph.embeddings, effectiveQueryVector).filter(({ path }) => paths.has(path)).slice(0, stage1Limit('embedding'))
+    ? rankByCosine(graph.embeddings, effectiveQueryVector, {
+      limit: stage1Limit('embedding'), accept: (path) => paths.has(path),
+    })
     : [];
   const ccaeResult = useCcae
     ? (feedbackEnabled && !exactOnly && !exactAnchor && !hasScope && !directLexMatch
@@ -429,7 +435,7 @@ export async function rankMapV2(root, graph, task, {
         bm25fHits: effectiveLexical,
         entityHits: exact,
         commitIrHits: commitHits,
-        commitWalkHits,
+        commitWalkHits: rawCommitWalkHits,
         translationHits,
         codeLsaHits,
         allFtsRows: graph.nativeLexical ? null : (entityRows ?? overlayRows),
@@ -449,7 +455,10 @@ export async function rankMapV2(root, graph, task, {
     ? guardHistoricalHits({
       exactAnchor, directLexMatch, top1Margin, tier1, lexical: effectiveLexical, commitHits, translationHits, intent,
     })
-    : { commitHits, translationHits };
+    : { commitHits, translationHits, guardedDocPaths: new Set() };
+  const commitWalkHits = useHyperWalk && historical.guardedDocPaths.size
+    ? rawCommitWalkHits.filter(({ path }) => !historical.guardedDocPaths.has(path))
+    : rawCommitWalkHits;
   const stemWeight = hasScope ? 1.6 : 0.70;
   let lists;
   let stage1Count = null;
@@ -513,15 +522,23 @@ export async function rankMapV2(root, graph, task, {
   }
   const tier = new Map(exact.map(({ path, tier: value }) => [path, value]));
   const usePhaseFusion = leverOn('phase-fusion');
+  // Pooling only helps behind a confident lexical leader; elsewhere the history channels
+  // are the best evidence available and damping them cost recall.
+  const poolHistory = twoStage && leverOn('family-pooling') && (exactAnchor || top1Margin >= CONFIDENT_LEADER_MARGIN);
   const calState = !usePhaseFusion && leverOn('calibrated-fusion') && loadedCalibration?.adopted ? loadedCalibration : null;
+  // An adopted calibration blends the QPP baseline at 70% with learned log-odds that already
+  // weigh the lexical leader, so its baseline pools on every query: on the synthetic composite
+  // and vocabulary-gap strata the confident-leader rule left the history channels outvoting gold.
   const calibrated = calState
-    ? fuseCalibratedChannels(lists, calState.model, { adopted: true })
+    ? fuseCalibratedChannels(lists, calState.model, {
+      adopted: true, families: twoStage && leverOn('family-pooling') ? CHANNEL_FAMILIES : null,
+    })
     : null;
   const fusion = usePhaseFusion
     ? fusePhaseChannels(lists, { familyWeights: loadedRanker?.familyWeights ?? loadedRanker?.adoption?.familyWeights ?? null })
     : (calibrated?.adopted
       ? { ranked: calibrated.ranked, qpp: null }
-      : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null }));
+      : (qppFusion ? fuseQppChannels(lists, poolHistory ? { families: CHANNEL_FAMILIES } : {}) : { ranked: fuseChannels(lists), qpp: null }));
   let sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
     .sort(tierFirst((row) => tier.get(row.path) === 1));
   let docTokensByPath = null;

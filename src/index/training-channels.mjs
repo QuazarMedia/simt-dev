@@ -564,6 +564,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         exactAnchor, directLexMatch, top1Margin: v5Top1Margin, tier1,
         lexical: v5Lexical, commitHits, translationHits, intent,
       });
+      const servedWalkHits = commitWalkHits.filter(({ path }) => !v5History.guardedDocPaths.has(path));
       const v5Confident = exactAnchor || (directLexMatch && v5Top1Margin >= 0.30);
       const commitWalkWeight = v5Confident ? 0.25 : 0.65;
       const transWeight = exactAnchor ? 0.0 : (directLexMatch && v5Top1Margin >= 0.30 ? 0.15 : 0.40);
@@ -577,7 +578,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         ...(fileGraph.pagerank.length ? [{ id: 'pagerank', weight: 0.30, maxPhi: 1.0, items: fileGraph.pagerank }] : []),
         ...(v5Structural.directionalHits.length ? [{ id: 'directional', weight: 0.9, maxPhi: 1.0, items: v5Structural.directionalHits }] : []),
         ...(v5History.commitHits.length ? [{ id: 'commit_ir', weight: 0.70, items: v5History.commitHits }] : []),
-        ...(commitWalkHits.length ? [{ id: 'commit_walk', weight: commitWalkWeight, maxPhi: 1.25, items: commitWalkHits }] : []),
+        ...(servedWalkHits.length ? [{ id: 'commit_walk', weight: commitWalkWeight, maxPhi: 1.25, items: servedWalkHits }] : []),
         ...(v5History.translationHits.length && transWeight > 0 ? [{ id: 'translation', weight: transWeight, maxPhi: 0.90, items: v5History.translationHits }] : []),
         ...(codeLsaHits.length ? [{ id: 'code_lsa', weight: codeLsaWeight, maxPhi: 1.25, items: codeLsaHits }] : []),
         ...(v5Structural.couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: v5Structural.couplingList }] : []),

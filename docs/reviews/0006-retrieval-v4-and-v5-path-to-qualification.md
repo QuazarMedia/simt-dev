@@ -601,6 +601,15 @@ Against main, v4 keeps 23/31 gates with severe losses down from 22 to 20, and v5
 
 **Verify.** `node --test test/index-phase-fusion.test.mjs test/retrieval-v5-determinism.test.mjs`.
 
+**Outcome.** RV19 landed the tie, margin and guard fixes, and dev:ADR-303 records why it kept the rest. Each proposal was measured on the 242 internal tasks any variant moved, using cached learned state:
+
+- **Uniform 0.35 residuals** cost `full-v5` 3.46 in summed reciprocal rank and 7 severe rows.
+- **A `commit_ir` cap of 1.0** cost a further 5.16 and 5 severe rows.
+- **Counting a commit once** in the history family cost 4.19.
+- **Scaling the cap by distinct commits** changed no task.
+
+On the full panel, v5 holds at 28/31 gates and 18 severe rows. v4 rises from 23 to 24 gates, because the tied-head guard is shared. Accept is met under dev:ADR-303: the residual weights are pinned to that record.
+
 ### RV20 — Remove no-op levers and unordered SQL limits
 
 **Observed.** `margin-calib` appears only in [the lever list](../../src/index/retrieval-mode.mjs#L38); `full-v5-no-margin-calib` is identical to `full-v5` in S09.

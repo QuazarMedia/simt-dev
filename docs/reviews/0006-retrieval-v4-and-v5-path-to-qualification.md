@@ -625,6 +625,16 @@ What landed:
 
 Against main, v4 keeps 23/31 gates with severe losses down from 22 to 20, and v5 keeps 28/31 with 18 severe losses. The bar of no more severe losses than `full-v5-no-query-terms` is missed by one task (18 against 17).
 
+**Follow-up, the one-task miss.** At `c1b6636c`, the extra severe task is `verbose-e5b9afc3`. Its gold `src/studio/public/app.js` falls from rank 1 to 2 behind `src/studio/public/pulse.js`. Removing `query-terms` alone restores it. A reproduction on the cached base matched the panel to six digits and found no defect:
+
+- The query has 48 tokens, so it is distilled. Nothing is pruned, and the stats match the index.
+- **The distillation works as designed.** It keeps the `What:` line at full weight and demotes generic body prose, which is where `app.js` earns its matches. The title terms point at the sibling `pulse.js`, and without the lever the two were 0.10 apart in fused score.
+- **Every single-knob change trades this task for another.** Without the 0.15 floor, `overview.js` takes rank 1 and `src/plan/index.mjs` drops from 6 to 11. Without the title-clause multiplier, `app.js` recovers, but `src/plan/index.mjs` drops to 18.
+
+So the task is left as it is: changing weights for one panel task would be tuning to the panel. Under dev:ADR-306, which counts commits, the bar holds: `full-v5` and `full-v5-no-query-terms` both have 13 severe-loss commits. That task's commit already has a severe loss in another stratum in both arms, and `full-v5` has 49 severe-gain commits against 47.
+
+The reproduction did find one weakness worth its own measurement, though it is not the cause here. The identifier test is exact-token, so `slices` and `detail` are floored at 0.15 while their inflections `slice` and `details` keep their weight.
+
 ### RV19 — Bring phase fusion back to its ruling
 
 **Observed.**

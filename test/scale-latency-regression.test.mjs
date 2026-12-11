@@ -12,6 +12,8 @@ import { readRankerSupportBatch } from '../src/index/ranker-guard.mjs';
 import { readFieldedFts, readGraph, reindex } from '../src/index/store.mjs';
 import { explainGovernance, walkReverseImports } from '../src/index/why-graph.mjs';
 import { FINGERPRINT_CACHE_FILE, readCachedFingerprint } from '../src/resolve/fingerprint-cache.mjs';
+import { git } from '../src/sys/git.mjs';
+import { historyAudit, historyPrompts, planHistory, replayHistory } from '../scripts/qualify-scale-history.mjs';
 import { ensureGit, medianMs, tempDir } from './fixture.mjs';
 
 test('why-graph reverse 2-hop walk handles 10,000 edges in <= 15 ms without SQLite DB allocation', async () => {
@@ -195,4 +197,56 @@ test('X16(b): cached generatedRegions updates live on uncommitted edits without 
   const promptRes = await deliverPrompt(adapter('claude'), { prompt: 'Fix runCore', cwd: root });
   assert.ok(promptRes.json?.hookSpecificOutput?.additionalContext?.includes('src/core.mjs'));
   assert.ok(JSON.parse(await readFile(join(root, FINGERPRINT_CACHE_FILE), 'utf8')).value.stack.includes('node'));
+});
+
+async function stageModules(root, count) {
+  await mkdir(join(root, 'src/modules'), { recursive: true });
+  await writeFile(join(root, 'package.json'), '{"name":"scale-history","type":"module"}\n');
+  await writeFile(join(root, '.gitignore'), '.simt/\n');
+  for (let i = 70; i < count; i += 1) {
+    await writeFile(join(root, `src/modules/m${String(i).padStart(5, '0')}.mjs`), `export const moduleValue${i} = ${i};\n`);
+  }
+  await ensureGit(root);
+}
+
+test('scale audit replays history so v3/v4/v5 history channels do work, and an unreplayed fixture shows none', async () => {
+  const count = 400;
+  const history = planHistory({ files: count, commits: 150 });
+  assert.deepEqual(planHistory({ files: count, commits: 150 }).plan, history.plan, 'the replayed history is deterministic');
+
+  const bare = await tempDir('scale-history-bare-');
+  await stageModules(bare, count);
+  await reindex(bare, { fielded: true });
+  const prompts = historyPrompts(history, 3);
+  const idle = await historyAudit(bare, count, history, { samples: 1, prompts });
+  for (const row of idle.filter(({ command }) => /^history-v[345]-learned$/.test(command))) {
+    assert.equal(row.promptsWithHistoryWork, 0, `${row.command} ran history channels on a fixture with no history`);
+  }
+
+  const root = await tempDir('scale-history-');
+  await stageModules(root, count);
+  await replayHistory(root, history);
+  assert.ok(Number((await git(root, ['rev-list', '--count', 'HEAD'])).trim()) > 150);
+  await reindex(root, { fielded: true });
+  const rows = await historyAudit(root, count, history, { samples: 1, prompts });
+  const byCommand = Object.fromEntries(rows.map((row) => [row.command, row]));
+  assert.deepEqual(Object.keys(byCommand).sort(), [
+    'history-dense', 'history-v3-learned', 'history-v3-unlearned', 'history-v4-learned', 'history-v4-unlearned',
+    'history-v5-learned', 'history-v5-unlearned',
+  ]);
+  for (const mode of ['v3', 'v4', 'v5']) {
+    const row = byCommand[`history-${mode}-learned`];
+    assert.equal(row.engine, 'candidate');
+    assert.ok(row.promptsWithHistoryWork > 0, `${row.command} did no history work`);
+    assert.ok(row.historyChannelFiles.commit_ir > 0, `${row.command} commit_ir`);
+    assert.ok(row.candidate.p50Ms > 0 && row.candidate.p95Ms >= row.candidate.p50Ms);
+  }
+  assert.equal(byCommand['history-v3-learned'].historyChannelFiles.translation, 0);
+  for (const mode of ['v4', 'v5']) {
+    const { historyChannelFiles } = byCommand[`history-${mode}-learned`];
+    assert.ok(historyChannelFiles.translation > 0, `${mode} translation`);
+    assert.ok(historyChannelFiles.commit_walk > 0, `${mode} commit_walk`);
+  }
+  assert.ok(byCommand['history-v5-learned'].historyChannelFiles.code_lsa > 0);
+  assert.ok(byCommand['history-dense'].skipped, 'no vector generation is built, so dense is reported skipped');
 });

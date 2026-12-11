@@ -49,8 +49,8 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | ID | Slice | Priority | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | RV01 | Attribute ledger displacement inside the candidate's own fusion | P0 | qualification | M | `packages/bench/src/retrieval-ablation.mjs`, `src/index/explain.mjs` | — | Complete | a839887f4b81a34aa1996d1f507e754bb3c2c05e |
-| RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | In progress | — |
-| RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Queued | — |
+| RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | Complete | 3f90ae3ad8a10a506c206ced947422a9dadb20de |
+| RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | In progress | — |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
 | RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
 | RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Queued | — |
@@ -65,7 +65,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | Complete | 2dc648b9229c208cfda1e0639c9bc36b0eb682d4 |
 | RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Complete | 06a55d617af96805c0807276c3757d5138acb81a |
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
-| RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Queued | — |
+| RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | In progress | — |
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Queued | — |
 | RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Queued | — |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
@@ -78,7 +78,8 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
-| RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Queued | — |
+| RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | In progress | — |
+| RV32 | Rule on the classifier kinds that moved v3 | P1 | qualification | S | `docs/dev-decisions/`, `src/brief/kind.mjs` | RV03 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -178,7 +179,7 @@ The `full-v3` arm runs the candidate checkout's own v3 code, so every paired com
 
 **Change.** Snapshot the v3 top-k rankings of the internal panel at a pinned reference, then compare each run's `full-v3` arm with that snapshot. Report drift per stratum as its own gate, separate from the paired v4 and v5 comparison. A change that moves v3 must say so and carry its own decision, as dev:ADR-291 requires. Keep the paired comparison against the moving v3, because that is the decision the default user faces.
 
-**Accept.** A change to shared code that alters a v3 ranking on the real panel fails a named check that lists the tasks it moved. The `kind.mjs` change is recorded as an accepted v3 change, or reverted for retrieval. A replay from a run's receipts reproduces that run's v3 summary exactly.
+**Accept.** A change to shared code that alters a v3 ranking on the real panel fails a named check that lists the tasks it moved. RV32 rules on the `kind.mjs` change. A replay from a run's receipts reproduces that run's v3 summary exactly.
 
 **Files.** `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs`.
 
@@ -248,6 +249,7 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 - **The cache is keyed on the evaluator's HEAD** ([key](../../scripts/qualify-retrieval.mjs#L263)). Any commit, including a docs-only one, invalidates every cached index.
 - **Every (task, arm) pair is evaluated three times** ([loop](../../packages/bench/src/retrieval-ablation.mjs#L506)) as a determinism check.
 - **The three panels run one after another.**
+- **The fixture template build fails intermittently.** In 2 of 10 internal runs while landing RV01 and RV16, `reindex` on the freshly built fixture template failed: the co-change `git log` could not read the parent of the fixture's head commit. The run aborts before any task is evaluated, and a rerun of the same tree passes. [`commitFixture`](../../scripts/qualify-retrieval.mjs#L47) already retries a related race (`could not parse HEAD`).
 
 **Change.**
 
@@ -255,8 +257,9 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 - Build each worker's bases incrementally in chronological order. Cold-build a sampled subset and require byte-identical learned state and rankings.
 - Run the full determinism triple on a stratified sample of tasks plus every severe row, and one evaluation elsewhere.
 - Run the panels concurrently when the cores allow it.
+- Find the fixture race and remove it, rather than retrying around it.
 
-**Accept.** A docs-only commit reuses the cache. A full v3/v4/v5 run on three panels takes under a third of the current wall time. A deliberately introduced nondeterminism is still caught by the sampled check.
+**Accept.** A docs-only commit reuses the cache. A full v3/v4/v5 run on three panels takes under a third of the current wall time. A deliberately introduced nondeterminism is still caught by the sampled check. Ten consecutive internal runs complete without a fixture build failure.
 
 **Files.** `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs`.
 
@@ -808,3 +811,15 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 **Files.** `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs`.
 
 **Verify.** `node --test test/index-training-parity.test.mjs test/index-calibrate.test.mjs test/brief-conformal.test.mjs`.
+
+### RV32 — Rule on the classifier kinds that moved v3
+
+**Observed.** RV03 found that v3 moved on the real panel when `src/brief/kind.mjs` gained the research, chore and writing kinds (`39ee3047`, `13bd3f37`). Those kinds feed v3's walk intent, and they alone take internal verbose-body MRR from 0.5981 to 0.6043. Both commits shipped in v0.16.0, so consumers on that release already run the moved v3. dev:ADR-291 describes v3 as byte-frozen, and no record accepts the change.
+
+**Change.** Decide, and record the decision with `simt decide`. One option ratifies the kinds as an accepted v3 change and pins the v3 reference receipt at a run that includes them. The other gives retrieval the classifier from before the kinds, so v3 returns to its frozen rankings. Ratifying keeps v0.16.0's behaviour. Reverting moves v3 a second time for v0.16.0 consumers.
+
+**Accept.** A decision record names the choice and the reference receipt. A qualification run with `--v3-reference` against that receipt reports zero moved tasks.
+
+**Files.** `docs/dev-decisions/`, `src/brief/kind.mjs`.
+
+**Verify.** `node --test test/retrieval-v3-freeze.test.mjs test/qualify-v3-reference.test.mjs`.

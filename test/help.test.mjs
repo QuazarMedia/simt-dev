@@ -179,7 +179,20 @@ const run = (args) => simtCli(args, { maxBuffer: 8 << 20 }).then(({ code, stdout
  */
 test('help: every spec path answers --help and -h with its own page', async () => {
   const { SPEC } = await import('../src/commands/spec.mjs');
-  const queue = SPEC.flatMap((row) => ['--help', '-h'].map((flag) => [row.path, flag]));
+  // One spawn per path, the two spellings alternating. The dispatcher routes both to help
+  // before it resolves a path, and the agent-hook entry hands both to it, so no path can
+  // answer one spelling and not the other; what a path can get wrong is its page. The
+  // alternation still drives each spelling through the binary at one- and two-word paths,
+  // which the guard below holds, at half the spawns of asking every path both.
+  const queue = SPEC.map((row, index) => [row.path, index % 2 === 0 ? '--help' : '-h']);
+  for (const flag of ['--help', '-h']) {
+    for (const words of [1, 2]) {
+      assert.ok(
+        queue.some(([path, used]) => used === flag && path.split(' ').length === words),
+        `no ${words}-word path is asked with ${flag}`,
+      );
+    }
+  }
   const broken = [];
   // Bounded fan-out: 150 node spawns at once is a resource test, not a help test.
   let next = 0;

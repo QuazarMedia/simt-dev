@@ -64,14 +64,18 @@ export function createChannelRegistry(initial = []) {
 
 export function guardHistoricalHits({ exactAnchor, top1Margin, tier1, lexical, commitHits, translationHits, intent }) {
   const confident = !exactAnchor && top1Margin >= 0.30;
-  const [commitHead] = commitHits;
-  const docFromOneCommit = intent !== 'docs' && lexical.length > 0 && !isDocPath(lexical[0].path)
-    && commitHead?.commits?.length === 1 && isDocPath(commitHead.path);
+  // Files of one commit tie exactly, and the path tie-break decides which is first; every
+  // tied head is checked so a documentation head is not missed behind a code path.
+  const tiedHeads = commitHits.filter(({ score }) => score === commitHits[0].score);
+  const docHeads = intent !== 'docs' && lexical.length > 0 && !isDocPath(lexical[0].path)
+    ? tiedHeads.filter(({ path, commits }) => commits?.length === 1 && isDocPath(path))
+    : [];
+  const docFromOneCommit = docHeads.length > 0;
   if (!confident && !docFromOneCommit) return { commitHits, translationHits: exactAnchor ? [] : translationHits, guardedDocPaths: new Set() };
   const corroborated = new Set((exactAnchor ? tier1 : lexical.slice(0, 5)).map(({ path }) => path));
   // One commit can seed both commit channels. Require current evidence when
   // that commit's documentation would otherwise displace a code result.
-  const guardDocs = docFromOneCommit && !corroborated.has(commitHead.path);
+  const guardDocs = docHeads.some(({ path }) => !corroborated.has(path));
   const kept = commitHits.filter(({ path }) => corroborated.has(path) || (!confident && (!guardDocs || !isDocPath(path))));
   const keptPaths = new Set(kept.map(({ path }) => path));
   return {

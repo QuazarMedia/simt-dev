@@ -3,9 +3,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
+import { guardHistoricalHits } from '../src/index/channels.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
-import { PHASE_MAX_PHI, fusePhaseChannels } from '../src/index/phase-fusion.mjs';
+import { PHASE_FAMILY_RESIDUAL, PHASE_MAX_PHI, fusePhaseChannels } from '../src/index/phase-fusion.mjs';
 import { tuneFamilyWeights } from '../src/index/ranker-guard.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
@@ -260,4 +261,56 @@ test('CCAE adds bounded energy to direct lexical evidence and can still introduc
   const added = fused.phaseContribs.get('src/current.mjs').channels.ccae.contrib;
   assert.ok(added > 0 && added <= direct * 0.35 + 1e-6);
   assert.ok(fused.phaseContribs.get('src/discovered.mjs').channels.ccae.contrib > added);
+});
+
+const mk = (paths, base = 10) => paths.map((path, i) => ({ path, score: base - i * 0.5 }));
+
+test('files with identical evidence get identical contributions whatever their paths', () => {
+  const tied = [{ path: 'src/lead.mjs', score: 9 }, { path: 'bin/c.mjs', score: 5 }, { path: 'src/c.mjs', score: 5 }, { path: 'src/z.mjs', score: 1 }];
+  const { phaseContribs } = fusePhaseChannels([
+    { id: 'bm25f', weight: 2, items: tied },
+    { id: 'commit_ir', weight: 1, items: tied.map((e) => ({ ...e, commits: [{ sha: 's1' }] })) },
+  ]);
+  const a = phaseContribs.get('bin/c.mjs');
+  const b = phaseContribs.get('src/c.mjs');
+  assert.deepEqual(a, { ...b, channels: a.channels });
+  assert.deepEqual(a.channels, b.channels);
+  assert.equal(a.consensusMult, b.consensusMult);
+});
+
+test('dev:ADR-303 pins the residual family weights and the commit_ir ceiling', () => {
+  assert.deepEqual({ ...PHASE_FAMILY_RESIDUAL }, { F_lex: 1.0, F_hist: 0.65, F_sem: 0.50, F_graph: 1.0 });
+  assert.equal(PHASE_MAX_PHI.commit_ir, 2.0);
+});
+
+test('a stem hit on the rival does not change the consensus damping margin', () => {
+  const bm = [{ path: 'src/lead.mjs', score: 10 }, { path: 'src/rival.mjs', score: 4 }];
+  const without = fusePhaseChannels([{ id: 'bm25f', weight: 2, items: bm }]);
+  const withStem = fusePhaseChannels([
+    { id: 'bm25f', weight: 2, items: bm },
+    { id: 'stem', weight: 1, items: [{ path: 'src/rival.mjs', score: 5 }] },
+  ]);
+  assert.equal(withStem.phaseContribs.get('src/rival.mjs').lexTop1Margin, without.phaseContribs.get('src/rival.mjs').lexTop1Margin);
+});
+
+test('dev:ADR-303: a commit read by two history channels adds its residual through each', () => {
+  const ir = { id: 'commit_ir', weight: 1, items: mk(['src/a.mjs', 'src/b.mjs']).map((e) => ({ ...e, commits: [{ sha: 'c1' }] })) };
+  const walk = { id: 'commit_walk', weight: 1, items: mk(['src/a.mjs', 'src/b.mjs']).map((e) => ({ ...e, commits: ['c1'] })) };
+  const fused = fusePhaseChannels([ir, walk]).phaseContribs.get('src/a.mjs');
+  const { commit_ir: irPart, commit_walk: walkPart } = fused.channels;
+  const expected = Math.max(irPart.contrib, walkPart.contrib) + PHASE_FAMILY_RESIDUAL.F_hist * Math.min(irPart.contrib, walkPart.contrib);
+  assert.ok(Math.abs(fused.baseScore - expected) < 1e-5, `${fused.baseScore} vs ${expected}`);
+});
+
+test('guardHistoricalHits checks every tied head, so a path that sorts first cannot hide a documentation head', () => {
+  const lexical = [{ path: 'src/a.mjs', score: 1 }];
+  const run = (code) => guardHistoricalHits({
+    exactAnchor: false, top1Margin: 0.1, tier1: [], lexical, translationHits: [], intent: 'bugfix',
+    commitHits: [
+      { path: code, score: 1, commits: ['c1'] },
+      { path: 'docs/note.md', score: 1, commits: ['c1'] },
+    ],
+  });
+  assert.deepEqual([...run('bin/c.mjs').guardedDocPaths], ['docs/note.md']);
+  assert.deepEqual([...run('src/c.mjs').guardedDocPaths], ['docs/note.md']);
 });

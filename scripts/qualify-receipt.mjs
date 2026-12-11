@@ -145,7 +145,9 @@ export function buildReceipt({ suite, tasks, gold, observations, adoption, armFe
       const observation = observations[arm]?.[task.id];
       if (observation) perArm[arm] = taskArmEntry(gold[task.id], observation);
     }
-    if (Object.keys(perArm).length) byTask[task.id] = { base: task.base ?? null, stratum: task.stratum, arms: perArm };
+    if (Object.keys(perArm).length) byTask[task.id] = {
+      base: task.base ?? null, ...(task.sha ? { sha: task.sha } : {}), stratum: task.stratum, arms: perArm,
+    };
   }
   return { version: RECEIPT_VERSION, suite, arms, tasks: byTask, bases: adoption };
 }

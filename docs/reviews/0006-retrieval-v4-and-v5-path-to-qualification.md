@@ -68,7 +68,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Complete | 301aa6b4031c678f4e62e7feec9e63e40c71bba5 |
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Complete | d3fe783ea9081a24728384be743d7c0154fb7169 |
 | RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Complete | 7908147642b745e5a5e14863785389ea3405501e |
-| RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
+| RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | In progress | — |
 | RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Complete | 0d1105937c670a93c636925f34cc226ae616a1aa |
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
 | RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Complete | 4a299f0e5db16348050953cc4fb3138679074ddd |
@@ -84,6 +84,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV34 | Build bases incrementally and bound the cache | P1 | qualification | M | `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs` | RV06 | Complete | 2ff90d8a9de800f0b8a700e628070cbaacf32d29 |
 | RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs` | RV33 | Queued | — |
 | RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Complete | 99c455abb5ff5b76dc441636e2fdc8fc6aae9fb9 |
+| RV37 | Rank dense and sparse runs on the same working tree | P0 | qualification | S | `scripts/qualify-dense.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs` | — | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -986,3 +987,20 @@ Training reads those rows, so every fitted model differed downstream. With both 
 Between refits, serving keeps the last fit until 25 new commits arrive. On this repository, a one-commit reindex that reuses the fit took 2.4 s; a forced refit took 37 to 43 s; a cold build took 48 to 58 s. So incremental preindexing would save little once each base must refit, which keeps RV34's cold builds.
 
 A separate finding: `rev-list --reverse` is not a linear ancestry across merges. A hop to a commit that is not a child of the current head makes `shouldRefitModels` report rewritten history and refit.
+
+### RV37 — Rank dense and sparse runs on the same working tree
+
+**Observed.** A dense panel of `main` moved arms that never read vectors. Compared with a sparse run on the same commit, 74 of 876 v3 rows changed (summed ΔRR −13.6), 91 v4 rows (−15.2) and 68 v5 rows (−11.1). The moved rows were in impact-governance, verbose-body, identifier-masked and lexical-heldout.
+
+- **The cause is the harness, not the index.** The dense and sparse bases hold the same `fts`, `learning_state` and graph files; only `vectors`, the decision-source paths and `meta` differ. Rerunning 24 tasks with and without a dense arm reproduced each full run exactly.
+- **The harness edits a tracked file.** `configureQualificationEmbedding` writes the encoder setting into `simt.json` after each base checkout, so `git status` reports it modified. Ranking reads uncommitted edits as a working-set signal. On one base, the dirty manifest alone swapped v3's top two files for the task's prompt; the vectors table changed nothing.
+
+So every dense panel ranked every arm, v3 included, on a tree with an edit no sparse panel sees. Earlier `+dense` ledgers compare against a v3 that a sparse run does not reproduce.
+
+**Change.** Hide the harness's manifest edit from `git status`: skip-worktree when the manifest is tracked, `info/exclude` when it is not. Lift the flag before each forced checkout, which refuses a skip-worktree entry.
+
+**Accept.** A dense run's v3, v4 and v5 arms match a sparse run of the same commit row for row, and a test pins a clean status after configuring and a correct manifest after the next checkout.
+
+**Files.** `scripts/qualify-dense.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`.
+
+**Verify.** `node --test test/qualify-dense.test.mjs`.

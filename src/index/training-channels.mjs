@@ -1,5 +1,5 @@
 import { classifyTask, inferRetrievalIntent, isMetaDocPath, kindPriorFor } from '../brief/kind.mjs';
-import { cmp } from '../util/sort.mjs';
+import { cmp, tierFirst } from '../util/sort.mjs';
 import {
   fieldQueryTokenRoles, fieldQueryTerms, scoreFieldRows,
 } from './bm25f.mjs';
@@ -557,7 +557,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       const phaseFused = fusePhaseChannels(lists);
       const stage1Sorted = phaseFused.ranked
         .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
-        .sort((a, b) => (tierMap.get(a.path) === 1 ? 1 : 2) - (tierMap.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+        .sort(tierFirst((row) => tierMap.get(row.path) === 1));
       const allChannels = {
         entity: [...tier1, ...tier2],
         bm25f: effectiveLexical,
@@ -671,7 +671,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       const v4QppFused = fuseQppChannels(v4Lists);
       const v4Stage1Sorted = v4QppFused.ranked
         .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
-        .sort((a, b) => (tierMap.get(a.path) === 1 ? 1 : 2) - (tierMap.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+        .sort(tierFirst((row) => tierMap.get(row.path) === 1));
       const v4AllChannels = {
         entity: [...tier1, ...tier2],
         bm25f: v4EffectiveLexical,

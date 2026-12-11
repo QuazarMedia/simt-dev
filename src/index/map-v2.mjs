@@ -1,6 +1,6 @@
 import { classifyTask, inferRetrievalIntent, isMetaDocPath, kindPriorFor } from '../brief/kind.mjs';
 import { isTestPath } from '../testing/paths.mjs';
-import { cmp } from '../util/sort.mjs';
+import { cmp, tierFirst } from '../util/sort.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from './bm25f.mjs';
 import {
   formatChannelNatsExplain, fuseCalibratedChannels,
@@ -523,7 +523,7 @@ export async function rankMapV2(root, graph, task, {
       ? { ranked: calibrated.ranked, qpp: null }
       : (qppFusion ? fuseQppChannels(lists) : { ranked: fuseChannels(lists), qpp: null }));
   let sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
-    .sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+    .sort(tierFirst((row) => tier.get(row.path) === 1));
   let docTokensByPath = null;
   let qTerms = null;
   let qTokenList = null;
@@ -571,7 +571,7 @@ export async function rankMapV2(root, graph, task, {
       intent,
       root,
       kindPriorFn: kindPriorFor,
-    }).sort((a, b) => (tier.get(a.path) === 1 ? 1 : 2) - (tier.get(b.path) === 1 ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path));
+    }).sort(tierFirst((row) => tier.get(row.path) === 1));
   }
   const completionResult = leverOn('change-grammar') && loadedGrammar.length > 0
     ? applySetCompletion(

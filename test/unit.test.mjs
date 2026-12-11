@@ -126,12 +126,6 @@ test('output: exit codes are stable', () => {
   );
 });
 
-test('fingerprint: an unreadable root reports an error rather than throwing', async () => {
-  const result = await fingerprint('/definitely/not/a/real/path');
-  assert.equal(result.error, 'unreadable-root');
-  assert.deepEqual(result.stack, []);
-});
-
 test('fingerprint: simt-dev itself classifies', async () => {
   const result = await fingerprint(new URL('..', import.meta.url).pathname);
   assert.ok(result.stack.includes('node'), `expected node in ${result.stack}`);

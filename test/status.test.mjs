@@ -14,12 +14,12 @@ import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { readCheckCache, renderStatusLine } from '../src/status.mjs';
+import { medianMs } from './fixture.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BIN = resolve(HERE, '..', 'bin', 'simt.mjs');
@@ -89,12 +89,10 @@ test('R48: read + render costs well under 50 ms', async (t) => {
   const checked = await runCli(['check', '--root', root], SETUP_ENV());
   assert.notEqual((await readCheckCache(root)), null, `check must leave a cache: ${checked.stderr.slice(0, 300)}`);
 
-  const t0 = performance.now();
-  const record = await readCheckCache(root);
-  const line = renderStatusLine(record, false);
-  const ms = performance.now() - t0;
+  const line = renderStatusLine(await readCheckCache(root), false);
+  const ms = await medianMs(async () => renderStatusLine(await readCheckCache(root), false));
   assert.ok(line.length > 0 && line.length <= 60);
-  assert.ok(ms < 50, `read + render took ${ms.toFixed(1)} ms`);
+  assert.ok(ms < 50, `read + render took a median ${ms.toFixed(1)} ms`);
 });
 
 test('R48: no cache is a miss, not an error', async (t) => {

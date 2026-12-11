@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 
 import { deliverPrompt } from '../src/agenthooks/prompt.mjs';
@@ -13,7 +12,7 @@ import { readRankerSupportBatch } from '../src/index/ranker-guard.mjs';
 import { readFieldedFts, readGraph, reindex } from '../src/index/store.mjs';
 import { explainGovernance, walkReverseImports } from '../src/index/why-graph.mjs';
 import { FINGERPRINT_CACHE_FILE, readCachedFingerprint } from '../src/resolve/fingerprint-cache.mjs';
-import { ensureGit, tempDir } from './fixture.mjs';
+import { ensureGit, medianMs, tempDir } from './fixture.mjs';
 
 test('why-graph reverse 2-hop walk handles 10,000 edges in <= 15 ms without SQLite DB allocation', async () => {
   const root = await tempDir('scale-why-10k-');
@@ -33,16 +32,10 @@ test('why-graph reverse 2-hop walk handles 10,000 edges in <= 15 ms without SQLi
   }
   const ctx = { files, commands: new Set(['status']), roots: ['src'] };
 
-  walkReverseImports(edges, ['src/target.mjs']);
-  const times = [];
-  for (let i = 0; i < 5; i += 1) {
-    const start = performance.now();
+  const median = await medianMs(() => {
     const walked = walkReverseImports(edges, ['src/target.mjs']);
-    times.push(performance.now() - start);
     assert.ok(walked.some(({ path }) => path === 'src/commands/status.mjs'));
-  }
-  times.sort((a, b) => a - b);
-  const median = times[2];
+  });
   assert.ok(median <= 15, `10k-edge walkReverseImports median ${median.toFixed(2)} ms exceeded 15 ms`);
 
   const explained = await explainGovernance(root, ['src/target.mjs'], ctx, { graph: { edges } });
@@ -117,16 +110,11 @@ test('seeded structure rankMapV2 stays fast on 10,000-node in-memory graph', asy
     fieldedRows,
     nativeLexical: false,
   };
-  await rankMapV2('.', graph, 'target token rotation');
-  const times = [];
-  for (let i = 0; i < 5; i += 1) {
-    const start = performance.now();
+  const median = await medianMs(async () => {
     const res = await rankMapV2('.', graph, 'target token rotation');
-    times.push(performance.now() - start);
     assert.equal(res.ranked[0].path, 'src/pkg-0/mod-0.mjs');
-  }
-  times.sort((a, b) => a - b);
-  assert.ok(times[2] <= 80, `10k-node rankMapV2 median ${times[2].toFixed(2)} ms exceeded 80 ms`);
+  });
+  assert.ok(median <= 80, `10k-node rankMapV2 median ${median.toFixed(2)} ms exceeded 80 ms`);
 });
 
 test('X16(a): fingerprint cache invalidates on package.json, simt.json, and dirty worktree edits', async () => {

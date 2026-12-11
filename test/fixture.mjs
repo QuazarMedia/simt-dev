@@ -428,6 +428,25 @@ export async function simt(args, { env = {}, cwd, maxBuffer = 16 << 20, timeout,
   }
 }
 
+/**
+ * The median wall time of `fn` over five warm runs, in milliseconds.
+ *
+ * A ceiling asserted on one cold call measures the JIT and the neighbouring process as much
+ * as the code: one garbage collection, or a gate running beside other work, fails it. A
+ * warm-up call and the median of five keep a real regression visible - the median moves
+ * with it - while no single slow sample decides the verdict (ADR-255).
+ */
+export async function medianMs(fn, samples = 5) {
+  await fn();
+  const times = [];
+  for (let i = 0; i < samples; i += 1) {
+    const start = performance.now();
+    await fn();
+    times.push(performance.now() - start);
+  }
+  return times.sort((a, b) => a - b)[Math.floor(samples / 2)];
+}
+
 const TEMP_DIRS = [];
 
 // One cleanup owner, at process exit. A directory made by `tempDir` is removed whether the

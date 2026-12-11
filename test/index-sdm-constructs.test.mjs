@@ -10,7 +10,7 @@ import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import { extractCodeConstructs, isMeaningfulLiteral, rerankWithSdm } from '../src/index/sdm.mjs';
 import { buildFieldedFtsBodies, reindex, searchFtsBm25F } from '../src/index/store.mjs';
-import { ensureGit, tempDir } from './fixture.mjs';
+import { ensureGit, medianMs, tempDir } from './fixture.mjs';
 
 test('BM25F_B calibrates invocations and string_literals and literal filter drops paths and URLs', () => {
   assert.equal(BM25F_B.invocations, 0.45);
@@ -57,7 +57,7 @@ test('string_literals and invocations rank pasted error messages and callers #1 
   assert.ok(ev?.channels.bm25f?.sdm?.orderedHits > 0);
 });
 
-test('rerankWithSdm prefers ordered adjacent bigrams over out-of-order bag-of-words within 2ms', () => {
+test('rerankWithSdm prefers ordered adjacent bigrams over out-of-order bag-of-words within 10 ms', async () => {
   const rows = [
     ...buildFieldedFtsBodies('src/unordered.mjs', [], '// exhausted pool after connection to database failed.\nexport const a = 1;\n'),
     ...buildFieldedFtsBodies('src/ordered.mjs', [], '// database connection pool exhausted under burst load.\nexport const b = 2;\n'),
@@ -66,12 +66,11 @@ test('rerankWithSdm prefers ordered adjacent bigrams over out-of-order bag-of-wo
     { path: 'src/unordered.mjs', kind: 'code', score: 10 },
     { path: 'src/ordered.mjs', kind: 'code', score: 10 },
   ];
-  const started = performance.now();
   const reranked = rerankWithSdm(tieInput, rows, 'database connection pool exhausted');
-  const elapsed = performance.now() - started;
+  const elapsed = await medianMs(() => rerankWithSdm(tieInput, rows, 'database connection pool exhausted'));
   assert.equal(reranked[0].path, 'src/ordered.mjs');
   assert.ok(reranked[0].score > reranked[1].score);
-  assert.ok(elapsed < 10);
+  assert.ok(elapsed < 10, `the SDM rerank took a median ${elapsed.toFixed(2)} ms`);
 });
 
 test('legacy 6-column fts table degrades smoothly on read-only searchFtsBm25F', async () => {

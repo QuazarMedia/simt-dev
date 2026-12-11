@@ -7,9 +7,9 @@ import { assembleBrief } from '../src/brief/assemble.mjs';
 import { buildCompactPacket, compactFileLine } from '../src/brief/render.mjs';
 import { packSubmodular } from '../src/brief/submodular.mjs';
 import { reindex } from '../src/index/store.mjs';
-import { ensureGit, tempDir } from './fixture.mjs';
+import { ensureGit, medianMs, tempDir } from './fixture.mjs';
 
-test('Nash Social Welfare packer covers all subtasks fairly, breaks ties deterministically, and runs under 5ms', () => {
+test('Nash Social Welfare packer covers all subtasks fairly, breaks ties deterministically, and packs in under 15 ms', async () => {
   const items = [{ id: 'task', section: 'TASK', text: 'Eight subtask run', priority: 'hard' }];
   for (let s = 1; s <= 8; s += 1) {
     items.push({ id: `file:${s}:1`, section: 'FILES', text: `src/mod${s}.mjs handler${s}`, bytes: 80, relevance: [{ subtask: s, score: 1 }] });
@@ -19,13 +19,12 @@ test('Nash Social Welfare packer covers all subtasks fairly, breaks ties determi
     items.push({ id: `file:1:${extra}`, section: 'FILES', text: `src/extra${extra}.mjs`, bytes: 80, relevance: [{ subtask: 1, score: 0.95 }] });
   }
 
-  const started = performance.now();
   const packed = packSubmodular(items, { budget: 1024, algorithm: 'nash' });
-  const elapsed = performance.now() - started;
+  const elapsed = await medianMs(() => packSubmodular(items, { budget: 1024, algorithm: 'nash' }));
 
   assert.equal(packed.method, 'nash');
   assert.ok(packed.bytes <= 1024);
-  assert.ok(elapsed < 15);
+  assert.ok(elapsed < 15, `nash packing took a median ${elapsed.toFixed(2)} ms`);
   const covered = new Set();
   for (const id of packed.kept) {
     const match = id.match(/^(?:file|test):(\d+):/);

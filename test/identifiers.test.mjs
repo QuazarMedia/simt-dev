@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 
 import { foldIdentifierText, tokenizeIdentifiers } from '../src/text/identifiers.mjs';
+import { medianMs } from './fixture.mjs';
 
 const tokens = (value) => tokenizeIdentifiers(value).map(({ token }) => token);
 
@@ -44,17 +44,10 @@ test('keeps exact tokens while emitting conservative plural variants symmetrical
 });
 
 // The floor sizes to the slowest qualifying host, not the authoring machine (ADR-255).
-test('tokenizes representative source at least 3 MB/s on a warm process', (t) => {
+test('tokenizes representative source at least 3 MB/s on a warm process', async (t) => {
   const input = 'export function readSqliteBatch(refresh_token, HTMLParser) { return cachePolicies.utf8; }\n'.repeat(2_048);
-  tokenizeIdentifiers(input);
-  const elapsed = Array.from({ length: 5 }, () => {
-    const start = performance.now();
-    const result = tokenizeIdentifiers(input);
-    const duration = performance.now() - start;
-    assert.equal(result.length, 18 * 2_048);
-    return duration;
-  }).sort((a, b) => a - b);
-  const rate = Buffer.byteLength(input) / elapsed[2] / 1000;
+  const median = await medianMs(() => assert.equal(tokenizeIdentifiers(input).length, 18 * 2_048));
+  const rate = Buffer.byteLength(input) / median / 1000;
   t.diagnostic(`${rate.toFixed(1)} MB/s median throughput`);
   assert.ok(rate >= 3, `expected 3 MB/s, measured ${rate.toFixed(1)} MB/s`);
 });

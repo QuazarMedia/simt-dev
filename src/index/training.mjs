@@ -248,6 +248,8 @@ function buildExampleFromEval(commit, view, query, ev, staticCtx, root, poolLimi
     v3Order: stage1Order,
     stage1Order,
     channelQpp,
+    // The lists serving fuses, so family weights are judged on the order that is served.
+    ...(ev.mode === 'v5' ? { lists: ev.lists } : {}),
     candidates,
   };
 }

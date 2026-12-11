@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 
-import { RANKER_ADOPTION_KEY, fitChannelCalibration } from '../src/index/calibrate.mjs';
+import { RANKER_ADOPTION_KEY, RANKER_V5_ADOPTION_KEY, fitChannelCalibration } from '../src/index/calibrate.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
@@ -27,7 +27,10 @@ import {
   scoreResLambdaCandidate,
   tuneFamilyWeights,
 } from '../src/index/ranker.mjs';
-import { pairedBootstrapLower95 } from '../src/index/ranker-guard.mjs';
+import { fusePhaseChannels } from '../src/index/phase-fusion.mjs';
+import {
+  FAMILY_WEIGHTS_V5_KEY, FILE_RECENCY_KEY, pairedBootstrapLower95, readRankerSupportBatch,
+} from '../src/index/ranker-guard.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
 import { createRng } from '../src/measure/stats.mjs';
@@ -502,4 +505,138 @@ test('RV08 fitMonotoneGam ignores injected positives stage-1 never retrieved and
   assert.equal(noisy.reachability.unreachablePositives, 27);
   assert.equal(noisy.reachability.positives, 111);
   assert.equal(noisy.reachability.recallCeiling, 0.7568);
+});
+
+/** Serving-shaped examples whose gold is independent of every channel: no weighting can help. */
+function makeFamilyNoiseSeries(seed, count = 40) {
+  const rng = createRng(seed);
+  const paths = Array.from({ length: 8 }, (_, c) => `src/m${c}.mjs`);
+  return Array.from({ length: count }, (_, i) => {
+    const gold = paths[Math.floor(rng() * paths.length)];
+    const lists = ['bm25f', 'commit_walk', 'code_lsa', 'directional'].map((id) => {
+      const order = paths.map((path) => ({ path, key: rng() })).sort((a, b) => a.key - b.key)
+        .slice(0, 3 + Math.floor(rng() * 5));
+      return { id, weight: 1, items: order.map(({ path }, k) => ({ path, score: 10 - k + rng() })) };
+    });
+    return {
+      sha: `fam-noise-${seed}-${i}`,
+      fold: i < count / 2 ? 'train' : 'holdout',
+      positives: [gold],
+      lists,
+      stage1Order: fusePhaseChannels(lists).ranked.map((row) => row.path),
+      candidates: paths.map((path) => ({
+        path,
+        label: path === gold ? 1 : 0,
+        channels: Object.fromEntries(lists.flatMap(({ id, items }) => {
+          const k = items.findIndex((item) => item.path === path);
+          return k < 0 ? [] : [[id, { rank: k + 1, score: items[k].score }]];
+        })),
+      })),
+    };
+  });
+}
+
+test('RV11 family weights chosen on pure noise are adopted at or below the guard nominal rate', () => {
+  const series = 40;
+  let adopted = 0;
+  for (let seed = 1; seed <= series; seed += 1) {
+    if (tuneFamilyWeights(makeFamilyNoiseSeries(seed)).adopted) adopted += 1;
+  }
+  assert.ok(adopted / series <= 0.05, `${adopted}/${series} noise series adopted family weights`);
+});
+
+test('RV11 a confirmed selection records the statistics that confirmed it', () => {
+  const tuned = tuneFamilyWeights(Array.from({ length: 60 }, (_, i) => ({
+    sha: `rv11-${i}`,
+    fold: i < 30 ? 'train' : 'holdout',
+    positives: ['src/hist-gold.mjs'],
+    lists: [
+      { id: 'bm25f', weight: 1, items: [{ path: 'src/lex-trap.mjs', score: 9 }, { path: 'src/other.mjs', score: 2 }, { path: 'src/hist-gold.mjs', score: 1 }] },
+      { id: 'commit_walk', weight: 1, items: [{ path: 'src/hist-gold.mjs', score: 9 }, { path: 'src/lex-trap.mjs', score: 0.1 }] },
+    ],
+    candidates: [
+      { path: 'src/lex-trap.mjs', label: 0, channels: { bm25f: { rank: 1, score: 9 }, commit_walk: { rank: 2, score: 0.1 } } },
+      { path: 'src/hist-gold.mjs', label: 1, channels: { bm25f: { rank: 3, score: 1 }, commit_walk: { rank: 1, score: 9 } } },
+      { path: 'src/other.mjs', label: 0, channels: { bm25f: { rank: 2, score: 2 } } },
+    ],
+  })));
+  assert.equal(tuned.adopted, 1);
+  assert.equal(tuned.reason, 'adopted');
+  assert.ok(tuned.innerMeanMrr > 0);
+  assert.ok(tuned.deltaMrrLower95 > 0 || tuned.deltaR10Lower95 > 0);
+  assert.equal(tuned.holdoutCount, 30);
+  assert.ok(tuned.severeDropRate <= 0.015);
+});
+
+async function learningStateRoot(prefix, entries) {
+  const root = await tempDir(prefix);
+  await mkdir(join(root, 'src'), { recursive: true });
+  await writeFile(join(root, 'src', 'auth.mjs'), 'export function verifySession(tok) { return Boolean(tok); }\n');
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    db.exec(LEARNING_STATE_DDL);
+    for (const [key, value] of entries) writeLearningState(db, key, value);
+  } finally {
+    db.close();
+  }
+  return root;
+}
+
+test('RV11 family weights are served only with a recorded adoption', async () => {
+  const weights = { F_lex: 0.8, F_hist: 1.6, F_sem: 0.8, F_graph: 0.8 };
+  const base = [
+    // An older build stored the weights inside the ranker adoption; they carry no recorded confirmation.
+    [RANKER_V5_ADOPTION_KEY, { adopted: 1, eta: 0.5, familyWeights: weights }],
+  ];
+  const unconfirmed = await learningStateRoot('rv11-unconfirmed-', [
+    ...base, [FAMILY_WEIGHTS_V5_KEY, { adopted: 0, familyWeights: DEFAULT_FAMILY_WEIGHTS, reason: 'no-significant-gain' }],
+  ]);
+  const legacy = await learningStateRoot('rv11-legacy-', base);
+  const confirmed = await learningStateRoot('rv11-confirmed-', [
+    ...base, [FAMILY_WEIGHTS_V5_KEY, { adopted: 1, familyWeights: weights, deltaMrrLower95: 0.04, reason: 'adopted' }],
+  ]);
+  assert.equal((await readRankerSupportBatch(unconfirmed, { needRanker: true, mode: 'v5' })).ranker.familyWeights, null);
+  assert.equal((await readRankerSupportBatch(legacy, { needRanker: true, mode: 'v5' })).ranker.familyWeights, null);
+  const served = (await readRankerSupportBatch(confirmed, { needRanker: true, mode: 'v5' })).ranker;
+  assert.deepEqual(served.familyWeights, weights);
+  assert.equal(served.familyAdoption.deltaMrrLower95, 0.04);
+});
+
+test('RV11 a v5 query with no adopted ranker parses no file recency, and an adopted one parses it once per head', async () => {
+  const marker = '__rv11_recency_marker__';
+  const recency = { 'src/auth.mjs': [0.5, 3], [marker]: [1, 1] };
+  const entries = (adopted) => [
+    ['training_meta', { head: 'head-1' }],
+    [FILE_RECENCY_KEY, recency],
+    [RANKER_V5_ADOPTION_KEY, { adopted, eta: 1 }],
+    ['ranker_v5', { tables: {} }],
+  ];
+  const parses = async (fn) => {
+    const parse = JSON.parse;
+    let count = 0;
+    JSON.parse = (text, ...rest) => {
+      if (typeof text === 'string' && text.includes(marker)) count += 1;
+      return parse(text, ...rest);
+    };
+    try {
+      await fn();
+    } finally {
+      JSON.parse = parse;
+    }
+    return count;
+  };
+
+  const idle = await learningStateRoot('rv11-idle-', entries(0));
+  let batch;
+  assert.equal(await parses(async () => { batch = await readRankerSupportBatch(idle, { needRanker: true, mode: 'v5' }); }), 0);
+  assert.equal(batch.ranker.adopted, false);
+  assert.equal(batch.ranker.recencyMap.size, 0);
+
+  const live = await learningStateRoot('rv11-live-', entries(1));
+  assert.equal(await parses(async () => { batch = await readRankerSupportBatch(live, { needRanker: true, mode: 'v5' }); }), 1);
+  assert.equal(batch.ranker.recencyMap.get('src/auth.mjs'), 0.5);
+  assert.equal(await parses(async () => { batch = await readRankerSupportBatch(live, { needRanker: true, mode: 'v5' }); }), 0);
+  assert.equal(batch.ranker.recencyMap.get('src/auth.mjs'), 0.5);
 });

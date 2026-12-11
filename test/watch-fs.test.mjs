@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,12 +14,12 @@ async function tempDir() {
   return dir;
 }
 
-function waitUntil(predicate, timeoutMs = 4000) {
+function waitUntil(predicate, what = 'watcher batch', timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
     const start = Date.now();
     const tick = () => {
       if (predicate()) return resolve();
-      if (Date.now() - start > timeoutMs) return reject(new Error('Timed out waiting for watcher batch'));
+      if (Date.now() - start > timeoutMs) return reject(new Error(`Timed out waiting for ${what}`));
       setTimeout(tick, 20);
     };
     tick();
@@ -75,10 +75,31 @@ test('GH14: coalesces a burst of 20 rapid writes into one sorted batch and skips
   }
 });
 
-test('GH14: per-dir mode watches newly created nested directories and tracks deletions', async () => {
+// Per-dir mode is the Linux engine, forced here on every platform. On macOS a non-recursive
+// fs.watch rides one FSEvents stream per process, rebuilt whenever a watch is added or closed,
+// and an event that lands while it is rebuilt is dropped: plain fs.watch on a root and then on
+// src/ misses a mkdir that follows at once in 3 runs of 30, and this test lost the new directory
+// in about half its runs on a loaded machine. So every step below waits for a watch to prove
+// it is live before the change it must see, and a nested tree arrives whole, by rename, so
+// the attach-time scan finds its file whether or not the platform reports it afterwards. It
+// leaves by rename too: `rm -r` fires an event per entry, the first one closes the watch on
+// deep/, and the rebuild that close causes swallowed src/'s event for nested/ in 2 runs of 35.
+async function touchUntilSeen(batches, root, rel, timeoutMs = 10000) {
+  const start = Date.now();
+  while (!batches.some((b) => b.changed.includes(rel))) {
+    if (Date.now() - start > timeoutMs) throw new Error(`the watcher never reported ${rel}`);
+    await writeFile(join(root, rel), `export const t = ${Date.now()};\n`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+test('GH14: per-dir mode attaches a nested directory that appears, reports its files, and prunes it when it goes', async () => {
   const root = await tempDir();
+  const stage = await tempDir();
   await mkdir(join(root, 'src'), { recursive: true });
   await writeFile(join(root, 'src', 'keep.mjs'), 'export const k = 1;\n');
+  await mkdir(join(stage, 'nested', 'deep'), { recursive: true });
+  await writeFile(join(stage, 'nested', 'deep', 'leaf.mjs'), 'export const leaf = 1;\n');
 
   const batches = [];
   const watcher = createWatcher({
@@ -90,12 +111,25 @@ test('GH14: per-dir mode watches newly created nested directories and tracks del
   await watcher.start();
   assert.equal(watcher.mode, 'per-dir');
   try {
-    await mkdir(join(root, 'src', 'nested', 'deep'), { recursive: true });
-    await writeFile(join(root, 'src', 'nested', 'deep', 'leaf.mjs'), 'export const leaf = 1;\n');
-    await waitUntil(() => batches.some((b) => b.changed.includes('src/nested/deep/leaf.mjs')));
+    assert.equal(watcher.watchedDirs, 2, 'the root and src/ are watched from the start');
+    await touchUntilSeen(batches, root, 'src/ready.mjs');
+
+    await rename(join(stage, 'nested'), join(root, 'src', 'nested'));
+    await waitUntil(
+      () => batches.some((b) => b.changed.includes('src/nested/deep/leaf.mjs')),
+      'the attach-time scan to report src/nested/deep/leaf.mjs',
+    );
+    assert.equal(watcher.watchedDirs, 4, 'src/nested and src/nested/deep are attached');
+    await touchUntilSeen(batches, root, 'src/nested/deep/later.mjs');
 
     await rm(join(root, 'src', 'keep.mjs'));
-    await waitUntil(() => batches.some((b) => b.deleted.includes('src/keep.mjs')));
+    await waitUntil(() => batches.some((b) => b.deleted.includes('src/keep.mjs')), 'src/keep.mjs to be deleted');
+
+    await rename(join(root, 'src', 'nested'), join(stage, 'gone'));
+    await waitUntil(
+      () => batches.some((b) => b.deleted.includes('src/nested')) && watcher.watchedDirs === 2,
+      'src/nested to be deleted and both of its watches pruned',
+    );
   } finally {
     watcher.close();
   }

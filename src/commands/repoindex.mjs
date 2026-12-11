@@ -110,17 +110,19 @@ export async function indexCommand(args, flags) {
   // with a footnote. ADR-292 ruling 2 says the state carries the reason, so the reason
   // and the remedy travel to text, JSON and the exit code alike.
   const embedFailure =
-    result.embedState === 'unavailable'
-      ? {
-        error: `--embed asked for the builtin model but it did not load (${result.embedError ?? 'unknown error'})`,
-        remedy: `${embedRemedy(result.embedCause)}, then rerun: ${CLI} index --embed`,
-      }
-      : result.embedState === 'failed'
+    flags.embed !== true
+      ? null
+      : result.embedState === 'unavailable'
         ? {
-          error: `--embed failed (${result.embedError ?? 'no reason given'})`,
-          remedy: `run: ${CLI} local doctor to probe the endpoint, then rerun: ${CLI} index --embed`,
+          error: `--embed asked for the builtin model but it did not load (${result.embedError ?? 'unknown error'})`,
+          remedy: `${embedRemedy(result.embedCause)}, then rerun: ${CLI} index --embed`,
         }
-        : null;
+        : result.embedState === 'failed'
+          ? {
+            error: `--embed failed (${result.embedError ?? 'no reason given'})`,
+            remedy: `run: ${CLI} local doctor to probe the endpoint, then rerun: ${CLI} index --embed`,
+          }
+          : null;
   if (isJson(flags)) {
     if (embedFailure) {
       emitJson({ ...payload, ok: false, ...embedFailure, exitCode: EXIT.FAIL });
@@ -136,8 +138,14 @@ export async function indexCommand(args, flags) {
     `skipped  ${result.skipped ?? 0}`,
     `symbols  ${result.symbols}`,
     `edges    ${result.edges}`,
+    ...(result.embedCoverage
+      ? [`vectors  ${result.embedCoverage.vectors}/${result.embedCoverage.files} files (${Math.round(result.embedCoverage.ratio * 100)}%)`]
+      : []),
     `ms       ${result.ms}`,
   ];
+  if (flags.embed !== true && (result.embedState === 'failed' || result.embedState === 'unavailable')) {
+    lines.push(`note     changed files were not re-embedded (${result.embedError ?? 'unknown error'}); rerun: ${CLI} index --embed`);
+  }
   if (result.parsers === 'missing') lines.push('note     index.parsers did not load, so the built-in extractors ran');
   if (result.parsers === 'refused') {
     // The state covers a missing entry and a malformed block alike; naming only the

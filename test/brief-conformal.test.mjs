@@ -273,3 +273,16 @@ it('requires independent calibration and coverage evidence for new conformal sta
     db.close();
   }
 });
+
+describe('RV33 conformal fallback reads the anchor a row carries', () => {
+  it('prefers tier1Anchor over resolver', () => {
+    const state = { alpha: 0.1, tau: 0.5, cord: { weights: [0, 0, 0, 0, 3, 0, 0], alphaT: 1 } };
+    const rows = (extra) => [
+      { path: 'a', rank: 2, resolver: 1, ...extra },
+      { path: 'b', rank: 1, resolver: 0 },
+    ];
+    const anchored = conformalPredictionSet(rows({ tier1Anchor: true }), state);
+    const unanchored = conformalPredictionSet(rows({ tier1Anchor: false }), state);
+    assert.ok(anchored.topProbability > unanchored.topProbability, 'a row that is resolver-matched but not tier 1 is not anchored');
+  });
+});

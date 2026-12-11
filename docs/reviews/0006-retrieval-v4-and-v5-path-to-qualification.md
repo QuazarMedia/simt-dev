@@ -52,7 +52,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | Complete | 3f90ae3ad8a10a506c206ced947422a9dadb20de |
 | RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Complete | 6872945b52a23ed5130ad88f53f99d990233c9e6 |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
-| RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
+| RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | In progress | — |
 | RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Complete | b8ab41a6b6f83a1c5c93791cfbee70490f66d3f1 |
 | RV07 | Draw every adoption bootstrap from the shared generator | P0 | learning | S | `src/index/ranker-guard.mjs`, `src/measure/stats.mjs` | — | Complete | 79c053981709b1e42632006f3b77b06d5563d254 |
 | RV08 | Fit learned curves and the ranker only on reachable candidates | P0 | learning | M | `src/index/ranker.mjs`, `src/index/calibrate.mjs`, `src/index/training.mjs` | — | Complete | 2642a444b344d6e85ba2c48b9ca5269cf093f1c4 |
@@ -67,7 +67,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
 | RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Complete | 301aa6b4031c678f4e62e7feec9e63e40c71bba5 |
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Complete | d3fe783ea9081a24728384be743d7c0154fb7169 |
-| RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Queued | — |
+| RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | In progress | — |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
 | RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Complete | 0d1105937c670a93c636925f34cc226ae616a1aa |
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
@@ -83,7 +83,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Complete | 14a7f8fab8bc4ae2376ede4b85d23e5638df8a8b |
 | RV34 | Build bases incrementally and bound the cache | P1 | qualification | M | `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs` | RV06 | Complete | 2ff90d8a9de800f0b8a700e628070cbaacf32d29 |
 | RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs` | RV33 | Queued | — |
-| RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | In progress | — |
+| RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Complete | 99c455abb5ff5b76dc441636e2fdc8fc6aae9fb9 |
 
 Lanes own disjoint files, so two lanes can run at once.
 

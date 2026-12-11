@@ -132,3 +132,15 @@ test('an adopted calibration blends a family-pooled baseline when given the fami
   const pooled = fuseCalibratedChannels(lists, model, { adopted: true, families: CHANNEL_FAMILIES });
   assert.equal(pooled.ranked[0].path, 'src/leader.mjs');
 });
+
+test('family pooling reports every channel share damped as pooled, adding up to the rank', () => {
+  const pooled = fuseQppChannels([leaderList, ...historyLists()], { families: CHANNEL_FAMILIES });
+  for (const { path, rank } of pooled.ranked) {
+    const total = Object.values(pooled.contribs.get(path)).reduce((sum, v) => sum + v, 0);
+    assert.ok(Math.abs(total - rank) < 1e-5, `${path}: ${total} vs ${rank}`);
+  }
+  // Three equal history lists rank the distractor first: the first keeps its share, the rest are halved.
+  const shares = pooled.contribs.get('src/distractor.mjs');
+  assert.ok(Math.abs(shares.commit_ir - 2 * shares.commit_walk) < 1e-5);
+  assert.equal(shares.commit_walk, shares.translation);
+});

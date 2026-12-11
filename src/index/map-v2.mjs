@@ -17,7 +17,7 @@ import { searchHyperWalk } from './hyper-walk.mjs';
 import { searchCodeLsa } from './code-lsa.mjs';
 import { computeTop1Margin, runCcaeExpansion } from './ccae.mjs';
 import {
-  explainRanks, hasExactAnchor, lexicalNqc, matchedFields, selectiveExpansionWeights,
+  explainRanks, fusedContributions, hasExactAnchor, lexicalNqc, matchedFields, selectiveExpansionWeights,
 } from './explain.mjs';
 import { computeHitsScores } from './hits.mjs';
 import { rankByFileGraph } from './map.mjs';
@@ -685,11 +685,15 @@ export async function rankMapV2(root, graph, task, {
       }),
     });
   }
+  const fused = explain
+    ? fusedContributions(ranked, { phaseContribs: fusion.phaseContribs ?? null, calibrated, qppContribs: fusion.contribs ?? null })
+    : null;
   return {
     ranked,
     matched: matched.size,
     ...(stage1Count !== null ? { stage1Count } : {}),
     evidence,
+    ...(fused ? { fused } : {}),
     ...(fusion.qpp ? { qpp: fusion.qpp } : {}),
     feedback: {
       reason: effectiveFeedback.reason,

@@ -67,7 +67,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
 | RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Complete | 301aa6b4031c678f4e62e7feec9e63e40c71bba5 |
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Complete | d3fe783ea9081a24728384be743d7c0154fb7169 |
-| RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | In progress | — |
+| RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Complete | 7908147642b745e5a5e14863785389ea3405501e |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
 | RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Complete | 0d1105937c670a93c636925f34cc226ae616a1aa |
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |

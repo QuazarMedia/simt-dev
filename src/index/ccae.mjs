@@ -462,7 +462,7 @@ export async function runCcaeExpansion(root, task, {
     const { results, error } = await readSqliteBatch(root, [[
       `select s.path as ref, f.path_tokens, f.symbol_names, f.qual_names, f.signatures, f.headings, f.body, f.invocations, f.string_literals
        from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id
-       where fts match ? and s.kind = 'blob' limit 120`,
+       where fts match ? and s.kind = 'blob' order by bm25(fts), s.path limit 120`,
       [ftsMatch],
     ]], { legacySql: null });
     candidateRows = (!error && Array.isArray(results?.[0])) ? results[0] : [];

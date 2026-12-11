@@ -10,6 +10,7 @@ import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { computeQueryTermWeights, resolveQueryTermWeights, translationEntropyByTerm } from '../src/index/query-terms.mjs';
 import { rerankWithSdm } from '../src/index/sdm.mjs';
 import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
+import { reverseFtsRowOrder } from './fts-rowid-order.mjs';
 import { ensureGit, tempDir } from './fixture.mjs';
 
 test('computeQueryTermWeights ranks domain concepts, scope terms, and identifiers above boilerplate verbs', () => {
@@ -216,4 +217,43 @@ test('resolveQueryTermWeights protects check/init path stems on short queries wh
   const res = await resolveQueryTermWeights(root, 'fix check init', { csrView: loaded.csrView });
   assert.ok(res.weights.get('check') >= 0.85, `expected check >= 0.85, got ${res.weights.get('check')}`);
   assert.ok(res.weights.get('init') >= 0.85, `expected init >= 0.85, got ${res.weights.get('init')}`);
+});
+
+async function stageTiedCorpus(files) {
+  const root = await tempDir('index-query-terms-ties-');
+  for (const [rel, body] of Object.entries(files)) {
+    await mkdir(join(root, rel, '..'), { recursive: true });
+    await writeFile(join(root, rel), body);
+  }
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  return root;
+}
+
+test('resolveQueryTermWeights ignores rowid order when the verbose FTS probe has more ties than its limit', async () => {
+  const files = {};
+  for (let i = 0; i < 200; i += 1) {
+    const dir = i < 150 ? 'aaa' : 'bbb';
+    files[`${dir}/n${String(i).padStart(3, '0')}.mjs`] = '// please review verify properly retryjitterwindow handles errors\nexport const x = 1;\n';
+  }
+  const task = 'please review verify properly whether retryjitterwindow handles errors';
+  const root = await stageTiedCorpus(files);
+  const before = await resolveQueryTermWeights(root, task, {});
+  reverseFtsRowOrder(root);
+  const after = await resolveQueryTermWeights(root, task, {});
+  assert.deepEqual(after, before);
+});
+
+test('resolveQueryTermWeights ignores rowid order when the short-query stem probe has more ties than its limit', async () => {
+  const files = {};
+  for (let i = 0; i < 70; i += 1) {
+    files[`src/p${String(i).padStart(3, '0')}.mjs`] = '// check check\nexport const a = 1;\n';
+  }
+  files['src/check.mjs'] = '// other other\nexport const a = 1;\n';
+  const root = await stageTiedCorpus(files);
+  const stats = { N: 1000, df: [900, 900, 900] };
+  const before = await resolveQueryTermWeights(root, 'fix check init', { stats });
+  reverseFtsRowOrder(root);
+  const after = await resolveQueryTermWeights(root, 'fix check init', { stats });
+  assert.deepEqual(after, before);
 });

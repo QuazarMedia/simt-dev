@@ -342,7 +342,7 @@ export async function resolveQueryTermWeights(root, task, {
       queries.push([
         `select s.path as path, f.path_tokens as pathTokens, f.symbol_names as symbolNames, f.body as body
          from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id
-         where fts match ? order by bm25(fts) limit 160`,
+         where fts match ? order by bm25(fts), s.path limit 160`,
         [ftsMatch],
       ]);
     } else if (!pathStemVocab) {
@@ -353,7 +353,7 @@ export async function resolveQueryTermWeights(root, task, {
       queries.push([
         `select f.path_tokens as pathTokens
          from fts f
-         where fts match ? order by bm25(fts) limit 60`,
+         where fts match ? order by bm25(fts), f.path_tokens limit 60`,
         [ftsMatch],
       ]);
     }

@@ -78,6 +78,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
+| RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -788,3 +789,22 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 **Files.** `src/index/ranker.mjs`, `src/index/training-channels.mjs`.
 
 **Verify.** `node --test test/index-ranker.test.mjs test/index-training.test.mjs test/retrieval-v4-regressions.test.mjs`.
+
+### RV31 — Finish train and serve parity for the learned channels
+
+**Observed.** RV12 added a parity test that scores one commit through training and through serving and compares every list. It made v5 run serving's feedback path, derived `directLexMatch` as serving does, numbered tier-2 entities from 1, attached the serving lists to v4 examples, and pooled v4's history families as serving does after RV15. These items from RV12 are still open:
+
+- **The embedding channel is never trained.** Training examples carry no embedding channel, so serving still uses bucket 1 of `fallbackDenseCurve`.
+- **Concept-map expansion is absent from training.** The concept table is built from the whole history, so using it as it stands would leak the target commit.
+- **`history_terms` is stripped in training.** Making it causal needs a per-commit history-terms build.
+- **CORD and conformal fit on different inputs.** The differences are the blended rank against `baseScore`, conformal's `tier1Anchor` and bm25f set to 0, a pool of 120 against 200, and served probabilities that are never validated.
+- **The guards judge other lists than serving.** The calibration guard compares unpooled baselines. The v5 guard's `listsFromExample` ignores `ex.lists`.
+- **The parity test is looser than equality.** It compares `commit_ir` by order only, `translation` and `commit_walk` scores within 3%, and `baseScore` within 0.002, because persisted statistics differ from training's.
+
+**Change.** Close each item above, or record why it cannot close without leaking the target commit. Tighten each parity tolerance to equality, or name the statistic that keeps it apart.
+
+**Accept.** The parity test compares every channel the served fusion reads, embedding included. Its tolerances are equality, or each one names the statistic behind it.
+
+**Files.** `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs`.
+
+**Verify.** `node --test test/index-training-parity.test.mjs test/index-calibrate.test.mjs test/brief-conformal.test.mjs`.

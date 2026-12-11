@@ -39,6 +39,9 @@ import {
 } from '../packages/bench/src/retrieval-ablation.mjs';
 import { DEFAULT_EMBED_MODEL, configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder } from './qualify-dense.mjs';
 import { buildQualificationIndex, preindexBaseShas, saveQualificationIndex } from './qualify-index.mjs';
+import {
+  ADOPTION_KEY, buildReceipt, mergeWorkerObservations, readBaseAdoption, receiptArmFeatures, writeReceipt,
+} from './qualify-receipt.mjs';
 import { hookEvaluation, scaleEvaluation } from './qualify-scale.mjs';
 
 const fixtureCommit = ['-c', 'gc.auto=0', '-c', 'commit.gpgsign=false', '-c', 'user.name=Retrieval Qualification',
@@ -236,18 +239,14 @@ async function parallelShardEvaluation({
     }));
     const failed = settled.find((r) => r.status === 'rejected');
     if (failed) throw failed.reason;
-    const mergedObs = {};
-    for (let idx = 0; idx < activeBuckets.length; idx += 1) {
-      const part = JSON.parse(await readFile(join(workerDirs[idx], 'observations.json'), 'utf8'));
-      for (const [arm, byTask] of Object.entries(part)) {
-        mergedObs[arm] ??= {};
-        Object.assign(mergedObs[arm], byTask);
-      }
-    }
-    return replayRetrievalAblation(
-      { tasks: corpus.tasks, gold: corpus.gold, files: corpus.fixture.files, observations: mergedObs },
+    const merged = mergeWorkerObservations(await Promise.all(workerDirs.map(
+      async (dir) => JSON.parse(await readFile(join(dir, 'observations.json'), 'utf8')),
+    )));
+    const report = await replayRetrievalAblation(
+      { tasks: corpus.tasks, gold: corpus.gold, files: corpus.fixture.files, observations: merged.observations },
       { selected, suite: suite === 'v5' ? 'v5' : 'v4', baselineArm: 'full-v3' },
     );
+    return { report, evidence: merged };
   } finally {
     await Promise.all([
       ...(hasFixture ? [rm(fixtureTemplate, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {})] : []),
@@ -313,7 +312,8 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   const reusable = new Map();
   const cachedBases = new Set(preindexedBases);
   const cachedBaseMeta = new Map();
-  const collectedObs = observationsOut ? {} : null;
+  const collectedObs = observationsOut || isV4Suite ? {} : null;
+  const collectedAdoption = collectedObs ? {} : null;
   const report = await runRetrievalAblation({
     tasks: corpus.tasks,
     gold: corpus.gold,
@@ -332,9 +332,9 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
     },
   });
   if (observationsOut) {
-    await writeFile(observationsOut, JSON.stringify(collectedObs));
+    await writeFile(observationsOut, JSON.stringify({ ...collectedObs, [ADOPTION_KEY]: collectedAdoption }));
   }
-  return report;
+  return { report, evidence: isV4Suite ? { observations: collectedObs, adoption: collectedAdoption } : null };
 
   function graphFor(root, embed) {
     if (!graphs.has(embed)) {
@@ -422,6 +422,10 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
             ]);
             meta = { calibration, ranker, grammarRows };
             cachedBaseMeta.set(cacheKey, meta);
+            if (collectedAdoption) {
+              const adoption = await readBaseAdoption(fresh, stateMode);
+              if (adoption) (collectedAdoption[task.base ?? 'fixture'] ??= {})[stateMode] = adoption;
+            }
           }
           const useV4Fields = isV4OrHigher(effectiveRetrieval) && rankingLevers.includes('doc-expansion');
           const preloadedBundle = useV4Fields
@@ -459,7 +463,15 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
           }
           const dense = embed ? denseQueryReceipt(indexReceipts.get(fresh), denseQueries) : null;
           if (dense && !dense.attempted) throw new Error(`dense qualification ranking bypassed query embedding for ${task.id}`);
-          return { ranking, ...(mapRes.fused ? { contributions: { unit: mapRes.fused.unit, byPath } } : {}), ...(dense ? { dense } : {}) };
+          const { feedback } = mapRes;
+          const guards = {
+            feedback: feedback?.reason ?? null,
+            ...(feedback?.ccaeMode ? { ccaeMode: feedback.ccaeMode, ccaeBlocked: feedback.ccaeBlocked ?? null } : {}),
+            ...(mapRes.stage1Count === undefined ? {} : { stage1Count: mapRes.stage1Count }),
+          };
+          return {
+            ranking, guards, ...(mapRes.fused ? { contributions: { unit: mapRes.fused.unit, byPath } } : {}), ...(dense ? { dense } : {}),
+          };
         });
       }
 
@@ -740,12 +752,18 @@ async function main(argv) {
       encoder: selected?.some((arm) => hasDense(retrievalArmFeatures(isV4OrV5 ? suite : 'v2', arm)))
         ? await qualificationEncoder(embedModel) : null,
     };
-    const report = await corpusEvaluation(baseline, baselineRoot, output, corpus, {
+    const { report, evidence } = await corpusEvaluation(baseline, baselineRoot, output, corpus, {
       selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts, embedModel,
     });
     if (!observationsOut) {
+      const receipt = evidence && await writeReceipt(output, buildReceipt({
+        suite, tasks: corpus.tasks, gold: corpus.gold, ...evidence,
+        armFeatures: receiptArmFeatures(suite),
+      }));
       await writeFile(join(output, 'quality.json'),
-        JSON.stringify({ ...basis, inputs: receipts, ...report, gates: evaluateRetrievalGates(report, scaleRows) }, null, 2) + '\n');
+        JSON.stringify({
+          ...basis, inputs: receipts, ...report, gates: evaluateRetrievalGates(report, scaleRows), ...(receipt ? { receipt } : {}),
+        }, null, 2) + '\n');
     }
   }
   if (mode === 'hooks') {

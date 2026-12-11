@@ -40,6 +40,7 @@ import {
 } from '../packages/bench/src/retrieval-ablation.mjs';
 import { DEFAULT_EMBED_MODEL, configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder } from './qualify-dense.mjs';
 import { commitFixture, fixtureCommit } from './qualify-fixture.mjs';
+import { DEFAULT_CACHE_KEEP, pruneCacheKeys } from './qualify-cache-prune.mjs';
 import { indexContentDigest, qualificationCacheKey } from './qualify-cache-key.mjs';
 import { buildQualificationIndex, preindexBaseShas, saveQualificationIndex } from './qualify-index.mjs';
 import {
@@ -248,13 +249,16 @@ async function parallelShardEvaluation({
 
 async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   selected, suite = 'v2', corpusRepo = null, corpusManifest = null, mode = 'quality', observationsOut = null, receipts, embedModel = DEFAULT_EMBED_MODEL,
-  determinismIds = null,
+  determinismIds = null, cacheKeep = DEFAULT_CACHE_KEEP,
 } = {}) {
   const isV4Suite = suite === 'v4' || suite === 'v5';
   const needsEmbed = selected?.some((arm) => hasDense(retrievalArmFeatures(isV4Suite ? suite : 'v2', arm))) ?? false;
   const cacheRoot = process.env.SIMT_CACHE_DIR ? resolve(process.env.SIMT_CACHE_DIR) : join(directory, 'simt-cache');
   const encoder = needsEmbed ? digest(receipts.encoder) : null;
-  const simtCacheDir = join(cacheRoot, qualificationCacheKey({ evaluatorContent: receipts.evaluatorContent, encoder }));
+  const cacheKey = qualificationCacheKey({ evaluatorContent: receipts.evaluatorContent, encoder });
+  const simtCacheDir = join(cacheRoot, cacheKey);
+  const pruned = await pruneCacheKeys(cacheRoot, cacheKey, cacheKeep);
+  if (pruned.length) process.stderr.write(`cache: removed ${pruned.length} old key(s)\n`);
   const preindexedBases = corpus.tasks.some(({ base }) => base) && isV4Suite
     ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed, embedModel })
     : new Set();
@@ -595,6 +599,7 @@ async function main(argv) {
   let observationsOut = null;
   let v3Reference = null;
   let embedModel = DEFAULT_EMBED_MODEL;
+  let cacheKeep = DEFAULT_CACHE_KEEP;
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--suite' && argv[i + 1]) {
@@ -638,13 +643,15 @@ async function main(argv) {
       i += 1;
     } else if (argv[i].startsWith('--embed-model=')) {
       embedModel = argv[i].slice('--embed-model='.length);
+    } else if (argv[i] === '--cache-keep' && argv[i + 1]) {
+      cacheKeep = Number(argv[++i]);
     } else {
       positional.push(argv[i]);
     }
   }
   const [baselinePath, directory, mode = 'all'] = positional;
   if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4', 'v5'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--v3-reference <receipt.json.gz>] [--embed-model <name>]');
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--v3-reference <receipt.json.gz>] [--embed-model <name>] [--cache-keep <n>]  (--cache-keep: preindexed-base cache keys retained under the cache root, most recently used first; default 2)');
   }
   if (corpusManifest && (!corpusRepo || (suite !== 'v4' && suite !== 'v5'))) {
     throw new Error('--corpus-manifest requires --corpus-repo and a v4 or v5 suite');
@@ -760,7 +767,7 @@ async function main(argv) {
         ? await qualificationEncoder(embedModel) : null,
     };
     const { report, evidence } = await corpusEvaluation(baseline, baselineRoot, output, corpus, {
-      selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts, embedModel, determinismIds,
+      selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts, embedModel, determinismIds, cacheKeep,
     });
     if (!observationsOut) {
       const built = evidence && buildReceipt({

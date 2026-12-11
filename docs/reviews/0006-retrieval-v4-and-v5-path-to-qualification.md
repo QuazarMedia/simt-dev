@@ -49,7 +49,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | ID | Slice | Priority | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | RV01 | Attribute ledger displacement inside the candidate's own fusion | P0 | qualification | M | `packages/bench/src/retrieval-ablation.mjs`, `src/index/explain.mjs` | — | Complete | a839887f4b81a34aa1996d1f507e754bb3c2c05e |
-| RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | Queued | — |
+| RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | In progress | — |
 | RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Queued | — |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
 | RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
@@ -63,9 +63,9 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/index/cord-calibrate.mjs`, `src/brief/conformal.mjs` | RV07,RV10,RV15 | Queued | — |
 | RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs` | RV10,RV15 | Queued | — |
 | RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | Complete | 2dc648b9229c208cfda1e0639c9bc36b0eb682d4 |
-| RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | In progress | — |
+| RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Complete | 06a55d617af96805c0807276c3757d5138acb81a |
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
-| RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Queued | — |
+| RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | In progress | — |
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Queued | — |
 | RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Queued | — |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
@@ -78,7 +78,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
-| RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Queued | — |
+| RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | In progress | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -248,6 +248,7 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 - **The cache is keyed on the evaluator's HEAD** ([key](../../scripts/qualify-retrieval.mjs#L263)). Any commit, including a docs-only one, invalidates every cached index.
 - **Every (task, arm) pair is evaluated three times** ([loop](../../packages/bench/src/retrieval-ablation.mjs#L506)) as a determinism check.
 - **The three panels run one after another.**
+- **The fixture template build fails intermittently.** In 2 of 10 internal runs while landing RV01 and RV16, `reindex` on the freshly built fixture template failed: the co-change `git log` could not read the parent of the fixture's head commit. The run aborts before any task is evaluated, and a rerun of the same tree passes. [`commitFixture`](../../scripts/qualify-retrieval.mjs#L47) already retries a related race (`could not parse HEAD`).
 
 **Change.**
 
@@ -255,8 +256,9 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 - Build each worker's bases incrementally in chronological order. Cold-build a sampled subset and require byte-identical learned state and rankings.
 - Run the full determinism triple on a stratified sample of tasks plus every severe row, and one evaluation elsewhere.
 - Run the panels concurrently when the cores allow it.
+- Find the fixture race and remove it, rather than retrying around it.
 
-**Accept.** A docs-only commit reuses the cache. A full v3/v4/v5 run on three panels takes under a third of the current wall time. A deliberately introduced nondeterminism is still caught by the sampled check.
+**Accept.** A docs-only commit reuses the cache. A full v3/v4/v5 run on three panels takes under a third of the current wall time. A deliberately introduced nondeterminism is still caught by the sampled check. Ten consecutive internal runs complete without a fixture build failure.
 
 **Files.** `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs`.
 

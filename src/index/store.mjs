@@ -27,6 +27,7 @@ import { extractMarkdownLinks } from './doc-expansion.mjs';
 import { readCochangeBasis, readFts, withReadError } from './graph-read.mjs';
 export { readEdges, readFiles, readFts, readGraph, readSymbolGraph, readSymbols } from './graph-read.mjs';
 import { createImportResolver, extract, extractSymbolEvidence, resolveImports } from './extract.mjs';
+import { LEXICAL_LAYOUT } from './lexical-store.mjs';
 export { nativeConceptualPartners, readFileSignatures, readLexicalStats } from './lexical-store.mjs';
 import {
   BM25F_FIELDS, BM25F_WEIGHTS, LEGACY_BM25F_FIELDS, LEGACY_BM25F_WEIGHTS,
@@ -297,7 +298,7 @@ export async function reindex(root, opts = {}) {
   // A cache with no stamp was written by a reading this one cannot describe, so
   // it is rebuilt rather than partly reused.
   const force = forceSchema
-    || (fielded && (stored.meta.lexical_terms !== '1' || stored.meta.concept_map !== '1' || stored.meta.fts_constructs !== '1' || stored.meta.fts_expansion !== '1'))
+    || (fielded && (stored.meta.lexical_terms !== LEXICAL_LAYOUT || stored.meta.concept_map !== '1' || stored.meta.fts_constructs !== '1' || stored.meta.fts_expansion !== '1'))
     || stored.error != null
     || stored.meta.inputs !== inputs;
   // Import resolution reads the tracked path set and the language table, not a

@@ -37,6 +37,7 @@ import { rerankWithSdm } from './sdm.mjs';
 import { searchBmwBm25F } from './bmw-index.mjs';
 import { nativeConceptualPartners, searchFtsBm25FBundle } from './store.mjs';
 import { searchTranslationChannel } from './translation.mjs';
+import { withReadScope } from './sqlite-read.mjs';
 import { compatibleQueryVector, embedTaskQuery, rankByCosine } from './vectors.mjs';
 
 export {
@@ -76,7 +77,11 @@ function arraysEqual(a, b) {
   return true;
 }
 
-export async function rankMapV2(root, graph, task, {
+export function rankMapV2(root, graph, task, options = {}) {
+  return withReadScope(root, () => rankMapV2Scoped(root, graph, task, options));
+}
+
+async function rankMapV2Scoped(root, graph, task, {
   explain = false, queryVector = null, coupling = true, structure = null,
   exactOnly = false, feedbackEnabled = true, directional = true, includeTests = undefined,
   preloadedBundle = null, commitIr = false, commitRows = null, conceptMap = false, conceptRows = null,

@@ -3,7 +3,7 @@ import { collectFileTerms, SIGNATURE_TERMS, smoothedIdf, sparseTfIdfCosine } fro
 import { readSqliteBatch, readSqliteRows } from './persist.mjs';
 
 const SCHEMA = `
-create table if not exists lexical_files(source_id integer primary key);
+create table if not exists lexical_files(source_id integer primary key, doc_len integer not null default 0);
 create table if not exists file_terms(
   source_id integer not null,
   term text not null,
@@ -16,7 +16,7 @@ create table if not exists term_stats(
   cf integer not null check(cf >= df)
 ) without rowid;
 create index if not exists idx_term_stats_empty on term_stats(df) where df = 0;
-create index if not exists idx_file_terms_term on file_terms(term, source_id);
+create index if not exists idx_file_terms_term on file_terms(term, source_id, tf);
 create view if not exists file_signatures as
   with weights as (
     select s.path, ft.term,
@@ -32,9 +32,33 @@ create view if not exists file_signatures as
   select path, term, weight, position from ranked where position <= ${SIGNATURE_TERMS};
 `;
 
+/**
+ * The layout stamp stored as `meta.lexical_terms`. A cache holding any other value is rebuilt,
+ * because layout 2 added `lexical_files.doc_len` and widened `idx_file_terms_term`.
+ */
+export const LEXICAL_LAYOUT = '2';
+
+/**
+ * `create ... if not exists` leaves an older table and index as they were, so a layout-1 cache
+ * is brought to layout 2 here. The index keeps its name because `indexed by` hints elsewhere
+ * name it. `doc_len` starts at 0 and is filled by the rebuild the stamp forces.
+ */
+function upgradeLexicalLayout(db) {
+  const columns = db.prepare('pragma table_info(lexical_files)').all();
+  if (!columns.some((column) => column.name === 'doc_len')) {
+    db.exec('alter table lexical_files add column doc_len integer not null default 0');
+  }
+  const indexed = db.prepare("pragma index_info('idx_file_terms_term')").all().map((column) => column.name);
+  if (!indexed.includes('tf')) {
+    db.exec(`drop index if exists idx_file_terms_term;
+      create index idx_file_terms_term on file_terms(term, source_id, tf)`);
+  }
+}
+
 /** Prepared per build so reindexing a file does not scan the old term corpus. */
 export function lexicalWriter(db, { enabled, invalidated }) {
   db.exec(SCHEMA);
+  upgradeLexicalLayout(db);
   if (invalidated) db.exec('delete from file_terms; delete from term_stats; delete from lexical_files');
   if (!enabled) return null;
 
@@ -43,7 +67,7 @@ export function lexicalWriter(db, { enabled, invalidated }) {
     where term in (select term from file_terms where source_id = ?1)`);
   const removeTerms = db.prepare('delete from file_terms where source_id = ?');
   const removeFile = db.prepare('delete from lexical_files where source_id = ?');
-  const addFile = db.prepare('insert into lexical_files(source_id) values (?)');
+  const addFile = db.prepare('insert into lexical_files(source_id, doc_len) values (?, ?)');
   const addTerms = db.prepare('insert into file_terms(source_id, term, tf) select ?, key, value from json_each(?)');
   const increaseBatch = db.prepare(`insert into term_stats(term, df, cf)
     select json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]')
@@ -63,7 +87,9 @@ export function lexicalWriter(db, { enabled, invalidated }) {
         const sourceId = ids.get(path)?.sourceId;
         if (sourceId === undefined) continue;
         const data = JSON.stringify(Object.fromEntries(terms));
-        addFile.run(sourceId);
+        let docLen = 0;
+        for (const tf of terms.values()) docLen += tf;
+        addFile.run(sourceId, docLen);
         addTerms.run(sourceId, data);
         for (const [term, tf] of terms) {
           dfDelta.set(term, (dfDelta.get(term) ?? 0) + 1);

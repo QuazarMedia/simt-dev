@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -69,12 +70,58 @@ export async function storedVersion(file, busyTimeout = BUSY_TIMEOUT_MS) {
   }
 }
 
+const readScope = new AsyncLocalStorage();
+
+/**
+ * Wrap a database so a scoped reader can use it as it would its own connection: statements are
+ * prepared once per scope, and the reader's own begin, commit, rollback and close leave the
+ * scope's single transaction alone.
+ */
+function scopedHandle(db) {
+  const statements = new Map();
+  return {
+    prepare(sql) {
+      let statement = statements.get(sql);
+      if (!statement) {
+        statement = db.prepare(sql);
+        statements.set(sql, statement);
+      }
+      return statement;
+    },
+    exec(sql) {
+      if (!/^\s*(begin|commit|rollback)\s*;?\s*$/i.test(sql)) db.exec(sql);
+    },
+    close() {},
+  };
+}
+
+/**
+ * Run `fn` with every `openResolvedRead` of `root` inside it sharing one connection and one read
+ * transaction. A query's channels each opened their own, which cost a connection apiece and let a
+ * reindex landing mid-query show two channels two different builds. Outside a scope, or for any
+ * other root, readers open their own connection as before.
+ */
+export async function withReadScope(root, fn) {
+  if (readScope.getStore()) return fn();
+  const { db, error } = await openResolvedRead(root);
+  if (error || !db) return fn();
+  try {
+    db.exec('begin');
+    return await readScope.run({ root, handle: scopedHandle(db) }, fn);
+  } finally {
+    try { db.exec('commit'); } catch { /* a failed begin has nothing to end */ }
+    db.close();
+  }
+}
+
 /**
  * Resolve and open the readable SQLite database in a single connection when the
  * canonical file belongs to this version or an older one, avoiding the double
  * open/close of checking user_version separately.
  */
 export async function openResolvedRead(root, { busyTimeout = BUSY_TIMEOUT_MS } = {}) {
+  const scope = readScope.getStore();
+  if (scope?.root === root) return { db: scope.handle, error: null };
   let DatabaseSync;
   try {
     ({ DatabaseSync } = await import('node:sqlite'));

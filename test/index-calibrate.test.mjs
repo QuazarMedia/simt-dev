@@ -272,3 +272,21 @@ test('Q04: fitChannelCalibration includes fold 0 when baseScore is present and p
   assert.ok(model.cord.weights[1] > 0, `expected positive margin_1_2 weight, got ${model.cord.weights[1]}`);
   assert.equal(model.metrics.trainingCommits, 105);
 });
+
+test('RV08 PAV curves ignore injected positives stage-1 never retrieved and report them as a recall ceiling', () => {
+  const clean = makeSyntheticExamples(200, 23);
+  const channels = ['bm25f', 'commit_ir', 'stem'];
+  const baseModel = fitChannelCalibration(clean, { channels });
+  for (const rate of [0.3, 0.6]) {
+    const injected = clean.map((ex, i) => (i % 10 < rate * 10
+      ? { ...ex, candidates: [...ex.candidates, { path: 'src/unreached.mjs', label: 1, inStage1: false, channels: {} }] }
+      : ex));
+    const model = fitChannelCalibration(injected, { channels });
+    assert.equal(model.baseRate, baseModel.baseRate);
+    assert.deepEqual(model.curves, baseModel.curves);
+    assert.ok(model.reachability.unreachablePositives > 0);
+    assert.ok(model.reachability.recallCeiling < 1);
+  }
+  assert.equal(baseModel.reachability.unreachablePositives, 0);
+  assert.equal(baseModel.reachability.recallCeiling, 1);
+});

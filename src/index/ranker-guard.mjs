@@ -1,4 +1,5 @@
-import { cmp } from '../util/sort.mjs';
+import { createRng, mean } from '../measure/stats.mjs';
+import { cmp, tierFirst } from '../util/sort.mjs';
 import { groupCommitViews, meanByCommit } from './learning-views.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
 import { openResolvedRead } from './sqlite-read.mjs';
@@ -7,6 +8,8 @@ export const SHRINKAGE_ETA = Object.freeze([0.0, 0.125, 0.25, 0.5, 0.75, 1.0]);
 export const SIMPLEX_ALPHA = Object.freeze([0, 0.25, 0.5]);
 export const DEFAULT_FAMILY_WEIGHTS = Object.freeze({ F_lex: 1, F_hist: 1, F_sem: 1, F_graph: 1 });
 export const FILE_RECENCY_KEY = 'file_recency';
+export const FAMILY_WEIGHTS_V5_KEY = 'family_weights_v5';
+const TRAINING_META_KEY = 'training_meta';
 
 export function parseFileRecencySummary(rawValue) {
   const recencyMap = new Map();
@@ -71,16 +74,14 @@ export function recallAtK(order, positives, k = 10) {
 export function pairedBootstrapLower95(deltas, iterations = 2000, lowerTail = 0.025) {
   const n = deltas.length;
   if (n === 0) return 0;
-  let state = 0x51a70007;
-  const nextInt = (max) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state % max;
-  };
+  // A mod-2^32 LCG's low bits cycle, so `state % n` made every resample a permutation when n
+  // was a power of two and the bound collapsed to the sample mean.
+  const rng = createRng(0x51a70007);
   const means = new Float64Array(iterations);
   for (let b = 0; b < iterations; b += 1) {
     let sum = 0;
     for (let i = 0; i < n; i += 1) {
-      sum += deltas[nextInt(n)];
+      sum += deltas[Math.floor(rng() * n)];
     }
     means[b] = sum / n;
   }
@@ -143,16 +144,69 @@ function buildExamplePhaseLists(ex) {
   return lists;
 }
 
+const FAMILY_SEVERE_DROP = -0.25;
+const FAMILY_DROP_BUDGET = 0.015;
+const FAMILY_ENDPOINTS = 2;
+
 /**
- * Tune the 4-family base weights `(F_lex, F_hist, F_sem, F_graph)` on a 5-point simplex
- * shrinkage grid (`alpha_mix in {0, 0.25, 0.5}`) by invoking `fusePhaseChannels()` directly.
+ * Rank exactly as serving does: fuse the lists, then tier-1 anchors first (`tierFirst`).
+ * The baseline and every candidate pass through here, so a delta compares two served orders.
+ */
+function servedOrder(lists, familyWeights, tier1Paths) {
+  if (!lists.length) return [];
+  return fusePhaseChannels(lists, { familyWeights }).ranked
+    .map((row) => ({ path: row.path, rank: row.rank }))
+    .sort(tierFirst((row) => tier1Paths.has(row.path)))
+    .map((row) => row.path);
+}
+
+function prepareFamilyViews(examples) {
+  return examples.map((ex) => {
+    const lists = buildExamplePhaseLists(ex);
+    const tier1Paths = new Set((ex.candidates ?? []).filter((c) => c.tier === 1).map((c) => c.path));
+    const base = servedOrder(lists, null, tier1Paths);
+    return {
+      ex,
+      lists,
+      tier1Paths,
+      baseRR: reciprocalRank(base, ex.positives),
+      baseR10: recallAtK(base, ex.positives, 10),
+    };
+  });
+}
+
+function familyDeltas(views, weights) {
+  const dMrr = [];
+  const dR10 = [];
+  const drops = [];
+  for (const view of views) {
+    const ord = servedOrder(view.lists, weights, view.tier1Paths);
+    const dm = reciprocalRank(ord, view.ex.positives) - view.baseRR;
+    dMrr.push(dm);
+    dR10.push(recallAtK(ord, view.ex.positives, 10) - view.baseR10);
+    drops.push(Number(dm <= FAMILY_SEVERE_DROP));
+  }
+  return { dMrr, dR10, drops };
+}
+
+/**
+ * Tune the 4-family base weights `(F_lex, F_hist, F_sem, F_graph)` on a shrinkage grid
+ * (`alpha_mix in {0.25, 0.5}`) by fusing exactly the lists serving builds.
+ *
+ * The best of ten candidates is chosen on the train fold, which the final check never sees,
+ * and only that one choice is confirmed on the holdout: commit-clustered, one comparison per
+ * endpoint (MRR, Recall@10), and the severe-drop budget. Picking the winner on the holdout
+ * that also reports it adopted family weights for 5 of 40 pure-noise series.
  */
 export function tuneFamilyWeights(examples) {
   const train = examples.filter((ex) => ex.fold === 'train');
   const holdout = examples.filter((ex) => ex.fold === 'holdout');
-  if (train.length < 5 || holdout.length < 5) {
-    return { familyWeights: { ...DEFAULT_FAMILY_WEIGHTS }, alphaMix: 0, adopted: 0, reason: 'insufficient-data' };
-  }
+  const holdoutGroups = groupCommitViews(holdout);
+  const uniform = () => ({ ...DEFAULT_FAMILY_WEIGHTS });
+  const rejected = (reason, extra = {}) => ({
+    familyWeights: uniform(), alphaMix: 0, adopted: 0, reason, ...extra,
+  });
+  if (train.length < 5 || holdoutGroups.length < 5) return rejected('insufficient-data');
 
   const sep = { F_lex: 0, F_hist: 0, F_sem: 0, F_graph: 0 };
   let trainUsed = 0;
@@ -195,55 +249,49 @@ export function tuneFamilyWeights(examples) {
     }
   }
 
-  const evalPool = holdout.map((ex) => {
-    const lists = buildExamplePhaseLists(ex);
-    const baseOrder = ex.stage1Order?.length
-      ? ex.stage1Order
-      : (lists.length ? fusePhaseChannels(lists, { familyWeights: DEFAULT_FAMILY_WEIGHTS }).ranked.map((r) => r.path) : (ex.v3Order ?? []));
-    return {
-      ex,
-      lists,
-      baseRR: reciprocalRank(baseOrder, ex.positives),
-      baseR10: recallAtK(baseOrder, ex.positives, 10),
-    };
-  });
-
-  let best = null;
+  const trainGroups = groupCommitViews(train);
+  const trainViews = prepareFamilyViews(train);
+  let selected = null;
   for (const cand of candidates) {
-    const dMrr = [];
-    const dR10 = [];
-    let drops = 0;
-    for (const item of evalPool) {
-      const ord = item.lists.length
-        ? fusePhaseChannels(item.lists, { familyWeights: cand.weights }).ranked.map((r) => r.path)
-        : [];
-      const dm = reciprocalRank(ord, item.ex.positives) - item.baseRR;
-      const dr = recallAtK(ord, item.ex.positives, 10) - item.baseR10;
-      dMrr.push(dm);
-      dR10.push(dr);
-      if (dm <= -0.25) drops += 1;
-    }
-    const dropRate = drops / evalPool.length;
-    if (dropRate > 0.015) continue;
-    const lbMrr = pairedBootstrapLower95(dMrr);
-    const lbR10 = pairedBootstrapLower95(dR10);
-    const gainOk = (lbMrr > 0 && lbR10 >= -0.005) || (lbR10 > 0 && lbMrr >= -0.005);
-    if (!gainOk) continue;
-    const meanMrr = dMrr.reduce((a, b) => a + b, 0) / evalPool.length;
-    if (!best || meanMrr > best.meanMrr) {
-      best = {
-        familyWeights: cand.weights,
-        alphaMix: cand.alphaMix,
-        adopted: 1,
-        deltaMrrLower95: lbMrr,
-        deltaR10Lower95: lbR10,
-        severeDropRate: round6(dropRate),
-        meanMrr: round6(meanMrr),
-        reason: 'adopted',
-      };
-    }
+    const meanMrr = mean(meanByCommit(trainGroups, familyDeltas(trainViews, cand.weights).dMrr));
+    if (!selected || meanMrr > selected.innerMeanMrr) selected = { ...cand, innerMeanMrr: round6(meanMrr) };
   }
-  return best ?? { familyWeights: { ...DEFAULT_FAMILY_WEIGHTS }, alphaMix: 0, adopted: 0, reason: 'uniform-retained' };
+  if (!selected || !(selected.innerMeanMrr > 0)) {
+    return rejected('no-inner-gain', { innerMeanMrr: selected?.innerMeanMrr ?? 0 });
+  }
+
+  const holdoutViews = prepareFamilyViews(holdout);
+  const { dMrr, dR10, drops } = familyDeltas(holdoutViews, selected.weights);
+  const mrrByCommit = meanByCommit(holdoutGroups, dMrr);
+  const r10ByCommit = meanByCommit(holdoutGroups, dR10);
+  const gainTail = 0.025 / FAMILY_ENDPOINTS;
+  const deltaMrrLower95 = pairedBootstrapLower95(mrrByCommit);
+  const deltaR10Lower95 = pairedBootstrapLower95(r10ByCommit);
+  const adjustedMrrLower95 = pairedBootstrapLower95(mrrByCommit, 2000, gainTail);
+  const adjustedR10Lower95 = pairedBootstrapLower95(r10ByCommit, 2000, gainTail);
+  const severeDropRate = round6(mean(meanByCommit(holdoutGroups, drops)));
+  const gainOk = (adjustedMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
+    || (adjustedR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
+  const dropsOk = severeDropRate <= FAMILY_DROP_BUDGET;
+  const adopted = gainOk && dropsOk;
+  const stats = {
+    alphaMix: selected.alphaMix,
+    selectedWeights: selected.weights,
+    innerMeanMrr: selected.innerMeanMrr,
+    holdoutCount: holdoutGroups.length,
+    gainTail,
+    deltaMrrMean: round6(mean(mrrByCommit)),
+    deltaMrrLower95,
+    deltaR10Mean: round6(mean(r10ByCommit)),
+    deltaR10Lower95,
+    adjustedMrrLower95,
+    adjustedR10Lower95,
+    severeDropRate,
+  };
+  if (!adopted) {
+    return rejected(dropsOk ? 'no-significant-gain' : 'regression-budget-exceeded', stats);
+  }
+  return { ...stats, familyWeights: selected.weights, adopted: 1, reason: 'adopted' };
 }
 
 /**
@@ -259,18 +307,6 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
     ? [eta]
     : [...etaGrid].filter((e) => e > 0).sort((a, b) => b - a);
 
-  const preppedWithZero = prepped.map((item) => {
-    const zeroOrder = item.scoredZero
-      .map((c) => ({ path: c.path, score: c.baseScore }))
-      .sort((a, b) => b.score - a.score || cmp(a.path, b.path))
-      .map((r) => r.path);
-    return {
-      ...item,
-      zeroRR: reciprocalRank(zeroOrder, item.ex.positives),
-      zeroR10: recallAtK(zeroOrder, item.ex.positives, 10),
-    };
-  });
-
   // Two endpoints (MRR and Recall@10) across `etas.length` shrinkage tiers.
   const gainTail = 0.025 / Math.max(1, etas.length * 2);
   const etaGridResults = [];
@@ -279,32 +315,26 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
 
   for (const e of etas) {
     const dMrr = [];
-    const dMrrZero = [];
     const dMrrV3 = [];
     const dR10 = [];
-    const dR10Zero = [];
     const gamRanks = [];
     const drops = [];
-    for (const item of preppedWithZero) {
+    for (const item of prepped) {
       const ord = item.scoredZero
-        .map((c) => ({ path: c.path, score: c.baseScore + e * c.residualDelta }))
-        .sort((a, b) => b.score - a.score || cmp(a.path, b.path))
+        .map((c) => ({ path: c.path, rank: c.baseScore + e * c.residualDelta, tier1: c.tier1 }))
+        .sort(tierFirst((c) => c.tier1))
         .map((r) => r.path);
       const gamRR = reciprocalRank(ord, item.ex.positives);
       const gamR10 = recallAtK(ord, item.ex.positives, 10);
       const dm = gamRR - item.baseRR;
       dMrr.push(dm);
-      dMrrZero.push(gamRR - item.zeroRR);
       dMrrV3.push(gamRR - item.v3RR);
       dR10.push(gamR10 - item.baseR10);
-      dR10Zero.push(gamR10 - item.zeroR10);
       gamRanks.push(gamRR);
       drops.push(Number(dm <= -0.25));
     }
     const mrrByCommit = clustered(dMrr);
-    const mrrZeroByCommit = clustered(dMrrZero);
     const r10ByCommit = clustered(dR10);
-    const r10ZeroByCommit = clustered(dR10Zero);
     const deltaMrrMean = average(mrrByCommit);
     const deltaR10Mean = average(r10ByCommit);
     const deltaMrrLower95 = pairedBootstrapLower95(mrrByCommit, 2000);
@@ -312,12 +342,10 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
     const deltaR10Lower95 = pairedBootstrapLower95(r10ByCommit, 2000);
     const adjustedMrrLower95 = pairedBootstrapLower95(mrrByCommit, 2000, gainTail);
     const adjustedR10Lower95 = pairedBootstrapLower95(r10ByCommit, 2000, gainTail);
-    const adjustedZeroMrrLower95 = pairedBootstrapLower95(mrrZeroByCommit, 2000, gainTail);
-    const adjustedZeroR10Lower95 = pairedBootstrapLower95(r10ZeroByCommit, 2000, gainTail);
     const severeDropRate = average(clustered(drops));
     const dropsOk = severeDropRate <= 0.015;
-    const gainOk = (adjustedMrrLower95 > 0 && adjustedZeroMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
-      || (adjustedR10Lower95 > 0 && adjustedZeroR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
+    const gainOk = (adjustedMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
+      || (adjustedR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
     const v3Ok = deltaMrrVsV3Lower95 >= -0.005;
     const passed = dropsOk && gainOk && v3Ok;
 
@@ -330,8 +358,6 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
       deltaMrrVsV3Lower95,
       adjustedMrrLower95,
       adjustedR10Lower95,
-      adjustedZeroMrrLower95,
-      adjustedZeroR10Lower95,
       deltaR10Mean,
       deltaR10Lower95,
       severeDropRate,
@@ -361,6 +387,53 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
       ? 'adopted'
       : ((ref?.severeDropRate ?? 0) > 0.015 ? 'regression-budget-exceeded' : 'no-significant-gain'),
   };
+}
+
+const RECENCY_CACHE_LIMIT = 8;
+const recencyCache = new Map();
+
+/** Family weights are served only from a recorded, adopted selection; anything else is uniform. */
+export function servedFamilyWeights(familyState) {
+  const adopted = familyState && (familyState.adopted === 1 || familyState.adopted === true);
+  return adopted && familyState.familyWeights ? familyState.familyWeights : null;
+}
+
+function parseTrainingHead(raw) {
+  try {
+    return raw ? (JSON.parse(raw)?.head ?? '') : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * FILE_RECENCY is the one learned value that grows with the repository (4 ms at 10k files, ~25 ms
+ * at 50k), so it is read and parsed only for an adopted ranker and then kept for the training head
+ * that produced it. The byte length guards a forced refit that rewrites it under the same head.
+ */
+function readFileRecency(db, root, head) {
+  let size = -1;
+  try {
+    size = db.prepare('select length(cast(value as blob)) as n from learning_state where key = ?').get(FILE_RECENCY_KEY)?.n ?? -1;
+  } catch {
+    return parseFileRecencySummary(null);
+  }
+  const cacheKey = head && size >= 0 ? `${root}\0${head}\0${size}` : null;
+  const hit = cacheKey ? recencyCache.get(cacheKey) : null;
+  if (hit) return hit;
+  let raw;
+  try {
+    raw = db.prepare('select value from learning_state where key = ?').get(FILE_RECENCY_KEY)?.value;
+  } catch {
+    raw = null;
+  }
+  const parsed = parseFileRecencySummary(raw);
+  if (cacheKey) {
+    for (const key of [...recencyCache.keys()]) if (key.startsWith(`${root}\0`)) recencyCache.delete(key);
+    if (recencyCache.size >= RECENCY_CACHE_LIMIT) recencyCache.delete(recencyCache.keys().next().value);
+    recencyCache.set(cacheKey, parsed);
+  }
+  return parsed;
 }
 
 /**
@@ -397,11 +470,11 @@ export async function readRankerSupportBatch(root, {
           ? [
             'calibration_v5', 'cal_adoption_v5', 'ranker_adoption_v5', 'ranker_v5',
             'calibration_v4', 'cal_adoption_v4', 'ranker_adoption_v4', 'ranker_v4',
-            ...(needRanker ? [FILE_RECENCY_KEY] : []),
+            ...(needRanker ? [FAMILY_WEIGHTS_V5_KEY, TRAINING_META_KEY] : []),
           ]
           : [
             'calibration_v4', 'cal_adoption_v4', 'ranker_adoption_v4', 'ranker_v4',
-            ...(needRanker ? [FILE_RECENCY_KEY] : []),
+            ...(needRanker ? [TRAINING_META_KEY] : []),
           ];
         const placeholders = keys.map(() => '?').join(', ');
         const rows = db.prepare(
@@ -426,14 +499,22 @@ export async function readRankerSupportBatch(root, {
           const rawAdoption = useV5Ranker ? byKey.get('ranker_adoption_v5') : byKey.get('ranker_adoption_v4');
           const rawModel = useV5Ranker ? byKey.get('ranker_v5') : byKey.get('ranker_v4');
           const adoption = rawAdoption ? JSON.parse(rawAdoption) : null;
-          const model = rawModel ? JSON.parse(rawModel) : null;
-          if (adoption || model) {
-            const { recencyMap, commitCountMap } = parseFileRecencySummary(byKey.get(FILE_RECENCY_KEY));
+          const adopted = adoption ? (adoption.adopted === 1 || adoption.adopted === true) : false;
+          // Only an adopted ranker is ever applied, so an unadopted model is not worth parsing per query.
+          const model = adopted && rawModel ? JSON.parse(rawModel) : null;
+          const familyState = mode === 'v5' && byKey.get(FAMILY_WEIGHTS_V5_KEY)
+            ? JSON.parse(byKey.get(FAMILY_WEIGHTS_V5_KEY))
+            : null;
+          if (adoption || rawModel || familyState) {
+            const { recencyMap, commitCountMap } = adopted
+              ? readFileRecency(db, root, parseTrainingHead(byKey.get(TRAINING_META_KEY)))
+              : parseFileRecencySummary(null);
             ranker = {
-              adopted: adoption ? (adoption.adopted === 1 || adoption.adopted === true) : false,
+              adopted,
               adoption,
               model,
-              familyWeights: adoption?.familyWeights ?? model?.familyWeights ?? null,
+              familyWeights: servedFamilyWeights(familyState),
+              familyAdoption: familyState,
               recencyMap,
               commitCountMap,
             };

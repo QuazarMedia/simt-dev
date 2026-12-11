@@ -26,3 +26,33 @@ export function temporalViews(examples) {
     .map(({ ex }) => ex);
   return groupCommitViews(ordered).map((group) => group.map((index) => ordered[index]));
 }
+
+/**
+ * Training injects every commit positive into the pool, including ones stage-1 never retrieved.
+ * A fit that learns from them teaches "no evidence" bins to expect gold, but serving only ever
+ * ranks the stage-1 pool, so they are counted as a recall ceiling instead of used as labels.
+ */
+export function reachableCandidates(example) {
+  return (example.candidates ?? []).filter((c) => c.inStage1 !== false);
+}
+
+export function restrictToReachable(examples) {
+  return examples.map((ex) => ({ ...ex, candidates: reachableCandidates(ex) }));
+}
+
+export function reachabilitySummary(examples) {
+  let positives = 0;
+  let unreachablePositives = 0;
+  for (const ex of examples) {
+    for (const c of ex.candidates ?? []) {
+      if (!c.label) continue;
+      positives += 1;
+      if (c.inStage1 === false) unreachablePositives += 1;
+    }
+  }
+  return {
+    positives,
+    unreachablePositives,
+    recallCeiling: positives ? Math.round((1 - unreachablePositives / positives) * 1e4) / 1e4 : 1,
+  };
+}

@@ -12,7 +12,8 @@ import { readSqliteBatch } from './persist.mjs';
 import { readGraph, searchFtsBm25F } from './store.mjs';
 
 const LIMITS = Object.freeze({ sources: 3, terms: 6, margin: 0.35, original: 0.7 });
-const EXPANSION_WEIGHT = 0.3;
+export const EXPANSION_WEIGHT = 0.3;
+export const FEEDBACK_MARGIN = LIMITS.margin;
 const byScore = (a, b) => b.score - a.score || cmp(a.path, b.path);
 const round = (value) => Math.round(value * 1e6) / 1e6;
 

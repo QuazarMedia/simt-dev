@@ -14,7 +14,7 @@ import { fusePhaseChannels } from '../src/index/phase-fusion.mjs';
 import { readEmbeddings, reindex } from '../src/index/store.mjs';
 import { cosineSimilarity } from '../src/index/vectors.mjs';
 import { readLocalConfig } from '../src/local/config.mjs';
-import { ensureGit, tempDir } from './fixture.mjs';
+import { ensureGit, git, tempDir } from './fixture.mjs';
 
 function makeDenseTrainingExamples(count = 120) {
   const examples = [];
@@ -297,6 +297,96 @@ describe('index/dense-calibrated (R19)', () => {
       assert.ok(crossBatchCos >= 0.95 && crossBatchCos <= 1.000001, `unexpected INT8 batch cosine ${crossBatchCos}`);
     } finally {
       await resetBuiltinEmbedder();
+    }
+  });
+});
+
+describe('re-embedding changed files on a reindex that did not ask to embed', () => {
+  const embedServer = async () => {
+    const calls = { n: 0, inputs: [] };
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        const input = [].concat(JSON.parse(body).input);
+        calls.n += 1;
+        calls.inputs.push(...input);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ model: 'test-embed', data: input.map((_, index) => ({ index, embedding: [0.2, 0.9, 0.1] })) }));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return { server, calls, url: `http://127.0.0.1:${server.address().port}/v1` };
+  };
+  const stage = async (root, name, body) => {
+    await writeFile(join(root, name), body);
+    await git(['add', name], { cwd: root });
+  };
+
+  it('gives a rewritten file a vector of the current generation and reports full coverage', async () => {
+    const root = await tempDir('dense-refresh-');
+    await mkdir(join(root, 'src'), { recursive: true });
+    await writeFile(join(root, 'src/a.mjs'), 'export const a = 1;\n');
+    await writeFile(join(root, 'src/b.mjs'), 'export const b = 2;\n');
+    await ensureGit(root);
+    const { server, calls, url } = await embedServer();
+    try {
+      await writeFile(join(root, 'simt.json'), JSON.stringify({ local: { embed: { url, model: 'test-embed' } } }));
+      await git(['add', 'simt.json'], { cwd: root });
+      const built = await reindex(root, { embed: true });
+      assert.equal(built.embedState, 'embedded');
+      const generation = (await readEmbeddings(root))[0].encoder;
+
+      calls.inputs.length = 0;
+      await stage(root, 'src/a.mjs', 'export const a = 11;\n');
+      const next = await reindex(root);
+      assert.equal(next.updated, 1);
+      assert.equal(next.embedState, 'embedded');
+      assert.deepEqual(calls.inputs.map((text) => text.split('\n')[0]), ['src/a.mjs']);
+      const vectors = await readEmbeddings(root);
+      assert.ok(vectors.some((row) => row.path === 'src/a.mjs'));
+      assert.ok(vectors.every((row) => row.encoder === generation));
+      assert.equal(next.embedCoverage.ratio, 1);
+      assert.equal(next.embedCoverage.vectors, next.embedCoverage.files);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('records a failing endpoint and still completes the reindex', async () => {
+    const root = await tempDir('dense-refresh-fail-');
+    await writeFile(join(root, 'a.mjs'), 'export const a = 1;\n');
+    await ensureGit(root);
+    const { server, url } = await embedServer();
+    await writeFile(join(root, 'simt.json'), JSON.stringify({ local: { embed: { url, model: 'test-embed' } } }));
+    await git(['add', 'simt.json'], { cwd: root });
+    await reindex(root, { embed: true });
+    await new Promise((resolve) => server.close(resolve));
+    await stage(root, 'a.mjs', 'export const a = 2;\n');
+    const next = await reindex(root);
+    assert.equal(next.updated, 1);
+    assert.equal(next.embedState, 'failed');
+    assert.ok(next.embedError);
+    assert.ok(next.embedCoverage.ratio < 1);
+  });
+
+  it('adds no embedding and no coverage to an index that holds no vectors', async () => {
+    const root = await tempDir('dense-refresh-none-');
+    await writeFile(join(root, 'a.mjs'), 'export const a = 1;\n');
+    await ensureGit(root);
+    const { server, calls, url } = await embedServer();
+    try {
+      await writeFile(join(root, 'simt.json'), JSON.stringify({ local: { embed: { url, model: 'test-embed' } } }));
+      await git(['add', 'simt.json'], { cwd: root });
+      await reindex(root);
+      await stage(root, 'a.mjs', 'export const a = 2;\n');
+      const next = await reindex(root);
+      assert.equal(next.embedState, 'off');
+      assert.equal(next.embeddings, 0);
+      assert.equal(next.embedCoverage, null);
+      assert.equal(calls.n, 0);
+    } finally {
+      server.close();
     }
   });
 });

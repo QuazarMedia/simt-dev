@@ -3,8 +3,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import http from 'node:http';
 import { test } from 'node:test';
 
+import { readEmbeddings, reindex } from '../src/index/store.mjs';
 import { readEvents } from '../src/state/events.mjs';
 import { readCheckCache } from '../src/status.mjs';
 import { readDiagnostics } from '../src/watch/diagnostics.mjs';
@@ -215,5 +217,54 @@ test('GH15: watch --daemon, watch status, and watch stop manage watch.pid lifecy
     assert.equal(stop.status, 0, stop.stderr);
     const stopJson = JSON.parse(stop.stdout);
     assert.equal(stopJson.stopped, true);
+  }
+});
+
+test('RV23: a watch-driven reindex re-embeds the edited file into the existing vector generation', async () => {
+  const dir = await fixtureRepo();
+  const inputs = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const batch = [].concat(JSON.parse(body).input);
+      inputs.push(...batch);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ model: 'test-embed', data: batch.map((_, index) => ({ index, embedding: [0.3, 0.8, 0.1] })) }));
+    });
+  });
+  await new Promise((resolvePromise) => server.listen(0, '127.0.0.1', resolvePromise));
+  const manifest = JSON.parse(await readFile(join(dir, 'simt.json'), 'utf8'));
+  manifest.local = { embed: { url: `http://127.0.0.1:${server.address().port}/v1`, model: 'test-embed' } };
+  await writeFile(join(dir, 'simt.json'), JSON.stringify(manifest, null, 2));
+  assert.equal(spawnSync('git', ['add', '-A'], { cwd: dir }).status, 0);
+  const built = await reindex(dir, { embed: true });
+  assert.equal(built.embedState, 'embedded');
+  const generation = (await readEmbeddings(dir))[0].encoder;
+  inputs.length = 0;
+
+  const ticks = [];
+  const runner = await startWatchRunner({
+    root: dir,
+    debounceMs: 50,
+    writePid: false,
+    onEvent: (ev) => {
+      if (ev.type === 'tick') ticks.push(ev);
+    },
+  });
+  try {
+    await writeFile(join(dir, 'src', 'math.mjs'), 'export function add(a, b) { return a + b; }\n// edited\n');
+    assert.equal(spawnSync('git', ['add', 'src/math.mjs'], { cwd: dir }).status, 0);
+    await waitUntil(() => ticks.length >= 1);
+    await runner.waitIdle();
+    assert.deepEqual(inputs.map((text) => text.split('\n')[0]), ['src/math.mjs']);
+    const vectors = await readEmbeddings(dir);
+    assert.ok(vectors.some((row) => row.path === 'src/math.mjs'));
+    assert.ok(vectors.every((row) => row.encoder === generation));
+    const after = await reindex(dir);
+    assert.equal(after.embedCoverage.ratio, 1);
+  } finally {
+    await runner.stop('test done');
+    await new Promise((resolvePromise) => server.close(resolvePromise));
   }
 });

@@ -12,7 +12,7 @@ import { readLocalConfig } from '../local/config.mjs';
 import { localEmbed } from '../local/client.mjs';
 import { embedBuiltin } from './embed-builtin.mjs';
 import { describeEncoder, embeddingIdentity, embeddingQuery } from './encoder.mjs';
-import { decodeVectorBlob, hasVectorSignal } from './vector-values.mjs';
+import { decodeVectorBlob, embeddingMatrix, hasVectorSignal, vectorNorm } from './vector-values.mjs';
 import { cmp } from '../util/sort.mjs';
 
 /**
@@ -46,19 +46,67 @@ export function compatibleQueryVector(embeddings, query) {
     && (identity === null || row.dims === vec.length)) ? vec : null;
 }
 
-/** Rank positive cosine similarities within one encoder generation. */
-export function rankByCosine(embeddings, queryVector) {
+// Orders the better candidate first: higher score, then the lexically smaller path.
+const better = (a, b) => (a.score !== b.score ? a.score > b.score : cmp(a.path, b.path) < 0);
+
+function siftDown(heap, at) {
+  for (let i = at; ;) {
+    let worst = i;
+    for (const child of [2 * i + 1, 2 * i + 2]) {
+      if (child < heap.length && better(heap[worst], heap[child])) worst = child;
+    }
+    if (worst === i) return;
+    [heap[i], heap[worst]] = [heap[worst], heap[i]];
+    i = worst;
+  }
+}
+
+/**
+ * Rank positive cosine similarities within one encoder generation, best first, ties by path.
+ * `accept` filters candidates and `limit` keeps only the best that pass, so the result equals
+ * ranking everything, filtering, then slicing - without sorting rows that are never returned.
+ * The array carries a non-enumerable `stats` of every scanned cosine, not just the accepted
+ * ones: `{ scanned, mean, sigma }`, with `sigma` the population standard deviation.
+ */
+export function rankByCosine(embeddings, queryVector, { limit = Infinity, accept = null } = {}) {
   const qVec = compatibleQueryVector(embeddings, queryVector);
   if (!qVec) return [];
-  const scored = [];
-  for (const row of embeddings) {
-    if (!row?.path) continue;
-    const vec = decodeVectorBlob(row.vec);
-    if (row.dims != null && row.dims !== vec.length) continue;
-    const sim = cosineSimilarity(vec, qVec);
-    if (sim > 0) scored.push({ path: row.path, score: sim });
+  const { dims, data, norms, paths } = embeddingMatrix(embeddings, qVec.length);
+  const qNorm = vectorNorm(qVec);
+  const heap = [];
+  let sum = 0;
+  let sumSquares = 0;
+  for (let row = 0, offset = 0; row < paths.length; row += 1, offset += dims) {
+    let dot = 0;
+    for (let i = 0; i < dims; i += 1) dot += data[offset + i] * qVec[i];
+    const denom = norms[row] * qNorm;
+    const score = denom > 0 ? dot / denom : 0;
+    sum += score;
+    sumSquares += score * score;
+    if (!(score > 0)) continue;
+    if (heap.length >= limit && (score < heap[0].score
+        || (score === heap[0].score && cmp(paths[row], heap[0].path) >= 0))) continue;
+    if (accept && !accept(paths[row])) continue;
+    heap.push({ path: paths[row], score });
+    if (limit === Infinity) continue;
+    if (heap.length > limit) {
+      heap[0] = heap.pop();
+      siftDown(heap, 0);
+    } else {
+      for (let i = heap.length - 1; i > 0;) {
+        const parent = (i - 1) >> 1;
+        if (!better(heap[parent], heap[i])) break;
+        [heap[parent], heap[i]] = [heap[i], heap[parent]];
+        i = parent;
+      }
+    }
   }
-  return scored.sort((a, b) => (a.score !== b.score ? (a.score < b.score ? 1 : -1) : cmp(a.path, b.path)));
+  const ranked = heap.sort((a, b) => (better(a, b) ? -1 : 1));
+  const mean = paths.length ? sum / paths.length : 0;
+  Object.defineProperty(ranked, 'stats', {
+    value: { scanned: paths.length, mean, sigma: Math.sqrt(Math.max(0, (paths.length ? sumSquares / paths.length : 0) - mean * mean)) },
+  });
+  return ranked;
 }
 
 /** Embed a task with the configured encoder, returning its vector and identity. */

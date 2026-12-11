@@ -37,47 +37,48 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 
 ## 2. Decision basis
 
-- [ADR-273](../dev-decisions/ADR-273-retrieval-v4-non-inferiority-and-regression-ledger.md) sets the qualification contract: BH-corrected non-inferiority at a 0.010 margin on every stratum, superiority on the targeted strata, at most 2% severe regressions and no saturated rank-1 loss. Ruling 3 requires the ledger to name the channel with the largest log-odds change on the top-1. RV01 brings the implementation in line with that ruling. RV04 needs a new record that supersedes the contract's statistical design.
-- ADR-275 and [ADR-294](../dev-decisions/ADR-294-require-causal-learning-evidence-for-retrieval-confidence.md) set the learning guards and the causal evidence that confidence requires. RV10 and RV13 need a new ruling: the current thresholds cannot be met at the holdout sizes the guards actually see.
-- ADR-290 sets v5's family pooling at `max + 0.35·rest`. RV19 either restores that ruling or amends it.
-- [ADR-291](../dev-decisions/ADR-291-retrieval-v4-and-v5-post-fix-qualification-verdict-and-default-v3-retention.md) keeps v3 as the default and promises default users a byte-frozen v3. RV03 makes that promise testable on real panels.
-- ADR-295 binds dense vectors to an encoder generation. RV22 extends that identity to the runtime and to the input policy.
+- [dev:ADR-273](../dev-decisions/ADR-273-retrieval-v4-non-inferiority-and-regression-ledger.md) sets the qualification contract: BH-corrected non-inferiority at a 0.010 margin on every stratum, superiority on the targeted strata, at most 2% severe regressions and no saturated rank-1 loss. Ruling 3 requires the ledger to name the channel with the largest log-odds change on the top-1. RV01 brings the implementation in line with that ruling. RV04 needs a new record that supersedes the contract's statistical design.
+- dev:ADR-275 and [dev:ADR-294](../dev-decisions/ADR-294-require-causal-learning-evidence-for-retrieval-confidence.md) set the learning guards and the causal evidence that confidence requires. RV10 and RV13 need a new ruling: the current thresholds cannot be met at the holdout sizes the guards actually see.
+- dev:ADR-290 sets v5's family pooling at `max + 0.35·rest`. RV19 either restores that ruling or amends it.
+- [dev:ADR-291](../dev-decisions/ADR-291-retrieval-v4-and-v5-post-fix-qualification-verdict-and-default-v3-retention.md) keeps v3 as the default and promises default users a byte-frozen v3. RV03 makes that promise testable on real panels.
+- dev:ADR-295 binds dense vectors to an encoder generation. RV22 extends that identity to the runtime and to the input policy.
 - ADR-013 still holds: every fix stays inside the retrieval engine and adds no product-specific heuristic that a score cannot explain.
 
 ## 3. Tracker
 
 | ID | Slice | Priority | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| RV01 | Attribute ledger displacement inside the candidate's own fusion | P0 | qualification | M | `packages/bench/src/retrieval-ablation.mjs`, `src/index/explain.mjs` | — | Queued | — |
+| RV01 | Attribute ledger displacement inside the candidate's own fusion | P0 | qualification | M | `packages/bench/src/retrieval-ablation.mjs`, `src/index/explain.mjs` | — | In progress | — |
 | RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | Queued | — |
 | RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Queued | — |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
 | RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
 | RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Queued | — |
-| RV07 | Draw every adoption bootstrap from the shared generator | P0 | learning | S | `src/index/ranker-guard.mjs`, `src/measure/stats.mjs` | — | Queued | — |
-| RV08 | Fit learned curves and the ranker only on reachable candidates | P0 | learning | M | `src/index/ranker.mjs`, `src/index/calibrate.mjs`, `src/index/training.mjs` | — | Queued | — |
-| RV09 | Judge adoption on the order that is served | P0 | learning | M | `src/index/ranker-guard.mjs`, `src/index/ranker.mjs` | RV08 | Queued | — |
+| RV07 | Draw every adoption bootstrap from the shared generator | P0 | learning | S | `src/index/ranker-guard.mjs`, `src/measure/stats.mjs` | — | Complete | 79c053981709b1e42632006f3b77b06d5563d254 |
+| RV08 | Fit learned curves and the ranker only on reachable candidates | P0 | learning | M | `src/index/ranker.mjs`, `src/index/calibrate.mjs`, `src/index/training.mjs` | — | Complete | 2642a444b344d6e85ba2c48b9ca5269cf093f1c4 |
+| RV09 | Judge adoption on the order that is served | P0 | learning | M | `src/index/ranker-guard.mjs`, `src/index/ranker.mjs` | RV08 | Complete | a38adeaa2abfcd4d6bd59e55c9ab297c274859e3 |
 | RV10 | Give the adoption guards the power to accept real gains | P1 | learning | L | `src/index/ranker-guard.mjs`, `src/index/calibrate.mjs` | RV04,RV07,RV09 | Queued | — |
-| RV11 | Select family weights on data the guard has not seen | P1 | learning | M | `src/index/ranker-guard.mjs` | RV09 | Queued | — |
-| RV12 | Remove train and serve skew from features, lists and pools | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV08 | Queued | — |
+| RV11 | Select family weights on data the guard has not seen | P1 | learning | M | `src/index/ranker-guard.mjs` | RV09 | Complete | 35b7578712e4ff19d51cc56549ca5fd7d4b52451 |
+| RV12 | Remove train and serve skew from features, lists and pools | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV08 | Complete | aa75cb40cce02b24caed798e427f67ea5d4276b2 |
 | RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/index/cord-calibrate.mjs`, `src/brief/conformal.mjs` | RV07,RV10,RV15 | Queued | — |
 | RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs` | RV10,RV15 | Queued | — |
-| RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | Queued | — |
+| RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | Complete | 2dc648b9229c208cfda1e0639c9bc36b0eb682d4 |
 | RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Queued | — |
-| RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Queued | — |
+| RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
 | RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Queued | — |
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Queued | — |
 | RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Queued | — |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
-| RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Queued | — |
-| RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Queued | — |
-| RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/store.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Queued | — |
+| RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Complete | 0d1105937c670a93c636925f34cc226ae616a1aa |
+| RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
+| RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Complete | 4a299f0e5db16348050953cc4fb3138679074ddd |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Queued | — |
 | RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30 | Queued | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Queued | — |
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
+| RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -106,7 +107,7 @@ On a staged fixture this produced two false attributions:
 - v5 was charged with "stem −16.29", because v3's raw stem score of 16.46 sat against v5's contribution of 0.169.
 - v4 was charged with "translation 31.88" from translation's raw score alone.
 
-A synthetic case in which the rival won only through `commit_walk` and code-lsa was charged to `bm25f`. The Plan 0015 and Plan 0016 attributions ("translation 10/18", "stem 8/20", "commit_ir 7/20") steered S02 and S03 and are not causal. ADR-273 ruling 3 requires the change on the top-1 in log-odds.
+A synthetic case in which the rival won only through `commit_walk` and code-lsa was charged to `bm25f`. The Plan 0015 and Plan 0016 attributions ("translation 10/18", "stem 8/20", "commit_ir 7/20") steered S02 and S03 and are not causal. dev:ADR-273 ruling 3 requires the change on the top-1 in log-odds.
 
 **Observed on the internal panel.** The review replayed every severe row at the reviewed baseline. For each row it switched off one ranking lever at a time and recorded which removals restore the gold to v3's reciprocal rank. Two `real-composite` rows per arm have a reciprocal rank of 0 in both v3 and the candidate, so they carry no signal and are left out.
 
@@ -175,7 +176,7 @@ The review replayed v3 on the same manifest at the reviewed baseline and traced 
 
 The `full-v3` arm runs the candidate checkout's own v3 code, so every paired comparison is against a v3 that moves with shared code. Comparisons from plan to plan are therefore confounded; v4's internal ledger went from 18 to 27 severe tasks across the same interval. [The freeze test](../../test/retrieval-v3-freeze.test.mjs) pins v3 only on a synthetic fixture.
 
-**Change.** Snapshot the v3 top-k rankings of the internal panel at a pinned reference, then compare each run's `full-v3` arm with that snapshot. Report drift per stratum as its own gate, separate from the paired v4 and v5 comparison. A change that moves v3 must say so and carry its own decision, as ADR-291 requires. Keep the paired comparison against the moving v3, because that is the decision the default user faces.
+**Change.** Snapshot the v3 top-k rankings of the internal panel at a pinned reference, then compare each run's `full-v3` arm with that snapshot. Report drift per stratum as its own gate, separate from the paired v4 and v5 comparison. A change that moves v3 must say so and carry its own decision, as dev:ADR-291 requires. Keep the paired comparison against the moving v3, because that is the decision the default user faces.
 
 **Accept.** A change to shared code that alters a v3 ranking on the real panel fails a named check that lists the tasks it moved. The `kind.mjs` change is recorded as an accepted v3 change, or reverted for retrieval. A replay from a run's receipts reproduces that run's v3 summary exactly.
 
@@ -205,7 +206,7 @@ The `full-v3` arm runs the candidate checkout's own v3 code, so every paired com
   - The severe share counts a commit once per stratum it appears in.
 - **The ledger counts only losses.** At the reviewed baseline, v4 has 69 severe gains against 23 severe losses, and v5 has 52 against 18.
 
-**Change.** Write a dev decision that supersedes ADR-273's statistical design. It must cover:
+**Change.** Write a dev decision that supersedes dev:ADR-273's statistical design. It must cover:
 
 - one pre-registered primary endpoint per targeted stratum;
 - BH applied only to the gated family;
@@ -326,7 +327,7 @@ Simulation against the shipped guards shows why:
 - Power at ΔMRR 0.04, 0.06 and 0.08 is 15%, 32% and 58% at n=90 with a 0.0025 tail. It would be 82%, 97% and 100% at n=250 with a 0.025 tail.
 - The existing noise test proves nothing. Gold has `baseScore` 5 against at most 1.5, so it always ranks first. With headroom, n=90 adopts 1/40 noise series.
 
-**Change.** Write a dev decision that supersedes the guard thresholds in ADR-275 and ADR-294. It must specify:
+**Change.** Write a dev decision that supersedes the guard thresholds in dev:ADR-275 and dev:ADR-294. It must specify:
 
 - an R@10 non-inferiority margin, not `>= 0`;
 - fixed-sequence testing over η, MRR before R@10, at full α;
@@ -380,6 +381,7 @@ Rewrite the noise test with real headroom. Report the adoption rate per mode in 
   - Conformal sets `tier1Anchor` from the resolver and sets bm25f to 0.
   - The pool is 120 in training and 200 at serve, and served probabilities are never validated.
 - **The embedding channel is never trained.** v4 serves bucket 1 of `fallbackDenseCurve` whatever the cosine.
+- **The calibration guard judges an unpooled baseline (Source).** After RV15, serving blends a family-pooled QPP baseline into calibrated fusion and pools uncalibrated v4 fusion behind a confident leader. The calibration adoption guard still compares calibrated fusion and QPP fusion with unpooled baselines.
 - **Token coverage.** On the native path, document tokens cover only the rows BMW hydrates, so the coverage feature is 0 for other candidates at serve but not in training.
 
 **Change.** Build training examples through the serving code path with the same options, and attach the serving lists to each example. Fit the embedding channel's curve like any other channel's. Then add a parity test that scores one commit through both paths and compares every feature and every list.
@@ -394,13 +396,13 @@ Rewrite the noise test with real headroom. Report the adoption rate per mode in 
 
 **Observed.** These results come from simulating a perfectly calibrated model at the holdout sizes the learner sees.
 
-- **Top-1 ECE.** With N=90, ECE over 10 bins is about 0.094. The model passes ADR-294's limit of 0.040 in 1.8% of trials, 21% at N=270 and 63% at N=600.
+- **Top-1 ECE.** With N=90, ECE over 10 bins is about 0.094. The model passes dev:ADR-294's limit of 0.040 in 1.8% of trials, 21% at N=270 and 63% at N=600.
 - **Coverage.** A perfect split-conformal at 45/45 lands inside the 0.88–0.94 window 42% of the time.
 - **Both together.** The joint gate passes in under 1% of trials.
 
 Confidence therefore never turns on, whatever the model's quality.
 
-**Change.** Write a dev decision that supersedes ADR-294 ruling 3. It should:
+**Change.** Write a dev decision that supersedes dev:ADR-294 ruling 3. It should:
 
 - pool the causal out-of-fold predictions (folds 1–4 plus the holdout, about 250 commits);
 - measure debiased or equal-mass ECE with a resampling consistency test;
@@ -416,7 +418,7 @@ Confidence therefore never turns on, whatever the model's quality.
 
 **Observed.**
 
-- **The shrinkage is a step.** `recalibrateRecentBlock`'s prior weight jumps from 4R to R/2 at z²=4 ([cord-calibrate.mjs](../../src/index/cord-calibrate.mjs#L302)). Drift is measured in-sample, because the base model was also fitted on the recent fold. ADR-294 ruling 2 requires smooth shrinkage.
+- **The shrinkage is a step.** `recalibrateRecentBlock`'s prior weight jumps from 4R to R/2 at z²=4 ([cord-calibrate.mjs](../../src/index/cord-calibrate.mjs#L302)). Drift is measured in-sample, because the base model was also fitted on the recent fold. dev:ADR-294 ruling 2 requires smooth shrinkage.
 - **`clampProb(NaN)` returns NaN.** ECE then drops the row but keeps its weight.
 - **A comment has drifted.** The half-life comment says 120 commits; the code uses 160.
 - **The newest commits never reach serving.** After adoption, the served models are not refit on train plus holdout, so the newest 90 commits never inform them.
@@ -551,9 +553,10 @@ The guards then measure the margin on the reweighted list, so they cannot protec
 
 **Observed.**
 
-- **The residual weights depart from ADR-290.** The ruling sets family pooling at `max + 0.35·rest`; [the code](../../src/index/phase-fusion.mjs#L14) uses 1.0 for the lexical and graph families, 0.65 for history and 0.50 for semantic.
+- **The residual weights depart from dev:ADR-290.** The ruling sets family pooling at `max + 0.35·rest`; [the code](../../src/index/phase-fusion.mjs#L14) uses 1.0 for the lexical and graph families, 0.65 for history and 0.50 for semantic.
 - **The consensus damping margin includes stem.** A stem hit on the rival cut `lexTop1Margin` from 0.49 to 0.30, which raised the rival's consensus multiplier from 1.049 to 1.126.
 - **`commit_ir` has no `maxPhi` of its own.** It falls back to the 2.0 ceiling bm25f uses. Lists led by one commit reached phi 1.59–2.0 in simulation.
+- **One commit is counted twice in the history family (from RV17).** `commit_ir` and `commit_walk` are separate lists in `F_hist`, so a commit's files contribute through both. RV17 left this here because deduplicating it changes the family pooling.
 - **Ties are broken by path.** Files from one commit tie exactly. A tie with `bin/c.mjs` kept the S02 guard from firing where the same tie with `src/c.mjs` let it fire. Two files with identical evidence got consensus multipliers of 1.14 and 1.035 from list position alone.
 
 **Change.**
@@ -562,6 +565,7 @@ The guards then measure the margin on the reweighted list, so they cannot protec
 - Restore the ruled residual weights, or record new ones in a decision with their evidence.
 - Cap `commit_ir` at `maxPhi ≤ 1.0`, or scale it by `min(1, distinctCommits/3)`.
 - Give tied scores the rank of the first equal score, and have the guard check every tied head.
+- Count a commit once in the history family.
 
 **Accept.** Files with identical evidence get identical contributions whatever their paths. A test pins the residual weights to the governing record.
 
@@ -642,7 +646,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 **Observed.** These timings are from a synthetic 50k × 384 index.
 
-- **Loading.** [`readEmbeddings`](../../src/index/store.mjs#L741) runs on every graph load where dense is on and costs 250–520 ms of SQL. Its `order by path` alone costs about 165 ms. Decoding plus per-float revalidation adds 135 ms.
+- **Loading.** [`readEmbeddings`](../../src/index/embed-build.mjs#L92) runs on every graph load where dense is on and costs 250–520 ms of SQL. Its `order by path` alone costs about 165 ms. Decoding plus per-float revalidation adds 135 ms.
 - **Scoring.** [`rankByCosine`](../../src/index/vectors.mjs#L50) recomputes both norms per row and sorts all N rows, for 33 ms. A pre-normalised contiguous `Float32Array` with top-80 selection returns the identical top 80 in 11.6 ms.
 - **Cold start.** The query embedding's cold start (89–211 ms) is awaited after the lexical work, not started on entry.
 
@@ -656,7 +660,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 **Accept.** At 50k files, vector load plus scoring takes under 40 ms warm. The top-80 output is identical to the current implementation on the fixture.
 
-**Files.** `src/index/store.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs`.
+**Files.** `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs`.
 
 **Verify.** `node --test test/index-dense-calibrated.test.mjs test/scale-latency-regression.test.mjs`.
 
@@ -687,7 +691,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 - Draw a new sealed panel once, of the size RV04's power analysis requires.
 - Run v3, v4, v5 and their dense variants under the revised contract, with receipts (RV02), the v3 reference gate (RV03), causal attribution (RV01) and reported adoption rates (RV10).
-- Record the verdict in a new decision that supersedes ADR-291 for whichever mode it changes.
+- Record the verdict in a new decision that supersedes dev:ADR-291 for whichever mode it changes.
 
 **Accept.** The evidence report states:
 - each gate's power;
@@ -733,7 +737,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 - **The prototype.** Scoring the same terms from the BMW sidecar took 159 ms for 170 terms, against 1,248 ms for SQL plus JS.
 - **The catch: results are not byte-identical.** 138 of 170 term lists match exactly and 153 of 170 top-10s match. The differences come from FTS5's top-200 pre-cut and how document frequency is counted.
 
-**Change.** Score expansion terms from the BMW postings in v4 and v5 only. v3 shares this code and stays byte-frozen under ADR-291, so leave v3 on its current path, and require its own decision before moving it.
+**Change.** Score expansion terms from the BMW postings in v4 and v5 only. v3 shares this code and stays byte-frozen under dev:ADR-291, so leave v3 on its current path, and require its own decision before moving it.
 
 **Accept.**
 - v3 rankings are byte-identical.
@@ -785,3 +789,22 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 **Files.** `src/index/ranker.mjs`, `src/index/training-channels.mjs`.
 
 **Verify.** `node --test test/index-ranker.test.mjs test/index-training.test.mjs test/retrieval-v4-regressions.test.mjs`.
+
+### RV31 — Finish train and serve parity for the learned channels
+
+**Observed.** RV12 added a parity test that scores one commit through training and through serving and compares every list. It made v5 run serving's feedback path, derived `directLexMatch` as serving does, numbered tier-2 entities from 1, attached the serving lists to v4 examples, and pooled v4's history families as serving does after RV15. These items from RV12 are still open:
+
+- **The embedding channel is never trained.** Training examples carry no embedding channel, so serving still uses bucket 1 of `fallbackDenseCurve`.
+- **Concept-map expansion is absent from training.** The concept table is built from the whole history, so using it as it stands would leak the target commit.
+- **`history_terms` is stripped in training.** Making it causal needs a per-commit history-terms build.
+- **CORD and conformal fit on different inputs.** The differences are the blended rank against `baseScore`, conformal's `tier1Anchor` and bm25f set to 0, a pool of 120 against 200, and served probabilities that are never validated.
+- **The guards judge other lists than serving.** The calibration guard compares unpooled baselines. The v5 guard's `listsFromExample` ignores `ex.lists`.
+- **The parity test is looser than equality.** It compares `commit_ir` by order only, `translation` and `commit_walk` scores within 3%, and `baseScore` within 0.002, because persisted statistics differ from training's.
+
+**Change.** Close each item above, or record why it cannot close without leaking the target commit. Tighten each parity tolerance to equality, or name the statistic that keeps it apart.
+
+**Accept.** The parity test compares every channel the served fusion reads, embedding included. Its tolerances are equality, or each one names the statistic behind it.
+
+**Files.** `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs`.
+
+**Verify.** `node --test test/index-training-parity.test.mjs test/index-calibrate.test.mjs test/brief-conformal.test.mjs`.

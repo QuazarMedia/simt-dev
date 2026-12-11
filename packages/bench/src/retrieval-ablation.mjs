@@ -472,7 +472,7 @@ export async function runRetrievalAblation({
   tasks, gold, files = {}, evaluate, selected = RETRIEVAL_ARMS,
   samples = DEFAULT_BOOTSTRAP_SAMPLES, seed = DEFAULT_BOOTSTRAP_SEED,
   suite = 'v2', baselineArm = (suite === 'v4' || suite === 'v5') ? 'full-v3' : BASELINE,
-  margin = V4_NON_INFERIORITY_MARGIN, bhQ = V4_BH_Q,
+  margin = V4_NON_INFERIORITY_MARGIN, bhQ = V4_BH_Q, determinismIds = null,
 }) {
   if (!Array.isArray(tasks) || tasks.length === 0 || !gold || typeof evaluate !== 'function') {
     throw new Error('retrieval ablation requires public tasks, gold and a local evaluator');
@@ -494,21 +494,43 @@ export async function runRetrievalAblation({
   const chosen = armList.filter((arm) => arm === baselineArm || selected.includes(arm));
   const rowsByArm = new Map(chosen.map((name) => [name, []]));
   const obsByArm = new Map(chosen.map((name) => [name, {}]));
+  const checked = determinismIds ? new Set(determinismIds) : null;
+  const verify = async (name, task, first) => {
+    const options = { arm: name, features: Object.freeze([...armRegistry.get(name)]), budgets: PACKET_BUDGETS };
+    const descriptor = publicRetrievalTask(task);
+    const bytes = JSON.stringify(first);
+    const repeat = await evaluate({ ...options, task: structuredClone(descriptor), files: ordered });
+    const reordered = await evaluate({ ...options, task: structuredClone(descriptor), files: permuted });
+    if (bytes !== JSON.stringify(repeat) || bytes !== JSON.stringify(reordered)) {
+      throw new Error(`non-deterministic retrieval: ${name} on ${task.id}`);
+    }
+  };
   for (const task of taskOrder) {
     const descriptor = publicRetrievalTask(task);
     for (const name of chosen) {
       const options = { arm: name, features: Object.freeze([...armRegistry.get(name)]), budgets: PACKET_BUDGETS };
       const first = await evaluate({ ...options, task: structuredClone(descriptor), files: ordered });
-      const bytes = JSON.stringify(first);
-      const repeat = await evaluate({ ...options, task: structuredClone(descriptor), files: ordered });
-      const reordered = await evaluate({ ...options, task: structuredClone(descriptor), files: permuted });
-      if (bytes !== JSON.stringify(repeat) || bytes !== JSON.stringify(reordered)) {
-        throw new Error(`non-deterministic retrieval: ${name} on ${task.id}`);
-      }
+      if (!checked || checked.has(task.id)) await verify(name, task, first);
       if (first != null) {
         obsByArm.get(name)[task.id] = first;
         rowsByArm.get(name).push({ id: task.id, stratum: task.stratum, metrics: gradeObservation(task, gold[task.id], first) });
       }
+    }
+  }
+  if (checked && isV4Suite) {
+    // A severe row is the one a regression verdict hangs on, so a sampled-out task that turns out
+    // severe is repeated now that the ledger can name it.
+    const pairs = [...chosen.filter((name) => name !== baselineArm).map((name) => [baselineArm, name]),
+      ...(suite === 'v5' && chosen.includes('full-v4') && chosen.includes('full-v5') ? [['full-v4', 'full-v5']] : [])];
+    const severeIds = new Set();
+    for (const [base, candidate] of pairs) {
+      const ledger = buildRegressionLedger(rowsByArm.get(base), rowsByArm.get(candidate),
+        { baselineObs: obsByArm.get(base), candidateObs: obsByArm.get(candidate), gold });
+      for (const row of ledger.rows) if (row.severe && !checked.has(row.id)) severeIds.add(row.id);
+    }
+    for (const task of taskOrder) {
+      if (!severeIds.has(task.id)) continue;
+      for (const name of chosen) await verify(name, task, obsByArm.get(name)[task.id] ?? null);
     }
   }
   const baselineRows = rowsByArm.get(baselineArm);

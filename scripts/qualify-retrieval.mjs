@@ -33,11 +33,14 @@ import { runForensics } from '../packages/bench/src/forensics.mjs';
 import {
   buildRetrievalCorpus, composeInternalCorpus, formatV4Manifest, loadV4Corpus,
 } from '../packages/bench/src/multitask-corpus.mjs';
+import { sampleDeterminismTasks } from '../packages/bench/src/determinism-sample.mjs';
 import { NON_RANKING_LEVERS } from '../packages/bench/src/retrieval-attribution.mjs';
 import {
   V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, retrievalArmFeatures, runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
 import { DEFAULT_EMBED_MODEL, configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder } from './qualify-dense.mjs';
+import { commitFixture, fixtureCommit } from './qualify-fixture.mjs';
+import { indexContentDigest, qualificationCacheKey } from './qualify-cache-key.mjs';
 import { buildQualificationIndex, preindexBaseShas, saveQualificationIndex } from './qualify-index.mjs';
 import {
   ADOPTION_KEY, buildReceipt, mergeWorkerObservations, readBaseAdoption, receiptArmFeatures, writeReceipt,
@@ -45,19 +48,6 @@ import {
 import { hookEvaluation, scaleEvaluation } from './qualify-scale.mjs';
 import { applyV3Reference, readV3Reference } from './qualify-v3-reference.mjs';
 
-const fixtureCommit = ['-c', 'gc.auto=0', '-c', 'commit.gpgsign=false', '-c', 'user.name=Retrieval Qualification',
-  '-c', 'user.email=qualification@example.invalid', 'commit', '-qm'];
-
-async function commitFixture(root, message) {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    try {
-      return await git(root, [...fixtureCommit, message]);
-    } catch (err) {
-      if (attempt === 7 || !String(err?.stderr ?? '').includes('could not parse HEAD')) throw err;
-      await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
-    }
-  }
-}
 const STRATUM_REPETITIONS = 3;
 const LATENCY_SAMPLES = 20;
 const ALL_LEVER_NAMES = new Set(ALL_LEVERS);
@@ -258,14 +248,13 @@ async function parallelShardEvaluation({
 
 async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   selected, suite = 'v2', corpusRepo = null, corpusManifest = null, mode = 'quality', observationsOut = null, receipts, embedModel = DEFAULT_EMBED_MODEL,
+  determinismIds = null,
 } = {}) {
   const isV4Suite = suite === 'v4' || suite === 'v5';
   const needsEmbed = selected?.some((arm) => hasDense(retrievalArmFeatures(isV4Suite ? suite : 'v2', arm))) ?? false;
   const cacheRoot = process.env.SIMT_CACHE_DIR ? resolve(process.env.SIMT_CACHE_DIR) : join(directory, 'simt-cache');
   const encoder = needsEmbed ? digest(receipts.encoder) : null;
-  const simtCacheDir = join(cacheRoot, digest({
-    corpus: receipts.corpus, evaluator: receipts.evaluator, fielded: true, encoder,
-  }));
+  const simtCacheDir = join(cacheRoot, qualificationCacheKey({ evaluatorContent: receipts.evaluatorContent, encoder }));
   const preindexedBases = corpus.tasks.some(({ base }) => base) && isV4Suite
     ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed, embedModel })
     : new Set();
@@ -321,6 +310,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
     files,
     selected,
     suite: isV4Suite ? suite : 'v2',
+    determinismIds,
     async evaluate(ctx) {
       const result = await evaluateInner(ctx);
       if (collectedObs) {
@@ -697,12 +687,13 @@ async function main(argv) {
     atBaseline('src/run.mjs'), atBaseline('src/brief/assemble.mjs'), atBaseline('src/index/store.mjs'),
     atBaseline('src/agenthooks/prompt.mjs'),
   ]));
+  const evaluatorRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const basis = {
     baseline: await gitText(baselineRoot, ['rev-parse', 'HEAD']),
     node: process.version,
     platform: process.platform,
     arch: process.arch,
-    evaluator: await gitText(dirname(fileURLToPath(import.meta.url)), ['rev-parse', 'HEAD']),
+    evaluator: await gitText(evaluatorRoot, ['rev-parse', 'HEAD']),
     suite,
     ...(corpusRepo ? { corpusRepo } : {}),
   };
@@ -746,6 +737,8 @@ async function main(argv) {
       const allowStrata = new Set(strataArg);
       corpus.tasks = corpus.tasks.filter(({ stratum }) => allowStrata.has(stratum));
     }
+    // Drawn before the shard filter: every worker must see the panel's one sample, not its own slice's.
+    const determinismIds = isV4OrV5 ? sampleDeterminismTasks(corpus.tasks) : null;
     if (taskIdsFile) {
       const allowIds = new Set(JSON.parse(await readFile(taskIdsFile, 'utf8')));
       corpus.tasks = corpus.tasks.filter(({ id }) => allowIds.has(id));
@@ -760,11 +753,14 @@ async function main(argv) {
     const receipts = {
       corpus: corpusDigest,
       evaluator: basis.evaluator,
+      evaluatorContent: await indexContentDigest(evaluatorRoot, {
+        dense: selected?.some((arm) => hasDense(retrievalArmFeatures(isV4OrV5 ? suite : 'v2', arm))) ?? false,
+      }),
       encoder: selected?.some((arm) => hasDense(retrievalArmFeatures(isV4OrV5 ? suite : 'v2', arm)))
         ? await qualificationEncoder(embedModel) : null,
     };
     const { report, evidence } = await corpusEvaluation(baseline, baselineRoot, output, corpus, {
-      selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts, embedModel,
+      selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts, embedModel, determinismIds,
     });
     if (!observationsOut) {
       const built = evidence && buildReceipt({

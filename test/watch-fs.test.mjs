@@ -70,6 +70,7 @@ test('GH14: coalesces a burst of 20 rapid writes into one sorted batch and skips
     assert.equal(batches[0].changed[0], 'src/file-00.mjs');
     assert.equal(batches[0].changed[19], 'src/file-19.mjs');
     assert.equal(batches[0].changed.some((p) => p.includes('.simt/')), false);
+    assert.deepEqual(batches[0].deleted, [], 'a burst of writes deletes nothing');
   } finally {
     watcher.close();
   }
@@ -82,8 +83,9 @@ test('GH14: coalesces a burst of 20 rapid writes into one sorted batch and skips
 // in about half its runs on a loaded machine. So every step below waits for a watch to prove
 // it is live before the change it must see, and a nested tree arrives whole, by rename, so
 // the attach-time scan finds its file whether or not the platform reports it afterwards. It
-// leaves by rename too: `rm -r` fires an event per entry, the first one closes the watch on
-// deep/, and the rebuild that close causes swallowed src/'s event for nested/ in 2 runs of 35.
+// leaves by `rm -r`, whose first event closes the watch on deep/: the rebuild that close
+// causes swallowed src/'s event for nested/ in 2 runs of 35, and the watcher's sweep of its
+// vanished watches is what still prunes nested/.
 async function touchUntilSeen(batches, root, rel, timeoutMs = 10000) {
   const start = Date.now();
   while (!batches.some((b) => b.changed.includes(rel))) {
@@ -125,11 +127,38 @@ test('GH14: per-dir mode attaches a nested directory that appears, reports its f
     await rm(join(root, 'src', 'keep.mjs'));
     await waitUntil(() => batches.some((b) => b.deleted.includes('src/keep.mjs')), 'src/keep.mjs to be deleted');
 
-    await rename(join(root, 'src', 'nested'), join(stage, 'gone'));
+    await rm(join(root, 'src', 'nested'), { recursive: true });
     await waitUntil(
       () => batches.some((b) => b.deleted.includes('src/nested')) && watcher.watchedDirs === 2,
       'src/nested to be deleted and both of its watches pruned',
     );
+
+    // A watch names its own directory when that directory changes; read as a child, that
+    // was a deletion of src/src, src/nested/deep/deep and the like that never happened.
+    const real = new Set(['src/keep.mjs', 'src/nested', 'src/nested/deep', 'src/nested/deep/leaf.mjs', 'src/nested/deep/later.mjs']);
+    const phantoms = batches.flatMap((b) => b.deleted).filter((path) => !real.has(path));
+    assert.deepEqual(phantoms, [], 'every deletion reported is of a path that existed');
+  } finally {
+    watcher.close();
+  }
+});
+
+test('GH14: a watch does not read its own directory as a deleted child of itself', async () => {
+  // macOS names a watched directory by its own basename whenever an entry in it is added or
+  // removed, in the recursive watch over a root as in a per-directory one: before this test,
+  // every top-level write in a repository reported the repository's own name as deleted.
+  const root = await tempDir();
+  await mkdir(join(root, 'src'), { recursive: true });
+
+  const batches = [];
+  const watcher = createWatcher({ root, debounceMs: 80, onBatch: (batch) => batches.push(batch) });
+  await watcher.start();
+  try {
+    await touchUntilSeen(batches, root, 'top.mjs');
+    await touchUntilSeen(batches, root, 'src/a.mjs');
+    await rm(join(root, 'top.mjs'));
+    await waitUntil(() => batches.some((b) => b.deleted.includes('top.mjs')), 'top.mjs to be deleted');
+    assert.deepEqual(batches.flatMap((b) => b.deleted), ['top.mjs'], `${watcher.mode} mode deleted only top.mjs`);
   } finally {
     watcher.close();
   }

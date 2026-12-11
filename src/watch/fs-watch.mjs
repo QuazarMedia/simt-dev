@@ -6,7 +6,7 @@
 
 import { watch } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 
 import { createIgnoreFilter } from './ignore.mjs';
 
@@ -15,6 +15,13 @@ const DEFAULT_POLL_MS = 500;
 
 function toRel(root, absPath) {
   return relative(root, absPath).replaceAll('\\', '/');
+}
+
+function exists(absPath) {
+  return stat(absPath).then(
+    () => true,
+    (error) => error.code !== 'ENOENT',
+  );
 }
 
 function isResourceLimitError(err) {
@@ -53,6 +60,7 @@ export function createWatcher({
   let closed = false;
   let mode = 'idle';
   let seq = 0;
+  let pruned = false;
 
   const pendingChanged = new Set();
   const pendingDeleted = new Set();
@@ -73,6 +81,7 @@ export function createWatcher({
       clearTimeout(debounceTimer);
       debounceTimer = null;
     }
+    if (pruned) await sweepVanishedDirs();
     if (pendingChanged.size === 0 && pendingDeleted.size === 0) return null;
     const changed = [...pendingChanged].sort();
     const deleted = [...pendingDeleted].filter((p) => !pendingChanged.has(p)).sort();
@@ -108,6 +117,7 @@ export function createWatcher({
             if (dirAbs === abs || dirAbs.startsWith(`${abs}/`)) {
               w.close();
               dirWatchers.delete(dirAbs);
+              pruned = true;
             }
           }
         }
@@ -118,6 +128,33 @@ export function createWatcher({
     }
   }
 
+  // Closing a watch rebuilds the one FSEvents stream a process shares on macOS, and an event
+  // that lands meanwhile is dropped: under `rm -r`, closing the watch on deep/ for its own
+  // deletion swallowed src/'s event for nested/ in 2 runs of 35, and nested/ stayed watched
+  // after it was gone. So once a watch is pruned, the next flush prunes any other whose
+  // directory went, and reports it deleted.
+  async function sweepVanishedDirs() {
+    pruned = false;
+    for (const dirAbs of [...dirWatchers.keys()]) {
+      if (dirWatchers.has(dirAbs) && !(await exists(dirAbs))) await recordPath(toRel(root, dirAbs));
+    }
+  }
+
+  // A watch names the directory it watches by that directory's own basename when the
+  // directory itself changes: macOS reports `change` with it for every entry added or
+  // removed, in the recursive watch over a root and a per-directory one alike, and libuv on
+  // Linux names a directory's own deletion or move the same way. Read as a child, the name is
+  // a deletion that never happened (`src/src`), so it is a child only when one by that name
+  // exists or a `rename` says one went, and the directory's own deletion when it is gone.
+  async function recordSelfNamed(dirAbs, event, { scanNewDir }) {
+    const relDir = toRel(root, dirAbs);
+    const childRel = relDir ? `${relDir}/${basename(dirAbs)}` : basename(dirAbs);
+    if (await exists(join(dirAbs, basename(dirAbs)))) return recordPath(childRel, { scanNewDir });
+    if (!(await exists(dirAbs))) return recordPath(relDir);
+    if (event === 'rename') return recordPath(childRel, { scanNewDir });
+    return undefined;
+  }
+
   async function attachDirTree(dirAbs, { recordFiles = false } = {}) {
     if (closed || dirWatchers.has(dirAbs)) return;
     const relDir = toRel(root, dirAbs);
@@ -125,8 +162,12 @@ export function createWatcher({
 
     let watcher;
     try {
-      watcher = watch(dirAbs, (_event, filename) => {
+      watcher = watch(dirAbs, (event, filename) => {
         if (closed || typeof filename !== 'string' || filename === '') return;
+        if (filename === basename(dirAbs)) {
+          void recordSelfNamed(dirAbs, event, { scanNewDir: true });
+          return;
+        }
         const childRel = relDir ? `${relDir}/${filename}` : filename;
         void recordPath(childRel, { scanNewDir: true });
       });
@@ -252,8 +293,12 @@ export function createWatcher({
     if (!forcePerDir && process.platform === 'darwin') {
       try {
         mode = 'recursive';
-        recursiveWatcher = watch(root, { recursive: true }, (_event, filename) => {
+        recursiveWatcher = watch(root, { recursive: true }, (event, filename) => {
           if (closed || typeof filename !== 'string' || filename === '') return;
+          if (filename === basename(root)) {
+            void recordSelfNamed(root, event, { scanNewDir: false });
+            return;
+          }
           void recordPath(filename, { scanNewDir: false });
         });
         recursiveWatcher.on('error', (error) => {

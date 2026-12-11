@@ -675,6 +675,23 @@ Accept is only partly met. A new test proves that the source reads every lever. 
 
 **Verify.** `node --test test/index-dense-calibrated.test.mjs test/index-qpp-fusion.test.mjs test/index-phase-fusion.test.mjs`.
 
+**Outcome.** dev:ADR-304 rules the change and holds the sweep that fitted it. Dense now gets weight only once its cosine gap clears two scan sigmas: `c = clamp01(((cos1 − cos5)/σ − 2)/3)`. Its phi has no floor and a ceiling of 1.0, only its top 20 are fused, and the sparse top-1 holds below `c = 0.6`.
+
+On the internal panel, measured after RV37 so that both arms rank the same tree:
+
+| `full-v4+dense` against sparse | Rows moved | Up | Down | ΔRR | Severe | Gates |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before | 183 | 54 | 129 | −4.31 | 25 | 23/31 |
+| After | 3 | 1 | 2 | −0.01 | 20 | 24/31 |
+
+The sparse arm has 20 severe rows, so Accept holds on this panel. The v3, v4 and v5 arms were unchanged in every row.
+
+- **Dense still adds no gain with the bundled encoder.** No setting in the sweep moved more rows up than down.
+- **The top-1 guard and the 20-hit limit decided no row here.**
+- **`v5` dense is unmeasured,** because qualification has no `full-v5+dense` arm.
+- **The constants were fitted on this panel only;** no other panel confirms them.
+- **A gated query now fuses nothing,** so the dense receipt also counts scan hits and gated queries.
+
 ### RV22 — Encode each input alone and bind the runtime version
 
 **Observed.** The INT8 model has 24 `DynamicQuantizeLinear` nodes. Each computes one scale over the whole tensor, padding and the other rows of the batch included. Measured cosine for the same text under different conditions:
@@ -1006,6 +1023,13 @@ So every dense panel ranked every arm, v3 included, on a tree with an edit no sp
 
 **Verify.** `node --test test/qualify-dense.test.mjs`.
 
+**Outcome.** The encoder setting is now hidden from `git status`. A dense run of `main` on the cached dense bases then matched the sparse run in all 876 rows of `full-v3`, `full-v4` and `full-v5`; before the fix, 74, 91 and 68 rows differed.
+
+Two things are worth knowing about the fix and the runs before it:
+
+- **A preindex worker now clears the flag before each base checkout.** Nine bases built on eight workers, each worker running two checkouts.
+- **Earlier dense numbers need remeasuring.** That covers RV12's and every earlier `+dense` figure, and v3 or v4 figures taken from a dense run.
+
 ### RV38 — Keep shard workers from pruning the cache
 
 **Observed.** A panel run with `--cache-keep 6` deleted two cache keys it should have kept: the sparse bases of `main` (287 bases, about 24 GB) and 17 freshly built ones. No log line reported it.
@@ -1022,3 +1046,5 @@ So `--cache-keep` holds only for runs too small to shard, under 64 tasks.
 **Files.** `scripts/qualify-retrieval.mjs`.
 
 **Verify.** `node --test test/retrieval-ablation.test.mjs`.
+
+**Outcome.** A shard worker no longer prunes the cache; the parent prunes once, before it spawns them. A worker run against a cache root holding three other keys now leaves all three, where the old evaluator removed them.

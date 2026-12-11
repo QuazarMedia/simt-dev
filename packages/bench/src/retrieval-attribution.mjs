@@ -16,6 +16,15 @@ export function rankingLeversOf(arm) {
 
 export const leaveOneOutArm = (arm, lever) => `${arm}-no-${lever}`;
 
+/** The arm and lever a leave-one-out arm name was built from, or null for any other name. */
+export function leaveOneOutParent(name) {
+  for (const arm of Object.keys(DEFAULT_LEVERS)) {
+    const lever = name.startsWith(`${arm}-no-`) ? name.slice(arm.length + 4) : null;
+    if (lever && rankingLeversOf(arm).includes(lever)) return { arm, lever };
+  }
+  return null;
+}
+
 /**
  * Name the channel whose fused contribution put the wrong top-1 above the best-ranked gold file.
  *

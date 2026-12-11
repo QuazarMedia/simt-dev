@@ -50,7 +50,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | RV01 | Attribute ledger displacement inside the candidate's own fusion | P0 | qualification | M | `packages/bench/src/retrieval-ablation.mjs`, `src/index/explain.mjs` | — | Complete | a839887f4b81a34aa1996d1f507e754bb3c2c05e |
 | RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | Complete | 3f90ae3ad8a10a506c206ced947422a9dadb20de |
-| RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Queued | — |
+| RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | In progress | — |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
 | RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
 | RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Queued | — |
@@ -79,6 +79,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
 | RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | In progress | — |
+| RV32 | Rule on the classifier kinds that moved v3 | P1 | qualification | S | `docs/dev-decisions/`, `src/brief/kind.mjs` | RV03 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -178,7 +179,7 @@ The `full-v3` arm runs the candidate checkout's own v3 code, so every paired com
 
 **Change.** Snapshot the v3 top-k rankings of the internal panel at a pinned reference, then compare each run's `full-v3` arm with that snapshot. Report drift per stratum as its own gate, separate from the paired v4 and v5 comparison. A change that moves v3 must say so and carry its own decision, as dev:ADR-291 requires. Keep the paired comparison against the moving v3, because that is the decision the default user faces.
 
-**Accept.** A change to shared code that alters a v3 ranking on the real panel fails a named check that lists the tasks it moved. The `kind.mjs` change is recorded as an accepted v3 change, or reverted for retrieval. A replay from a run's receipts reproduces that run's v3 summary exactly.
+**Accept.** A change to shared code that alters a v3 ranking on the real panel fails a named check that lists the tasks it moved. RV32 rules on the `kind.mjs` change. A replay from a run's receipts reproduces that run's v3 summary exactly.
 
 **Files.** `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs`.
 
@@ -810,3 +811,15 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 **Files.** `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs`.
 
 **Verify.** `node --test test/index-training-parity.test.mjs test/index-calibrate.test.mjs test/brief-conformal.test.mjs`.
+
+### RV32 — Rule on the classifier kinds that moved v3
+
+**Observed.** RV03 found that v3 moved on the real panel when `src/brief/kind.mjs` gained the research, chore and writing kinds (`39ee3047`, `13bd3f37`). Those kinds feed v3's walk intent, and they alone take internal verbose-body MRR from 0.5981 to 0.6043. Both commits shipped in v0.16.0, so consumers on that release already run the moved v3. dev:ADR-291 describes v3 as byte-frozen, and no record accepts the change.
+
+**Change.** Decide, and record the decision with `simt decide`. One option ratifies the kinds as an accepted v3 change and pins the v3 reference receipt at a run that includes them. The other gives retrieval the classifier from before the kinds, so v3 returns to its frozen rankings. Ratifying keeps v0.16.0's behaviour. Reverting moves v3 a second time for v0.16.0 consumers.
+
+**Accept.** A decision record names the choice and the reference receipt. A qualification run with `--v3-reference` against that receipt reports zero moved tasks.
+
+**Files.** `docs/dev-decisions/`, `src/brief/kind.mjs`.
+
+**Verify.** `node --test test/retrieval-v3-freeze.test.mjs test/qualify-v3-reference.test.mjs`.

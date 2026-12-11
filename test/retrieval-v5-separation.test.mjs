@@ -15,7 +15,7 @@ import { readConformalState } from '../src/brief/conformal.mjs';
 import { assembleScopedBrief } from '../src/brief/local-work.mjs';
 import { readCalibrationState } from '../src/index/calibrate.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
-import { rankMapV2 } from '../src/index/map-v2.mjs';
+import { rankMapV2, reweightsQueryTerms } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import { fitAndPersistLearning, readRankerState } from '../src/index/ranker.mjs';
 import { readRankerSupportBatch } from '../src/index/ranker-guard.mjs';
@@ -454,5 +454,75 @@ test('(h) v5 hyper-walk does not re-emit a documentation path the S02 guard remo
     assert.equal(channelOf(v5, doc).commit_ir, undefined, 'guard must drop the doc from commit_ir');
     assert.equal(channelOf(v5, doc).commit_walk, undefined, 'hyper-walk must not re-emit the guarded doc');
     assert.equal(v5.ranked[0].path, 'src/ledger/rounding.mjs');
+  });
+});
+
+// A long, padded query: its filler terms are what query-term reweighting down-weights, so the
+// reweighted bm25f scores differ from the raw ones whenever the lever applies.
+const VERBOSE_QUERY = 'please carefully inspect and verify whether spool flush buffer behaves properly when retryJitterWindow is used around the window and the many other filler words appear here today again';
+
+async function rankWithAndWithoutQueryTerms(rivalBody, fn) {
+  const lead = '// spool spool spool flush buffer please carefully inspect verify whether behaves properly\n'
+    + 'export function spoolFlush(buffer) { return buffer; }\n';
+  const files = {
+    'package.json': '{"name":"v5-qterms","type":"module"}\n',
+    '.gitignore': '.simt/\n',
+    'src/lead/spool.mjs': lead,
+    'src/rival/other.mjs': rivalBody,
+    'src/misc/a.mjs': '// flush\nexport function a() { return 1; }\n',
+    'src/misc/b.mjs': '// buffer\nexport function b() { return 1; }\n',
+  };
+  const commits = [
+    { message: 'fix(lead): flush spool buffer carefully', edits: { 'src/lead/spool.mjs': `${lead}// flush\n` } },
+    { message: 'fix(rival): retry jitter window flush', edits: { 'src/rival/other.mjs': `${rivalBody}// retry\n` } },
+    { message: 'chore: window buffer filler words appear', edits: { 'src/misc/a.mjs': '// flush\nexport function a() { return 2; }\n' } },
+  ];
+  await withTempRepo('v5-qterms-', files, commits, async (root) => {
+    await reindex(root, { fielded: true });
+    const graph = await loadLiveGraph(root, {
+      fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+    });
+    const opts = { explain: true, commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v5' };
+    const on = await rankMapV2(root, graph, VERBOSE_QUERY, opts);
+    const off = await rankMapV2(root, graph, VERBOSE_QUERY, {
+      ...opts, levers: V5_DEFAULT_LEVERS.filter((lever) => lever !== 'query-terms'),
+    });
+    await fn(on, off);
+  });
+}
+
+const channelScores = (res, id) => res.evidence
+  .map((e) => [e.path, e.channels[id]?.score ?? null])
+  .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+
+// Unweighted margins on this fixture: 0.33 behind CONFIDENT_RIVAL (above the 0.30 threshold) and
+// 0.18 behind CLOSE_RIVAL.
+const CONFIDENT_RIVAL = '// spool flush buffer retry jitter window carefully inspect verify behaves\nexport function retryJitterWindow(a) { return a; }\n';
+const CLOSE_RIVAL = '// window\nexport function retryJitterWindow(a) { return a; }\n';
+
+test('(i) reweighting is gated on the unweighted margin for a short query, never for a verbose one', async () => {
+  const seven = 'spool flush buffer retry jitter window cache';
+  assert.equal(reweightsQueryTerms(seven, 0.33), false);
+  assert.equal(reweightsQueryTerms(seven, 0.30), false);
+  assert.equal(reweightsQueryTerms(seven, 0.18), true);
+  assert.equal(reweightsQueryTerms(`${seven} ledger`, 0.9), true);
+  // The verbose query distils even behind a confident unweighted leader (margin 0.33).
+  await rankWithAndWithoutQueryTerms(CONFIDENT_RIVAL, (on, off) => {
+    assert.equal(on.ranked[0].path, 'src/lead/spool.mjs');
+    assert.notDeepEqual(channelScores(on, 'bm25f'), channelScores(off, 'bm25f'));
+  });
+});
+
+test('(j) below the confident margin query-term reweighting still rescores bm25f', async () => {
+  await rankWithAndWithoutQueryTerms(CLOSE_RIVAL, (on, off) => {
+    assert.notDeepEqual(channelScores(on, 'bm25f'), channelScores(off, 'bm25f'));
+  });
+});
+
+test('(k) commit_ir scores come from SQLite bm25 whatever the query-term weights are', async () => {
+  await rankWithAndWithoutQueryTerms(CLOSE_RIVAL, (on, off) => {
+    const commitIr = channelScores(off, 'commit_ir');
+    assert.ok(commitIr.some(([, score]) => score !== null), 'fixture must produce commit_ir hits');
+    assert.deepEqual(channelScores(on, 'commit_ir'), commitIr);
   });
 });

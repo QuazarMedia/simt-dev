@@ -81,6 +81,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Complete | b6afbcf989164f944b87812bc00427bd32d3569b |
 | RV32 | Rule on the classifier kinds that moved v3 | P1 | qualification | S | `docs/dev-decisions/`, `src/brief/kind.mjs` | RV03 | Queued | — |
 | RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Queued | — |
+| RV34 | Build bases incrementally and bound the cache | P1 | qualification | M | `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs` | RV06 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -265,6 +266,13 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 **Files.** `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs`.
 
 **Verify.** `node --test test/retrieval-ablation.test.mjs test/retrieval-v4-determinism.test.mjs test/retrieval-v5-determinism.test.mjs`.
+
+**Outcome.** RV06 landed the content-keyed cache, the sampled determinism check and the fixture fix:
+
+- **Cache key.** It is a digest of the working tree's `src/`, `package.json` and the two index scripts, plus the encoder code when dense is on.
+- **Fixture race.** The cause was git's background maintenance after each fixture commit. It repacked the object store while the next command read it. Eight concurrent fixture builds lost objects in 11 of 24 runs before the fix and in none of 24 after.
+
+Ten consecutive internal runs have not been made yet. Incremental builds, concurrent panels and the wall-time target moved to RV34.
 
 ### RV07 — Draw every adoption bootstrap from the shared generator
 
@@ -856,3 +864,21 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 **Files.** `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs`.
 
 **Verify.** `node --test test/index-training-parity.test.mjs test/index-calibrate.test.mjs test/brief-conformal.test.mjs`.
+
+### RV34 — Build bases incrementally and bound the cache
+
+**Observed.** Since RV06, the cache key follows the content of the index inputs. Any change under `src/`, committed or not, therefore rebuilds all 287 bases, which takes about 45 minutes. Each key also keeps about 24 GB, and nothing removes an old key. Comparing a slice with `main` costs two full builds, and a few comparisons fill the disk.
+
+The [preindex worker](../../scripts/qualify-index.mjs#L74) still deletes `.simt` before every base, and the three panels still run one after another. RV06's wall-time target and its ten-run check are both unmeasured.
+
+**Change.**
+
+- Build each worker's bases incrementally in chronological order. Cold-build a sampled subset and require byte-identical learned state and rankings.
+- Remove cache keys that are not the current one, keeping the last few unless a flag says otherwise.
+- Run the panels concurrently when the cores allow it.
+
+**Accept.** A full v3/v4/v5 run on three panels takes under a third of the wall time RV06 measured. The cache holds at most the number of keys configured. Ten consecutive internal runs complete without a fixture build failure.
+
+**Files.** `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs`.
+
+**Verify.** `node --test test/qualify-cache-key.test.mjs test/retrieval-ablation.test.mjs`.

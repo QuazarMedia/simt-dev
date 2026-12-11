@@ -382,7 +382,7 @@ export async function rankMapV2(root, graph, task, {
   const mapStructure = directional
     ? (structure ?? prepareSeededStructure(graph, seedPaths))
     : null;
-  const [nativePartners, commitIrResult, commitWalkHits, translationHits, codeLsaHits, rawHits, supportBatch] = await Promise.all([
+  const [nativePartners, commitIrResult, rawCommitWalkHits, translationHits, codeLsaHits, rawHits, supportBatch] = await Promise.all([
     nativePartnersPromise ?? Promise.resolve(null),
     commitIrPromise ?? Promise.resolve(useCommitSeeds ? { hits: [], seeds: [] } : []),
     commitWalkPromise ?? Promise.resolve([]),
@@ -431,7 +431,7 @@ export async function rankMapV2(root, graph, task, {
         bm25fHits: effectiveLexical,
         entityHits: exact,
         commitIrHits: commitHits,
-        commitWalkHits,
+        commitWalkHits: rawCommitWalkHits,
         translationHits,
         codeLsaHits,
         allFtsRows: graph.nativeLexical ? null : (entityRows ?? overlayRows),
@@ -451,7 +451,10 @@ export async function rankMapV2(root, graph, task, {
     ? guardHistoricalHits({
       exactAnchor, directLexMatch, top1Margin, tier1, lexical: effectiveLexical, commitHits, translationHits, intent,
     })
-    : { commitHits, translationHits };
+    : { commitHits, translationHits, guardedDocPaths: new Set() };
+  const commitWalkHits = useHyperWalk && historical.guardedDocPaths.size
+    ? rawCommitWalkHits.filter(({ path }) => !historical.guardedDocPaths.has(path))
+    : rawCommitWalkHits;
   const stemWeight = hasScope ? 1.6 : 0.70;
   let lists;
   let stage1Count = null;

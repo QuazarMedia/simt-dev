@@ -11,6 +11,7 @@ import {
   runHyperCodeWalk,
   searchHyperWalk,
 } from '../src/index/hyper-walk.mjs';
+import { guardHistoricalHits } from '../src/index/channels.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
@@ -243,4 +244,22 @@ test('HyperCodeWalk never penalizes 1-hop commit match below lexical seed and ex
   }, { intent: 'docs' });
   const adrDocs = docsWalk.find((h) => h.path === 'docs/decisions/ADR-001-settlement.md');
   assert.ok(adrDocs && adrDocs.score > adrCode.score);
+});
+
+test('guardHistoricalHits names exactly the documentation paths it removes from commit_ir', () => {
+  const lexical = [{ path: 'src/a.mjs', score: 1 }, { path: 'src/b.mjs', score: 0.9 }];
+  const commitHits = [
+    { path: 'docs/research/old-note.md', score: 2, commits: ['c1'] },
+    { path: 'src/c.mjs', score: 1, commits: ['c1'] },
+  ];
+  const run = (intent) => guardHistoricalHits({
+    exactAnchor: false, directLexMatch: false, top1Margin: 0.1, tier1: [], lexical, commitHits, translationHits: [], intent,
+  });
+  const guarded = run('bugfix');
+  assert.deepEqual([...guarded.guardedDocPaths], ['docs/research/old-note.md']);
+  for (const path of guarded.guardedDocPaths) {
+    assert.equal(guarded.commitHits.some((h) => h.path === path), false, 'a named path must be absent from commit_ir');
+  }
+  assert.equal(guarded.guardedDocPaths.has('src/c.mjs'), false, 'code paths are never named');
+  assert.equal(run('docs').guardedDocPaths.size, 0, 'a docs-intent query keeps documentation');
 });

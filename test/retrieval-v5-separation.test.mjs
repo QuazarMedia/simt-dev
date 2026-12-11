@@ -423,3 +423,36 @@ test('(g) learning_state persists independent v4 and v5 keys with mode-isolated 
     assert.equal(calV5.mode, 'v5');
   });
 });
+
+test('(h) v5 hyper-walk does not re-emit a documentation path the S02 guard removed from commit_ir', async () => {
+  const files = {
+    'package.json': '{"name":"v5-doc-guard","type":"module"}\n',
+    '.gitignore': '.simt/\n',
+    'src/ledger/rounding.mjs': 'export function roundLedgerCents(value) {\n  return Math.round(value);\n}\n',
+    'src/ledger/format.mjs': 'export function formatLedger(value) {\n  return String(value);\n}\n',
+    'docs/research/old-note.md': '# Scratch\n\nUnrelated archive.\n',
+  };
+  const commits = [{
+    message: 'fix(ledger): reconcile penny drift in quarterly statements',
+    edits: {
+      'docs/research/old-note.md': '# Scratch\n\nUnrelated archive.\nPenny drift remark.\n',
+      'src/ledger/rounding.mjs': `${files['src/ledger/rounding.mjs']}// penny drift\n`,
+    },
+  }];
+  await withTempRepo('v5-doc-guard-', files, commits, async (root) => {
+    await reindex(root, { fielded: true });
+    const graph = await loadLiveGraph(root, {
+      fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+    });
+    const query = 'quarterly statements penny drift reconcile';
+    const opts = {
+      explain: true, commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v5',
+    };
+    const v5 = await rankMapV2(root, graph, query, opts);
+    const channelOf = (res, path) => res.evidence.find((e) => e.path === path)?.channels ?? {};
+    const doc = 'docs/research/old-note.md';
+    assert.equal(channelOf(v5, doc).commit_ir, undefined, 'guard must drop the doc from commit_ir');
+    assert.equal(channelOf(v5, doc).commit_walk, undefined, 'hyper-walk must not re-emit the guarded doc');
+    assert.equal(v5.ranked[0].path, 'src/ledger/rounding.mjs');
+  });
+});

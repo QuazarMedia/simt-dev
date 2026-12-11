@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import * as ort from 'onnxruntime-node';
 
 export const MODEL_FILE = 'onnx/model_int8.onnx';
-export const INFERENCE_BATCH_SIZE = 32;
+// Names how inputs reach the session. Any change to padding or batching changes vectors,
+// so it is part of the encoder identity and must be bumped with it.
+export const INPUT_POLICY = 'single-exact-v1';
 
 /**
  * @param {string} modelDir Path to a directory containing onnx/model_int8.onnx and config.json.
@@ -19,17 +21,13 @@ export async function createEmbedder(modelDir, seqLen) {
   const config = JSON.parse(readFileSync(join(modelDir, 'config.json'), 'utf8'));
   const hiddenDim = config.hidden_size;
 
-  function poolNormalize(logits, mask) {
+  function poolNormalize(logits, length) {
     const sum = new Float32Array(hiddenDim);
-    let count = 0;
-    for (let t = 0; t < seqLen; t++) {
-      if (!mask[t]) continue;
-      count++;
+    for (let t = 0; t < length; t++) {
       const off = t * hiddenDim;
       for (let d = 0; d < hiddenDim; d++) sum[d] += logits[off + d];
     }
-    if (!count) return new Float32Array(hiddenDim);
-    const inv = 1 / count;
+    const inv = 1 / length;
     for (let d = 0; d < hiddenDim; d++) sum[d] *= inv;
     let norm = 0;
     for (let d = 0; d < hiddenDim; d++) norm += sum[d] * sum[d];
@@ -38,16 +36,19 @@ export async function createEmbedder(modelDir, seqLen) {
     return sum;
   }
 
+  // The tokenizer pads to seqLen; the real tokens are the attention-mask prefix.
   async function run(text, tokenizer) {
     const { input_ids, attention_mask, token_type_ids } = tokenizer.tokenize(text);
-    const toBig64 = (arr) => BigInt64Array.from(arr, (v) => BigInt(v));
+    let length = 0;
+    while (length < seqLen && attention_mask[length]) length++;
+    const toBig64 = (arr) => BigInt64Array.from(arr.subarray(0, length), (v) => BigInt(v));
     const feeds = {
-      input_ids: new ort.Tensor('int64', toBig64(input_ids), [1, seqLen]),
-      attention_mask: new ort.Tensor('int64', toBig64(attention_mask), [1, seqLen]),
-      token_type_ids: new ort.Tensor('int64', toBig64(token_type_ids), [1, seqLen]),
+      input_ids: new ort.Tensor('int64', toBig64(input_ids), [1, length]),
+      attention_mask: new ort.Tensor('int64', toBig64(attention_mask), [1, length]),
+      token_type_ids: new ort.Tensor('int64', toBig64(token_type_ids), [1, length]),
     };
     const out = await session.run(feeds);
-    return poolNormalize(out.last_hidden_state.data, attention_mask);
+    return poolNormalize(out.last_hidden_state.data, length);
   }
 
   async function embed(text, tokenizer) {
@@ -55,46 +56,11 @@ export async function createEmbedder(modelDir, seqLen) {
     return run(text, tokenizer);
   }
 
+  // One session run per input: the INT8 model's DynamicQuantizeLinear nodes take one
+  // scale over the whole tensor, so padding or batch neighbours would change a vector.
   async function embedBatch(texts, tokenizer) {
-    const results = new Array(texts.length);
-    const valid = [];
-    for (let i = 0; i < texts.length; i++) {
-      if (texts[i]) valid.push(i);
-      else results[i] = new Float32Array(hiddenDim);
-    }
-    if (valid.length === 0) return results;
-
-    for (let start = 0; start < valid.length; start += INFERENCE_BATCH_SIZE) {
-      const slice = valid.slice(start, start + INFERENCE_BATCH_SIZE);
-      const n = slice.length;
-      const tokenized = slice.map((idx) => tokenizer.tokenize(texts[idx]));
-
-      const inputIds = new BigInt64Array(n * seqLen);
-      const attentionMask = new BigInt64Array(n * seqLen);
-      const tokenTypeIds = new BigInt64Array(n * seqLen);
-      for (let i = 0; i < n; i++) {
-        const { input_ids, attention_mask, token_type_ids } = tokenized[i];
-        const off = i * seqLen;
-        for (let t = 0; t < seqLen; t++) {
-          inputIds[off + t] = BigInt(input_ids[t]);
-          attentionMask[off + t] = BigInt(attention_mask[t]);
-          tokenTypeIds[off + t] = BigInt(token_type_ids[t]);
-        }
-      }
-
-      const feeds = {
-        input_ids: new ort.Tensor('int64', inputIds, [n, seqLen]),
-        attention_mask: new ort.Tensor('int64', attentionMask, [n, seqLen]),
-        token_type_ids: new ort.Tensor('int64', tokenTypeIds, [n, seqLen]),
-      };
-      const out = await session.run(feeds);
-      const data = out.last_hidden_state.data;
-
-      for (let i = 0; i < n; i++) {
-        const off = i * seqLen * hiddenDim;
-        results[slice[i]] = poolNormalize(data.subarray(off, off + seqLen * hiddenDim), tokenized[i].attention_mask);
-      }
-    }
+    const results = [];
+    for (const text of texts) results.push(await embed(text, tokenizer));
     return results;
   }
 

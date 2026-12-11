@@ -11,7 +11,7 @@ export const DEFAULT_BOOTSTRAP_SAMPLES = 1000;
 export const DEFAULT_BOOTSTRAP_SEED = 0x51772026;
 
 /** Deterministic 32-bit PRNG (Mulberry32). */
-function createRng(seed = DEFAULT_BOOTSTRAP_SEED) {
+export function createRng(seed = DEFAULT_BOOTSTRAP_SEED) {
   let state = seed >>> 0;
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;

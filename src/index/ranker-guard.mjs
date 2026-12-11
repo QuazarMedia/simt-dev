@@ -1,3 +1,4 @@
+import { createRng } from '../measure/stats.mjs';
 import { cmp } from '../util/sort.mjs';
 import { groupCommitViews, meanByCommit } from './learning-views.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
@@ -71,16 +72,14 @@ export function recallAtK(order, positives, k = 10) {
 export function pairedBootstrapLower95(deltas, iterations = 2000, lowerTail = 0.025) {
   const n = deltas.length;
   if (n === 0) return 0;
-  let state = 0x51a70007;
-  const nextInt = (max) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state % max;
-  };
+  // A mod-2^32 LCG's low bits cycle, so `state % n` made every resample a permutation when n
+  // was a power of two and the bound collapsed to the sample mean.
+  const rng = createRng(0x51a70007);
   const means = new Float64Array(iterations);
   for (let b = 0; b < iterations; b += 1) {
     let sum = 0;
     for (let i = 0; i < n; i += 1) {
-      sum += deltas[nextInt(n)];
+      sum += deltas[Math.floor(rng() * n)];
     }
     means[b] = sum / n;
   }

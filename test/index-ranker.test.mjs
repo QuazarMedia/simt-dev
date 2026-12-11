@@ -27,8 +27,10 @@ import {
   scoreResLambdaCandidate,
   tuneFamilyWeights,
 } from '../src/index/ranker.mjs';
+import { pairedBootstrapLower95 } from '../src/index/ranker-guard.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
+import { createRng } from '../src/measure/stats.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
 
 function makeStructuredExamples(count) {
@@ -428,4 +430,31 @@ test('Q04: evaluateGamAdoption rejects phantom lift from stage1Order vs baseScor
   assert.equal(res.adopted, 0);
   assert.equal(res.eta, 0);
   assert.equal(res.gainTail, 0.025 / ((SHRINKAGE_ETA.length - 1) * 2));
+});
+
+test('RV07 pairedBootstrapLower95 false-adoption rate on pure noise is flat across n, powers of two included', () => {
+  const sizes = [31, 32, 33, 63, 64, 65, 90, 127, 128, 129];
+  const series = 120;
+  const rates = sizes.map((n) => {
+    let positive = 0;
+    for (let s = 0; s < series; s += 1) {
+      const rng = createRng(0x9e3779b1 + s * 7919 + n);
+      const deltas = Array.from({ length: n }, () => rng() - 0.5);
+      if (pairedBootstrapLower95(deltas, 400) > 0) positive += 1;
+    }
+    return positive / series;
+  });
+  // Nominal one-sided tail is 2.5%; with 120 series Monte Carlo error allows well under 10%,
+  // while the old power-of-two collapse sat near 50%.
+  for (const [i, rate] of rates.entries()) {
+    assert.ok(rate <= 0.1, `n=${sizes[i]} false-adoption rate ${rate}`);
+  }
+  assert.ok(Math.max(...rates) - Math.min(...rates) <= 0.08, `rate spread across n: ${rates.join(',')}`);
+});
+
+test('RV07 pairedBootstrapLower95 at n=64 is not the sample mean on a small positive-mean series', () => {
+  const rng = createRng(0x1234abcd);
+  const deltas = Array.from({ length: 64 }, () => rng() - 0.5 + 0.012);
+  const sampleMean = deltas.reduce((a, b) => a + b, 0) / deltas.length;
+  assert.ok(pairedBootstrapLower95(deltas) < sampleMean - 0.01);
 });

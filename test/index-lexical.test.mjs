@@ -108,3 +108,49 @@ test('backfills an already-fielded cache once when term statistics first ship', 
   assert.deepEqual(await readLexicalStats(root), before);
   assert.equal((await reindex(root)).updated, 0);
 });
+
+test('covers the term lookup with tf and stores each document length as the sum of its tf', async () => {
+  const root = await fixture();
+  const database = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    assert.deepEqual(
+      database.prepare("pragma index_info('idx_file_terms_term')").all().map((column) => column.name),
+      ['term', 'source_id', 'tf'],
+    );
+    const lengths = database.prepare(`select l.doc_len as stored, coalesce(sum(ft.tf), 0) as summed
+      from lexical_files l left join file_terms ft on ft.source_id = l.source_id group by l.source_id`).all();
+    assert.ok(lengths.length >= 12);
+    assert.ok(lengths.every(({ stored }) => stored > 0));
+    assert.deepEqual(lengths.filter(({ stored, summed }) => stored !== summed), []);
+  } finally {
+    database.close();
+  }
+});
+
+test('rebuilds a layout-1 cache into the covering index and stored lengths', async () => {
+  const root = await fixture();
+  const before = await readLexicalStats(root);
+  const database = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    database.exec(`drop index idx_file_terms_term;
+      create index idx_file_terms_term on file_terms(term, source_id);
+      alter table lexical_files drop column doc_len;
+      update meta set value = '1' where key = 'lexical_terms'`);
+  } finally {
+    database.close();
+  }
+  assert.ok((await reindex(root)).updated > 0);
+  const upgraded = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    assert.equal(upgraded.prepare("select value from meta where key = 'lexical_terms'").get().value, '2');
+    assert.deepEqual(
+      upgraded.prepare("pragma index_info('idx_file_terms_term')").all().map((column) => column.name),
+      ['term', 'source_id', 'tf'],
+    );
+    assert.equal(upgraded.prepare(`select count(*) as n from lexical_files l
+      where l.doc_len <> (select sum(tf) from file_terms where source_id = l.source_id)`).get().n, 0);
+  } finally {
+    upgraded.close();
+  }
+  assert.deepEqual(await readLexicalStats(root), before);
+});

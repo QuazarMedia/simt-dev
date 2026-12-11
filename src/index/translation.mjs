@@ -700,11 +700,18 @@ export async function searchTranslationChannel(root, task, {
     if (!candIds.length) return [];
 
     const candIdsJson = JSON.stringify(candIds);
+    // A cache from before the lexical layout stamp has no stored length; summing is the same
+    // number, only slower, so reading one stays correct until the next reindex.
+    const storesDocLen = db.prepare('pragma table_info(lexical_files)').all().some((c) => c.name === 'doc_len');
     const dlRows = db.prepare(
-      `select source_id, sum(tf) as dl
-       from file_terms
-       where source_id in (select value from json_each(?))
-       group by source_id`,
+      storesDocLen
+        ? `select source_id, doc_len as dl
+           from lexical_files
+           where source_id in (select value from json_each(?)) and doc_len > 0`
+        : `select source_id, sum(tf) as dl
+           from file_terms
+           where source_id in (select value from json_each(?))
+           group by source_id`,
     ).all(candIdsJson);
     const dlById = new Map(dlRows.map((r) => [r.source_id, r.dl]));
 

@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
+import { openResolvedRead, withReadScope } from '../src/index/sqlite-read.mjs';
 import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
 import {
   buildTranslationObservations,
@@ -193,4 +194,57 @@ test('reindex persists translation_model and v4 map --explain emits top translat
   const explainTtl = v4.evidence.find((e) => e.path === 'src/auth/ttl.mjs');
   assert.ok(explainTtl?.channels?.translation?.pairs?.length >= 1);
   assert.ok(explainTtl.channels.translation.pairs.length <= 3);
+});
+
+test('translation scores identically from the stored document length and from a summed one', async () => {
+  const root = await tempDir('index-translation-doclen-');
+  await mkdir(join(root, 'src'), { recursive: true });
+  for (let i = 0; i < 6; i += 1) {
+    await writeFile(join(root, 'src', `mod-${i}.mjs`), `export function sessionHelper${i}(x) { return x + ${i}; }\n`);
+  }
+  await ensureGit(root);
+  for (const [message, body] of [
+    ['prevent premature signout during idle refresh', 'return ttlMs + 1000;'],
+    ['stop unexpected signout after background sleep', 'return ttlMs + 5000;'],
+    ['fix signout race when sliding window renews', 'return ttlMs + 15000;'],
+  ]) {
+    await writeFile(join(root, 'src', 'ttl.mjs'), `export function computeGraceWindow(ttlMs) {\n  ${body}\n}\n`);
+    await git(['add', 'src/ttl.mjs'], { cwd: root });
+    await git(['commit', '-m', message], { cwd: root });
+  }
+  await reindex(root, { fielded: true });
+
+  const stored = await searchTranslationChannel(root, 'signout');
+  assert.ok(stored.some((hit) => hit.path === 'src/ttl.mjs'));
+
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    db.exec('alter table lexical_files drop column doc_len');
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(await searchTranslationChannel(root, 'signout'), stored);
+});
+
+test('a read scope hands every reader of its root one connection and one transaction', async () => {
+  const root = await tempDir('index-read-scope-');
+  await writeFile(join(root, 'a.mjs'), 'export const a = 1;\n');
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+
+  const outside = await openResolvedRead(root);
+  const again = await openResolvedRead(root);
+  assert.notEqual(outside.db, again.db);
+  outside.db.close();
+  again.db.close();
+
+  await withReadScope(root, async () => {
+    const first = await openResolvedRead(root);
+    const second = await openResolvedRead(root);
+    assert.equal(first.db, second.db);
+    first.db.exec('begin');
+    first.db.close();
+    assert.ok(second.db.prepare('select count(*) as n from sources').get().n >= 1);
+    assert.equal(second.db.prepare('select count(*) as n from sources').get().n, first.db.prepare('select count(*) as n from sources').get().n);
+  });
 });

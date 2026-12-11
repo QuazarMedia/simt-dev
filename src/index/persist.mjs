@@ -47,7 +47,7 @@ import { ensureGovernanceSchema, writeGovernance } from './governance-persist.mj
 import { persistFileHits } from './hits.mjs';
 import { BINDING_VERSION } from './bind.mjs';
 import { BM25F_FIELDS } from './bm25f.mjs';
-import { lexicalWriter } from './lexical-store.mjs';
+import { LEXICAL_LAYOUT, lexicalWriter } from './lexical-store.mjs';
 import { persistSymbolGraph, persistSymbolGraphIncremental } from './symbol-persist.mjs';
 import { writeCsrBuffer } from './csr-snapshot.mjs';
 import { patchOrBuildCsrFromDb } from './csr-patch.mjs';
@@ -737,7 +737,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     if (meta.fielded || invalidatedFielded) {
       const ready = meta.fielded ? '1' : '0';
       upsertMeta.run('fts_fields', ready);
-      upsertMeta.run('lexical_terms', ready);
+      upsertMeta.run('lexical_terms', meta.fielded ? LEXICAL_LAYOUT : '0');
       if (meta.fielded) {
         upsertMeta.run('fts_constructs', '1');
         const avgClauses = BM25F_FIELDS.map((field) =>

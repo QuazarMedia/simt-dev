@@ -52,7 +52,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | Complete | 3f90ae3ad8a10a506c206ced947422a9dadb20de |
 | RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Complete | 6872945b52a23ed5130ad88f53f99d990233c9e6 |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
-| RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
+| RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Complete | 3bb70579965d63a454f3e9ddaa3e17d6d811765d |
 | RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Complete | b8ab41a6b6f83a1c5c93791cfbee70490f66d3f1 |
 | RV07 | Draw every adoption bootstrap from the shared generator | P0 | learning | S | `src/index/ranker-guard.mjs`, `src/measure/stats.mjs` | — | Complete | 79c053981709b1e42632006f3b77b06d5563d254 |
 | RV08 | Fit learned curves and the ranker only on reachable candidates | P0 | learning | M | `src/index/ranker.mjs`, `src/index/calibrate.mjs`, `src/index/training.mjs` | — | Complete | 2642a444b344d6e85ba2c48b9ca5269cf093f1c4 |
@@ -67,7 +67,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
 | RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Complete | 301aa6b4031c678f4e62e7feec9e63e40c71bba5 |
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Complete | d3fe783ea9081a24728384be743d7c0154fb7169 |
-| RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Queued | — |
+| RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | In progress | — |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
 | RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Complete | 0d1105937c670a93c636925f34cc226ae616a1aa |
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
@@ -83,7 +83,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Complete | 14a7f8fab8bc4ae2376ede4b85d23e5638df8a8b |
 | RV34 | Build bases incrementally and bound the cache | P1 | qualification | M | `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs` | RV06 | Complete | 2ff90d8a9de800f0b8a700e628070cbaacf32d29 |
 | RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs` | RV33 | Queued | — |
-| RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | In progress | — |
+| RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Complete | 99c455abb5ff5b76dc441636e2fdc8fc6aae9fb9 |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -245,6 +245,14 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 
 **Verify.** `node --test test/scale-latency-regression.test.mjs`.
 
+**Outcome.** RV05 replays a seeded 3,000-commit history onto the scale fixture, which takes 18 s at 10k and 108 s at 50k. It then times v3, v4 and v5 on the candidate engine over twelve prompts that name no path, with and without learned state.
+
+- **Every prompt engaged a history channel** in every mode.
+- **At 50k,** p50/p95 was 141/253 ms for v3, 148/286 ms for v4 and 153/165 ms for v5.
+- **Learned and unlearned rows were within noise.** The synthetic history adopted no calibration or ranker, so it does not yet time a served learned state.
+
+Per-stage timings are not reported, because `rankMapV2` has no hook for the history channels. Dense is reported as skipped, because the fixture is indexed without vectors.
+
 ### RV06 — Cut qualification wall time without weakening its checks
 
 **Observed.** The internal replay at the reviewed baseline took 28.5 minutes on eight workers, with about half of the 287 bases already cached. Building the remaining bases took about 23 minutes; evaluating 876 tasks across three arms took about 6.
@@ -332,6 +340,18 @@ Ten consecutive internal runs have not been made yet. Incremental builds, concur
 - **v4 calibration adopted on 0/287 bases.** Its holdout MRR lower bound was above zero on 190/287 (66.2%; mean ΔMRR +0.026, ΔR@10 +0.0018). On 43 of those 190, the only failing check was an R@10 lower bound between −0.01 and 0.
 - **v5 calibration adopted on 1/287.** Its MRR lower bound was above zero on 115/287 (40.1%).
 - **The ranker adopted on 1/287 bases in v4 and 6/287 in v5.** The rejections were no significant gain (244 and 242) and the regression budget (42 and 39).
+
+**Remeasured after the training fixes.** In the first full rebuild after RV06 keyed the cache on content, every training change through RV33 was trained into all 287 bases:
+
+| Learned state | Adopted | Rejected because |
+| --- | --- | --- |
+| v4 calibration | 0/287 | regression budget 244, holdout guard 43 |
+| v4 ranker | 0/287 | no significant gain 287 |
+| v5 calibration | 4/287 | regression budget 148, holdout guard 135 |
+| v5 ranker | 5/287 | no significant gain 282 |
+| v5 family weights | 7/287 | no significant gain 209, regression budget 61, no inner gain 10 |
+
+Against cached learned state, v4 was unchanged at 24/31 gates and 20 severe rows. v5 held at 28/31 gates and 18 severe rows, with severe gains up from 53 to 57. The training fixes are therefore not where v4 and v5 will improve until the guards can accept a fit.
 
 The binding constraint is [`deltaR10Lower95 >= 0`](../../src/index/calibrate.mjs#L772). A typical rejection: ΔMRR +0.050 (lower bound +0.026) refused on an R@10 lower bound of −0.00995 when the mean R@10 change was −0.00006. The S09 leave-one-out arms for calibrated fusion, the GAM ranker, res-λ-GAM and margin-calib therefore measured nearly nothing; their rows match the full arm.
 
@@ -951,3 +971,14 @@ Qualification measures cold builds, while a user's index is updated incrementall
 **Files.** `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs`.
 
 **Verify.** `node --test test/index-training.test.mjs test/index-ranker.test.mjs`.
+
+**Outcome.** The cause was index maintenance, not training. An incremental update left two doc-expansion fields in the `fts` rows different from a cold build:
+
+- **`anchor_terms`.** A file that held no terms before kept its own identifiers.
+- **`history_terms`.** Terms from commits that had left the window were never cleared.
+
+Training reads those rows, so every fitted model differed downstream. With both fixed in `src/index/doc-expansion.mjs`, a refit on an incrementally updated index matches a cold build in every `learning_state` key on this repository's history.
+
+Between refits, serving keeps the last fit until 25 new commits arrive. On this repository, a one-commit reindex that reuses the fit took 2.4 s; a forced refit took 37 to 43 s; a cold build took 48 to 58 s. So incremental preindexing would save little once each base must refit, which keeps RV34's cold builds.
+
+A separate finding: `rev-list --reverse` is not a linear ancestry across merges. A hop to a commit that is not a child of the current head makes `shouldRefitModels` report rewritten history and refit.

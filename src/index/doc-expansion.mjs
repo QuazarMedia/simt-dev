@@ -598,13 +598,18 @@ export function syncDocExpansionInDb(db, {
   for (const { target } of docLinks) if (target && eligible.has(target)) anchorTargetPaths.add(target);
   for (const { path } of adrAffects) if (path && eligible.has(path)) anchorTargetPaths.add(path);
   const anchorOwnIdents = new Map();
+  const firstRowidStmt = db.prepare('select first_fts_rowid as rid from doc_expansion_state where source_id = ?');
   if (anchorTargetPaths.size > 0) {
     const rowids = [];
     const ridToPath = new Map();
     for (const p of anchorTargetPaths) {
       const sid = ids.get(p)?.sourceId;
       if (sid === undefined) continue;
-      const rid = firstFtsRowidBySource.get(sid) ?? existingState.get(sid)?.first_fts_rowid;
+      // A sparse `existingState` holds only sources with non-empty terms, so a file without
+      // any is absent from it. Skipping it here would leave its own identifiers unfiltered
+      // and leak them into its `anchor_terms`, which a cold build never does.
+      const rid = firstFtsRowidBySource.get(sid) ?? existingState.get(sid)?.first_fts_rowid
+        ?? firstRowidStmt.get(sid)?.rid;
       if (rid) {
         rowids.push(rid);
         ridToPath.set(rid, p);
@@ -656,10 +661,10 @@ export function syncDocExpansionInDb(db, {
         existingState.set(row.source_id, row);
       }
     }
-    if (existingState.size > candidatePaths.size) {
-      for (const [p, { sourceId }] of ids) {
-        if (existingState.has(sourceId)) candidatePaths.add(p);
-      }
+    // Every source holding terms is revisited, whatever the other candidates number: one
+    // whose commits left the window must be cleared, and only this loop reaches it.
+    for (const [p, { sourceId }] of ids) {
+      if (existingState.has(sourceId)) candidatePaths.add(p);
     }
     iterPaths = [];
     for (const p of candidatePaths) {

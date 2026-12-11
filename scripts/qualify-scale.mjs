@@ -4,14 +4,13 @@ import { join } from 'node:path';
 import { deliverPrompt } from '../src/agenthooks/prompt.mjs';
 import { adapter } from '../src/agenthooks/render.mjs';
 import { assembleBrief } from '../src/brief/assemble.mjs';
-import { BM25F_FIELDS, V3_BM25F_FIELDS } from '../src/index/bm25f.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
-import { rankMapV2 } from '../src/index/map-v2.mjs';
-import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
+import { reindex } from '../src/index/store.mjs';
 import { run } from '../src/run.mjs';
 import { git } from '../src/sys/git.mjs';
 import { scaleFiles50k } from '../packages/bench/src/multitask-corpus.mjs';
 import { measureMapPhases, summarizeLatency } from '../packages/bench/src/retrieval-metrics.mjs';
+import { historyAudit, planHistory, rankOnce, replayHistory } from './qualify-scale-history.mjs';
 
 function scaleFiles(count) {
   const files = {
@@ -58,13 +57,21 @@ export async function hookEvaluation(count, prior, next, baseline, prompt, { sui
 }
 
 export async function scaleEvaluation(baseline, directory, count, {
-  v3 = false, v4 = false, suite = 'v2', stage, document, fixtureCommit, latencySamples = 20,
+  v3 = false, v4 = false, suite = 'v2', stage: stageFiles, document, fixtureCommit, latencySamples = 20,
+  historyCommits = 3000,
 } = {}) {
+  const history = planHistory({ files: count, commits: historyCommits });
+  const stage = async (root, files) => {
+    await stageFiles(root, files);
+    await replayHistory(root, history);
+  };
+  const buildStart = performance.now();
   const paired = count < 50_000;
   const prior = join(directory, `scale-${count}-baseline`);
   const next = join(directory, `scale-${count}-candidate`);
   const files = count >= 50_000 ? scaleFiles50k(count) : scaleFiles(count);
   await (paired ? Promise.all([stage(prior, files), stage(next, files)]) : stage(next, files));
+  const stageMs = performance.now() - buildStart;
   let indexFullMs = 0;
   if (paired) {
     await Promise.all([baseline.reindex(prior), reindex(next, { fielded: true })]);
@@ -120,20 +127,13 @@ export async function scaleEvaluation(baseline, directory, count, {
       candidate: summarizeLatency(timings.candidate),
     });
   }
-  const timeMode = async (mode, ftsFields, baseMapCmd, baseBriefCmd) => {
+  const timeMode = async (mode, baseMapCmd, baseBriefCmd) => {
     process.stderr.write(`qualify ${count} files map-${mode} / brief-${mode}\n`);
     const mapTimes = [];
     const briefTimes = [];
     for (let index = -1; index < latencySamples; index += 1) {
       let start = performance.now();
-      const [loaded, preloadedBundle] = await Promise.all([
-        loadLiveGraph(next, { fielded: true, nativeLexical: true, binding: true, cochange: true }),
-        searchFtsBm25FBundle(next, prompt, { fields: ftsFields }).catch(() => null),
-      ]);
-      await rankMapV2(next, loaded, prompt, {
-        preloadedBundle: loaded.nativeLexical && preloadedBundle && !preloadedBundle.error ? preloadedBundle : null,
-        commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: mode,
-      });
+      await rankOnce(next, prompt, mode);
       if (index >= 0) mapTimes.push(performance.now() - start);
       start = performance.now();
       await assembleBrief({
@@ -161,14 +161,7 @@ export async function scaleEvaluation(baseline, directory, count, {
     const v3Brief = [];
     for (let index = -1; index < latencySamples; index += 1) {
       let start = performance.now();
-      const [loaded, preloadedBundle] = await Promise.all([
-        loadLiveGraph(next, { fielded: true, nativeLexical: true, binding: true, cochange: true }),
-        searchFtsBm25FBundle(next, prompt, { fields: V3_BM25F_FIELDS }).catch(() => null),
-      ]);
-      await rankMapV2(next, loaded, prompt, {
-        preloadedBundle: loaded.nativeLexical && preloadedBundle && !preloadedBundle.error ? preloadedBundle : null,
-        commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v3',
-      });
+      await rankOnce(next, prompt, 'v3');
       if (index >= 0) v3Map.push(performance.now() - start);
       start = performance.now();
       await assembleBrief({
@@ -190,9 +183,10 @@ export async function scaleEvaluation(baseline, directory, count, {
       candidate: summarizeLatency(v3Brief),
     });
   }
-  if (v4) await timeMode('v4', BM25F_FIELDS, 'map-v3', 'brief-v3');
-  if (suite === 'v5') await timeMode('v5', BM25F_FIELDS, 'map-v3', 'brief-v3');
+  if (v4) await timeMode('v4', 'map-v3', 'brief-v3');
+  if (suite === 'v5') await timeMode('v5', 'map-v3', 'brief-v3');
 
+  if (v3 || v4 || suite === 'v5') rows.push(...await historyAudit(next, count, history));
   const graph = await loadLiveGraph(next, { fielded: true, nativeLexical: true, binding: true, cochange: true });
   const phaseSamples = { ftsMs: [], entityMs: [], graphMs: [], couplingMs: [], packMs: [] };
   for (let index = 0; index < latencySamples; index += 1) {
@@ -201,5 +195,10 @@ export async function scaleEvaluation(baseline, directory, count, {
   }
   rows.find(({ command }) => command === 'map').candidate.phases = Object.fromEntries(
     Object.entries(phaseSamples).map(([name, samples]) => [name, summarizeLatency(samples)]));
+  // The map-v3/brief-v3 rows pair a candidate-engine v3 run against the baseline checkout's
+  // engine, so their delta mixes engine drift with the mode; history-v3-* time v3 on the
+  // candidate engine only.
+  for (const row of rows) if (row.baseline) row.baselineEngine = 'baseline checkout';
+  rows.unshift({ count, command: 'history-build', baseline: null, candidate: summarizeLatency([stageMs]), commits: historyCommits });
   return [...rows, await hookEvaluation(count, paired ? prior : null, next, baseline.deliverPrompt, prompt, { suite, latencySamples })];
 }

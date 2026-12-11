@@ -555,6 +555,7 @@ The guards then measure the margin on the reweighted list, so they cannot protec
 - **The residual weights depart from dev:ADR-290.** The ruling sets family pooling at `max + 0.35·rest`; [the code](../../src/index/phase-fusion.mjs#L14) uses 1.0 for the lexical and graph families, 0.65 for history and 0.50 for semantic.
 - **The consensus damping margin includes stem.** A stem hit on the rival cut `lexTop1Margin` from 0.49 to 0.30, which raised the rival's consensus multiplier from 1.049 to 1.126.
 - **`commit_ir` has no `maxPhi` of its own.** It falls back to the 2.0 ceiling bm25f uses. Lists led by one commit reached phi 1.59–2.0 in simulation.
+- **One commit is counted twice in the history family (from RV17).** `commit_ir` and `commit_walk` are separate lists in `F_hist`, so a commit's files contribute through both. RV17 left this here because deduplicating it changes the family pooling.
 - **Ties are broken by path.** Files from one commit tie exactly. A tie with `bin/c.mjs` kept the S02 guard from firing where the same tie with `src/c.mjs` let it fire. Two files with identical evidence got consensus multipliers of 1.14 and 1.035 from list position alone.
 
 **Change.**
@@ -563,6 +564,7 @@ The guards then measure the margin on the reweighted list, so they cannot protec
 - Restore the ruled residual weights, or record new ones in a decision with their evidence.
 - Cap `commit_ir` at `maxPhi ≤ 1.0`, or scale it by `min(1, distinctCommits/3)`.
 - Give tied scores the rank of the first equal score, and have the guard check every tied head.
+- Count a commit once in the history family.
 
 **Accept.** Files with identical evidence get identical contributions whatever their paths. A test pins the residual weights to the governing record.
 

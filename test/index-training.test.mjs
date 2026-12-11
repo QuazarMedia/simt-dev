@@ -23,7 +23,7 @@ import {
   writeLearningState,
 } from '../src/index/training.mjs';
 import { writeTranslationModel } from '../src/index/translation.mjs';
-import { ensureGit, tempDir } from './fixture.mjs';
+import { ensureGit, git, tempDir } from './fixture.mjs';
 
 test('assignRollingOriginFolds is a pure function of commit order with 70/30 oldest-train split', () => {
   const commits = Array.from({ length: 10 }, (_, i) => ({ sha: `sha-${i}` }));
@@ -380,4 +380,65 @@ test('LF10: mode-isolated v4 and v5 training builds contain zero cross-mode leak
     const liveScore = liveV5Scores.get(cand.path) ?? 0;
     assert.ok(Math.abs(cand.baseScore - liveScore) <= 1e-5, `v5 train/serve mismatch on ${cand.path}: ${cand.baseScore} vs ${liveScore}`);
   }
+});
+
+test('RV36: a refit on an incrementally updated index writes the learning_state of a cold build', async () => {
+  const root = await tempDir('rv36-incremental-');
+  await mkdir(join(root, 'src'), { recursive: true });
+  const write = (rel, body) => writeFile(join(root, rel), body, 'utf8');
+  const commit = async (subject) => {
+    await git(['-C', root, 'add', '-A']);
+    await git(['-C', root, 'commit', '-qm', subject]);
+  };
+  await git(['init', '-q', root]);
+  await write('.gitignore', '.simt/\n');
+  // `lone` modules are never edited, and nothing imports them until after the first
+  // reindex: their rows carry no terms then, so the incremental pass has to find their
+  // own identifiers some other way before it names an importer's binding an anchor.
+  for (let i = 0; i < 4; i += 1) {
+    await write(`src/mod${i}.mjs`, `export function widget${i}Build(a) { return a + ${i}; }\n`);
+    await write(`src/user${i}.mjs`, `import { widget${i}Build } from './mod${i}.mjs';\nexport const run${i} = () => widget${i}Build(1);\n`);
+    await write(`src/lone${i}.mjs`, `export function lone${i}Tool(a) { return a - ${i}; }\n`);
+    await write(`src/feature${i}.mjs`, `export function feature${i}Start() { return ${i}; }\n`);
+  }
+  await commit('seed modules');
+  const words = ['alpha', 'bravo', 'cobalt', 'delta', 'ember', 'fjord', 'garnet', 'harbor', 'indigo', 'juniper'];
+  const edit = async (n) => {
+    for (let c = 0; c < n; c += 1) {
+      const k = c % 4;
+      const word = `${words[c % words.length]}${c}`;
+      await write(`src/feature${k}.mjs`, `export function feature${k}Start() { return '${word}'; }\n`);
+      await commit(`tune ${word} behaviour of feature ${k}`);
+    }
+  };
+  await edit(12);
+  await reindex(root, { fielded: true });
+  await write('src/late.mjs', [0, 1, 2, 3].map((i) => `import { lone${i}Tool } from './lone${i}.mjs';\n`).join('') + 'export const all = [lone0Tool, lone1Tool, lone2Tool, lone3Tool];\n');
+  await edit(30);
+  await reindex(root, { fielded: true });
+
+  const coldRoot = join(await tempDir('rv36-cold-'), 'repo');
+  await git(['clone', '-q', '--no-hardlinks', root, coldRoot]);
+  await reindex(coldRoot, { fielded: true });
+
+  const read = (dir) => {
+    const db = new DatabaseSync(join(dir, SQLITE_FILE), { readOnly: true });
+    try {
+      return {
+        learning: db.prepare('select key, value from learning_state order by key').all(),
+        terms: db.prepare(
+          `select n.key, f.history_terms, f.anchor_terms from fts f join nodes n on n.id = f.node_id order by n.key, f.rowid`,
+        ).all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const inc = read(root);
+  const fresh = read(coldRoot);
+  const meta = JSON.parse(inc.learning.find((row) => row.key === 'training_meta').value);
+  assert.equal(meta.totalCommits, 43, 'the second reindex must have refit over the whole history');
+  assert.ok(fresh.terms.some((row) => row.anchor_terms || row.history_terms), 'the fixture must exercise expansion terms');
+  assert.deepEqual(inc.terms, fresh.terms);
+  assert.deepEqual(inc.learning, fresh.learning);
 });

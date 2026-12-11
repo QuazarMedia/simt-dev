@@ -178,6 +178,45 @@ test('planLint flags a slice id minted by two live documents and stays silent on
   );
 });
 
+test('planLint stays silent on a cross-lane file overlap that a dependency chain already orders', async () => {
+  const root = await repo({
+    '.simt/docs/plans/0001-lanes.md': `# Lanes
+
+| ID | Slice | Lane | Files | Depends on | State | SHA |
+| --- | --- | --- | --- | --- | --- | --- |
+| L1 | first owner | alpha | \`src/shared.mjs\` | — | Queued | — |
+| L2 | middle | beta | \`src/other.mjs\` | L1 | Queued | — |
+| L3 | ordered through L2 | gamma | \`src/shared.mjs\` | L2 | Queued | — |
+| L4 | unordered | delta | \`src/shared.mjs\` | — | Queued | — |
+
+### L1 — first owner
+
+Body.
+
+### L2 — middle
+
+Body.
+
+### L3 — ordered through L2
+
+Body.
+
+### L4 — unordered
+
+Body.
+`,
+  });
+
+  const lint = await planLint(root);
+  const overlaps = lint.findings
+    .filter((f) => f.code === 'cross-lane-file-overlap')
+    .map((f) => [f.id, f.otherId].sort().join('+'))
+    .sort();
+  // L1 and L3 share a file across lanes but L3 depends on L1 through L2, so they never run at
+  // once; L4 is ordered against neither and is still reported against both.
+  assert.deepEqual(overlaps, ['L1+L4', 'L3+L4'], JSON.stringify(lint.findings.map((f) => f.message)));
+});
+
 test('planGraph renders Mermaid, JSON, and text DAGs with critical path and waves (PS06)', async () => {
   const root = await repo({
     '.simt/docs/plans/0001-graph.md': `# Graph

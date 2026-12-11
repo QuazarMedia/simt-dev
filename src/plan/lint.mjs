@@ -7,7 +7,7 @@ import { ALIASES, GROUP_DEFAULTS, SPEC_PATHS } from '../commands/spec.mjs';
 import { CLI } from '../name.mjs';
 import { LOCAL_DIR } from '../state.mjs';
 import { buildPlanGraph, extractSliceFiles, pathsOverlap } from './graph.mjs';
-import { cleanToken, hitsFor, matchesDoc, sectionFor } from './parser.mjs';
+import { cleanToken, hitsFor, matchesDoc, sectionFor, sliceKey } from './parser.mjs';
 import { loadPlanState } from './state.mjs';
 
 const SPEC_PATH_SET = new Set(SPEC_PATHS);
@@ -25,6 +25,21 @@ async function listWorktreeSlugs(root, worktreeDir) {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return new Map();
     throw error;
   }
+}
+
+// A dependency chain in either direction already serialises two slices, so their shared files
+// cannot be edited concurrently; the remedy this check gives is exactly that chain.
+function dependsTransitively(graph, fromUid, toUid) {
+  const seen = new Set();
+  const stack = [fromUid];
+  while (stack.length > 0) {
+    const uid = stack.pop();
+    if (uid === toUid) return true;
+    if (seen.has(uid)) continue;
+    seen.add(uid);
+    stack.push(...(graph.depsOf.get(uid) ?? []));
+  }
+  return false;
 }
 
 function hasAcceptance(section) {
@@ -317,6 +332,9 @@ export async function planLint(
       const a = entries[i];
       const b = entries[j];
       if (!a.slice.laneKey || !b.slice.laneKey || a.slice.laneKey === b.slice.laneKey) continue;
+      const aUid = sliceKey(a.slice.docPath, a.slice.id);
+      const bUid = sliceKey(b.slice.docPath, b.slice.id);
+      if (dependsTransitively(graph, aUid, bUid) || dependsTransitively(graph, bUid, aUid)) continue;
       const overlapping = a.files.filter((fa) => b.files.some((fb) => pathsOverlap(fa, fb)));
       if (overlapping.length === 0) continue;
       push({

@@ -86,7 +86,7 @@ Lanes own disjoint files, so two lanes can run at once.
 - **ranking** owns the query path, its channels, QPP and phase fusion, and every query-path performance slice.
 - **dense** owns the encoder, vector persistence and vector loading.
 
-RV15 is the only slice that crosses lanes: it reclassifies translation in the family table in `src/index/cord-calibrate.mjs`, which RV13 and RV14 also edit, so both depend on it. `plan lint` still reports the overlap, because it does not read dependencies.
+RV15 is the only slice that crosses lanes: it reclassifies translation in the family table in `src/index/cord-calibrate.mjs`, which RV13 and RV14 also edit, so both depend on it.
 
 - The order puts measurement first: the bootstrap fix (RV07) and causal attribution (RV01) precede anything judged by them.
 - `simt decide` numbers records at the time it runs, so RV04, RV10 and RV13 file their records in that order.

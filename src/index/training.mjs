@@ -166,17 +166,19 @@ function buildExampleFromEval(commit, view, query, ev, staticCtx, root, poolLimi
   const poolPaths = new Set(stage1Order);
   for (const p of commit.positives) poolPaths.add(p);
 
+  // Calibrated fusion keys ranks by list id and keeps each path's best rank, so the
+  // tier-2 entity list restarts at 1 rather than continuing after tier 1.
   const channelMaps = {};
   const channelQpp = {};
-  for (const [id, items] of Object.entries(ev.allChannels)) {
-    const m = new Map();
-    for (let idx = 0; idx < items.length; idx += 1) {
-      if (!m.has(items[idx].path)) {
-        m.set(items[idx].path, { rank: idx + 1, score: items[idx].score });
-      }
-    }
+  for (const { id, items } of ev.lists) {
+    const m = channelMaps[id] ?? new Map();
     channelMaps[id] = m;
-    channelQpp[id] = computeQppMetrics(items, 1);
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const prev = m.get(items[idx].path);
+      if (prev === undefined || idx + 1 < prev.rank) m.set(items[idx].path, { rank: idx + 1, score: items[idx].score });
+    }
+    const qpp = computeQppMetrics(items, 1);
+    if (!channelQpp[id] || qpp.phi > channelQpp[id].phi) channelQpp[id] = qpp;
   }
 
   const candidates = [...poolPaths].sort(cmp).map((path) => {
@@ -249,7 +251,7 @@ function buildExampleFromEval(commit, view, query, ev, staticCtx, root, poolLimi
     stage1Order,
     channelQpp,
     // The lists serving fuses, so family weights are judged on the order that is served.
-    ...(ev.mode === 'v5' ? { lists: ev.lists } : {}),
+    ...(ev.mode === 'v5' ? { lists: ev.lists } : { v4Lists: ev.lists }),
     candidates,
   };
 }

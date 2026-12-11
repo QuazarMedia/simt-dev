@@ -458,3 +458,22 @@ test('RV07 pairedBootstrapLower95 at n=64 is not the sample mean on a small posi
   const sampleMean = deltas.reduce((a, b) => a + b, 0) / deltas.length;
   assert.ok(pairedBootstrapLower95(deltas) < sampleMean - 0.01);
 });
+
+test('RV08 fitMonotoneGam ignores injected positives stage-1 never retrieved and reports them as a recall ceiling', () => {
+  const clean = makeStructuredExamples(120);
+  const injected = clean.map((ex, i) => (i % 10 < 3
+    ? {
+      ...ex,
+      candidates: [...ex.candidates, {
+        path: 'src/unreached.mjs', label: 1, inStage1: false, inV3Pool: false, baseScore: 0, v3Score: 0, channels: {}, features: {},
+      }],
+    }
+    : ex));
+  const base = fitMonotoneGam(clean);
+  const noisy = fitMonotoneGam(injected);
+  assert.deepEqual(noisy.tables, base.tables);
+  assert.deepEqual(base.reachability, { positives: 84, unreachablePositives: 0, recallCeiling: 1 });
+  assert.equal(noisy.reachability.unreachablePositives, 27);
+  assert.equal(noisy.reachability.positives, 111);
+  assert.equal(noisy.reachability.recallCeiling, 0.7568);
+});

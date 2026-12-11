@@ -13,7 +13,9 @@ import {
   fuseCalibratedChannels, predictTop1Cord, scoreExampleCandidates,
 } from './calibrate.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
-import { commitViewWeights, groupCommitViews, temporalViews } from './learning-views.mjs';
+import {
+  commitViewWeights, groupCommitViews, reachabilitySummary, reachableCandidates, temporalViews,
+} from './learning-views.mjs';
 import { readSqliteRows } from './persist.mjs';
 import {
   DEFAULT_FAMILY_WEIGHTS,
@@ -286,6 +288,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
   const trainExamples = examples.filter((ex) => ex.fold === 'train');
   const fitExamples = trainExamples.length ? trainExamples : examples;
   const precisionPriors = computeHistoricalPrecisionPriors(fitExamples);
+  const reachability = reachabilitySummary(fitExamples);
 
   // Build each block's precision prior from completed blocks only.
   const hasOof = fitExamples.some((ex) => ex.oofFold !== null && ex.oofFold !== undefined);
@@ -312,6 +315,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
       l2,
       tables: emptyTables,
       precisionPriors,
+      reachability,
     };
   }
 
@@ -323,7 +327,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
 
   const fitWeights = commitViewWeights(groupCommitViews(fitExamples));
   for (const [index, ex] of fitExamples.entries()) {
-    const cands = ex.candidates ?? [];
+    const cands = reachableCandidates(ex);
     if (!cands.length) continue;
     let hasPos = false;
     let hasNeg = false;
@@ -479,6 +483,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
     l2,
     tables: featureTables,
     precisionPriors,
+    reachability,
   };
 }
 

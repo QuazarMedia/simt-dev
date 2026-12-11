@@ -59,19 +59,19 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV09 | Judge adoption on the order that is served | P0 | learning | M | `src/index/ranker-guard.mjs`, `src/index/ranker.mjs` | RV08 | Complete | a38adeaa2abfcd4d6bd59e55c9ab297c274859e3 |
 | RV10 | Give the adoption guards the power to accept real gains | P1 | learning | L | `src/index/ranker-guard.mjs`, `src/index/calibrate.mjs` | RV04,RV07,RV09 | Queued | — |
 | RV11 | Select family weights on data the guard has not seen | P1 | learning | M | `src/index/ranker-guard.mjs` | RV09 | Complete | 35b7578712e4ff19d51cc56549ca5fd7d4b52451 |
-| RV12 | Remove train and serve skew from features, lists and pools | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV08 | Queued | — |
+| RV12 | Remove train and serve skew from features, lists and pools | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV08 | In progress | — |
 | RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/index/cord-calibrate.mjs`, `src/brief/conformal.mjs` | RV07,RV10,RV15 | Queued | — |
 | RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs` | RV10,RV15 | Queued | — |
-| RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | In progress | — |
+| RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | Complete | 2dc648b9229c208cfda1e0639c9bc36b0eb682d4 |
 | RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Queued | — |
-| RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Queued | — |
+| RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
 | RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Queued | — |
 | RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Queued | — |
 | RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Queued | — |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
 | RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Complete | 0d1105937c670a93c636925f34cc226ae616a1aa |
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
-| RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Queued | — |
+| RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | In progress | — |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Queued | — |
 | RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30 | Queued | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Queued | — |
@@ -555,6 +555,7 @@ The guards then measure the margin on the reweighted list, so they cannot protec
 - **The residual weights depart from dev:ADR-290.** The ruling sets family pooling at `max + 0.35·rest`; [the code](../../src/index/phase-fusion.mjs#L14) uses 1.0 for the lexical and graph families, 0.65 for history and 0.50 for semantic.
 - **The consensus damping margin includes stem.** A stem hit on the rival cut `lexTop1Margin` from 0.49 to 0.30, which raised the rival's consensus multiplier from 1.049 to 1.126.
 - **`commit_ir` has no `maxPhi` of its own.** It falls back to the 2.0 ceiling bm25f uses. Lists led by one commit reached phi 1.59–2.0 in simulation.
+- **One commit is counted twice in the history family (from RV17).** `commit_ir` and `commit_walk` are separate lists in `F_hist`, so a commit's files contribute through both. RV17 left this here because deduplicating it changes the family pooling.
 - **Ties are broken by path.** Files from one commit tie exactly. A tie with `bin/c.mjs` kept the S02 guard from firing where the same tie with `src/c.mjs` let it fire. Two files with identical evidence got consensus multipliers of 1.14 and 1.035 from list position alone.
 
 **Change.**
@@ -563,6 +564,7 @@ The guards then measure the margin on the reweighted list, so they cannot protec
 - Restore the ruled residual weights, or record new ones in a decision with their evidence.
 - Cap `commit_ir` at `maxPhi ≤ 1.0`, or scale it by `min(1, distinctCommits/3)`.
 - Give tied scores the rank of the first equal score, and have the guard check every tied head.
+- Count a commit once in the history family.
 
 **Accept.** Files with identical evidence get identical contributions whatever their paths. A test pins the residual weights to the governing record.
 

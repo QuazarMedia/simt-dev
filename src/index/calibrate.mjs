@@ -470,7 +470,7 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
 /**
  * Score and rank candidate paths using calibrated log-odds fusion + CORD probabilities.
  */
-export function fuseCalibratedChannels(lists, calibration, { adopted = false } = {}) {
+export function fuseCalibratedChannels(lists, calibration, { adopted = false, families = null } = {}) {
   if (!adopted || !calibration?.curves || !Array.isArray(calibration.channels)) {
     return { adopted: false, ranked: null, contributions: null, top1Probability: null };
   }
@@ -478,7 +478,9 @@ export function fuseCalibratedChannels(lists, calibration, { adopted = false } =
   const baseRate = calibration.baseRate ?? 0.05;
   const baseLogit = logit(baseRate);
 
-  const qppBaseline = fuseQppChannels(lists);
+  // With `families`, correlated history channels pool before the blend, so they cannot outvote
+  // the lexical leader through the baseline.
+  const qppBaseline = fuseQppChannels(lists, families ? { families } : {});
   const qppScoreByPath = new Map((qppBaseline.ranked ?? []).map((r) => [r.path, r.rank]));
   const qppMax = Math.max(1e-9, qppBaseline.ranked?.[0]?.rank ?? 1);
 

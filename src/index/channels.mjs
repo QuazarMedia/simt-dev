@@ -67,15 +67,20 @@ export function guardHistoricalHits({ exactAnchor, directLexMatch, top1Margin, t
   const [commitHead] = commitHits;
   const docFromOneCommit = intent !== 'docs' && lexical.length > 0 && !isDocPath(lexical[0].path)
     && commitHead?.commits?.length === 1 && isDocPath(commitHead.path);
-  if (!confident && !docFromOneCommit) return { commitHits, translationHits: exactAnchor ? [] : translationHits };
+  if (!confident && !docFromOneCommit) return { commitHits, translationHits: exactAnchor ? [] : translationHits, guardedDocPaths: new Set() };
   const corroborated = new Set((exactAnchor ? tier1 : lexical.slice(0, 5)).map(({ path }) => path));
   // One commit can seed both commit channels. Require current evidence when
   // that commit's documentation would otherwise displace a code result.
   const guardDocs = docFromOneCommit && !corroborated.has(commitHead.path);
+  const kept = commitHits.filter(({ path }) => corroborated.has(path) || (!confident && (!guardDocs || !isDocPath(path))));
+  const keptPaths = new Set(kept.map(({ path }) => path));
   return {
     translationHits: exactAnchor ? []
       : confident ? translationHits.filter(({ path }) => corroborated.has(path)) : translationHits,
-    commitHits: commitHits.filter(({ path }) => corroborated.has(path) || (!confident && (!guardDocs || !isDocPath(path)))),
+    commitHits: kept,
+    // Hyper-walk starts before the guard can run, so it needs the removed documentation
+    // paths named afterwards to keep the same commit's note from re-entering as walk evidence.
+    guardedDocPaths: new Set(guardDocs ? commitHits.filter(({ path }) => isDocPath(path) && !keptPaths.has(path)).map(({ path }) => path) : []),
   };
 }
 

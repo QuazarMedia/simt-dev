@@ -244,7 +244,7 @@ test('shuffled-noise history refuses adoption without disabling deterministic v4
   });
   const deterministicOnlyRes = await rankMapV2(root, graph, 'verifySession', {
     retrieval: 'v4', qppFusion: true, commitIr: true, conceptMap: true, sdm: true, hitsWalk: true, explain: true,
-    v4Levers: ['two-stage', 'selective-expansion', 'translation', 'commit-walk', 'change-grammar', 'query-terms', 'doc-expansion', 'diversify'],
+    v4Levers: ['two-stage', 'selective-expansion', 'translation', 'commit-walk', 'change-grammar', 'query-terms', 'doc-expansion', 'diversify', 'family-pooling'],
   });
   assert.equal(JSON.stringify(v4Res), JSON.stringify(deterministicOnlyRes));
   assert.equal(v4Res.evidence[0].gamContribs, undefined);

@@ -4,6 +4,7 @@ const EPS = 1e-9;
 const COMBMNZ_GAMMA = 0.15;
 const CONFIDENT_PHI = 0.8;
 const RRF_K = 40;
+const FAMILY_SECONDARY_DAMP = 0.5;
 
 const round = (value) => Math.round(value * 1e6) / 1e6;
 const clamp = (low, high, value) => Math.min(high, Math.max(low, value));
@@ -59,7 +60,13 @@ export function computeQppMetrics(items, baseWeight) {
   };
 }
 
-export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA } = {}) {
+// `families` maps a channel id to its evidence family. Channels that learn from the same
+// source (commit_ir, commit_walk and translation all read commits) are not independent
+// votes, so a family contributes its strongest list in full and the rest damped, and
+// CombMNZ counts confident families instead of confident lists. Absent, every list votes
+// alone: the v3 path stays byte-identical (ADR-291).
+export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA, families = null, secondaryDamp = FAMILY_SECONDARY_DAMP } = {}) {
+  if (families) return fuseQppByFamily(lists, { k, gamma, families, secondaryDamp });
   const fused = new Map();
   const bestScore = new Map();
   const confidentSum = new Map();
@@ -116,5 +123,52 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA } = {}
     })
     .sort((a, b) => (a.rank !== b.rank ? (a.rank < b.rank ? 1 : -1) : cmp(a.path, b.path)));
 
+  return { ranked, qpp: channelStats };
+}
+
+function fuseQppByFamily(lists, { k, gamma, families, secondaryDamp }) {
+  const perPath = new Map();
+  const bestScore = new Map();
+  const channelStats = {};
+  for (const list of lists ?? []) {
+    const { id, qppId, items = [], weight = 1, maxPhi = 2.0 } = list;
+    if (!Array.isArray(items) || !(weight > 0) || !items.length) continue;
+    const raw = computeQppMetrics(items, weight);
+    const phi = clamp(0.25, maxPhi, raw.phi);
+    const effectiveWeight = round(weight * phi);
+    const key = qppId ?? (Object.hasOwn(channelStats, id) ? `${id}_2` : id);
+    channelStats[key] = { baseWeight: round(weight), nqc: raw.nqc, topGap: raw.topGap, phi, effectiveWeight };
+    const span = raw.maxScore - raw.minScore;
+    const family = families[id] ?? id;
+    for (let i = 0; i < items.length; i += 1) {
+      const entry = items[i];
+      const path = typeof entry === 'string' ? entry : entry?.path;
+      if (!path) continue;
+      const hasScore = typeof entry === 'object' && typeof entry?.score === 'number' && Number.isFinite(entry.score);
+      const rawScore = hasScore ? entry.score : 1 / (i + 1);
+      const normScore = span > EPS
+        ? clamp(0, 1, (rawScore - raw.minScore) / span)
+        : (items.length === 1 && raw.maxScore > 0 ? 1 : (raw.maxScore > 0 ? 0.5 : 0));
+      const contrib = effectiveWeight * (0.7 / (k + i + 1) + 0.3 * normScore);
+      let byFamily = perPath.get(path);
+      if (!byFamily) { byFamily = new Map(); perPath.set(path, byFamily); }
+      let slot = byFamily.get(family);
+      if (!slot) { slot = { contribs: [], confident: 0 }; byFamily.set(family, slot); }
+      slot.contribs.push(contrib);
+      if (phi >= CONFIDENT_PHI) slot.confident = Math.max(slot.confident, phi);
+      if (typeof entry === 'object' && typeof entry?.score === 'number') bestScore.set(path, Math.max(bestScore.get(path) ?? 0, entry.score));
+    }
+  }
+  const ranked = [...perPath.entries()].map(([path, byFamily]) => {
+    let base = 0;
+    let confident = 0;
+    for (const family of [...byFamily.keys()].sort()) {
+      const slot = byFamily.get(family);
+      slot.contribs.sort((a, b) => b - a);
+      base += slot.contribs[0] + secondaryDamp * slot.contribs.slice(1).reduce((sum, v) => sum + v, 0);
+      confident += slot.confident;
+    }
+    return { path, rank: Math.round(base * (1 + gamma * confident) * 1e9) / 1e9, score: bestScore.get(path) ?? 0 };
+  }).sort((a, b) => (a.rank !== b.rank ? (a.rank < b.rank ? 1 : -1) : cmp(a.path, b.path)));
   return { ranked, qpp: channelStats };
 }

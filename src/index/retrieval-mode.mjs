@@ -15,6 +15,7 @@ export const V4_LEVERS = Object.freeze([
   'exact-pack',
   'role-projection',
   'dense-calibrated',
+  'family-pooling',
 ]);
 
 export const V4_DEFAULT_LEVERS = Object.freeze(V4_LEVERS.filter((l) => l !== 'dense-calibrated'));

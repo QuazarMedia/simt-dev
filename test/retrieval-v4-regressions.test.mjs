@@ -7,8 +7,10 @@ import { test } from 'node:test';
 import { assembleBrief } from '../src/brief/assemble.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS, scoreFtsBm25F } from '../src/index/bm25f.mjs';
 import { CALIBRATION_ADOPTION_KEY, CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY, fitChannelCalibration } from '../src/index/calibrate.mjs';
+import { buildV4ChannelRegistry } from '../src/index/channels.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
+import { V4_DEFAULT_LEVERS } from '../src/index/retrieval-mode.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
 import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
@@ -124,7 +126,7 @@ test('X01(a): refused GAM adoption preserves deterministic v4 channels instead o
   const v4Res = await rankMapV2(root, graph, 'delimiter edge case', v4Opts);
   const v4DetRes = await rankMapV2(root, graph, 'delimiter edge case', {
     ...v4Opts,
-    v4Levers: ['two-stage', 'selective-expansion', 'translation', 'commit-walk', 'change-grammar', 'query-terms', 'doc-expansion', 'diversify'],
+    v4Levers: ['two-stage', 'selective-expansion', 'translation', 'commit-walk', 'change-grammar', 'query-terms', 'doc-expansion', 'diversify', 'family-pooling'],
   });
   assert.deepEqual(v4Res.ranked, v4DetRes.ranked);
   assert.ok(v4Res.evidence.some((e) => e.channels.commit_walk || e.channels.change_grammar || e.channels.translation));
@@ -410,4 +412,66 @@ test('v4 and v5 corroborate history at a lexical lead and keep translation for v
     retrieval: 'v3', commitIr: true, commitRows, explain: true,
   });
   assert.ok(frozen.evidence.find(({ path }) => path === stale)?.channels.commit_ir);
+});
+
+// Replaces the history and directional lists with a fixed set so the test names the
+// evidence the composite case turns on instead of depending on what a fixture's commits yield.
+function registryWithFixedLists(overrides) {
+  const real = buildV4ChannelRegistry();
+  return {
+    ...real,
+    async evaluate(context) {
+      const evaluated = await real.evaluate(context);
+      const injected = Object.entries(overrides).map(([id, { weight, items }]) => ({ id, weight, items }));
+      return { lists: injected, stage1Pool: evaluated.stage1Pool };
+    },
+  };
+}
+
+async function stageComposite() {
+  const root = await tempDir('rv15-composite-');
+  const files = {
+    'package.json': JSON.stringify({ name: 'rv15', type: 'module' }) + '\n',
+    '.gitignore': '.simt/\n',
+    'src/dedupe.mjs': 'export function dedupeOrders(clicks) { return [...new Set(clicks)]; }\n',
+    'src/impl/unit11.mjs': 'export function unitEleven(x) { return x; }\n',
+    'src/impl/unit12.mjs': 'export function unitTwelve(x) { return x; }\n',
+    'src/impl/unit13.mjs': 'export function unitThirteen(x) { return x; }\n',
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    await mkdir(dirname(join(root, rel)), { recursive: true });
+    await writeFile(join(root, rel), body);
+  }
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  return root;
+}
+
+test('RV15: pooled history evidence leaves a confident lexical leader first under v4', async () => {
+  const root = await stageComposite();
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true });
+  const distractor = 'src/impl/unit11.mjs';
+  const history = (path) => [path, 'src/impl/unit12.mjs', 'src/impl/unit13.mjs'].map((p, i) => ({ path: p, score: 10 / (i + 1) ** 2 }));
+  const channels = registryWithFixedLists({
+    bm25f: {
+      weight: 2.35,
+      items: [['src/dedupe.mjs', 12], ['src/impl/unit12.mjs', 2], ['src/impl/unit13.mjs', 1.5], [distractor, 1.2]].map(([path, score]) => ({ path, score })),
+    },
+    commit_ir: { weight: 0.7, items: history(distractor) },
+    commit_walk: { weight: 0.65, items: history(distractor) },
+    translation: { weight: 0.4, items: history(distractor) },
+    directional: { weight: 0.9, items: [{ path: distractor, score: 4 }, { path: 'src/dedupe.mjs', score: 3 }, { path: 'src/impl/unit12.mjs', score: 1 }] },
+  });
+  const task = 'Fix the symptom where double-clicking a button creates two orders in dedupe.mjs.';
+  const run = (levers) => rankMapV2(root, graph, task, {
+    retrieval: 'v4', qppFusion: true, calibration: null, ranker: null, channels, levers,
+  });
+  // The exact anchor pins gold to the head of the served order, so the fused score is
+  // what shows whether history evidence outvoted the leader.
+  const fused = (res, path) => res.ranked.find((row) => row.path === path).rank;
+  const pooled = await run(V4_DEFAULT_LEVERS);
+  assert.equal(pooled.ranked[0].path, 'src/dedupe.mjs');
+  assert.ok(fused(pooled, 'src/dedupe.mjs') > fused(pooled, distractor));
+  const unpooled = await run(V4_DEFAULT_LEVERS.filter((lever) => lever !== 'family-pooling'));
+  assert.ok(fused(unpooled, 'src/dedupe.mjs') < fused(unpooled, distractor), 'without the lever the correlated history channels outvote the leader');
 });

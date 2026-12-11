@@ -43,6 +43,7 @@ import {
   ADOPTION_KEY, buildReceipt, mergeWorkerObservations, readBaseAdoption, receiptArmFeatures, writeReceipt,
 } from './qualify-receipt.mjs';
 import { hookEvaluation, scaleEvaluation } from './qualify-scale.mjs';
+import { applyV3Reference, readV3Reference } from './qualify-v3-reference.mjs';
 
 const fixtureCommit = ['-c', 'gc.auto=0', '-c', 'commit.gpgsign=false', '-c', 'user.name=Retrieval Qualification',
   '-c', 'user.email=qualification@example.invalid', 'commit', '-qm'];
@@ -602,6 +603,7 @@ async function main(argv) {
   let armsArg = null;
   let taskIdsFile = null;
   let observationsOut = null;
+  let v3Reference = null;
   let embedModel = DEFAULT_EMBED_MODEL;
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
@@ -636,6 +638,11 @@ async function main(argv) {
     } else if (argv[i] === '--observations-out' && argv[i + 1]) {
       observationsOut = resolve(argv[i + 1]);
       i += 1;
+    } else if (argv[i] === '--v3-reference' && argv[i + 1]) {
+      v3Reference = resolve(argv[i + 1]);
+      i += 1;
+    } else if (argv[i].startsWith('--v3-reference=')) {
+      v3Reference = resolve(argv[i].slice('--v3-reference='.length));
     } else if (argv[i] === '--embed-model' && argv[i + 1]) {
       embedModel = argv[i + 1];
       i += 1;
@@ -647,11 +654,15 @@ async function main(argv) {
   }
   const [baselinePath, directory, mode = 'all'] = positional;
   if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4', 'v5'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--embed-model <name>]');
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--v3-reference <receipt.json.gz>] [--embed-model <name>]');
   }
   if (corpusManifest && (!corpusRepo || (suite !== 'v4' && suite !== 'v5'))) {
     throw new Error('--corpus-manifest requires --corpus-repo and a v4 or v5 suite');
   }
+  if (v3Reference && (mode !== 'quality' || (suite !== 'v4' && suite !== 'v5'))) {
+    throw new Error('--v3-reference requires quality mode and a v4 or v5 suite');
+  }
+  const pinnedV3 = v3Reference ? await readV3Reference(v3Reference) : null;
   const baselineRoot = resolve(baselinePath);
   const output = resolve(directory);
   await mkdir(output, { recursive: true });
@@ -756,13 +767,16 @@ async function main(argv) {
       selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts, embedModel,
     });
     if (!observationsOut) {
-      const receipt = evidence && await writeReceipt(output, buildReceipt({
+      const built = evidence && buildReceipt({
         suite, tasks: corpus.tasks, gold: corpus.gold, ...evidence,
         armFeatures: receiptArmFeatures(suite),
-      }));
+      });
+      const receipt = built && await writeReceipt(output, built);
+      const gated = { gates: evaluateRetrievalGates(report, scaleRows) };
+      if (pinnedV3) Object.assign(gated, applyV3Reference(gated.gates, built, pinnedV3));
       await writeFile(join(output, 'quality.json'),
         JSON.stringify({
-          ...basis, inputs: receipts, ...report, gates: evaluateRetrievalGates(report, scaleRows), ...(receipt ? { receipt } : {}),
+          ...basis, inputs: receipts, ...report, ...gated, ...(receipt ? { receipt } : {}),
         }, null, 2) + '\n');
     }
   }

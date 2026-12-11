@@ -641,12 +641,25 @@ export async function rankMapV2(root, graph, task, {
         isMeta,
       })
       : { ranked: completionResult.ranked, diversified: [] });
+  // CORD reads these two from a row when no probability is attached. v3 rows stay as they are,
+  // so v3 output is untouched.
+  const tier1Anchored = twoStage ? new Set(tier1.map(({ path }) => path)) : null;
+  const bm25fScores = new Map();
+  if (twoStage) {
+    for (const { id, items } of lists) {
+      if (id !== 'bm25f') continue;
+      for (const { path, score } of items) if (!bm25fScores.has(path)) bm25fScores.set(path, score ?? 0);
+    }
+  }
   const ranked = (leverOn('two-stage')
     ? diversifyResult.ranked.slice(0, outputLimit ?? STAGE1_CAPS.output)
     : diversifyResult.ranked).map((row) => {
-    if (!twoStage || !calibrated?.contributions) return row;
+    const out = twoStage
+      ? { ...row, tier1Anchor: tier1Anchored.has(row.path), bm25fScore: bm25fScores.get(row.path) ?? 0 }
+      : row;
+    if (!twoStage || !calibrated?.contributions) return out;
     const contrib = calibrated.contributions.get(row.path);
-    return contrib ? { ...row, prob: contrib.prob } : row;
+    return contrib ? { ...out, prob: contrib.prob } : out;
   });
   const evidence = explain
     ? explainRanks(

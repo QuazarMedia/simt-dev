@@ -23,6 +23,7 @@ import {
 } from '../src/index/calibrate.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
+import { fusePhaseChannels } from '../src/index/phase-fusion.mjs';
 import { fuseQppChannels } from '../src/index/qpp.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { reindex } from '../src/index/store.mjs';
@@ -385,4 +386,34 @@ test('RV31: CORD inputs for a v4 example are the served blend over the pool serv
   }))));
   // Without a calibration the stored baseline is all there is.
   assert.deepEqual(scoreExampleCandidates(ex).map((s) => s.path), ['c', 'a']);
+});
+
+test('RV33 CORD rebuilds a v5 example from the phase-fused lists, whatever calibration exists', () => {
+  const lists = [
+    { id: 'entity', qppId: 'entity', weight: 3, items: [{ path: 'a', score: 1 }] },
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'b', score: 9 }, { path: 'a', score: 4 }, { path: 'x', score: 2 }] },
+    { id: 'commit_ir', weight: 0.7, items: [{ path: 'x', score: 3 }, { path: 'b', score: 1 }] },
+  ];
+  // The stored pool omits `x` and ranks `b` over the tier-1 entity `a`.
+  const ex = {
+    positives: ['a'],
+    lists,
+    candidates: [
+      { path: 'b', label: 0, baseScore: 9, stage1Rank: 1, features: { tier1Anchor: 0 }, channels: {} },
+      { path: 'a', label: 1, baseScore: 1, stage1Rank: 2, features: { tier1Anchor: 1 }, channels: {} },
+    ],
+  };
+  const fused = new Map(fusePhaseChannels(lists).ranked.map((r) => [r.path, r]));
+  for (const pav of [null, { curves: {}, activeChannels: [] }]) {
+    const sorted = scoreExampleCandidates(ex, pav);
+    assert.equal(sorted[0].path, 'a', 'tier-1 entities lead, as served');
+    assert.deepEqual(sorted.map((s) => s.path).sort(), ['a', 'b', 'x']);
+    for (const row of sorted) {
+      assert.equal(row.score, fused.get(row.path).rank);
+      assert.equal(row.familyCount, fused.get(row.path).familyConsensusCount);
+    }
+    assert.equal(sorted.find((s) => s.path === 'b').bm25fScore, 9);
+    assert.equal(sorted.find((s) => s.path === 'x').tier1Anchor, false);
+    assert.equal(sorted[0].label, 1);
+  }
 });

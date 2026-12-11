@@ -1,4 +1,4 @@
-import { cmp } from '../util/sort.mjs';
+import { cmp, tierFirst } from '../util/sort.mjs';
 import {
   CHANNEL_FAMILIES, clampProb, cordScaleProbabilities, extractTop1Features,
   fitCordAlphaT, fitPlattMarginLogistic, inferFamilyCount, logit, predictTop1Cord,
@@ -8,6 +8,7 @@ import {
   commitViewWeights, groupCommitViews, meanByCommit, reachabilitySummary, restrictToReachable, temporalViews,
 } from './learning-views.mjs';
 import { readSqliteRows } from './persist.mjs';
+import { fusePhaseChannels } from './phase-fusion.mjs';
 import { computeQppMetrics, fuseQppChannels } from './qpp.mjs';
 import { pairedBootstrapLower95, recallAtK, reciprocalRank } from './ranker-guard.mjs';
 
@@ -356,7 +357,37 @@ function servedCordCandidates(ex, pav) {
   }));
 }
 
+/**
+ * Serving fuses v5 by phase fusion alone, so no calibration touches its ranks and CORD reads
+ * the fused rank of every list member, tier-1 entities first, over serving's 200-row output.
+ * The 120 stored candidates would shrink the pool size CORD sees.
+ */
+function servedPhaseCandidates(ex) {
+  const tier1 = new Set((ex.candidates ?? []).filter((c) => c.features?.tier1Anchor).map((c) => c.path));
+  const bm25f = new Map();
+  for (const list of ex.lists) {
+    if (list.id !== 'bm25f') continue;
+    for (const item of list.items) if (!bm25f.has(item.path)) bm25f.set(item.path, item.score ?? 0);
+  }
+  const positives = new Set(ex.positives?.length
+    ? ex.positives
+    : (ex.candidates ?? []).filter((c) => c.label).map((c) => c.path));
+  return fusePhaseChannels(ex.lists).ranked
+    .sort(tierFirst((row) => tier1.has(row.path)))
+    .slice(0, 200)
+    .map((row) => ({
+      path: row.path,
+      score: row.rank,
+      stage1Rank: 0,
+      label: positives.has(row.path) ? 1 : 0,
+      familyCount: row.familyConsensusCount,
+      tier1Anchor: tier1.has(row.path),
+      bm25fScore: bm25f.get(row.path) ?? 0,
+    }));
+}
+
 export function scoreExampleCandidates(ex, pav = null) {
+  if (!Array.isArray(ex.v4Lists) && Array.isArray(ex.lists) && ex.lists.length) return servedPhaseCandidates(ex);
   if (pav?.curves && Array.isArray(ex.v4Lists) && ex.v4Lists.length) {
     const served = servedCordCandidates(ex, pav);
     if (served) return served;

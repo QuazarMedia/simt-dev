@@ -81,9 +81,9 @@ function diffLists(train, served) {
   return out;
 }
 
-async function stage() {
+async function stage({ extraFiles = [], extraParents = [] } = {}) {
   const root = await tempDir('rv12-parity-');
-  for (const [rel, body] of FILES) {
+  for (const [rel, body] of [...FILES, ...extraFiles]) {
     await mkdir(join(root, rel.split('/').slice(0, -1).join('/')), { recursive: true });
     await writeFile(join(root, rel), body, 'utf8');
   }
@@ -96,7 +96,8 @@ async function stage() {
     body: '',
     hunks: [{ path: 'src/auth/token.mjs', line: 1, text: 'verifyToken refreshSession' }],
   };
-  const commitRecords = [headCommit, ...PARENTS];
+  const parents = [...PARENTS, ...extraParents];
+  const commitRecords = [headCommit, ...parents];
   const db = new DatabaseSync(join(root, SQLITE_FILE));
   let tables;
   try {
@@ -111,11 +112,11 @@ async function stage() {
     const edges = db.prepare("select substr(ns.key, 6) as src, e.dst_key as dst, e.kind, e.weight from edges e join nodes ns on ns.id = e.src_id where coalesce(e.props, '') = '' order by src, dst, e.kind").all();
     const symbolEdges = db.prepare("select src.key as src, e.kind, e.dst_key as dst, s.path from edges e join nodes src on src.id = e.src_id join sources s on s.id = e.owner_source_id where e.props is not null and e.props != '' order by src, dst, e.kind").all();
     tables = { ftsRows, files, symbols, edges, symbolEdges };
-    writeCommitFts(db, buildCommitFtsRows(PARENTS, { root }));
-    writeTranslationModel(db, PARENTS, { root });
-    const lsa = buildCodeLsa({ files: ftsRows.map((r) => ({ ...r, path: r.ref })), commitRecords: PARENTS, root });
+    writeCommitFts(db, buildCommitFtsRows(parents, { root }));
+    writeTranslationModel(db, parents, { root });
+    const lsa = buildCodeLsa({ files: ftsRows.map((r) => ({ ...r, path: r.ref })), commitRecords: parents, root });
     await writeCodeLsa(root, encodeCodeLsaBuffer(lsa));
-    const csr = buildCommitCsr(buildCommitGraphRows(PARENTS, { root }));
+    const csr = buildCommitCsr(buildCommitGraphRows(parents, { root }));
     await writeCommitCsr(root, encodeCommitCsrBuffer(csr));
     const hcg = buildHyperGraph({ filePaths: files.map((f) => f.path), commitRecords: PARENTS, symbols, edges, root });
     await writeHyperCsr(root, encodeHyperCsrBuffer(hcg));
@@ -211,4 +212,45 @@ test('RV12 examples: tier-2 entity ranks restart at 1 and v4 examples carry the 
   }
   assert.ok(Array.isArray(v4.v4Lists) && v4.v4Lists.length > 0);
   assert.equal(v4.lists, undefined);
+});
+
+// Serving fetches the 200 documents holding most target-term tokens and nothing else, so
+// the longest document sits outside its candidates while the corpus-wide maximum would
+// still count it, and every translation score moves with it.
+test('RV33 parity: translation caps its candidates as serving does', async () => {
+  const bulk = [];
+  for (let i = 0; i < 230; i += 1) {
+    bulk.push([`src/bulk/m${String(i).padStart(3, '0')}.mjs`, `export const m${i} = settleLedger + settleLedger;\n`]);
+  }
+  bulk.push(['src/bulk/zlong.mjs', `export const long = settleLedger; // ${Array.from({ length: 400 }, (_, i) => `pad${i}`).join(' ')}\n`]);
+  const extraParents = Array.from({ length: 4 }, (_, i) => ({
+    sha: `bulk-${i}`,
+    paths: [`src/bulk/m00${i}.mjs`],
+    subject: 'reconcile ledger',
+    body: '',
+    hunks: [{ path: `src/bulk/m00${i}.mjs`, line: 1, text: 'settleLedger' }],
+  }));
+  const env = await stage({ extraFiles: bulk, extraParents });
+  const { train, servedLists } = await trainAndServe(env, 'reconcile', 'v4');
+  const served = servedLists.find((l) => l.id === 'translation');
+  assert.ok(served && served.items.length > 0, 'probe must reach the translation channel');
+  assert.deepEqual(diffLists(train.lists, servedLists), []);
+});
+
+test('RV33 serving carries the anchor and bm25f score CORD reads on v4 and v5 rows, and not on v3', async () => {
+  const env = await stage();
+  const graph = await loadLiveGraph(env.root, { nativeLexical: true, binding: true });
+  const v3 = await rankMapV2(env.root, graph, QUERIES.tier2, { retrieval: 'v3' });
+  assert.ok(v3.ranked.length > 0);
+  assert.ok(v3.ranked.every((row) => !('tier1Anchor' in row) && !('bm25fScore' in row)));
+  for (const mode of ['v4', 'v5']) {
+    const { live, servedCtx } = await trainAndServe(env, QUERIES.tier2, mode);
+    const tier1 = new Set(servedCtx.tier1.map(({ path }) => path));
+    assert.ok(tier1.size > 0);
+    for (const row of live.ranked) {
+      assert.equal(row.tier1Anchor, tier1.has(row.path), `${mode} ${row.path}`);
+      assert.equal(typeof row.bm25fScore, 'number');
+    }
+    assert.ok(live.ranked.some((row) => row.bm25fScore > 0), `${mode}: some row has a bm25f score`);
+  }
 });

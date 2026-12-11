@@ -153,7 +153,7 @@ export function conformalPredictionSet(ranked, conformalState) {
     const feat = extractTop1Features(list.map((r, i) => ({
       score: rawScores[i],
       familyCount: r?.familyConsensusCount ?? 0,
-      tier1Anchor: Boolean(r?.resolver),
+      tier1Anchor: r?.tier1Anchor ?? Boolean(r?.resolver),
       bm25fScore: r?.bm25fScore ?? r?.channels?.bm25f?.score ?? 0,
     })));
     const p1 = predictTop1Cord(conformalState.cord.weights, feat);

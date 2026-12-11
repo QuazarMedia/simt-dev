@@ -204,7 +204,7 @@ describe('index/dense-calibrated (R19)', () => {
         embed: true,
         onDense: (query) => observed.push(query),
       });
-      assert.deepEqual(observed, [{ attempted: true, dimensions: null, candidates: 0, contributions: [] }]);
+      assert.deepEqual(observed, [{ attempted: true, dimensions: null, hits: 0, gated: false, candidates: 0, contributions: [] }]);
       assert.throws(() => denseQueryReceipt({ dimensions: 3 }, observed), /no compatible vector/);
     } finally {
       await new Promise((resolve) => server.close(resolve));

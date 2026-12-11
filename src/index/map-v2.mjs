@@ -9,7 +9,7 @@ import {
 } from './calibrate.mjs';
 import { applyGamRanker } from './ranker.mjs';
 import { readRankerSupportBatch } from './ranker-guard.mjs';
-import { STAGE1_CAPS, buildV4ChannelRegistry, guardHistoricalHits } from './channels.mjs';
+import { STAGE1_CAPS, buildV4ChannelRegistry, denseConfidence, guardDenseTop1, guardHistoricalHits } from './channels.mjs';
 import { diversifyRankedList, diversifyXquad } from './diversify.mjs';
 import { applySetCompletion, completeChangeSet } from './change-grammar.mjs';
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
@@ -453,6 +453,7 @@ export async function rankMapV2(root, graph, task, {
       limit: stage1Limit('embedding'), accept: (path) => paths.has(path),
     })
     : [];
+  const embeddingConfidence = retrieval === 'v3' ? undefined : denseConfidence(embeddingHits);
   const ccaeResult = useCcae
     ? (feedbackEnabled && !exactOnly && !exactAnchor && !hasScope && !directLexMatch
       ? await runCcaeExpansion(root, task, {
@@ -512,6 +513,7 @@ export async function rankMapV2(root, graph, task, {
       codeLsaHits,
       couplingHits: couplingList,
       embeddingHits,
+      embeddingConfidence,
       paths,
       matched,
       allowPath,
@@ -551,16 +553,18 @@ export async function rankMapV2(root, graph, task, {
   // An adopted calibration blends the QPP baseline at 70% with learned log-odds that already
   // weigh the lexical leader, so its baseline pools on every query: on the synthetic composite
   // and vocabulary-gap strata the confident-leader rule left the history channels outvoting gold.
-  const calibrated = calState
-    ? fuseCalibratedChannels(lists, calState.model, {
-      adopted: true, families: twoStage && leverOn('family-pooling') ? CHANNEL_FAMILIES : null,
-    })
-    : null;
-  const fusion = usePhaseFusion
-    ? fusePhaseChannels(lists, { familyWeights: loadedRanker?.familyWeights ?? loadedRanker?.adoption?.familyWeights ?? null })
-    : (calibrated?.adopted
-      ? { ranked: calibrated.ranked, qpp: null }
-      : (qppFusion ? fuseQppChannels(lists, poolHistory ? { families: CHANNEL_FAMILIES } : {}) : { ranked: fuseChannels(lists), qpp: null }));
+  const fuseCalibrated = (calLists) => fuseCalibratedChannels(calLists, calState.model, {
+    adopted: true, families: twoStage && leverOn('family-pooling') ? CHANNEL_FAMILIES : null,
+  });
+  const calibrated = calState ? fuseCalibrated(lists) : null;
+  const fuseLists = (fusedLists) => (usePhaseFusion
+    ? fusePhaseChannels(fusedLists, { familyWeights: loadedRanker?.familyWeights ?? loadedRanker?.adoption?.familyWeights ?? null })
+    : (qppFusion ? fuseQppChannels(fusedLists, poolHistory ? { families: CHANNEL_FAMILIES } : {}) : { ranked: fuseChannels(fusedLists), qpp: null }));
+  const fusion = !usePhaseFusion && calibrated?.adopted ? { ranked: calibrated.ranked, qpp: null } : fuseLists(lists);
+  if (embeddingConfidence !== undefined && lists.some(({ id }) => id === 'embedding')) {
+    const withoutDense = lists.filter(({ id }) => id !== 'embedding');
+    if (withoutDense.length) fusion.ranked = guardDenseTop1(fusion.ranked, (calibrated?.adopted ? fuseCalibrated(withoutDense) : fuseLists(withoutDense)).ranked, embeddingConfidence);
+  }
   let sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
     .sort(tierFirst((row) => tier.get(row.path) === 1));
   let docTokensByPath = null;
@@ -706,6 +710,9 @@ export async function rankMapV2(root, graph, task, {
     onDense({
       attempted: Boolean(shouldEmbed && graph.embeddings?.length),
       dimensions: compatibleQueryVector(graph.embeddings, effectiveQueryVector)?.length ?? null,
+      hits: embeddingHits.length,
+      // A measured query can leave dense out of fusion: zero confidence weighs it at zero (dev:ADR-304).
+      gated: embeddingConfidence === 0 && embeddingHits.length > 0,
       candidates: lists.find(({ id }) => id === 'embedding')?.items.length ?? 0,
       contributions: evidence.slice(0, 10).flatMap(({ path, channels: rowChannels }) => {
         const channel = rowChannels.embedding;

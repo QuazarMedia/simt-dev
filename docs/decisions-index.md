@@ -224,3 +224,4 @@ in [architecture/history.md](architecture/history.md).
 | [312](decisions/ADR-312-a-gate-run-has-one-kind-whoever-writes-it.md) | a gate run has one kind, whoever writes the line | accepted · 2026-12-10 |
 | [313](decisions/ADR-313-a-focused-run-is-a-test-run-and-the-push-finds-it.md) | a focused run is a test run, and the push finds the one the author made | accepted · 2026-12-10 |
 | [314](decisions/ADR-314-a-dependency-names-rows-the-way-a-tracker-writes-them.md) | a dependency names rows the way a tracker writes them | accepted · 2026-12-10 |
+| [315](decisions/ADR-315-a-row-id-takes-dots-only-between-its-digits.md) | a row id takes dots only between its digits | accepted · 2026-12-11 |

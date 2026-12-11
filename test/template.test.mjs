@@ -35,6 +35,22 @@ test('a repository with no manifest gets the delivered tracker', async () => {
   assert.ok(format.known.size > 1, 'the template declares no states');
 });
 
+test('the delivered row id takes dots between digits and refuses the malformed edges (ADR-315)', async () => {
+  const { format } = await loadFormat(await rootWith());
+  // The dot group is zero or more, so the change only adds: every single-segment
+  // form the pattern always accepted still matches, and no repository that
+  // tracked S01-style rows finds its tracker unreadable on upgrade.
+  for (const id of ['S01', '0002', 'S-01', 'S 01', 'A1', '1', 'M1']) {
+    assert.ok(format.idRe.test(id), id);
+  }
+  for (const id of ['X23.234', 'DF23.4.1234', '1.2', 'S01.2.3.4']) {
+    assert.ok(format.idRe.test(id), id);
+  }
+  for (const id of ['.DFR243', 'IJ.234', 'JI234.', 'jih23..4', 'X23.', 'X23..4', '.23', 'X23.Y4', 'S-.2']) {
+    assert.equal(format.idRe.test(id), false, id);
+  }
+});
+
 test('a directory without a path defaults to .simt/docs/<kind>, and a declared path wins (ADR-304)', async () => {
   const { format, error } = await loadFormat(await rootWith({
     directories: [

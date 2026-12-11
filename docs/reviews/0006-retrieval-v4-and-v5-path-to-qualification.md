@@ -80,6 +80,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
 | RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Complete | b6afbcf989164f944b87812bc00427bd32d3569b |
 | RV32 | Rule on the classifier kinds that moved v3 | P1 | qualification | S | `docs/dev-decisions/`, `src/brief/kind.mjs` | RV03 | Queued | — |
+| RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -246,7 +247,7 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 **Observed.** The internal replay at the reviewed baseline took 28.5 minutes on eight workers, with about half of the 287 bases already cached. Building the remaining bases took about 23 minutes; evaluating 876 tasks across three arms took about 6.
 
 - **Cold builds by design.** The [preindex worker](../../scripts/qualify-index.mjs#L74) deletes `.simt` before every base, even though each worker's bases are adjacent in history.
-- **The cache is keyed on the evaluator's HEAD** ([key](../../scripts/qualify-retrieval.mjs#L263)). Any commit, including a docs-only one, invalidates every cached index.
+- **The cache is keyed on the evaluator's HEAD** ([key](../../scripts/qualify-retrieval.mjs#L263)). Any commit, including a docs-only one, invalidates every cached index. The reverse also holds: uncommitted changes never invalidate it. A run of a working tree whose training code changed reuses indexes whose learned state was trained by the committed code. Every per-slice panel figure for RV11 to RV19 was measured this way, so those figures reflect each slice's serving changes only.
 - **Every (task, arm) pair is evaluated three times** ([loop](../../packages/bench/src/retrieval-ablation.mjs#L506)) as a determinism check.
 - **The three panels run one after another.**
 - **The fixture template build fails intermittently.** In 3 of about 20 internal runs while landing RV01, RV16 and RV18, building the fixture template failed. Twice, `reindex` failed because the co-change `git log` could not read the parent of the fixture's head commit. Once, the fixture's own `git commit` failed with `Error building trees`. The run aborts before any task is evaluated, and a rerun of the same tree passes. [`commitFixture`](../../scripts/qualify-retrieval.mjs#L47) already retries a related race (`could not parse HEAD`).
@@ -837,3 +838,21 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 **Files.** `docs/dev-decisions/`, `src/brief/kind.mjs`.
 
 **Verify.** `node --test test/retrieval-v3-freeze.test.mjs test/qualify-v3-reference.test.mjs`.
+
+### RV33 — Make the remaining learned inputs causal
+
+**Observed.** RV31 closed the parity tolerances, the guards' lists and v4's CORD and conformal inputs. These items remain open:
+
+- **The embedding channel is never trained.** File vectors would not leak the target commit, but serving embeds each query with an opt-in encoder. A causal build would run that encoder for every training view.
+- **Concept-map expansion and `history_terms` are built from the whole history.** Making them causal needs a per-checkpoint build of each table, including the bm25f document-frequency statistics they shift. Training blanks `history_terms` today.
+- **Some CORD inputs are still the baseline score.** v5 examples still give CORD that score, because v5 serves through phase fusion. The first out-of-fold fold has no earlier calibration to blend with and also uses it.
+- **Conformal's unadopted fallback reads fields serving's rows do not carry.** It reads `tier1Anchor` and bm25f from rows that lack them. Closing it needs `rankMapV2` to attach both without changing v3's output.
+- **Translation's `maxDl` matches only while the candidate sets match.** Serving caps its candidates at the top 200 from bm25f and the target hits, and training has no such cap.
+
+**Change.** Close each item, or record why it cannot close without leaking the target commit or moving v3.
+
+**Accept.** The parity test compares every channel the served fusion reads, embedding included, at six-place equality.
+
+**Files.** `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs`.
+
+**Verify.** `node --test test/index-training-parity.test.mjs test/index-calibrate.test.mjs test/brief-conformal.test.mjs`.

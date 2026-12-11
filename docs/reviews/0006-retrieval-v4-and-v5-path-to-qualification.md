@@ -380,6 +380,7 @@ Rewrite the noise test with real headroom. Report the adoption rate per mode in 
   - Conformal sets `tier1Anchor` from the resolver and sets bm25f to 0.
   - The pool is 120 in training and 200 at serve, and served probabilities are never validated.
 - **The embedding channel is never trained.** v4 serves bucket 1 of `fallbackDenseCurve` whatever the cosine.
+- **The calibration guard judges an unpooled baseline (Source).** After RV15, serving blends a family-pooled QPP baseline into calibrated fusion and pools uncalibrated v4 fusion behind a confident leader. The calibration adoption guard still compares calibrated fusion and QPP fusion with unpooled baselines.
 - **Token coverage.** On the native path, document tokens cover only the rows BMW hydrates, so the coverage feature is 0 for other candidates at serve but not in training.
 
 **Change.** Build training examples through the serving code path with the same options, and attach the serving lists to each example. Fit the embedding channel's curve like any other channel's. Then add a parity test that scores one commit through both paths and compares every feature and every list.

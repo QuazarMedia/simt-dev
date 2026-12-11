@@ -18,7 +18,7 @@
 // than the one that started it tests an interpreter nobody asked about.
 
 import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
 import { files, tiers, GATE, INTEGRATION } from '../test/tier.mjs';
@@ -40,9 +40,14 @@ if (unknown.length > 0 || !accepted.includes(which)) {
 
 const testFiles = await files(which);
 
-// A fixed concurrency, not the host CPU count: a result that changes with the machine
-// is not reproducible. The integration tier is CLI-spawn bound, so it runs at eight.
-const CONCURRENCY = which === INTEGRATION ? 8 : 4;
+// The integration tier is CLI-spawn bound, so it runs at eight. The gate runs one lane per
+// two cores, from four to eight (dev:ADR-302): four is the load its wall-clock bars were
+// calibrated under and all a CI runner has room for, eight the most it has been measured
+// green at. The count may change the gate's wall time, never its verdict: a test that fails
+// only at eight is that test's defect. `unit` and `all` stay at four, because `all` carries
+// the bench and studio bars that assume a quiet machine.
+const GATE_LANES = Math.min(8, Math.max(4, Math.floor(availableParallelism() / 2)));
+const CONCURRENCY = which === INTEGRATION ? 8 : which === GATE ? GATE_LANES : 4;
 
 const flags = ['--test', '--test-force-exit'];
 if (coverage) {

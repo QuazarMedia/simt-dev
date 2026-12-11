@@ -70,9 +70,8 @@ function diffLists(train, served) {
     if (round(a.weight) !== round(b.weight) || (a.maxPhi ?? null) !== (b.maxPhi ?? null)) out.push(`${key}: weight ${a.weight}/${b.weight}`);
     const order = (l) => l.items.map((i) => i.path).join(',');
     if (order(a) !== order(b)) { out.push(`${key}: order train=[${order(a)}] serve=[${order(b)}]`); continue; }
-    // The history channels read persisted statistics that drift from the causal slice's by a
-    // few percent (commit-IR by a third); only their order is exact. Every other list is exact.
-    const slack = key.startsWith('commit_ir') ? Infinity : (/^(translation|commit_walk)/.test(key) ? 0.03 : 1e-5);
+    // Scores are rounded to six places by both paths; nothing looser than that is tolerated.
+    const slack = 1e-5;
     a.items.forEach((item, i) => {
       const x = item.score ?? 0;
       const y = b.items[i].score ?? 0;
@@ -180,7 +179,7 @@ for (const mode of ['v4', 'v5']) {
       if (process.env.RV12_PROBE) console.log(label, JSON.stringify({ reason: live.feedback.reason, exp: live.feedback.expansion.map((e) => e.term ?? e), concept: live.feedback.conceptExpansions }));
       const liveScore = new Map(live.ranked.map((r) => [r.path, r.rank]));
       for (const row of train.stage1Sorted) {
-        if (Math.abs(row.rank - (liveScore.get(row.path) ?? 0)) > 2e-3) diffs.push(`${label}: baseScore ${row.path} train=${row.rank} serve=${liveScore.get(row.path) ?? 0}`);
+        if (Math.abs(row.rank - (liveScore.get(row.path) ?? 0)) > 1e-5) diffs.push(`${label}: baseScore ${row.path} train=${row.rank} serve=${liveScore.get(row.path) ?? 0}`);
       }
     }
     assert.deepEqual(diffs, []);

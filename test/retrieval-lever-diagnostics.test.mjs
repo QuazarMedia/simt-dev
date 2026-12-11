@@ -14,6 +14,8 @@ import { test } from 'node:test';
 import {
   V4_RETRIEVAL_ARMS,
   V5_RETRIEVAL_ARMS,
+  renderRetrievalAblation,
+  replayRetrievalAblation,
   runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
 import { assembleBrief } from '../src/brief/assemble.mjs';
@@ -27,7 +29,7 @@ import { buildCodeLsa, queryCodeLsa } from '../src/index/code-lsa.mjs';
 import { buildCommitCsr, buildCommitGraphRows, runCommitWalk } from '../src/index/commit-walk.mjs';
 import { DIVERSIFY_DEFAULTS, diversifyRankedList } from '../src/index/diversify.mjs';
 import { computeAnchorTerms } from '../src/index/doc-expansion.mjs';
-import { selectiveExpansionWeights } from '../src/index/explain.mjs';
+import { FUSED_UNITS, fusedContributions, selectiveExpansionWeights } from '../src/index/explain.mjs';
 import { buildHyperGraph } from '../src/index/hyper-csr.mjs';
 import { runHyperCodeWalk } from '../src/index/hyper-walk.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
@@ -80,15 +82,18 @@ test('LF01(harness): V4/V5 arms cover all default levers, head-to-head v5-vs-v4 
     evaluate({ arm, task }) {
       const target = gold[task.id].files[0];
       if (arm === 'full-v3') {
-        return { ranking: [target], channelLogOdds: { [target]: { bm25f: 1.5 } } };
+        return { ranking: [target] };
       }
       if (arm === 'full-v4') {
-        return { ranking: [target], channelLogOdds: { [target]: { bm25f: 1.6 } } };
+        return { ranking: [target] };
       }
       if (task.id === 'h-1') {
-        return { ranking: ['docs/plan.md', target], channelLogOdds: { 'docs/plan.md': { hyper_walk: 2.1, bm25f: 0.2 } } };
+        return {
+          ranking: ['docs/plan.md', target],
+          contributions: { unit: 'phase-contrib', byPath: { 'docs/plan.md': { hyper_walk: 2.1, bm25f: 0.2 }, [target]: { bm25f: 1.0 } } },
+        };
       }
-      return { ranking: [target], channelLogOdds: { [target]: { bm25f: 1.7 } } };
+      return { ranking: [target], contributions: { unit: 'phase-contrib', byPath: { [target]: { bm25f: 1.7 } } } };
     },
   });
 
@@ -403,4 +408,200 @@ test('LF01(integration): rankMapV2 executes v4 and v5 deterministically on isola
   const r5 = await rankMapV2(root, graph, 'renewSession', { retrieval: 'v5', commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true });
   assert.equal(r4.ranked[0]?.path, 'src/session.mjs');
   assert.equal(r5.ranked[0]?.path, 'src/session.mjs');
+});
+
+// RV01: the ledger names the channel that lifted the wrong top-1 inside the candidate's own fusion,
+// and re-ranks severe rows with one lever off. Observations below carry the raw channelLogOdds the
+// old ledger compared across arms, so a regression to that comparison blames the wrong channel.
+const RV01_FILES = { 'src/rival.mjs': '', 'src/gold.mjs': '' };
+
+async function rv01Ablation({ candidate, baseline = { ranking: ['src/gold.mjs'] }, evaluateLever = null, ids = ['t1'], arm = 'full-v4', suite = 'v4' }) {
+  const tasks = ids.map((id) => ({ id, stratum: 'lexical-heldout', prompt: `query ${id}` }));
+  const gold = Object.fromEntries(ids.map((id) => [id, { files: ['src/gold.mjs'] }]));
+  const called = [];
+  const report = await runRetrievalAblation({
+    tasks, gold, files: RV01_FILES, suite, selected: ['full-v3', arm], samples: 20,
+    evaluate({ arm: name, task }) {
+      if (name === 'full-v3') return typeof baseline === 'function' ? baseline(task) : baseline;
+      if (name === arm) return typeof candidate === 'function' ? candidate(task) : candidate;
+      called.push(`${name}:${task.id}`);
+      return evaluateLever ? evaluateLever(name, task) : null;
+    },
+  });
+  return { report, called, ledger: report.arms.find((a) => a.name === arm).ledger };
+}
+
+test('RV01(units): every fusion reports per-channel contributions in one named unit', () => {
+  const qpp = fuseQppChannels([
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'a', score: 9 }, { path: 'b', score: 4 }, { path: 'c', score: 3 }] },
+    { id: 'commit_walk', weight: 1, items: [{ path: 'b', score: 2 }, { path: 'a', score: 1 }] },
+  ]);
+  for (const { path, rank } of qpp.ranked) {
+    const shares = Object.values(qpp.contribs.get(path));
+    assert.ok(Math.abs(shares.reduce((sum, v) => sum + v, 0) - rank) < 1e-5, `QPP shares of ${path} add up to its fused rank`);
+  }
+
+  const phase = fusePhaseChannels([{ id: 'bm25f', weight: 2, items: [{ path: 'a', score: 9 }, { path: 'b', score: 4 }] }]);
+  const calibrated = { contributions: new Map([['a', { channels: { bm25f: { nats: 0.7 }, translation: { nats: 0.2 } } }]]) };
+  const ranked = [{ path: 'a' }, { path: 'b' }];
+  const viaQpp = fusedContributions(ranked, { qppContribs: qpp.contribs });
+  const viaPhase = fusedContributions(ranked, { phaseContribs: phase.phaseContribs });
+  const viaCalibrated = fusedContributions(ranked, { calibrated });
+  assert.equal(viaQpp.unit, FUSED_UNITS.qpp);
+  assert.equal(viaPhase.unit, FUSED_UNITS.phase);
+  assert.equal(viaCalibrated.unit, FUSED_UNITS.calibrated);
+  assert.deepEqual(viaCalibrated.byPath.a, { bm25f: 0.7, translation: 0.2 });
+  assert.equal(viaCalibrated.byPath.b, undefined, 'a path the fusion did not score carries no shares');
+  assert.equal(new Set([FUSED_UNITS.qpp, FUSED_UNITS.phase, FUSED_UNITS.calibrated]).size, 3);
+  assert.equal(fusedContributions(ranked, {}), null);
+});
+
+test('RV01(engine): explaining reports the fusion unit and leaves the ranking byte-identical', async () => {
+  const root = await tempDir('rv01-evidence-');
+  await mkdir(join(root, 'src'), { recursive: true });
+  await writeFile(join(root, 'package.json'), '{"name":"rv01","type":"module"}\n');
+  await writeFile(join(root, '.gitignore'), '.simt/\n');
+  await writeFile(join(root, 'src/session.mjs'), 'export function renewSession(id) { return id; }\n');
+  await writeFile(join(root, 'src/billing.mjs'), 'export function chargeCard(id) { return id; }\n');
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true, cochange: true });
+  const units = {};
+  for (const retrieval of ['v3', 'v5']) {
+    const opts = { retrieval, commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true };
+    const plain = await rankMapV2(root, graph, 'renewSession', opts);
+    const explained = await rankMapV2(root, graph, 'renewSession', { ...opts, explain: true });
+    assert.deepEqual(explained.ranked, plain.ranked, `${retrieval} ranking is unchanged by recording contributions`);
+    assert.equal(plain.fused, undefined, 'contributions are recorded only when explaining');
+    const { unit, byPath } = explained.fused;
+    assert.ok(Object.values(byPath['src/session.mjs']).every(Number.isFinite), `${retrieval} reports numeric shares`);
+    assert.equal(explained.evidence.some((entry) => 'fused' in entry), false, 'the explain table keeps its frozen shape');
+    units[retrieval] = unit;
+  }
+  assert.equal(units.v3, FUSED_UNITS.qpp);
+  assert.notEqual(units.v5, units.v3, 'v5 fuses in its own unit');
+});
+
+test('RV01(attribution): a rival that wins only through commit_walk and code_lsa is not charged to bm25f', async () => {
+  const { ledger } = await rv01Ablation({
+    baseline: { ranking: ['src/gold.mjs'], channelLogOdds: { 'src/rival.mjs': { bm25f: 0.1 } } },
+    candidate: {
+      ranking: ['src/rival.mjs', 'src/gold.mjs'],
+      channelLogOdds: { 'src/rival.mjs': { bm25f: 9, commit_walk: 2, code_lsa: 1.5 } },
+      contributions: {
+        unit: 'calibrated-nats',
+        byPath: { 'src/rival.mjs': { bm25f: 1.1, commit_walk: 0.9, code_lsa: 0.6 }, 'src/gold.mjs': { bm25f: 1.1, commit_walk: 0.05 } },
+      },
+    },
+  });
+  const [row] = ledger.rows;
+  assert.equal(row.displacingChannel, 'commit_walk');
+  assert.equal(row.displacingDelta, 0.85);
+  assert.equal(row.displacingUnit, 'calibrated-nats');
+  assert.equal(row.goldPath, 'src/gold.mjs');
+  assert.deepEqual(ledger.byDisplacingChannel, { commit_walk: 1 });
+});
+
+test('RV01(attribution): the stem and translation artefacts name the channel that actually moved the rival', async () => {
+  const { ledger } = await rv01Ablation({
+    ids: ['stem', 'translation'],
+    baseline: (task) => ({
+      ranking: ['src/gold.mjs'],
+      channelLogOdds: task.id === 'stem' ? { 'src/rival.mjs': { stem: 16.46 } } : {},
+    }),
+    candidate: (task) => (task.id === 'stem'
+      ? {
+        ranking: ['src/rival.mjs', 'src/gold.mjs'],
+        channelLogOdds: { 'src/rival.mjs': { stem: 0.169 } },
+        contributions: {
+          unit: 'phase-contrib',
+          byPath: { 'src/rival.mjs': { stem: 0.169, hyper_walk: 0.9 }, 'src/gold.mjs': { stem: 0.16, hyper_walk: 0.1 } },
+        },
+      }
+      : {
+        ranking: ['src/rival.mjs', 'src/gold.mjs'],
+        channelLogOdds: { 'src/rival.mjs': { translation: 31.88, commit_walk: 0.4 } },
+        contributions: {
+          unit: 'calibrated-nats',
+          byPath: { 'src/rival.mjs': { translation: 0.05, commit_walk: 0.4 }, 'src/gold.mjs': { translation: 0.05 } },
+        },
+      }),
+  });
+  const byId = Object.fromEntries(ledger.rows.map((row) => [row.id, row]));
+  assert.equal(byId.stem.displacingChannel, 'hyper_walk');
+  assert.equal(byId.stem.displacingUnit, 'phase-contrib');
+  assert.equal(byId.translation.displacingChannel, 'commit_walk');
+  assert.equal(byId.translation.displacingUnit, 'calibrated-nats');
+});
+
+test('RV01(attribution): a candidate that recorded no contributions is left unattributed, not guessed', async () => {
+  const { ledger } = await rv01Ablation({
+    candidate: { ranking: ['src/rival.mjs', 'src/gold.mjs'], channelLogOdds: { 'src/rival.mjs': { bm25f: 9 } } },
+  });
+  assert.equal(ledger.rows[0].displacingChannel, null);
+  assert.equal(ledger.rows[0].displacingUnit, null);
+});
+
+test('RV01(counterfactual): a severe row names the lever whose removal alone restores the gold', async () => {
+  const displaced = { ranking: ['src/rival.mjs', 'src/gold.mjs'] };
+  const { ledger, called } = await rv01Ablation({
+    ids: ['severe', 'mild'],
+    baseline: { ranking: ['src/gold.mjs'] },
+    candidate: (task) => (task.id === 'severe' ? displaced : { ranking: ['src/gold.mjs'] }),
+    evaluateLever: (arm) => (arm === 'full-v4-no-commit-walk' ? { ranking: ['src/gold.mjs'] } : displaced),
+  });
+  const severe = ledger.rows.find((row) => row.id === 'severe');
+  assert.equal(severe.severe, true);
+  assert.equal(severe.counterfactual.status, 'computed');
+  assert.deepEqual(severe.counterfactual.restoredBy, ['commit-walk']);
+  assert.equal(severe.counterfactual.scores['commit-walk'], 1);
+  assert.equal(severe.counterfactual.scores.translation, 0.5);
+  assert.equal(ledger.rows.find((row) => row.id === 'mild').counterfactual, null);
+  assert.deepEqual(ledger.byRestoringLever, { 'commit-walk': 1 });
+  assert.ok(called.every((entry) => entry.endsWith(':severe')), 'only severe rows are re-ranked');
+  assert.ok(!called.some((entry) => /no-(conformal-brief|exact-pack|role-projection|anchor-pack):/.test(entry)),
+    'non-ranking levers are never switched off');
+  assert.ok(called.some((entry) => entry === 'full-v4-no-two-stage:severe'));
+});
+
+test('RV01(counterfactual): a row no single lever restores says so', async () => {
+  const displaced = { ranking: ['src/rival.mjs', 'src/gold.mjs'] };
+  const { ledger } = await rv01Ablation({ candidate: displaced, evaluateLever: () => displaced });
+  assert.deepEqual(ledger.rows[0].counterfactual.restoredBy, []);
+  assert.deepEqual(ledger.byRestoringLever, { 'no-single-lever': 1 });
+});
+
+test('RV01(counterfactual): a replay without lever observations says the column was not computed', () => {
+  const tasks = [{ id: 't1', stratum: 'lexical-heldout', prompt: 'query' }];
+  const gold = { t1: { files: ['src/gold.mjs'] } };
+  const displaced = { ranking: ['src/rival.mjs', 'src/gold.mjs'] };
+  const replay = (extra = {}) => replayRetrievalAblation({
+    tasks, gold, files: RV01_FILES,
+    observations: { 'full-v3': { t1: { ranking: ['src/gold.mjs'] } }, 'full-v4': { t1: displaced }, ...extra },
+  }, { selected: ['full-v3', 'full-v4'], suite: 'v4' });
+  return replay().then(async (report) => {
+    const row = report.arms.find((a) => a.name === 'full-v4').ledger.rows[0];
+    assert.equal(row.counterfactual.status, 'not-computed');
+    assert.match(row.counterfactual.reason, /no observation for full-v4-no-/);
+    assert.deepEqual(report.arms.find((a) => a.name === 'full-v4').ledger.byRestoringLever, { 'not-computed': 1 });
+    assert.match(renderRetrievalAblation(report), /\| t1 \| lexical-heldout \| 1 \| 0\.5 \| .* \| not-computed \|/);
+
+    const lever = Object.fromEntries(V4_DEFAULT_LEVERS.filter((l) => !['conformal-brief', 'exact-pack', 'role-projection', 'anchor-pack'].includes(l))
+      .map((l) => [`full-v4-no-${l}`, { t1: l === 'translation' ? { ranking: ['src/gold.mjs'] } : displaced }]));
+    const full = (await replay(lever)).arms.find((a) => a.name === 'full-v4').ledger.rows[0];
+    assert.deepEqual(full.counterfactual.restoredBy, ['translation']);
+  });
+});
+
+test('RV01(render): the rendered ledger shows the unit beside the displacing channel', async () => {
+  const { report } = await rv01Ablation({
+    candidate: {
+      ranking: ['src/rival.mjs', 'src/gold.mjs'],
+      contributions: { unit: 'calibrated-nats', byPath: { 'src/rival.mjs': { commit_walk: 0.9 }, 'src/gold.mjs': {} } },
+    },
+    evaluateLever: () => ({ ranking: ['src/rival.mjs', 'src/gold.mjs'] }),
+  });
+  const text = renderRetrievalAblation(report);
+  assert.match(text, /Severe regressions — full-v4/);
+  assert.match(text, /\| t1 \| lexical-heldout \| 1 \| 0\.5 \| commit_walk \| calibrated-nats \| 0\.9 \| no single lever \|/);
 });

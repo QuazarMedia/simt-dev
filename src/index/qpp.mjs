@@ -70,6 +70,7 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA, famil
   const fused = new Map();
   const bestScore = new Map();
   const confidentSum = new Map();
+  const byChannel = new Map();
   const channelStats = {};
 
   for (const list of lists ?? []) {
@@ -103,6 +104,9 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA, famil
         : (items.length === 1 && metrics.maxScore > 0 ? 1 : (metrics.maxScore > 0 ? 0.5 : 0));
       const contrib = metrics.effectiveWeight * (0.7 / (k + i + 1) + 0.3 * normScore);
       fused.set(path, (fused.get(path) ?? 0) + contrib);
+      const perChannel = byChannel.get(path) ?? {};
+      perChannel[id] = (perChannel[id] ?? 0) + contrib;
+      byChannel.set(path, perChannel);
       if (metrics.phi >= CONFIDENT_PHI) {
         confidentSum.set(path, (confidentSum.get(path) ?? 0) + metrics.phi);
       }
@@ -112,9 +116,13 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA, famil
     }
   }
 
+  // The multiplier scales the whole sum, so each channel's share is scaled by it too: the shares then
+  // add up to the `rank` the path is sorted on.
+  const contribs = new Map();
   const ranked = [...fused.entries()]
     .map(([path, base]) => {
       const mnz = 1 + gamma * (confidentSum.get(path) ?? 0);
+      contribs.set(path, Object.fromEntries(Object.entries(byChannel.get(path)).map(([id, value]) => [id, round(value * mnz)])));
       return {
         path,
         rank: Math.round(base * mnz * 1e9) / 1e9,
@@ -123,7 +131,7 @@ export function fuseQppChannels(lists, { k = RRF_K, gamma = COMBMNZ_GAMMA, famil
     })
     .sort((a, b) => (a.rank !== b.rank ? (a.rank < b.rank ? 1 : -1) : cmp(a.path, b.path)));
 
-  return { ranked, qpp: channelStats };
+  return { ranked, qpp: channelStats, contribs };
 }
 
 function fuseQppByFamily(lists, { k, gamma, families, secondaryDamp }) {
@@ -154,21 +162,26 @@ function fuseQppByFamily(lists, { k, gamma, families, secondaryDamp }) {
       if (!byFamily) { byFamily = new Map(); perPath.set(path, byFamily); }
       let slot = byFamily.get(family);
       if (!slot) { slot = { contribs: [], confident: 0 }; byFamily.set(family, slot); }
-      slot.contribs.push(contrib);
+      slot.contribs.push({ id, value: contrib });
       if (phi >= CONFIDENT_PHI) slot.confident = Math.max(slot.confident, phi);
       if (typeof entry === 'object' && typeof entry?.score === 'number') bestScore.set(path, Math.max(bestScore.get(path) ?? 0, entry.score));
     }
   }
+  const contribs = new Map();
   const ranked = [...perPath.entries()].map(([path, byFamily]) => {
     let base = 0;
     let confident = 0;
+    const shares = {};
     for (const family of [...byFamily.keys()].sort()) {
       const slot = byFamily.get(family);
-      slot.contribs.sort((a, b) => b - a);
-      base += slot.contribs[0] + secondaryDamp * slot.contribs.slice(1).reduce((sum, v) => sum + v, 0);
+      slot.contribs.sort((a, b) => b.value - a.value);
+      base += slot.contribs[0].value + secondaryDamp * slot.contribs.slice(1).reduce((sum, c) => sum + c.value, 0);
       confident += slot.confident;
+      slot.contribs.forEach(({ id, value }, i) => { shares[id] = (shares[id] ?? 0) + (i === 0 ? value : secondaryDamp * value); });
     }
-    return { path, rank: Math.round(base * (1 + gamma * confident) * 1e9) / 1e9, score: bestScore.get(path) ?? 0 };
+    const mnz = 1 + gamma * confident;
+    contribs.set(path, Object.fromEntries(Object.entries(shares).map(([id, value]) => [id, round(value * mnz)])));
+    return { path, rank: Math.round(base * mnz * 1e9) / 1e9, score: bestScore.get(path) ?? 0 };
   }).sort((a, b) => (a.rank !== b.rank ? (a.rank < b.rank ? 1 : -1) : cmp(a.path, b.path)));
-  return { ranked, qpp: channelStats };
+  return { ranked, qpp: channelStats, contribs };
 }

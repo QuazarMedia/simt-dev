@@ -6,6 +6,7 @@ import {
 } from '../../../src/index/retrieval-mode.mjs';
 import { cmp } from '../../../src/util/sort.mjs';
 import { publicRetrievalTask } from './multitask-corpus.mjs';
+import { attributeDisplacement, leaveOneOutRestoration, renderSevereLedgerRows } from './retrieval-attribution.mjs';
 import {
   gradeGovernance, gradeImpact, gradePacket, gradeRanking, PACKET_BUDGETS, summarizeRetrieval,
   renderRetrievalSummary,
@@ -171,31 +172,6 @@ function primaryTaskScore(stratum, metrics) {
   return null;
 }
 
-function extractChannelScores(obs, path) {
-  if (!obs || !path) return null;
-  if (obs.channelLogOdds?.[path]) return obs.channelLogOdds[path];
-  if (obs.explain?.byPath?.[path]?.channels) return obs.explain.byPath[path].channels;
-  return null;
-}
-
-function largestChannelDelta(baseObs, candObs, top1Path) {
-  const candCh = extractChannelScores(candObs, top1Path);
-  if (!candCh) return null;
-  const baseCh = extractChannelScores(baseObs, top1Path) ?? {};
-  const keys = new Set([...Object.keys(candCh), ...Object.keys(baseCh)]);
-  let best = null;
-  let bestAbs = -1;
-  for (const ch of [...keys].sort(cmp)) {
-    const diff = (Number(candCh[ch]) || 0) - (Number(baseCh[ch]) || 0);
-    const abs = Math.abs(diff);
-    if (abs > bestAbs) {
-      bestAbs = abs;
-      best = { channel: ch, delta: Math.round(diff * 1e6) / 1e6 };
-    }
-  }
-  return best;
-}
-
 function classifyLedgerReason(v3Rr, v4Rr, delta) {
   if (delta > 0) return 'rank-improved';
   if (delta === 0) return 'unchanged';
@@ -206,11 +182,16 @@ function classifyLedgerReason(v3Rr, v4Rr, delta) {
 }
 
 /**
- * Per-task regression ledger comparing candidate vs baseline RR and channel deltas (R03).
+ * Per-task regression ledger comparing candidate vs baseline RR (R03). A severe row names the
+ * channel that lifted the wrong top-1 above the best gold file inside the candidate's own fusion
+ * (`displacing*`, in the unit the fusion reports), and, when the caller re-ranked it, the levers
+ * whose removal alone restores the baseline score (`counterfactual`).
  */
 export function buildRegressionLedger(baselineRows, candidateRows, {
   baselineObs = null,
   candidateObs = null,
+  gold = null,
+  counterfactuals = null,
   severeDrop = V4_LEDGER_SEVERE_DROP,
 } = {}) {
   const baseMap = new Map(baselineRows.map((row) => [row.id, row]));
@@ -226,10 +207,13 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
     const cObs = candidateObs?.[cand.id] ?? null;
     const top1Path = cObs?.ranking?.[0] ?? null;
     const v3Top1Path = bObs?.ranking?.[0] ?? null;
-    const maxLogOdds = largestChannelDelta(bObs, cObs, top1Path);
+    const displacement = attributeDisplacement(cObs, top1Path, gold?.[cand.id]?.files);
     const reasonCode = classifyLedgerReason(v3Rr, v4Rr, delta);
     const severe = delta <= -severeDrop;
     const lostRank1 = v3Rr === 1 && v4Rr < 1;
+    const counterfactual = severe
+      ? counterfactuals?.get(cand.id) ?? { status: 'not-computed', reason: 'the run did not re-rank severe rows' }
+      : null;
     rows.push({
       id: cand.id,
       stratum: cand.stratum,
@@ -238,8 +222,12 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
       delta,
       v3Top1Path,
       top1Path,
-      maxLogOddsChannel: maxLogOdds?.channel ?? null,
-      maxLogOddsDelta: maxLogOdds?.delta ?? null,
+      displacingChannel: displacement?.channel ?? null,
+      displacingDelta: displacement?.delta ?? null,
+      displacingUnit: displacement?.unit ?? null,
+      goldPath: displacement?.goldPath ?? null,
+      goldContributionRecorded: displacement?.goldContributionRecorded ?? null,
+      counterfactual,
       reasonCode,
       severe,
       lostRank1,
@@ -249,6 +237,7 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
   const lostRank1Saturated = rows.filter((r) => r.lostRank1 && SATURATED_SET.has(r.stratum));
   const byStratumRaw = {};
   const byDisplacingChannelRaw = {};
+  const byRestoringLeverRaw = {};
   for (const r of rows) {
     const entry = (byStratumRaw[r.stratum] ??= {
       total: 0,
@@ -261,9 +250,13 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
     if (r.lostRank1) entry.lostRank1Count += 1;
     if (r.severe) {
       entry.severeCount += 1;
-      const ch = r.maxLogOddsChannel ?? (r.top1Path && r.top1Path !== r.v3Top1Path ? 'displaced-unknown' : 'same-top1');
+      const ch = r.displacingChannel ?? (r.top1Path && r.top1Path !== r.v3Top1Path ? 'displaced-unknown' : 'same-top1');
       entry.displacingChannels[ch] = (entry.displacingChannels[ch] ?? 0) + 1;
       byDisplacingChannelRaw[ch] = (byDisplacingChannelRaw[ch] ?? 0) + 1;
+      const cf = r.counterfactual;
+      for (const key of cf.status !== 'computed' ? [cf.status] : (cf.restoredBy.length ? cf.restoredBy : ['no-single-lever'])) {
+        byRestoringLeverRaw[key] = (byRestoringLeverRaw[key] ?? 0) + 1;
+      }
     }
   }
   const sortObj = (obj) => Object.fromEntries(Object.entries(obj).sort(([a], [b]) => cmp(a, b)));
@@ -277,6 +270,7 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
     }]),
   ));
   const byDisplacingChannel = sortObj(byDisplacingChannelRaw);
+  const byRestoringLever = sortObj(byRestoringLeverRaw);
   return {
     total: rows.length,
     severeCount,
@@ -284,6 +278,7 @@ export function buildRegressionLedger(baselineRows, candidateRows, {
     lostRank1SaturatedCount: lostRank1Saturated.length,
     byStratum,
     byDisplacingChannel,
+    byRestoringLever,
     rows,
   };
 }
@@ -518,14 +513,43 @@ export async function runRetrievalAblation({
   }
   const baselineRows = rowsByArm.get(baselineArm);
   const baselineObs = obsByArm.get(baselineArm);
-  const results = chosen.map((name) => {
+  const taskById = new Map(taskOrder.map((task) => [task.id, task]));
+  const leverObservations = new Map();
+  // A lever arm is observed once even when two ledgers (against v3 and against v4) both ask for it.
+  const observeLever = async ({ arm, features }, task) => {
+    const key = `${arm}\0${task.id}`;
+    if (!leverObservations.has(key)) {
+      leverObservations.set(key, await evaluate({
+        arm, features: Object.freeze([...features]), budgets: PACKET_BUDGETS,
+        task: structuredClone(publicRetrievalTask(task)), files: ordered,
+      }));
+    }
+    return leverObservations.get(key);
+  };
+  const ledgerFor = async (candidateArm, baseRows, candidateRows, baseObs) => {
+    const inputs = { baselineObs: baseObs, candidateObs: obsByArm.get(candidateArm), gold };
+    const severe = buildRegressionLedger(baseRows, candidateRows, inputs).rows
+      .filter((row) => row.severe)
+      .map((row) => ({ task: taskById.get(row.id), target: row.v3Rr }));
+    if (severe.length === 0) return buildRegressionLedger(baseRows, candidateRows, inputs);
+    const counterfactuals = await leaveOneOutRestoration({
+      arm: candidateArm,
+      baseFeatures: [...FEATURES, ...TRACK_A, ...TRACK_B],
+      severe,
+      observe: observeLever,
+      score: (task, observation) => primaryTaskScore(task.stratum, gradeObservation(task, gold[task.id], observation)),
+    });
+    return buildRegressionLedger(baseRows, candidateRows, { ...inputs, counterfactuals });
+  };
+  const results = [];
+  for (const name of chosen) {
     const rows = rowsByArm.get(name);
     const summary = summarizeRetrieval(rows);
     const isBase = name === baselineArm;
     const denseByTask = Object.fromEntries(Object.entries(obsByArm.get(name))
       .filter(([, value]) => value.dense)
       .map(([id, value]) => [id, value.dense]));
-    return {
+    results.push({
       name,
       observed: rows.length,
       missing: taskOrder.length - rows.length,
@@ -534,11 +558,9 @@ export async function runRetrievalAblation({
       comparisons: isBase ? [] : compareRetrieval(summary, baselineRows, rows, {
         samples, seed, taskCount: taskOrder.length, suite, margin, bhQ,
       }),
-      ...(isV4Suite && !isBase ? {
-        ledger: buildRegressionLedger(baselineRows, rows, { baselineObs, candidateObs: obsByArm.get(name) }),
-      } : {}),
-    };
-  });
+      ...(isV4Suite && !isBase ? { ledger: await ledgerFor(name, baselineRows, rows, baselineObs) } : {}),
+    });
+  }
   const headToHead = suite === 'v5' && chosen.includes('full-v4') && chosen.includes('full-v5')
     && (rowsByArm.get('full-v4')?.length ?? 0) > 0 && (rowsByArm.get('full-v5')?.length ?? 0) > 0
     ? {
@@ -550,10 +572,7 @@ export async function runRetrievalAblation({
         rowsByArm.get('full-v5'),
         { samples, seed, taskCount: taskOrder.length, suite, margin, bhQ },
       ),
-      ledger: buildRegressionLedger(rowsByArm.get('full-v4'), rowsByArm.get('full-v5'), {
-        baselineObs: obsByArm.get('full-v4'),
-        candidateObs: obsByArm.get('full-v5'),
-      }),
+      ledger: await ledgerFor('full-v5', rowsByArm.get('full-v4'), rowsByArm.get('full-v5'), obsByArm.get('full-v4')),
     }
     : null;
   return {
@@ -597,6 +616,7 @@ export function renderRetrievalAblation(report, scale = null) {
   }
   const baseline = report.arms.find(({ name }) => name === (report.baselineArm ?? BASELINE));
   if (baseline?.summary.length) lines.push('', 'Baseline scores', '', renderRetrievalSummary(baseline.summary));
+  lines.push(...renderSevereLedgerRows(report.arms));
   const { gates, cleared } = evaluateRetrievalGates(report, scale);
   if (gates.length) {
     lines.push('', `Promotion gates — ${cleared ? 'CLEARED' : 'NOT CLEARED'}`, '',

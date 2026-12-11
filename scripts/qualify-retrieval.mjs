@@ -33,6 +33,7 @@ import { runForensics } from '../packages/bench/src/forensics.mjs';
 import {
   buildRetrievalCorpus, composeInternalCorpus, formatV4Manifest, loadV4Corpus,
 } from '../packages/bench/src/multitask-corpus.mjs';
+import { NON_RANKING_LEVERS } from '../packages/bench/src/retrieval-attribution.mjs';
 import {
   V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, retrievalArmFeatures, runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
@@ -58,8 +59,10 @@ const LATENCY_SAMPLES = 20;
 const ALL_LEVER_NAMES = new Set(ALL_LEVERS);
 const V4_LEVER_SET = new Set(V4_LEVERS);
 const V5_ONLY_SET = new Set(V5_ONLY_LEVERS);
-const NON_RANKING_LEVERS = new Set(['conformal-brief', 'exact-pack', 'role-projection', 'anchor-pack']);
-const V4_RANKING_LEVERS = new Set(ALL_LEVERS.filter((l) => !NON_RANKING_LEVERS.has(l)));
+// The ledger's counterfactual needs the whole fused list of the top candidates, and the gold file's
+// rank is unknown to the evaluator, so it records a window rather than only the top-1.
+const CONTRIBUTION_WINDOW = 30;
+const V4_RANKING_LEVERS = new Set(ALL_LEVERS.filter((l) => !NON_RANKING_LEVERS.includes(l)));
 const DENSE_FEATURE = 'dense-calibrated';
 const hasDense = (features) => features.includes(DENSE_FEATURE);
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -445,19 +448,18 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
           });
           const ranking = mapRes.ranked.map(({ path }) => path);
           if (!isV4Suite) return { ranking };
-          const channelLogOdds = {};
-          for (const entry of (mapRes.evidence ?? []).slice(0, 10)) {
-            const ch = {};
-            for (const key of Object.keys(entry.channels ?? {}).sort()) {
-              const info = entry.channels[key];
-              const val = info?.contrib ?? info?.nats ?? info?.score ?? (info?.rank ? 1 / info.rank : 0);
-              if (Number.isFinite(val)) ch[key] = Math.round(val * 1e6) / 1e6;
-            }
-            channelLogOdds[entry.path] = ch;
+          const byPath = {};
+          for (const { path } of mapRes.ranked.slice(0, CONTRIBUTION_WINDOW)) {
+            const channels = mapRes.fused?.byPath[path];
+            if (!channels) continue;
+            byPath[path] = Object.fromEntries(Object.entries(channels)
+              .filter(([, value]) => Number.isFinite(value) && value !== 0)
+              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              .map(([id, value]) => [id, Math.round(value * 1e6) / 1e6]));
           }
           const dense = embed ? denseQueryReceipt(indexReceipts.get(fresh), denseQueries) : null;
           if (dense && !dense.attempted) throw new Error(`dense qualification ranking bypassed query embedding for ${task.id}`);
-          return { ranking, channelLogOdds, ...(dense ? { dense } : {}) };
+          return { ranking, ...(mapRes.fused ? { contributions: { unit: mapRes.fused.unit, byPath } } : {}), ...(dense ? { dense } : {}) };
         });
       }
 

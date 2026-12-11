@@ -39,7 +39,7 @@ async function oneRepo() {
 let CONTRACT_ROOT = null;
 
 /**
- * Run the real binary and return stdout.
+ * Run the real binary and return its stdout, stderr and exit code.
  *
  * stdin is ignored rather than piped: `mcp` without `--list` serves on stdio and waits
  * for it to end, so a test that leaves the pipe open hangs instead of failing. An
@@ -49,11 +49,15 @@ async function run(args) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [BIN, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
+    let err = '';
     child.stdout.on('data', (chunk) => {
       out += chunk;
     });
+    child.stderr.on('data', (chunk) => {
+      err += chunk;
+    });
     child.on('error', reject);
-    child.on('close', () => resolve(out));
+    child.on('close', (code) => resolve({ out, err, code }));
   });
 }
 
@@ -73,8 +77,10 @@ const JSON_COMMANDS = {
   doctor: [],
   'skills index': { noRoot: true },
   'skills compile': { root: 'r' },
-  'skills brief': ['--task', 'write a test'],
-  brief: ['--task', 'write a test'],
+  // A member, not the directory holding it: that directory is no repository, and a brief
+  // there exits 1 - a row that asserted the contract on the refusal, not on a packet.
+  'skills brief': { root: 'r', args: ['--task', 'write a test'] },
+  brief: { root: 'r', args: ['--task', 'write a test'] },
   // Reads the workspace, not a root; the fixture holds no workspace to read.
   'skills find': { noRoot: true, args: ['test'] },
   'graph lint': { noRoot: true },
@@ -152,7 +158,7 @@ const JSON_COMMANDS = {
   'workspace install': { root: '.' },
 };
 
-test('every command that emits json emits one compact document with a version', async () => {
+test('every command that emits json emits one compact, versioned document that agrees with its exit', async () => {
   CONTRACT_ROOT ??= await oneRepo();
 
   for (const [name, entry] of Object.entries(JSON_COMMANDS)) {
@@ -161,7 +167,7 @@ test('every command that emits json emits one compact document with a version', 
     const parts = name.split(' ');
     const member = spec.root ? join(CONTRACT_ROOT, spec.root) : CONTRACT_ROOT;
     const argv = [...parts, '--json', ...(spec.args ?? []), ...(spec.noRoot ? [] : ['--root', member])];
-    const out = await run(argv);
+    const { out, err, code } = await run(argv);
 
     // One document, exactly one line. A second line is a second document, and a reader
     // that parses the first gets half the answer while believing it has all of it.
@@ -183,12 +189,22 @@ test('every command that emits json emits one compact document with a version', 
       SCHEMA_VERSION,
       `${name} carries no schemaVersion, so a renamed field is silent`,
     );
+    assert.equal(err.includes('\n{'), false, `${name} wrote JSON to stderr as well as stdout`);
+
+    // The envelope every document shares (review 0003 Q65, A14). The dispatcher resolved
+    // the path, so a document naming another one - `plugin` once answered as `plugin
+    // claude`, `sync` as `sync --check` - tells a script it ran something it did not. And
+    // the shell reads the exit code while a caller reads `ok`: `upgrade` once answered
+    // `ok: false` at exit 0, and a caller trusting either half was wrong about the other.
+    assert.equal(payload.command, name, `${argv.join(' ')} named ${payload.command}`);
+    assert.equal(payload.exitCode, code, `${name} named exit ${payload.exitCode}, shipped ${code}`);
+    assert.equal(payload.ok, code === 0, `${name} said ok: ${payload.ok} at exit ${code}`);
   }
 });
 
 test('a reader that asks for pretty gets pretty', async () => {
   CONTRACT_ROOT ??= await oneRepo();
-  const out = await run(['doctor', '--json', '--pretty', '--root', CONTRACT_ROOT]);
+  const { out } = await run(['doctor', '--json', '--pretty', '--root', CONTRACT_ROOT]);
   assert.match(out, /\n\s+/);
   assert.equal(JSON.parse(out).schemaVersion, SCHEMA_VERSION);
 });

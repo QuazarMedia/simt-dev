@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { GROUP_DEFAULTS } from '../src/commands/spec.mjs';
+import { GROUP_DEFAULTS, SPEC } from '../src/commands/spec.mjs';
 import { git } from './fixture.mjs';
 
 const exec = promisify(execFile);
@@ -32,12 +32,18 @@ async function staged() {
 const statusOf = async (dir) => (await exec('git', ['-C', dir, 'status', '--porcelain'], { cwd: dir })).stdout.trim();
 
 test('every group default is a read: a bare group changes nothing', async () => {
+  // A bare group dispatches its default path and nothing else (`resolveCommandPath`), and
+  // every path that declares no writes is already run against a staged repository in
+  // `spec-writes.test.mjs`. What only this test reaches is a default that is a writer: a
+  // reader who typed a group name asked a question, so that writer must preview.
+  const declared = new Map(SPEC.map((row) => [row.path, row.writes]));
+  const writers = [...GROUP_DEFAULTS].filter(([group, sub]) => declared.get(`${group} ${sub}`) !== undefined);
+  assert.ok(writers.length > 0, 'no group defaults to a writer, so this test reaches nothing spec-writes does not');
   const dir = await staged();
   try {
-    assert.ok(GROUP_DEFAULTS.size > 0, 'no group declares a default');
     const before = await statusOf(dir);
     const offenders = [];
-    for (const group of GROUP_DEFAULTS.keys()) {
+    for (const [group] of writers) {
       await exec(process.execPath, [BIN, group, '--json', '--root', dir], { cwd: dir, timeout: 20000 }).catch((error) => error);
       const after = await statusOf(dir);
       if (after !== before) offenders.push(`${group}: ${after.split('\n')[0]}`);

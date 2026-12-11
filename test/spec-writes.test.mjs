@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFile } from 'node:child_process';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,23 +47,40 @@ test('a row that declares no writes leaves a repository alone', async () => {
     ['mcp', 'a long-lived transport'],
     ['studio', 'a long-lived server; opens a browser by default'],
   ]);
-  const dir = await mkdtemp(join(tmpdir(), 'simt-writes-'));
-  await exec('git', ['init', '-q', dir]);
-  await exec(process.execPath, [BIN, 'init', '--yes', '--root', dir], { cwd: dir });
-  // The commit goes through the fixture's git, which carries an identity: a runner
-  // derives an empty name from its passwd entry, and a bare `git commit` dies with
-  // "empty ident name" before the test under assertion has started.
-  const commit = async () => exec('git', ['-C', dir, 'add', '-A'], { cwd: dir }).then(() => git(['-C', dir, 'commit', '-q', '-m', 'staged'], { cwd: dir }));
-  await commit();
-  const status = async () => (await exec('git', ['-C', dir, 'status', '--porcelain'], { cwd: dir })).stdout.trim();
-
+  // A row that runs until it is stopped is ended by its timeout. `watch start` finishes its
+  // startup - the pre-warm, which is the part that could write - within a second or two, so
+  // it is given five seconds; under the twenty every other row has to finish in, the sweep
+  // spent most of its time waiting to kill it.
+  const LONG_LIVED = new Map([['watch start', 5000]]);
+  // The rows are independent, so they run in four staged repositories at once rather than
+  // one after another: the sweep is ninety-odd processes, and was the longest single test in
+  // the gate. Each lane still compares its own status around every row it runs, so a write
+  // is attributed to the row that made it exactly as it was in one repository.
+  const rows = SPEC.filter((row) => row.writes === undefined && !SKIP.has(row.path));
   const offenders = [];
-  for (const row of SPEC) {
-    if (row.writes !== undefined || SKIP.has(row.path)) continue;
-    const before = await status();
-    await exec(process.execPath, [BIN, ...row.path.split(' '), '--json', '--root', dir], { cwd: dir, timeout: 20000 }).catch((error) => error);
-    const after = await status();
-    if (after !== before) offenders.push(`${row.path}: ${after.split('\n')[0]}`);
-  }
-  assert.deepEqual(offenders, [], 'rows that changed the repository without declaring writes');
+  const lane = async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'simt-writes-'));
+    try {
+      await exec('git', ['init', '-q', dir]);
+      await exec(process.execPath, [BIN, 'init', '--yes', '--root', dir], { cwd: dir });
+      // The commit goes through the fixture's git, which carries an identity: a runner
+      // derives an empty name from its passwd entry, and a bare `git commit` dies with
+      // "empty ident name" before the test under assertion has started.
+      await exec('git', ['-C', dir, 'add', '-A'], { cwd: dir });
+      await git(['-C', dir, 'commit', '-q', '-m', 'staged'], { cwd: dir });
+      const status = async () => (await exec('git', ['-C', dir, 'status', '--porcelain'], { cwd: dir })).stdout.trim();
+      let before = await status();
+      for (let row = rows.shift(); row !== undefined; row = rows.shift()) {
+        await exec(process.execPath, [BIN, ...row.path.split(' '), '--json', '--root', dir], { cwd: dir, timeout: LONG_LIVED.get(row.path) ?? 20000 }).catch((error) => error);
+        const after = await status();
+        if (after !== before) offenders.push(`${row.path}: ${after.split('\n')[0]}`);
+        before = after;
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+  assert.ok(rows.length > 0, 'no row declares itself a read, so this sweep runs nothing');
+  await Promise.all(Array.from({ length: 4 }, lane));
+  assert.deepEqual(offenders.sort(), [], 'rows that changed the repository without declaring writes');
 });

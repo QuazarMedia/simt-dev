@@ -37,11 +37,11 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 
 ## 2. Decision basis
 
-- [ADR-273](../dev-decisions/ADR-273-retrieval-v4-non-inferiority-and-regression-ledger.md) sets the qualification contract: BH-corrected non-inferiority at a 0.010 margin on every stratum, superiority on the targeted strata, at most 2% severe regressions and no saturated rank-1 loss. Ruling 3 requires the ledger to name the channel with the largest log-odds change on the top-1. RV01 brings the implementation in line with that ruling. RV04 needs a new record that supersedes the contract's statistical design.
-- ADR-275 and [ADR-294](../dev-decisions/ADR-294-require-causal-learning-evidence-for-retrieval-confidence.md) set the learning guards and the causal evidence that confidence requires. RV10 and RV13 need a new ruling: the current thresholds cannot be met at the holdout sizes the guards actually see.
-- ADR-290 sets v5's family pooling at `max + 0.35·rest`. RV19 either restores that ruling or amends it.
-- [ADR-291](../dev-decisions/ADR-291-retrieval-v4-and-v5-post-fix-qualification-verdict-and-default-v3-retention.md) keeps v3 as the default and promises default users a byte-frozen v3. RV03 makes that promise testable on real panels.
-- ADR-295 binds dense vectors to an encoder generation. RV22 extends that identity to the runtime and to the input policy.
+- [dev:ADR-273](../dev-decisions/ADR-273-retrieval-v4-non-inferiority-and-regression-ledger.md) sets the qualification contract: BH-corrected non-inferiority at a 0.010 margin on every stratum, superiority on the targeted strata, at most 2% severe regressions and no saturated rank-1 loss. Ruling 3 requires the ledger to name the channel with the largest log-odds change on the top-1. RV01 brings the implementation in line with that ruling. RV04 needs a new record that supersedes the contract's statistical design.
+- dev:ADR-275 and [dev:ADR-294](../dev-decisions/ADR-294-require-causal-learning-evidence-for-retrieval-confidence.md) set the learning guards and the causal evidence that confidence requires. RV10 and RV13 need a new ruling: the current thresholds cannot be met at the holdout sizes the guards actually see.
+- dev:ADR-290 sets v5's family pooling at `max + 0.35·rest`. RV19 either restores that ruling or amends it.
+- [dev:ADR-291](../dev-decisions/ADR-291-retrieval-v4-and-v5-post-fix-qualification-verdict-and-default-v3-retention.md) keeps v3 as the default and promises default users a byte-frozen v3. RV03 makes that promise testable on real panels.
+- dev:ADR-295 binds dense vectors to an encoder generation. RV22 extends that identity to the runtime and to the input policy.
 - ADR-013 still holds: every fix stays inside the retrieval engine and adds no product-specific heuristic that a score cannot explain.
 
 ## 3. Tracker
@@ -106,7 +106,7 @@ On a staged fixture this produced two false attributions:
 - v5 was charged with "stem −16.29", because v3's raw stem score of 16.46 sat against v5's contribution of 0.169.
 - v4 was charged with "translation 31.88" from translation's raw score alone.
 
-A synthetic case in which the rival won only through `commit_walk` and code-lsa was charged to `bm25f`. The Plan 0015 and Plan 0016 attributions ("translation 10/18", "stem 8/20", "commit_ir 7/20") steered S02 and S03 and are not causal. ADR-273 ruling 3 requires the change on the top-1 in log-odds.
+A synthetic case in which the rival won only through `commit_walk` and code-lsa was charged to `bm25f`. The Plan 0015 and Plan 0016 attributions ("translation 10/18", "stem 8/20", "commit_ir 7/20") steered S02 and S03 and are not causal. dev:ADR-273 ruling 3 requires the change on the top-1 in log-odds.
 
 **Observed on the internal panel.** The review replayed every severe row at the reviewed baseline. For each row it switched off one ranking lever at a time and recorded which removals restore the gold to v3's reciprocal rank. Two `real-composite` rows per arm have a reciprocal rank of 0 in both v3 and the candidate, so they carry no signal and are left out.
 
@@ -175,7 +175,7 @@ The review replayed v3 on the same manifest at the reviewed baseline and traced 
 
 The `full-v3` arm runs the candidate checkout's own v3 code, so every paired comparison is against a v3 that moves with shared code. Comparisons from plan to plan are therefore confounded; v4's internal ledger went from 18 to 27 severe tasks across the same interval. [The freeze test](../../test/retrieval-v3-freeze.test.mjs) pins v3 only on a synthetic fixture.
 
-**Change.** Snapshot the v3 top-k rankings of the internal panel at a pinned reference, then compare each run's `full-v3` arm with that snapshot. Report drift per stratum as its own gate, separate from the paired v4 and v5 comparison. A change that moves v3 must say so and carry its own decision, as ADR-291 requires. Keep the paired comparison against the moving v3, because that is the decision the default user faces.
+**Change.** Snapshot the v3 top-k rankings of the internal panel at a pinned reference, then compare each run's `full-v3` arm with that snapshot. Report drift per stratum as its own gate, separate from the paired v4 and v5 comparison. A change that moves v3 must say so and carry its own decision, as dev:ADR-291 requires. Keep the paired comparison against the moving v3, because that is the decision the default user faces.
 
 **Accept.** A change to shared code that alters a v3 ranking on the real panel fails a named check that lists the tasks it moved. The `kind.mjs` change is recorded as an accepted v3 change, or reverted for retrieval. A replay from a run's receipts reproduces that run's v3 summary exactly.
 
@@ -205,7 +205,7 @@ The `full-v3` arm runs the candidate checkout's own v3 code, so every paired com
   - The severe share counts a commit once per stratum it appears in.
 - **The ledger counts only losses.** At the reviewed baseline, v4 has 69 severe gains against 23 severe losses, and v5 has 52 against 18.
 
-**Change.** Write a dev decision that supersedes ADR-273's statistical design. It must cover:
+**Change.** Write a dev decision that supersedes dev:ADR-273's statistical design. It must cover:
 
 - one pre-registered primary endpoint per targeted stratum;
 - BH applied only to the gated family;
@@ -326,7 +326,7 @@ Simulation against the shipped guards shows why:
 - Power at ΔMRR 0.04, 0.06 and 0.08 is 15%, 32% and 58% at n=90 with a 0.0025 tail. It would be 82%, 97% and 100% at n=250 with a 0.025 tail.
 - The existing noise test proves nothing. Gold has `baseScore` 5 against at most 1.5, so it always ranks first. With headroom, n=90 adopts 1/40 noise series.
 
-**Change.** Write a dev decision that supersedes the guard thresholds in ADR-275 and ADR-294. It must specify:
+**Change.** Write a dev decision that supersedes the guard thresholds in dev:ADR-275 and dev:ADR-294. It must specify:
 
 - an R@10 non-inferiority margin, not `>= 0`;
 - fixed-sequence testing over η, MRR before R@10, at full α;
@@ -394,13 +394,13 @@ Rewrite the noise test with real headroom. Report the adoption rate per mode in 
 
 **Observed.** These results come from simulating a perfectly calibrated model at the holdout sizes the learner sees.
 
-- **Top-1 ECE.** With N=90, ECE over 10 bins is about 0.094. The model passes ADR-294's limit of 0.040 in 1.8% of trials, 21% at N=270 and 63% at N=600.
+- **Top-1 ECE.** With N=90, ECE over 10 bins is about 0.094. The model passes dev:ADR-294's limit of 0.040 in 1.8% of trials, 21% at N=270 and 63% at N=600.
 - **Coverage.** A perfect split-conformal at 45/45 lands inside the 0.88–0.94 window 42% of the time.
 - **Both together.** The joint gate passes in under 1% of trials.
 
 Confidence therefore never turns on, whatever the model's quality.
 
-**Change.** Write a dev decision that supersedes ADR-294 ruling 3. It should:
+**Change.** Write a dev decision that supersedes dev:ADR-294 ruling 3. It should:
 
 - pool the causal out-of-fold predictions (folds 1–4 plus the holdout, about 250 commits);
 - measure debiased or equal-mass ECE with a resampling consistency test;
@@ -416,7 +416,7 @@ Confidence therefore never turns on, whatever the model's quality.
 
 **Observed.**
 
-- **The shrinkage is a step.** `recalibrateRecentBlock`'s prior weight jumps from 4R to R/2 at z²=4 ([cord-calibrate.mjs](../../src/index/cord-calibrate.mjs#L302)). Drift is measured in-sample, because the base model was also fitted on the recent fold. ADR-294 ruling 2 requires smooth shrinkage.
+- **The shrinkage is a step.** `recalibrateRecentBlock`'s prior weight jumps from 4R to R/2 at z²=4 ([cord-calibrate.mjs](../../src/index/cord-calibrate.mjs#L302)). Drift is measured in-sample, because the base model was also fitted on the recent fold. dev:ADR-294 ruling 2 requires smooth shrinkage.
 - **`clampProb(NaN)` returns NaN.** ECE then drops the row but keeps its weight.
 - **A comment has drifted.** The half-life comment says 120 commits; the code uses 160.
 - **The newest commits never reach serving.** After adoption, the served models are not refit on train plus holdout, so the newest 90 commits never inform them.
@@ -551,7 +551,7 @@ The guards then measure the margin on the reweighted list, so they cannot protec
 
 **Observed.**
 
-- **The residual weights depart from ADR-290.** The ruling sets family pooling at `max + 0.35·rest`; [the code](../../src/index/phase-fusion.mjs#L14) uses 1.0 for the lexical and graph families, 0.65 for history and 0.50 for semantic.
+- **The residual weights depart from dev:ADR-290.** The ruling sets family pooling at `max + 0.35·rest`; [the code](../../src/index/phase-fusion.mjs#L14) uses 1.0 for the lexical and graph families, 0.65 for history and 0.50 for semantic.
 - **The consensus damping margin includes stem.** A stem hit on the rival cut `lexTop1Margin` from 0.49 to 0.30, which raised the rival's consensus multiplier from 1.049 to 1.126.
 - **`commit_ir` has no `maxPhi` of its own.** It falls back to the 2.0 ceiling bm25f uses. Lists led by one commit reached phi 1.59–2.0 in simulation.
 - **Ties are broken by path.** Files from one commit tie exactly. A tie with `bin/c.mjs` kept the S02 guard from firing where the same tie with `src/c.mjs` let it fire. Two files with identical evidence got consensus multipliers of 1.14 and 1.035 from list position alone.
@@ -687,7 +687,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 - Draw a new sealed panel once, of the size RV04's power analysis requires.
 - Run v3, v4, v5 and their dense variants under the revised contract, with receipts (RV02), the v3 reference gate (RV03), causal attribution (RV01) and reported adoption rates (RV10).
-- Record the verdict in a new decision that supersedes ADR-291 for whichever mode it changes.
+- Record the verdict in a new decision that supersedes dev:ADR-291 for whichever mode it changes.
 
 **Accept.** The evidence report states:
 - each gate's power;
@@ -733,7 +733,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 - **The prototype.** Scoring the same terms from the BMW sidecar took 159 ms for 170 terms, against 1,248 ms for SQL plus JS.
 - **The catch: results are not byte-identical.** 138 of 170 term lists match exactly and 153 of 170 top-10s match. The differences come from FTS5's top-200 pre-cut and how document frequency is counted.
 
-**Change.** Score expansion terms from the BMW postings in v4 and v5 only. v3 shares this code and stays byte-frozen under ADR-291, so leave v3 on its current path, and require its own decision before moving it.
+**Change.** Score expansion terms from the BMW postings in v4 and v5 only. v3 shares this code and stays byte-frozen under dev:ADR-291, so leave v3 on its current path, and require its own decision before moving it.
 
 **Accept.**
 - v3 rankings are byte-identical.

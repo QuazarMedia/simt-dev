@@ -36,7 +36,6 @@ export const V5_ONLY_LEVERS = Object.freeze([
   'ccae',
   'phase-fusion',
   'res-lambda-gam',
-  'margin-calib',
   'vrisker',
   'anchor-pack',
 ]);

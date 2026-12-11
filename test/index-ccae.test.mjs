@@ -9,6 +9,7 @@ import { loadLiveGraph } from '../src/index/live.mjs';
 import { V5_DEFAULT_LEVERS } from '../src/index/retrieval-mode.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
+import { reverseFtsRowOrder } from './fts-rowid-order.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
 
 test('selectConsensusAnchors finds cross-family agreement and vocab-gap fallback seeds', () => {
@@ -268,4 +269,32 @@ test('CCAE reads the margin it is given instead of re-deriving one from its own 
   assert.notEqual(derived.blocked, 'lexical-margin');
   assert.equal(shared.blocked, 'lexical-margin');
   assert.equal(shared.cLex, 1);
+});
+
+test('CCAE candidate probe returns the same hits whatever order the store holds tied rows in', async () => {
+  const groups = ['quotaa', 'quotab', 'quotac', 'quotad'];
+  const root = await tempDir('ccae-rowid-order-');
+  await mkdir(join(root, 'src'), { recursive: true });
+  await writeFile(join(root, 'src', 'anchor.mjs'), groups.map((g, i) => `export const ${g} = ${i};\n`).join(''));
+  for (const [g, word] of groups.entries()) {
+    for (let i = 0; i < 60; i += 1) {
+      await writeFile(join(root, 'src', `${String.fromCharCode(98 + g)}${String(i).padStart(3, '0')}.mjs`), `// ${word}\nexport const a = 1;\n`);
+    }
+  }
+  // Rare-term df must stay under the 15% cutoff, so the corpus needs filler beyond the tied candidates candidates.
+  for (let i = 0; i < 300; i += 1) {
+    await writeFile(join(root, 'src', `z${String(i).padStart(3, '0')}.mjs`), `// filler${i}\nexport const a = 1;\n`);
+  }
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+
+  const run = () => runCcaeExpansion(root, 'prevent sudden spike flooding', {
+    commitWalkHits: [{ path: 'src/anchor.mjs', score: 0.8 }],
+    codeLsaHits: [{ path: 'src/anchor.mjs', score: 0.7 }],
+  });
+  const before = await run();
+  assert.ok(before.ccaeTerms.length > 0, 'fixture must reach the candidate probe');
+  assert.ok(before.hits.length > 0, 'fixture must produce candidate hits');
+  reverseFtsRowOrder(root);
+  assert.deepEqual(await run(), before);
 });

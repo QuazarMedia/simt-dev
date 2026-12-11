@@ -1,6 +1,6 @@
 import './isolate.mjs';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -12,6 +12,7 @@ import {
   runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
 import { readConformalState } from '../src/brief/conformal.mjs';
+import { assembleBrief } from '../src/brief/assemble.mjs';
 import { assembleScopedBrief } from '../src/brief/local-work.mjs';
 import { readCalibrationState } from '../src/index/calibrate.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
@@ -524,5 +525,68 @@ test('(k) commit_ir scores come from SQLite bm25 whatever the query-term weights
     const commitIr = channelScores(off, 'commit_ir');
     assert.ok(commitIr.some(([, score]) => score !== null), 'fixture must produce commit_ir hits');
     assert.deepEqual(channelScores(on, 'commit_ir'), commitIr);
+  });
+});
+
+test('(m) every lever in ALL_LEVERS is read by the source, so no name can be a no-op in a lever list', async () => {
+  const sources = [];
+  const walk = async (dir) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else if (entry.name.endsWith('.mjs') && entry.name !== 'retrieval-mode.mjs') sources.push(await readFile(path, 'utf8'));
+    }
+  };
+  await walk(new URL('../src', import.meta.url).pathname);
+  const text = sources.join('\n');
+  for (const lever of ALL_LEVERS) {
+    assert.ok(text.includes(`'${lever}'`), `lever ${lever} is listed in retrieval-mode.mjs but nothing reads it`);
+  }
+});
+
+// Levers whose removal visibly changes the rank or the brief on this one fixture. The others in
+// V5_DEFAULT_LEVERS act only on trained state or on a corpus past a stage-1 cap, which this
+// fixture does not have, so they are not asserted here.
+const LEVERS_MOVING_THE_FIXTURE = ['translation', 'query-terms', 'doc-expansion', 'role-projection', 'hyper-walk', 'code-lsa', 'phase-fusion'];
+
+test('(n) removing each of these V5_DEFAULT_LEVERS changes the ranking or the brief', async () => {
+  for (const lever of LEVERS_MOVING_THE_FIXTURE) assert.ok(V5_DEFAULT_LEVERS.includes(lever), `${lever} is not a default v5 lever`);
+  const session = [
+    '// Keep short-lived browser cookies valid across tab reloads.',
+    'import { signCredential } from "./token.mjs";',
+    'export function renewCookieLease(state, key) {',
+    '  return { ...state, token: signCredential(state.accountId, key) };',
+    '}',
+  ].join('\n') + '\n';
+  const files = {
+    'package.json': '{"name":"v5-sweep","type":"module","scripts":{"test":"node --test"}}\n',
+    '.gitignore': '.simt/\n',
+    'src/auth/session.mjs': session,
+    'src/auth/token.mjs': '// Verify bearer signature suffix.\nexport function signCredential(accountId, key) {\n  return `${accountId}:${key.length}`;\n}\n',
+    'src/billing/invoice.mjs': '// Settle quarterly ledger balance and tax rounding.\nexport function settleStatement(lines) {\n  return lines.reduce((sum, line) => sum + line.cents, 0);\n}\n',
+    'test/session.test.mjs': 'import { renewCookieLease } from "../src/auth/session.mjs";\n',
+    'docs/auth.md': '# Auth\n\nCookie lease renewal across tabs.\n',
+  };
+  const commits = [{
+    message: 'fix(auth): prevent early logout when refreshing browser cookies across tabs',
+    edits: { 'src/auth/session.mjs': `${session}// tab cookie guard\n` },
+  }];
+  await withTempRepo('v5-sweep-', files, commits, async (root) => {
+    await reindex(root, { fielded: true });
+    const graph = await loadLiveGraph(root, {
+      fielded: true, nativeLexical: true, binding: true, cochange: true, commitIr: true, conceptMap: true, hits: true,
+    });
+    const query = 'users get logged out unexpectedly while browsing across tabs';
+    const multi = 'Fix the logout across tabs. Also update billing rounding in the invoice statement. Add tests.';
+    const opts = { explain: true, commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v5' };
+    const snapshot = async (levers) => {
+      const map = await rankMapV2(root, graph, query, { ...opts, levers });
+      const brief = await assembleBrief({ root, task: multi, retrieval: 'v5', levers, build: false, federate: false, recordSeen: false });
+      return JSON.stringify([map, brief.items ?? brief]);
+    };
+    const base = await snapshot(V5_DEFAULT_LEVERS);
+    for (const lever of LEVERS_MOVING_THE_FIXTURE) {
+      assert.notEqual(await snapshot(V5_DEFAULT_LEVERS.filter((l) => l !== lever)), base, `removing ${lever} changed nothing`);
+    }
   });
 });

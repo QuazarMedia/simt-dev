@@ -808,6 +808,22 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 **Verify.** `node --test test/index-translation.test.mjs test/retrieval-v3-freeze.test.mjs test/retrieval-v4-determinism.test.mjs test/retrieval-v5-determinism.test.mjs test/scale-latency-regression.test.mjs`.
 
+**Outcome.** RV27 landed three of the four changes, and no ranking moved. Caching each row's tokens was tried and dropped: 8% of lookups hit, and no time was saved.
+
+- **The covering index and stored lengths carry a layout stamp.** `meta.lexical_terms` is now `2`, so an index built before them is rebuilt at its next reindex. Until then translation still reads it, summing lengths as before.
+- **One read connection and transaction serve each `rankMapV2` call.** An instrumented run counted one connection per v4 query; the new test pins that readers inside a scope share one.
+- **Rankings are unchanged.** The internal panel, rebuilt cold on the new layout, matched `main` in all 876 rows of `full-v3`, `full-v4`, `full-v4+dense` and `full-v5`.
+
+Median times on this repository, six prompts with five runs each:
+
+| Measure | Before | After |
+| --- | --- | --- |
+| v3 query | 46.8 ms | 45.8 ms |
+| v4 query | 200.8 ms | 172.7 ms |
+| v5 query | 112.7 ms | 85.1 ms |
+| Translation channel | 36.1 ms | 12.4 ms |
+| Translation SQL | 9.4 ms | 1.0 ms |
+
 ### RV28 — Score v4 and v5 expansion terms from the BMW sidecar
 
 **Observed.** Pseudo-relevance feedback and concept-map expansion score each expansion term with its own FTS5 query.
@@ -900,6 +916,8 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 **Files.** `docs/dev-decisions/`, `src/brief/kind.mjs`.
 
 **Verify.** `node --test test/retrieval-v3-freeze.test.mjs test/qualify-v3-reference.test.mjs`.
+
+**Outcome.** The kinds stay in v3. dev:ADR-305 records that, narrowing dev:ADR-291 ruling 2, and pins [`v3-reference-internal.json.gz`](../research/evidence/v3-reference-internal.json.gz): the `full-v3` arm of the internal panel, rebuilt at `8429bb82`. A run at `8429bb82` with `--v3-reference` pointed at it compared 780 rankings and moved none. A test ties the file to the digest the record names, so the reference cannot be replaced without a record that supersedes that ruling.
 
 ### RV33 — Make the remaining learned inputs causal
 

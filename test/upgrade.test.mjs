@@ -549,7 +549,11 @@ test('upgrade: a commit in the CONSUMER repo does not move the stamp', async () 
   }
   await cp(join(resolve(HERE, '..'), 'package.json'), join(pkg, 'package.json'));
 
-  await repo(consumer, { 'requirements.txt': 'flask\n' });
+  // The consumer ignores its `node_modules`, as every npm repository does. `git rev-parse`
+  // walks up out of an ignored directory exactly as out of a tracked one, so the defect
+  // reproduces either way; tracking the copied package only made every commit and every
+  // tree walk below carry the ~600 files of the package, which no consumer would.
+  await repo(consumer, { 'requirements.txt': 'flask\n', '.gitignore': 'node_modules/\n' });
   await git(['add', '-A'], { cwd: consumer });
   await git(['commit', '-m', 'the repo before adopting'], { cwd: consumer });
   const nested = join(pkg, 'bin', 'simt.mjs');

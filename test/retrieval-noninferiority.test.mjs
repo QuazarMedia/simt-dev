@@ -331,9 +331,9 @@ test('the cap and net-harm gates pass and fail at their bounds', () => {
     });
     return Object.fromEntries(gates.map((g) => [g.gate.split(' ')[0], g.verdict]));
   };
-  assert.deepEqual(verdicts({ lossUnitShare: 0.02, netHarmUpper95: 0 }), { 'severe-loss': 'pass', net: 'pass', saturated: 'pass' });
-  assert.equal(verdicts({ lossUnitShare: 0.0201, netHarmUpper95: 0 })['severe-loss'], 'fail');
-  assert.equal(verdicts({ lossUnitShare: 0.02, netHarmUpper95: 0.001 }).net, 'fail');
+  assert.deepEqual(verdicts({ lossUnitShare: 0.03, netHarmUpper95: 0 }), { 'severe-loss': 'pass', net: 'pass', saturated: 'pass' });
+  assert.equal(verdicts({ lossUnitShare: 0.0301, netHarmUpper95: 0 })['severe-loss'], 'fail');
+  assert.equal(verdicts({ lossUnitShare: 0.03, netHarmUpper95: 0.001 }).net, 'fail');
 });
 
 test('a receipt carries each commit, and a replay from it counts the units the run did', async () => {

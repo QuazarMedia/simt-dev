@@ -35,7 +35,7 @@ export const RETRIEVAL_ARMS = Object.freeze([...arms.keys()]);
 export const V4_NON_INFERIORITY_MARGIN = MARGIN_FLOOR;
 export const V4_BH_Q = 0.05;
 export const V4_LEDGER_SEVERE_DROP = 0.25;
-export const V4_LEDGER_MAX_SEVERE_SHARE = 0.02;
+export const V4_LEDGER_MAX_SEVERE_SHARE = 0.03; // of commits (dev:ADR-307)
 export const SATURATED_STRATA = Object.freeze([
   'vocabulary-gap', 'zero-overlap-symptom', 'error-literal', 'scale-50k', 'impact-governance',
 ]);

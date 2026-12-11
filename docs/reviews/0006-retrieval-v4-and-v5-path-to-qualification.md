@@ -256,6 +256,8 @@ The documented exercise reran the internal panel at `8429bb82` under the new gat
 
 On this panel, v5 now fails only the commit cap. Counted per commit, that cap is stricter than the 2% of tasks it replaces, which v5 missed at 2.05%.
 
+dev:ADR-307 then moved the cap to 3% of commits. 2% of tasks corresponds to 2.7–3.0% of commits on this panel, so a 2%-of-commits cap was a tightening no one decided. At `c1b6636c`, `full-v5` and `full-v5+dense` pass all 19 of the harness's gates. `full-v4` still fails the cap (3.40%) and the two superiority gates. The figure was set after this panel had been seen, so RV26's fresh panel is its first real test.
+
 ### RV05 — Make the scale audit exercise the history-learned channels
 
 **Observed.** `scripts/qualify-scale.mjs` now times suite v4 and v5 (the S01 fix). Its 50k fixture is still a set of one-line modules with almost no commit history, and its one prompt names exact paths, which turns translation off. The 50k latency figure therefore excludes:

@@ -83,6 +83,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Complete | 14a7f8fab8bc4ae2376ede4b85d23e5638df8a8b |
 | RV34 | Build bases incrementally and bound the cache | P1 | qualification | M | `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs` | RV06 | Complete | 2ff90d8a9de800f0b8a700e628070cbaacf32d29 |
 | RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs` | RV33 | Queued | — |
+| RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -892,6 +893,12 @@ The [preindex worker](../../scripts/qualify-index.mjs#L74) still deletes `.simt`
 
 **Verify.** `node --test test/qualify-cache-key.test.mjs test/retrieval-ablation.test.mjs`.
 
+**Outcome.** RV34 bounded the cache. A run keeps its own key and the most recently used others, two by default; `--cache-keep <n>` changes the number.
+
+Incremental builds were not adopted, because they do not reproduce cold builds. Six bases of this repository were built both ways, eight commits apart. Learned state differed at every incremental base after the first. RV36 takes that up.
+
+Concurrent panels need a driver that launches the three runs with one shared worker budget, since each preindex already starts up to eight workers. Neither the wall-time target nor the ten-run check has been measured yet.
+
 ### RV35 — Build history terms, the concept map and query embeddings causally
 
 **Observed.** RV33 left three inputs that training cannot see the way serving does:
@@ -913,3 +920,25 @@ A causal build of `history_terms` also shifts the bm25f document-frequency and l
 **Files.** `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs`.
 
 **Verify.** `node --test test/index-training-parity.test.mjs test/index-training.test.mjs`.
+
+### RV36 — Make learned state independent of how the index was built
+
+**Observed.** RV34 built six bases of this repository cold and incrementally, eight commits apart, and compared every `learning_state` row:
+
+- **Every incremental base after the first differed.** At four of the five, all 13 keys differed. At the remaining base, 11 differed and only `file_recency` and `training_meta` matched.
+- **Small updates reuse the stored models.** `shouldRefitModels` in `src/index/training.mjs` and `src/index/ranker.mjs` keeps them when fewer than 25 commits are new, so the state after a small update is stale by design.
+- **A full refit still diverged.** The base with 32 new commits did refit. Its calibration, conformal and ranker state still differed from the cold build.
+- **The FTS tables differ in row counts.** Whether that changes bm25 statistics was not checked.
+
+Qualification measures cold builds, while a user's index is updated incrementally. So the learned state that a panel qualifies is not the state that users serve.
+
+**Change.**
+
+- Find what makes a refit on an incremental index differ from a cold refit (FTS statistics, file recency, training metadata or the commit set), and remove that dependence.
+- Record whether serving a stale fit between refits is acceptable, and on what evidence.
+
+**Accept.** A refit on an incremental index produces the same `learning_state` rows as a cold build of the same commit, and a test pins it on a staged history.
+
+**Files.** `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs`.
+
+**Verify.** `node --test test/index-training.test.mjs test/index-ranker.test.mjs`.

@@ -245,6 +245,14 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 
 **Verify.** `node --test test/scale-latency-regression.test.mjs`.
 
+**Outcome.** RV05 replays a seeded 3,000-commit history onto the scale fixture, which takes 18 s at 10k and 108 s at 50k. It then times v3, v4 and v5 on the candidate engine over twelve prompts that name no path, with and without learned state.
+
+- **Every prompt engaged a history channel** in every mode.
+- **At 50k,** p50/p95 was 141/253 ms for v3, 148/286 ms for v4 and 153/165 ms for v5.
+- **Learned and unlearned rows were within noise.** The synthetic history adopted no calibration or ranker, so it does not yet time a served learned state.
+
+Per-stage timings are not reported, because `rankMapV2` has no hook for the history channels. Dense is reported as skipped, because the fixture is indexed without vectors.
+
 ### RV06 — Cut qualification wall time without weakening its checks
 
 **Observed.** The internal replay at the reviewed baseline took 28.5 minutes on eight workers, with about half of the 287 bases already cached. Building the remaining bases took about 23 minutes; evaluating 876 tasks across three arms took about 6.

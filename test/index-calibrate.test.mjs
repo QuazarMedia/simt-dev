@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
+import { CHANNEL_FAMILIES, extractTop1Features } from '../src/index/cord-calibrate.mjs';
 import {
   ABSENT_RANK_BIN,
   CALIBRATION_ADOPTION_KEY,
@@ -18,9 +19,11 @@ import {
   fuseCalibratedChannels,
   rankToBin,
   readCalibrationState,
+  scoreExampleCandidates,
 } from '../src/index/calibrate.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
+import { fusePhaseChannels } from '../src/index/phase-fusion.mjs';
 import { fuseQppChannels } from '../src/index/qpp.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { reindex } from '../src/index/store.mjs';
@@ -289,4 +292,128 @@ test('RV08 PAV curves ignore injected positives stage-1 never retrieved and repo
   }
   assert.equal(baseModel.reachability.unreachablePositives, 0);
   assert.equal(baseModel.reachability.recallCeiling, 1);
+});
+
+test('RV31: the calibration guard judges the pooled lists serving fuses, whichever field carries them', () => {
+  const hist = (id, weight) => ({ id, weight, items: [{ path: 'x', score: 3 }, { path: 'y', score: 2 }, { path: 'w', score: 1 }] });
+  const lists = [
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'pos', score: 3 }, { path: 'x', score: 2.9 }, { path: 'z', score: 2 }, { path: 'y', score: 1 }] },
+    hist('commit_ir', 0.7), hist('commit_walk', 0.65), hist('hyper_walk', 0.65),
+  ];
+  const flat = () => Array(ABSENT_RANK_BIN + 1).fill(0.05);
+  const model = {
+    version: 2,
+    baseRate: 0.05,
+    channels: ['bm25f'],
+    thresholds: { bm25f: [0.3, 0.8] },
+    curves: { bm25f: [[0.9, 0.5, 0.2, ...Array(ABSENT_RANK_BIN - 2).fill(0.05)], flat(), flat()] },
+    shrinkage: { bm25f: 1 },
+  };
+  const holdout = (positives, field) => Array.from({ length: 6 }, (_, i) => ({
+    sha: `h-${i}`, fold: 'holdout', positives, candidates: [], [field]: lists,
+  }));
+
+  // Serving pools every family once a calibration is adopted, so the blend and its QPP baseline
+  // both pool; unpooled, the history channels push `y` above `pos` and the guard saw a drop.
+  const pooled = evaluateCalibrationAdoption(holdout(['pos'], 'v4Lists'), model);
+  assert.equal(pooled.deltaMrrMean, 0);
+  assert.equal(pooled.adopted, 1);
+
+  // A v5 example carries the served lists under `lists`; ignoring them judged an empty example.
+  const v5 = evaluateCalibrationAdoption(holdout(['y'], 'lists'), model);
+  assert.ok(v5.deltaMrrMean > 0, `the guard must read ex.lists, got ${v5.deltaMrrMean}`);
+});
+
+test('RV31: the calibration guard compares with the QPP order serving would rank without it', () => {
+  const hist = (id) => ({ id, weight: 0.7, items: [{ path: 'y', score: 3 }, { path: 'w', score: 2 }, { path: 'v', score: 1 }] });
+  const lists = [
+    { id: 'bm25f', weight: 1, items: [{ path: 'pos', score: 3 }, { path: 'z', score: 2 }, { path: 'q', score: 1 }] },
+    hist('commit_ir'), hist('commit_walk'), hist('hyper_walk'),
+  ];
+  const flat = () => Array(ABSENT_RANK_BIN + 1).fill(0.05);
+  const model = {
+    version: 2,
+    baseRate: 0.05,
+    channels: ['bm25f'],
+    thresholds: { bm25f: [0.3, 0.8] },
+    curves: { bm25f: [[0.9, 0.5, 0.2, ...Array(ABSENT_RANK_BIN - 2).fill(0.05)], flat(), flat()] },
+    shrinkage: { bm25f: 1 },
+  };
+  const holdout = (poolsHistory) => Array.from({ length: 6 }, (_, i) => ({
+    sha: `h-${i}`, fold: 'holdout', positives: ['pos'], candidates: [], v4Lists: lists, v4PoolsHistory: poolsHistory,
+  }));
+  // Pooling lifts `pos` from rank 3 to rank 2 in the QPP order, and the adopted blend keeps it at 3.
+  // Behind a confident leader serving pools, so the blend costs a rank; without one it costs nothing.
+  assert.equal(evaluateCalibrationAdoption(holdout(true), model).deltaMrrMean, -0.166667);
+  assert.equal(evaluateCalibrationAdoption(holdout(false), model).deltaMrrMean, 0);
+});
+
+test('RV31: CORD inputs for a v4 example are the served blend over the pool serving ranks', () => {
+  const lists = [
+    { id: 'entity', weight: 3, items: [{ path: 'a', score: 2 }] },
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'b', score: 9 }, { path: 'a', score: 4 }, { path: 'c', score: 1 }] },
+    { id: 'commit_ir', weight: 0.7, items: [{ path: 'c', score: 3 }, { path: 'b', score: 1 }] },
+  ];
+  const model = {
+    version: 2,
+    baseRate: 0.05,
+    channels: ['bm25f', 'commit_ir'],
+    thresholds: { bm25f: [0.3, 0.8], commit_ir: [0.3, 0.8] },
+    curves: {
+      bm25f: Array.from({ length: 3 }, () => [0.8, 0.5, 0.3, ...Array(ABSENT_RANK_BIN - 2).fill(0.05)]),
+      commit_ir: Array.from({ length: 3 }, () => [0.6, 0.4, ...Array(ABSENT_RANK_BIN - 1).fill(0.05)]),
+    },
+    shrinkage: { bm25f: 1, commit_ir: 1 },
+  };
+  // The stored baseline puts `c` first and omits `b`; the blend does neither.
+  const ex = {
+    positives: ['a'],
+    v4Lists: lists,
+    candidates: [
+      { path: 'c', label: 0, baseScore: 9, channels: {} },
+      { path: 'a', label: 1, baseScore: 1, channels: {} },
+    ],
+  };
+  const served = fuseCalibratedChannels(lists, model, { adopted: true, families: CHANNEL_FAMILIES });
+  const sorted = scoreExampleCandidates(ex, model);
+  assert.deepEqual(sorted.map((s) => s.path), served.ranked.map((r) => r.path));
+  assert.deepEqual(sorted.map((s) => s.score), served.ranked.map((r) => r.rank));
+  assert.equal(sorted.length, 3, 'the pool is every path in the lists');
+  assert.equal(sorted.find((s) => s.path === 'a').tier1Anchor, true);
+  assert.equal(sorted.find((s) => s.path === 'b').bm25fScore, 9);
+  assert.deepEqual(extractTop1Features(sorted), extractTop1Features(served.cordInputs.map((r) => ({
+    score: r.rank, familyCount: r.familyCount, tier1Anchor: r.tier1Anchor, bm25fScore: r.bm25fScore,
+  }))));
+  // Without a calibration the stored baseline is all there is.
+  assert.deepEqual(scoreExampleCandidates(ex).map((s) => s.path), ['c', 'a']);
+});
+
+test('RV33 CORD rebuilds a v5 example from the phase-fused lists, whatever calibration exists', () => {
+  const lists = [
+    { id: 'entity', qppId: 'entity', weight: 3, items: [{ path: 'a', score: 1 }] },
+    { id: 'bm25f', weight: 2.35, items: [{ path: 'b', score: 9 }, { path: 'a', score: 4 }, { path: 'x', score: 2 }] },
+    { id: 'commit_ir', weight: 0.7, items: [{ path: 'x', score: 3 }, { path: 'b', score: 1 }] },
+  ];
+  // The stored pool omits `x` and ranks `b` over the tier-1 entity `a`.
+  const ex = {
+    positives: ['a'],
+    lists,
+    candidates: [
+      { path: 'b', label: 0, baseScore: 9, stage1Rank: 1, features: { tier1Anchor: 0 }, channels: {} },
+      { path: 'a', label: 1, baseScore: 1, stage1Rank: 2, features: { tier1Anchor: 1 }, channels: {} },
+    ],
+  };
+  const fused = new Map(fusePhaseChannels(lists).ranked.map((r) => [r.path, r]));
+  for (const pav of [null, { curves: {}, activeChannels: [] }]) {
+    const sorted = scoreExampleCandidates(ex, pav);
+    assert.equal(sorted[0].path, 'a', 'tier-1 entities lead, as served');
+    assert.deepEqual(sorted.map((s) => s.path).sort(), ['a', 'b', 'x']);
+    for (const row of sorted) {
+      assert.equal(row.score, fused.get(row.path).rank);
+      assert.equal(row.familyCount, fused.get(row.path).familyConsensusCount);
+    }
+    assert.equal(sorted.find((s) => s.path === 'b').bm25fScore, 9);
+    assert.equal(sorted.find((s) => s.path === 'x').tier1Anchor, false);
+    assert.equal(sorted[0].label, 1);
+  }
 });

@@ -50,10 +50,10 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | RV01 | Attribute ledger displacement inside the candidate's own fusion | P0 | qualification | M | `packages/bench/src/retrieval-ablation.mjs`, `src/index/explain.mjs` | — | Complete | a839887f4b81a34aa1996d1f507e754bb3c2c05e |
 | RV02 | Archive per-task receipts and per-base adoption with every run | P0 | qualification | M | `scripts/qualify-retrieval.mjs` | — | Complete | 3f90ae3ad8a10a506c206ced947422a9dadb20de |
-| RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | In progress | — |
+| RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Complete | 6872945b52a23ed5130ad88f53f99d990233c9e6 |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
 | RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
-| RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Queued | — |
+| RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Complete | b8ab41a6b6f83a1c5c93791cfbee70490f66d3f1 |
 | RV07 | Draw every adoption bootstrap from the shared generator | P0 | learning | S | `src/index/ranker-guard.mjs`, `src/measure/stats.mjs` | — | Complete | 79c053981709b1e42632006f3b77b06d5563d254 |
 | RV08 | Fit learned curves and the ranker only on reachable candidates | P0 | learning | M | `src/index/ranker.mjs`, `src/index/calibrate.mjs`, `src/index/training.mjs` | — | Complete | 2642a444b344d6e85ba2c48b9ca5269cf093f1c4 |
 | RV09 | Judge adoption on the order that is served | P0 | learning | M | `src/index/ranker-guard.mjs`, `src/index/ranker.mjs` | RV08 | Complete | a38adeaa2abfcd4d6bd59e55c9ab297c274859e3 |
@@ -66,7 +66,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Complete | 06a55d617af96805c0807276c3757d5138acb81a |
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
 | RV18 | Keep query-term reweighting from replacing a confident leader | P1 | ranking | M | `src/index/query-terms.mjs`, `src/index/graph-read.mjs` | RV16 | Complete | 301aa6b4031c678f4e62e7feec9e63e40c71bba5 |
-| RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | Queued | — |
+| RV19 | Bring phase fusion back to its ruling | P1 | ranking | M | `src/index/phase-fusion.mjs`, `src/index/channels.mjs`, `src/index/commit-ir.mjs` | RV16 | In progress | — |
 | RV20 | Remove no-op levers and unordered SQL limits | P2 | ranking | S | `src/index/retrieval-mode.mjs`, `src/index/query-terms.mjs`, `src/index/ccae.mjs` | — | Queued | — |
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
 | RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Complete | 0d1105937c670a93c636925f34cc226ae616a1aa |
@@ -78,8 +78,12 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
-| RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | In progress | — |
+| RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Complete | b6afbcf989164f944b87812bc00427bd32d3569b |
 | RV32 | Rule on the classifier kinds that moved v3 | P1 | qualification | S | `docs/dev-decisions/`, `src/brief/kind.mjs` | RV03 | Queued | — |
+| RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Complete | 14a7f8fab8bc4ae2376ede4b85d23e5638df8a8b |
+| RV34 | Build bases incrementally and bound the cache | P1 | qualification | M | `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs` | RV06 | Complete | 2ff90d8a9de800f0b8a700e628070cbaacf32d29 |
+| RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs` | RV33 | Queued | — |
+| RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -246,10 +250,10 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 **Observed.** The internal replay at the reviewed baseline took 28.5 minutes on eight workers, with about half of the 287 bases already cached. Building the remaining bases took about 23 minutes; evaluating 876 tasks across three arms took about 6.
 
 - **Cold builds by design.** The [preindex worker](../../scripts/qualify-index.mjs#L74) deletes `.simt` before every base, even though each worker's bases are adjacent in history.
-- **The cache is keyed on the evaluator's HEAD** ([key](../../scripts/qualify-retrieval.mjs#L263)). Any commit, including a docs-only one, invalidates every cached index.
+- **The cache is keyed on the evaluator's HEAD** ([key](../../scripts/qualify-retrieval.mjs#L263)). Any commit, including a docs-only one, invalidates every cached index. The reverse also holds: uncommitted changes never invalidate it. A run of a working tree whose training code changed reuses indexes whose learned state was trained by the committed code. Every per-slice panel figure for RV11 to RV19 was measured this way, so those figures reflect each slice's serving changes only.
 - **Every (task, arm) pair is evaluated three times** ([loop](../../packages/bench/src/retrieval-ablation.mjs#L506)) as a determinism check.
 - **The three panels run one after another.**
-- **The fixture template build fails intermittently.** In 2 of 10 internal runs while landing RV01 and RV16, `reindex` on the freshly built fixture template failed: the co-change `git log` could not read the parent of the fixture's head commit. The run aborts before any task is evaluated, and a rerun of the same tree passes. [`commitFixture`](../../scripts/qualify-retrieval.mjs#L47) already retries a related race (`could not parse HEAD`).
+- **The fixture template build fails intermittently.** In 3 of about 20 internal runs while landing RV01, RV16 and RV18, building the fixture template failed. Twice, `reindex` failed because the co-change `git log` could not read the parent of the fixture's head commit. Once, the fixture's own `git commit` failed with `Error building trees`. The run aborts before any task is evaluated, and a rerun of the same tree passes. [`commitFixture`](../../scripts/qualify-retrieval.mjs#L47) already retries a related race (`could not parse HEAD`).
 
 **Change.**
 
@@ -264,6 +268,13 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 **Files.** `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs`.
 
 **Verify.** `node --test test/retrieval-ablation.test.mjs test/retrieval-v4-determinism.test.mjs test/retrieval-v5-determinism.test.mjs`.
+
+**Outcome.** RV06 landed the content-keyed cache, the sampled determinism check and the fixture fix:
+
+- **Cache key.** It is a digest of the working tree's `src/`, `package.json` and the two index scripts, plus the encoder code when dense is on.
+- **Fixture race.** The cause was git's background maintenance after each fixture commit. It repacked the object store while the next command read it. Eight concurrent fixture builds lost objects in 11 of 24 runs before the fix and in none of 24 after.
+
+Ten consecutive internal runs have not been made yet. Incremental builds, concurrent panels and the wall-time target moved to RV34.
 
 ### RV07 — Draw every adoption bootstrap from the shared generator
 
@@ -552,6 +563,20 @@ The guards then measure the margin on the reweighted list, so they cannot protec
 
 **Verify.** `node --test test/index-query-terms.test.mjs test/retrieval-v5-separation.test.mjs`.
 
+**Outcome.** The internal panel measured RV18 in five variants, and two findings changed the slice.
+
+- Reweighting a short query almost never changes bm25f. Its weights touch only common boilerplate terms, and the margin gate changed no short-query task on the panel.
+- Gating a verbose query, or reading the guards' margin from the unweighted list, cost v4 its verbose-body recall@10 superiority (0.7598 and 0.7596 against 0.7678).
+
+What landed:
+
+- The gate applies to short queries only.
+- Verbose queries are always distilled.
+- The guards read the margin of the list actually served.
+- `commit_ir` scores with SQLite's unweighted bm25, and training mirrors FTS5 exactly.
+
+Against main, v4 keeps 23/31 gates with severe losses down from 22 to 20, and v5 keeps 28/31 with 18 severe losses. The bar of no more severe losses than `full-v5-no-query-terms` is missed by one task (18 against 17).
+
 ### RV19 — Bring phase fusion back to its ruling
 
 **Observed.**
@@ -823,3 +848,97 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 **Files.** `docs/dev-decisions/`, `src/brief/kind.mjs`.
 
 **Verify.** `node --test test/retrieval-v3-freeze.test.mjs test/qualify-v3-reference.test.mjs`.
+
+### RV33 — Make the remaining learned inputs causal
+
+**Observed.** RV31 closed the parity tolerances, the guards' lists and v4's CORD and conformal inputs. These items remain open:
+
+- **The embedding channel is never trained.** File vectors would not leak the target commit, but serving embeds each query with an opt-in encoder. A causal build would run that encoder for every training view.
+- **Concept-map expansion and `history_terms` are built from the whole history.** Making them causal needs a per-checkpoint build of each table, including the bm25f document-frequency statistics they shift. Training blanks `history_terms` today.
+- **Some CORD inputs are still the baseline score.** v5 examples still give CORD that score, because v5 serves through phase fusion. The first out-of-fold fold has no earlier calibration to blend with and also uses it.
+- **Conformal's unadopted fallback reads fields serving's rows do not carry.** It reads `tier1Anchor` and bm25f from rows that lack them. Closing it needs `rankMapV2` to attach both without changing v3's output.
+- **Translation's `maxDl` matches only while the candidate sets match.** Serving caps its candidates at the top 200 from bm25f and the target hits, and training has no such cap.
+
+**Change.** Close each item, or record why it cannot close without leaking the target commit or moving v3.
+
+**Accept.** The parity test compares every channel the served fusion reads, embedding included, at six-place equality.
+
+**Files.** `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs`.
+
+**Verify.** `node --test test/index-training-parity.test.mjs test/index-calibrate.test.mjs test/brief-conformal.test.mjs`.
+
+**Outcome.** RV33 closed three items:
+
+- **Translation candidates.** Training caps them as serving does: the bm25f top 200, plus the 200 documents with the most target-term tokens.
+- **v5 CORD inputs.** A v5 example's CORD rows are rebuilt from its phase-fused lists. The stored baseline score was already v5's served rank. What differed was the pool (120 rows against serving's 200) and the tier-1 flag, which counted tier-2 restarts.
+- **Conformal's fallback.** v4 and v5 rows now carry the tier-1 anchor and bm25f score it reads, so the fallback anchors on tier-1 entities rather than on resolver matches. v3 rows are unchanged.
+
+The first out-of-fold fold keeps the pooled QPP rank, because serving ranks that rank when no calibration is adopted. The causal builds of `history_terms`, the concept map and the query embedding moved to RV35.
+
+### RV34 — Build bases incrementally and bound the cache
+
+**Observed.** Since RV06, the cache key follows the content of the index inputs. Any change under `src/`, committed or not, therefore rebuilds all 287 bases, which takes about 45 minutes. Each key also keeps about 24 GB, and nothing removes an old key. Comparing a slice with `main` costs two full builds, and a few comparisons fill the disk.
+
+The [preindex worker](../../scripts/qualify-index.mjs#L74) still deletes `.simt` before every base, and the three panels still run one after another. RV06's wall-time target and its ten-run check are both unmeasured.
+
+**Change.**
+
+- Build each worker's bases incrementally in chronological order. Cold-build a sampled subset and require byte-identical learned state and rankings.
+- Remove cache keys that are not the current one, keeping the last few unless a flag says otherwise.
+- Run the panels concurrently when the cores allow it.
+
+**Accept.** A full v3/v4/v5 run on three panels takes under a third of the wall time RV06 measured. The cache holds at most the number of keys configured. Ten consecutive internal runs complete without a fixture build failure.
+
+**Files.** `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs`.
+
+**Verify.** `node --test test/qualify-cache-key.test.mjs test/retrieval-ablation.test.mjs`.
+
+**Outcome.** RV34 bounded the cache. A run keeps its own key and the most recently used others, two by default; `--cache-keep <n>` changes the number.
+
+Incremental builds were not adopted, because they do not reproduce cold builds. Six bases of this repository were built both ways, eight commits apart. Learned state differed at every incremental base after the first. RV36 takes that up.
+
+Concurrent panels need a driver that launches the three runs with one shared worker budget, since each preindex already starts up to eight workers. Neither the wall-time target nor the ten-run check has been measured yet.
+
+### RV35 — Build history terms, the concept map and query embeddings causally
+
+**Observed.** RV33 left three inputs that training cannot see the way serving does:
+
+- **`history_terms`.** `computeHistoryTerms` scans every commit record. Training blanks the field, so every training view ranks without it.
+- **The concept map.** `buildConceptMap` computes PPMI over all commits. Training has no concept-expansion step at all.
+- **The embedding channel.** Its file vectors come from the HEAD index. Its query vector needs the opt-in encoder for every training view.
+
+A causal build of `history_terms` also shifts the bm25f document-frequency and length statistics. `buildStaticTrainingContext` holds those once for all checkpoints.
+
+**Change.**
+
+- Add each commit's term counts incrementally as the checkpoint advances, and keep per-checkpoint bm25f statistics.
+- Rebuild the concept PPMI per checkpoint at the cost class of translation's checkpoints.
+- Encode training queries when an encoder is installed, and otherwise record that the embedding channel is untrained.
+
+**Accept.** The parity test compares `history_terms`, concept expansion and, when an encoder is installed, the embedding channel at six-place equality. A training run's wall time is reported before and after.
+
+**Files.** `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs`.
+
+**Verify.** `node --test test/index-training-parity.test.mjs test/index-training.test.mjs`.
+
+### RV36 — Make learned state independent of how the index was built
+
+**Observed.** RV34 built six bases of this repository cold and incrementally, eight commits apart, and compared every `learning_state` row:
+
+- **Every incremental base after the first differed.** At four of the five, all 13 keys differed. At the remaining base, 11 differed and only `file_recency` and `training_meta` matched.
+- **Small updates reuse the stored models.** `shouldRefitModels` in `src/index/training.mjs` and `src/index/ranker.mjs` keeps them when fewer than 25 commits are new, so the state after a small update is stale by design.
+- **A full refit still diverged.** The base with 32 new commits did refit. Its calibration, conformal and ranker state still differed from the cold build.
+- **The FTS tables differ in row counts.** Whether that changes bm25 statistics was not checked.
+
+Qualification measures cold builds, while a user's index is updated incrementally. So the learned state that a panel qualifies is not the state that users serve.
+
+**Change.**
+
+- Find what makes a refit on an incremental index differ from a cold refit (FTS statistics, file recency, training metadata or the commit set), and remove that dependence.
+- Record whether serving a stale fit between refits is acceptable, and on what evidence.
+
+**Accept.** A refit on an incremental index produces the same `learning_state` rows as a cold build of the same commit, and a test pins it on a staged history.
+
+**Files.** `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs`.
+
+**Verify.** `node --test test/index-training.test.mjs test/index-ranker.test.mjs`.

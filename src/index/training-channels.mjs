@@ -488,9 +488,30 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
           }
         }
       }
+      // Serving fetches only the bm25f paths and the 200 documents holding most target-term
+      // tokens (ties by path), chosen over the whole corpus before the allow filter.
+      const targetTerms = new Set();
+      for (const w of qTerms) {
+        for (const t of checkpoint.transByProse.get(w) ?? []) targetTerms.add(t);
+      }
+      const targetTf = new Map();
+      for (const t of targetTerms) {
+        for (const doc of staticCtx.transDocsByTerm.get(t) ?? []) {
+          targetTf.set(doc, (targetTf.get(doc) ?? 0) + doc.tf.get(t));
+        }
+      }
+      // Serving hands translation the bm25f list before the bugfix barrel reweighting reorders it.
+      const servedPaths = new Set(primary.slice(0, 200).map(({ path }) => path));
+      [...targetTf].sort((a, b) => b[1] - a[1] || (a[0].path < b[0].path ? -1 : a[0].path > b[0].path ? 1 : 0))
+        .slice(0, 200).forEach(([doc]) => servedPaths.add(doc.path));
+      for (const doc of candidateTransDocs) {
+        if (!servedPaths.has(doc.path)) candidateTransDocs.delete(doc);
+      }
       if (candidateTransDocs.size) {
         translationHits = scoreTranslationModel([...candidateTransDocs], query, checkpoint.translationModel, {
-          collectionStats: staticCtx.fullTransStats,
+          // maxDl is left to the scorer: serving takes it over the candidate documents it
+          // fetched, so a corpus-wide maximum shifts every score by a per-query constant.
+          collectionStats: { ...staticCtx.fullTransStats, maxDl: 0 },
           byProseMap: checkpoint.transScoredByProse,
           includePairs: false,
           limit: STAGE1_CAPS.translation,
@@ -656,7 +677,8 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         const cent = computeCentrality(allowTests ? allowedSet : new Set([...allowedSet].filter(allowPath)), allowedEdges);
         if (cent.length) v4Lists.push({ id: 'centrality', weight: 1, items: cent });
       }
-      const v4QppFused = fuseQppChannels(v4Lists, poolsHistoryFamilies(exactAnchor, leadMargin) ? { families: CHANNEL_FAMILIES } : {});
+      const v4PoolsHistory = poolsHistoryFamilies(exactAnchor, leadMargin);
+      const v4QppFused = fuseQppChannels(v4Lists, v4PoolsHistory ? { families: CHANNEL_FAMILIES } : {});
       const v4Stage1Sorted = v4QppFused.ranked
         .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
         .sort(tierFirst((row) => tierMap.get(row.path) === 1));
@@ -667,6 +689,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         qTermInfo: coverageWeights,
         intent,
         lists: v4Lists,
+        poolsHistory: v4PoolsHistory,
         stage1Sorted: v4Stage1Sorted,
         phaseContribs: new Map(),
         tierMap,

@@ -33,30 +33,22 @@ import { runForensics } from '../packages/bench/src/forensics.mjs';
 import {
   buildRetrievalCorpus, composeInternalCorpus, formatV4Manifest, loadV4Corpus,
 } from '../packages/bench/src/multitask-corpus.mjs';
+import { sampleDeterminismTasks } from '../packages/bench/src/determinism-sample.mjs';
 import { NON_RANKING_LEVERS } from '../packages/bench/src/retrieval-attribution.mjs';
 import {
   V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, retrievalArmFeatures, runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
 import { DEFAULT_EMBED_MODEL, configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder } from './qualify-dense.mjs';
+import { commitFixture, fixtureCommit } from './qualify-fixture.mjs';
+import { DEFAULT_CACHE_KEEP, pruneCacheKeys } from './qualify-cache-prune.mjs';
+import { indexContentDigest, qualificationCacheKey } from './qualify-cache-key.mjs';
 import { buildQualificationIndex, preindexBaseShas, saveQualificationIndex } from './qualify-index.mjs';
 import {
   ADOPTION_KEY, buildReceipt, mergeWorkerObservations, readBaseAdoption, receiptArmFeatures, writeReceipt,
 } from './qualify-receipt.mjs';
 import { hookEvaluation, scaleEvaluation } from './qualify-scale.mjs';
+import { applyV3Reference, readV3Reference } from './qualify-v3-reference.mjs';
 
-const fixtureCommit = ['-c', 'gc.auto=0', '-c', 'commit.gpgsign=false', '-c', 'user.name=Retrieval Qualification',
-  '-c', 'user.email=qualification@example.invalid', 'commit', '-qm'];
-
-async function commitFixture(root, message) {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    try {
-      return await git(root, [...fixtureCommit, message]);
-    } catch (err) {
-      if (attempt === 7 || !String(err?.stderr ?? '').includes('could not parse HEAD')) throw err;
-      await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
-    }
-  }
-}
 const STRATUM_REPETITIONS = 3;
 const LATENCY_SAMPLES = 20;
 const ALL_LEVER_NAMES = new Set(ALL_LEVERS);
@@ -257,14 +249,16 @@ async function parallelShardEvaluation({
 
 async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   selected, suite = 'v2', corpusRepo = null, corpusManifest = null, mode = 'quality', observationsOut = null, receipts, embedModel = DEFAULT_EMBED_MODEL,
+  determinismIds = null, cacheKeep = DEFAULT_CACHE_KEEP,
 } = {}) {
   const isV4Suite = suite === 'v4' || suite === 'v5';
   const needsEmbed = selected?.some((arm) => hasDense(retrievalArmFeatures(isV4Suite ? suite : 'v2', arm))) ?? false;
   const cacheRoot = process.env.SIMT_CACHE_DIR ? resolve(process.env.SIMT_CACHE_DIR) : join(directory, 'simt-cache');
   const encoder = needsEmbed ? digest(receipts.encoder) : null;
-  const simtCacheDir = join(cacheRoot, digest({
-    corpus: receipts.corpus, evaluator: receipts.evaluator, fielded: true, encoder,
-  }));
+  const cacheKey = qualificationCacheKey({ evaluatorContent: receipts.evaluatorContent, encoder });
+  const simtCacheDir = join(cacheRoot, cacheKey);
+  const pruned = await pruneCacheKeys(cacheRoot, cacheKey, cacheKeep);
+  if (pruned.length) process.stderr.write(`cache: removed ${pruned.length} old key(s)\n`);
   const preindexedBases = corpus.tasks.some(({ base }) => base) && isV4Suite
     ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed, embedModel })
     : new Set();
@@ -320,6 +314,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
     files,
     selected,
     suite: isV4Suite ? suite : 'v2',
+    determinismIds,
     async evaluate(ctx) {
       const result = await evaluateInner(ctx);
       if (collectedObs) {
@@ -602,7 +597,9 @@ async function main(argv) {
   let armsArg = null;
   let taskIdsFile = null;
   let observationsOut = null;
+  let v3Reference = null;
   let embedModel = DEFAULT_EMBED_MODEL;
+  let cacheKeep = DEFAULT_CACHE_KEEP;
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--suite' && argv[i + 1]) {
@@ -636,22 +633,33 @@ async function main(argv) {
     } else if (argv[i] === '--observations-out' && argv[i + 1]) {
       observationsOut = resolve(argv[i + 1]);
       i += 1;
+    } else if (argv[i] === '--v3-reference' && argv[i + 1]) {
+      v3Reference = resolve(argv[i + 1]);
+      i += 1;
+    } else if (argv[i].startsWith('--v3-reference=')) {
+      v3Reference = resolve(argv[i].slice('--v3-reference='.length));
     } else if (argv[i] === '--embed-model' && argv[i + 1]) {
       embedModel = argv[i + 1];
       i += 1;
     } else if (argv[i].startsWith('--embed-model=')) {
       embedModel = argv[i].slice('--embed-model='.length);
+    } else if (argv[i] === '--cache-keep' && argv[i + 1]) {
+      cacheKeep = Number(argv[++i]);
     } else {
       positional.push(argv[i]);
     }
   }
   const [baselinePath, directory, mode = 'all'] = positional;
   if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4', 'v5'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--embed-model <name>]');
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--v3-reference <receipt.json.gz>] [--embed-model <name>] [--cache-keep <n>]  (--cache-keep: preindexed-base cache keys retained under the cache root, most recently used first; default 2)');
   }
   if (corpusManifest && (!corpusRepo || (suite !== 'v4' && suite !== 'v5'))) {
     throw new Error('--corpus-manifest requires --corpus-repo and a v4 or v5 suite');
   }
+  if (v3Reference && (mode !== 'quality' || (suite !== 'v4' && suite !== 'v5'))) {
+    throw new Error('--v3-reference requires quality mode and a v4 or v5 suite');
+  }
+  const pinnedV3 = v3Reference ? await readV3Reference(v3Reference) : null;
   const baselineRoot = resolve(baselinePath);
   const output = resolve(directory);
   await mkdir(output, { recursive: true });
@@ -686,12 +694,13 @@ async function main(argv) {
     atBaseline('src/run.mjs'), atBaseline('src/brief/assemble.mjs'), atBaseline('src/index/store.mjs'),
     atBaseline('src/agenthooks/prompt.mjs'),
   ]));
+  const evaluatorRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const basis = {
     baseline: await gitText(baselineRoot, ['rev-parse', 'HEAD']),
     node: process.version,
     platform: process.platform,
     arch: process.arch,
-    evaluator: await gitText(dirname(fileURLToPath(import.meta.url)), ['rev-parse', 'HEAD']),
+    evaluator: await gitText(evaluatorRoot, ['rev-parse', 'HEAD']),
     suite,
     ...(corpusRepo ? { corpusRepo } : {}),
   };
@@ -735,6 +744,8 @@ async function main(argv) {
       const allowStrata = new Set(strataArg);
       corpus.tasks = corpus.tasks.filter(({ stratum }) => allowStrata.has(stratum));
     }
+    // Drawn before the shard filter: every worker must see the panel's one sample, not its own slice's.
+    const determinismIds = isV4OrV5 ? sampleDeterminismTasks(corpus.tasks) : null;
     if (taskIdsFile) {
       const allowIds = new Set(JSON.parse(await readFile(taskIdsFile, 'utf8')));
       corpus.tasks = corpus.tasks.filter(({ id }) => allowIds.has(id));
@@ -749,20 +760,26 @@ async function main(argv) {
     const receipts = {
       corpus: corpusDigest,
       evaluator: basis.evaluator,
+      evaluatorContent: await indexContentDigest(evaluatorRoot, {
+        dense: selected?.some((arm) => hasDense(retrievalArmFeatures(isV4OrV5 ? suite : 'v2', arm))) ?? false,
+      }),
       encoder: selected?.some((arm) => hasDense(retrievalArmFeatures(isV4OrV5 ? suite : 'v2', arm)))
         ? await qualificationEncoder(embedModel) : null,
     };
     const { report, evidence } = await corpusEvaluation(baseline, baselineRoot, output, corpus, {
-      selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts, embedModel,
+      selected, suite, corpusRepo, corpusManifest, mode, observationsOut, receipts, embedModel, determinismIds, cacheKeep,
     });
     if (!observationsOut) {
-      const receipt = evidence && await writeReceipt(output, buildReceipt({
+      const built = evidence && buildReceipt({
         suite, tasks: corpus.tasks, gold: corpus.gold, ...evidence,
         armFeatures: receiptArmFeatures(suite),
-      }));
+      });
+      const receipt = built && await writeReceipt(output, built);
+      const gated = { gates: evaluateRetrievalGates(report, scaleRows) };
+      if (pinnedV3) Object.assign(gated, applyV3Reference(gated.gates, built, pinnedV3));
       await writeFile(join(output, 'quality.json'),
         JSON.stringify({
-          ...basis, inputs: receipts, ...report, gates: evaluateRetrievalGates(report, scaleRows), ...(receipt ? { receipt } : {}),
+          ...basis, inputs: receipts, ...report, ...gated, ...(receipt ? { receipt } : {}),
         }, null, 2) + '\n');
     }
   }

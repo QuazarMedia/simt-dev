@@ -1,12 +1,12 @@
 import { classifyTask, inferRetrievalIntent, isMetaDocPath, kindPriorFor } from '../brief/kind.mjs';
 import { cmp, tierFirst } from '../util/sort.mjs';
 import {
-  fieldQueryTokenRoles, fieldQueryTerms, scoreFieldRows,
+  fieldQueryTokenRoles, fieldQueryTerms,
 } from './bm25f.mjs';
 import { computeTop1Margin } from './ccae.mjs';
 import { guardHistoricalHits } from './channels.mjs';
 import { buildCodeLsa, prepareCodeLsaBase, queryCodeLsa } from './code-lsa.mjs';
-import { buildCommitFtsRows, isUntangledCommit, scoreCommitRows } from './commit-ir.mjs';
+import { buildCommitFtsRows, COMMIT_FTS_LIMIT, isUntangledCommit, scoreCommitMatches } from './commit-ir.mjs';
 import { buildCommitCsr, buildCommitGraphRows, runCommitWalk } from './commit-walk.mjs';
 import { CHANNEL_FAMILIES } from './cord-calibrate.mjs';
 import { lexicalNqc, selectiveExpansionWeights } from './explain.mjs';
@@ -15,7 +15,7 @@ import { applyHyperMultiFileDamp, runHyperCodeWalk } from './hyper-walk.mjs';
 import { collectFileTerms } from './lexical.mjs';
 import { rankByFileGraph } from './map.mjs';
 import {
-  couplingHits, poolsHistoryFamilies, stemBoosts, structuralHits, subsystemCohesionDirs,
+  couplingHits, poolsHistoryFamilies, reweightsQueryTerms, stemBoosts, structuralHits, subsystemCohesionDirs,
 } from './map-v2.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
 import {
@@ -64,67 +64,61 @@ function buildCausalCommitHelper(commitRecords, root) {
     termsMap.set(age, new Set(subjToks));
     subjMap.set(age, unique);
   }
-  return { allCommitRows, termsMap, subjMap };
+  const tokens = new Map(allCommitRows.map((r) => [r, {
+    subject: r.subject ? r.subject.split(' ').filter(Boolean) : [],
+    body: r.body ? r.body.split(' ').filter(Boolean) : [],
+  }]));
+  return { allCommitRows, termsMap, subjMap, tokens };
 }
 
-function scoreCommitIrCausal(commitHelper, minAge, query, { allowPath, limit, termWeights }) {
-  const olderRows = [];
+// Mirrors the serving query `-bm25(commit_fts, 0, 0, 0, 0, 2.0, 1.0)`: FTS5 sums column-weighted
+// term frequency, normalises by whole-row length over the whole table, and caps nothing but
+// the row count at COMMIT_FTS_LIMIT. Query-term weights never reach it in serving, so they must not here.
+function scoreCommitIrCausal(commitHelper, minAge, query, { allowPath, limit }) {
+  const terms = fieldQueryTerms(query);
+  if (!terms.length) return { hits: [], seeds: [] };
+  const K1 = 1.2;
+  const B = 0.75;
+  const termIndex = new Map(terms.map((term, i) => [term, i]));
+  const df = new Array(terms.length).fill(0);
+  const docs = [];
+  let rowCount = 0;
+  let tokenSum = 0;
   for (const r of commitHelper.allCommitRows) {
-    if (r.age >= minAge) {
-      olderRows.push({ ...r, age: r.age - minAge });
+    if (r.age < minAge) continue;
+    const { subject, body } = commitHelper.tokens.get(r);
+    rowCount += 1;
+    tokenSum += subject.length + body.length;
+    let freq = null;
+    for (const [words, weight] of [[subject, 2.0], [body, 1.0]]) {
+      for (const word of words) {
+        const i = termIndex.get(word);
+        if (i === undefined) continue;
+        freq ??= new Array(terms.length).fill(0);
+        freq[i] += weight;
+      }
     }
+    if (!freq) continue;
+    freq.forEach((f, i) => { if (f) df[i] += 1; });
+    docs.push({ r, length: subject.length + body.length, freq });
   }
-  if (!olderRows.length) return { hits: [], seeds: [] };
-  const activeTerms = termWeights?.pruned?.size
-    ? fieldQueryTerms(query).filter((t) => !termWeights.pruned.has(t))
-    : fieldQueryTerms(query);
-  if (!activeTerms.length) return { hits: [], seeds: [] };
-
-  const activeSet = new Set(activeTerms);
-  const matched = [];
-  const dfMap = new Map();
-  let subjSum = 0;
-  let bodySum = 0;
-  for (const r of olderRows) {
-    const sWords = r.subject ? r.subject.split(' ').filter(Boolean) : [];
-    const bWords = r.body ? r.body.split(' ').filter(Boolean) : [];
-    const rowTerms = new Set();
-    for (const w of sWords) if (activeSet.has(w)) rowTerms.add(w);
-    for (const w of bWords) if (activeSet.has(w)) rowTerms.add(w);
-    if (!rowTerms.size) continue;
-    for (const w of rowTerms) dfMap.set(w, (dfMap.get(w) ?? 0) + 1);
-    subjSum += sWords.length;
-    bodySum += bWords.length;
-    matched.push(r);
-  }
-  if (!matched.length) return { hits: [], seeds: [] };
-  const stats = {
-    N: olderRows.length,
-    avgdl: {
-      subject: subjSum / matched.length || 8,
-      body: bodySum / matched.length || 24,
-    },
-    df: activeTerms.map((t) => dfMap.get(t) ?? 0),
+  if (!docs.length) return { hits: [], seeds: [] };
+  const avgdl = tokenSum / rowCount || 1;
+  const idf = df.map((n) => Math.max(Math.log((rowCount - n + 0.5) / (n + 0.5)), 1e-6));
+  const matched = docs
+    .map(({ r, length, freq }) => {
+      let score = 0;
+      freq.forEach((f, i) => {
+        if (f) score += idf[i] * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * length) / avgdl)));
+      });
+      return { sha: r.sha, age: r.age - minAge, file_count: r.fileCount, files_json: r.filesJson, score };
+    })
+    .sort((a, b) => b.score - a.score || a.age - b.age || cmp(a.sha, b.sha))
+    .slice(0, COMMIT_FTS_LIMIT);
+  return {
+    hits: scoreCommitMatches(matched, { allowPath, limit }),
+    seeds: matched.slice(0, 20).map(({ sha, score, files_json }) => ({ sha, score, files: JSON.parse(files_json) })),
   };
-  const activeQuery = termWeights?.pruned?.size ? activeTerms.join(' ') : query;
-  const hits = scoreCommitRows(matched, activeQuery, { allowPath, limit, termWeights, stats });
-  const scores = scoreFieldRows(matched, activeTerms, {
-    columns: ['subject', 'body'],
-    weights: [2.0, 1.0],
-    bParams: { subject: 0.40, body: 0.65 },
-    stats,
-    termWeights,
-  });
-  const seeds = matched
-    .map((r, i) => ({
-      sha: r.sha,
-      score: scores[i] ?? 0,
-      files: JSON.parse(r.filesJson),
-    }))
-    .filter((r) => r.score > 0)
-    .sort((a, b) => b.score - a.score || cmp(a.sha, b.sha))
-    .slice(0, 20);
-  return { hits, seeds };
 }
 
 function computeCausalHistoryMeta(commitRecords, commitHelper, minAge, query, allowedSet, staticCtx, topCommitPaths = []) {
@@ -339,13 +333,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       dirCountsByTerm: staticCtx.dirCountsByTerm,
       translationRows: checkpoint.translationModel,
     });
-    const termWeights = queryWeightInfo?.weights?.size ? queryWeightInfo.weights : null;
-
-    const rawBm25Hits = staticCtx.scoreFieldSubset(tokenRoles, staticCtx.ALL_FIELD_INDICES, {
-      allowedSet,
-      termWeights,
-      limit: 200,
-    });
+    let termWeights = queryWeightInfo?.weights?.size ? queryWeightInfo.weights : null;
     const entities = staticCtx.resolveEntities(query, allowedSet);
     const isTest = (p) => staticCtx.testPaths.has(p);
     const explicitTestAnchor = entities.candidates.some(({ tier, path }) => tier === 1 && isTest(path));
@@ -354,6 +342,27 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     const allowPath = allowTests
       ? (p) => allowedSet.has(p)
       : (p) => allowedSet.has(p) && !isTest(p);
+    const unweightedHits = staticCtx.scoreFieldSubset(tokenRoles, staticCtx.ALL_FIELD_INDICES, {
+      allowedSet,
+      limit: 200,
+    });
+    const nonMetaOf = (rows) => {
+      const kept = rows.filter(({ path }) => !staticCtx.decisions.has(path) && !isMetaDocPath(path));
+      return kept.length ? kept : rows;
+    };
+    const leadOf = (hits) => {
+      const ranked = hits.filter(({ path }) => allowPath(path));
+      return intent === 'docs' ? ranked : nonMetaOf(ranked);
+    };
+    // Serving decides on the unweighted ranking whether to reweight; the same decision function
+    // keeps the two from drifting.
+    const unweightedMargin = computeTop1Margin(leadOf(unweightedHits));
+    if (!reweightsQueryTerms(query, unweightedMargin)) termWeights = null;
+    // Serving hands the ranker no weights when reweighting is gated off, so coverage is unweighted.
+    const coverageWeights = termWeights ? queryWeightInfo : { weights: new Map() };
+    const rawBm25Hits = termWeights
+      ? staticCtx.scoreFieldSubset(tokenRoles, staticCtx.ALL_FIELD_INDICES, { allowedSet, termWeights, limit: 200 })
+      : unweightedHits;
     const pathsProxy = { has: allowPath, size: allowedSet.size };
     const isMeta = (p) => staticCtx.decisions.has(p) || isMetaDocPath(p);
 
@@ -425,7 +434,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
 
     // Serving derives the flag from the raw BM25 ranking, before expansion and kind priors.
     const feedbackInput = intent === 'docs' ? primary : nonMeta(primary);
-    const leadMargin = computeTop1Margin(feedbackInput);
+    const leadMargin = termWeights ? computeTop1Margin(feedbackInput) : unweightedMargin;
     const topLexPaths = new Set(feedbackInput.slice(0, 5).map(({ path }) => path));
     const directLexMatch = (hasScope && stems.length > 0) || (topLexPaths.size > 0 && (
       stems.slice(0, 5).some(({ path }) => topLexPaths.has(path))
@@ -455,7 +464,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       commitHelper,
       minAge,
       query,
-      { allowPath, limit: STAGE1_CAPS.commit_ir, termWeights },
+      { allowPath, limit: STAGE1_CAPS.commit_ir },
     );
     let translationHits = [];
     if (checkpoint.translationModel.length && qTerms.length) {
@@ -596,7 +605,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         mode: 'v5',
         directLexMatch,
         qTerms,
-        qTermInfo: queryWeightInfo,
+        qTermInfo: coverageWeights,
         intent,
         lists,
         stage1Sorted,
@@ -655,7 +664,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         mode: 'v4',
         directLexMatch,
         qTerms,
-        qTermInfo: queryWeightInfo,
+        qTermInfo: coverageWeights,
         intent,
         lists: v4Lists,
         stage1Sorted: v4Stage1Sorted,

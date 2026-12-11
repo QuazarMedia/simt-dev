@@ -1,7 +1,9 @@
 import { classifyTask, inferRetrievalIntent, isMetaDocPath, kindPriorFor } from '../brief/kind.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { cmp, tierFirst } from '../util/sort.mjs';
-import { BM25F_FIELDS, V3_BM25F_FIELDS, fieldQueryTerms, scoreFtsBm25F } from './bm25f.mjs';
+import {
+  BM25F_FIELDS, V3_BM25F_FIELDS, fieldQueryTerms, fieldQueryTokenRoles, scoreFtsBm25F,
+} from './bm25f.mjs';
 import {
   formatChannelNatsExplain, fuseCalibratedChannels,
 } from './calibrate.mjs';
@@ -29,7 +31,7 @@ import { fusePhaseChannels } from './phase-fusion.mjs';
 import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
 import { CHANNEL_FAMILIES } from './cord-calibrate.mjs';
 import { fuseQppChannels } from './qpp.mjs';
-import { resolveQueryTermWeights } from './query-terms.mjs';
+import { SHORT_REGIME_MAX_TERMS, resolveQueryTermWeights } from './query-terms.mjs';
 import { isV4OrHigher, resolveRetrievalLevers } from './retrieval-mode.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import { searchBmwBm25F } from './bmw-index.mjs';
@@ -53,6 +55,16 @@ const CONFIDENT_LEADER_MARGIN = 0.30;
  */
 export function poolsHistoryFamilies(exactAnchor, top1Margin) {
   return exactAnchor || top1Margin >= CONFIDENT_LEADER_MARGIN;
+}
+
+/**
+ * Whether query-term reweighting may replace the lexical list. The margin is the unweighted
+ * one: measured on the reweighted list it could never protect the leader it is meant to guard.
+ * A verbose query's raw margin is earned partly by its noise terms, so it is distilled whatever
+ * the margin; gating it too cost v4 its verbose-body recall@10 superiority on the internal panel.
+ */
+export function reweightsQueryTerms(task, unweightedMargin) {
+  return unweightedMargin < CONFIDENT_LEADER_MARGIN || fieldQueryTokenRoles(task).length > SHORT_REGIME_MAX_TERMS;
 }
 const byScore = (a, b) => b.score - a.score || cmp(a.path, b.path);
 
@@ -134,31 +146,7 @@ export async function rankMapV2(root, graph, task, {
         expectedBuild,
         expectedTree,
       }));
-  const queryWeightInfo = leverOn('query-terms')
-    ? await resolveQueryTermWeights(root, task, {
-      stats: bundle.stats,
-      symbols: graph.csrView && (graph.csrView.overlayAware || !graph._dirtySymbols) ? null : graph.symbols,
-      csrView: graph.csrView && (graph.csrView.overlayAware || !graph._dirtySymbols) ? graph.csrView : null,
-      native: Boolean(graph.nativeLexical),
-    })
-    : null;
-  const termWeights = queryWeightInfo?.weights?.size && (queryWeightInfo.weights.pruned?.size > 0 || [...queryWeightInfo.weights.values()].some((w) => w !== 1))
-    ? queryWeightInfo.weights
-    : null;
   let original = bundle.hits;
-  if (termWeights) {
-    if (typeof bundle.rescore === 'function') {
-      original = (await bundle.rescore(termWeights, 160)).hits;
-    } else if (bundle.fromBmw && root) {
-      const rescored = await searchBmwBm25F(root, task, {
-        fields: activeBm25Fields, stats: bundle.stats, termWeights, limit: 160,
-        expectedBuild, expectedTree, hydrateRows: false,
-      });
-      if (rescored) original = rescored.hits;
-    } else if (Array.isArray(bundle.rows) && bundle.rows.length) {
-      original = scoreFtsBm25F(bundle.rows, task, { fields: activeBm25Fields, stats: bundle.stats, termWeights });
-    }
-  }
   const entityRows = graph.nativeLexical || fts === undefined
     ? (overlayRows.length ? [...bundle.rows, ...overlayRows] : bundle.rows)
     : fts;
@@ -207,9 +195,44 @@ export async function rankMapV2(root, graph, task, {
   });
   const changed = new Set(overlayRows.map(({ ref }) => ref));
   const valid = ({ path }) => allowPath(path) && !changed.has(path);
-  const ranking = graph.nativeLexical ? original.filter(valid) : original.filter(({ path }) => allowPath(path));
-  const nonMetaRanking = intent === 'docs' ? ranking : ranking.filter(({ path }) => !isMeta(path));
-  const feedbackInput = nonMetaRanking.length ? nonMetaRanking : ranking;
+  const rankingOf = (hits) => (graph.nativeLexical ? hits.filter(valid) : hits.filter(({ path }) => allowPath(path)));
+  const feedbackOf = (ranked) => {
+    const nonMeta = intent === 'docs' ? ranked : ranked.filter(({ path }) => !isMeta(path));
+    return nonMeta.length ? nonMeta : ranked;
+  };
+  // Whether to reweight is decided on the unweighted list, the one v3 would serve.
+  const unweightedMargin = computeTop1Margin(feedbackOf(rankingOf(original)));
+  const queryWeightInfo = leverOn('query-terms') && reweightsQueryTerms(task, unweightedMargin)
+    ? await resolveQueryTermWeights(root, task, {
+      stats: bundle.stats,
+      symbols: graph.csrView && (graph.csrView.overlayAware || !graph._dirtySymbols) ? null : graph.symbols,
+      csrView: graph.csrView && (graph.csrView.overlayAware || !graph._dirtySymbols) ? graph.csrView : null,
+      native: Boolean(graph.nativeLexical),
+    })
+    : null;
+  const termWeights = queryWeightInfo?.weights?.size && (queryWeightInfo.weights.pruned?.size > 0 || [...queryWeightInfo.weights.values()].some((w) => w !== 1))
+    ? queryWeightInfo.weights
+    : null;
+  if (termWeights) {
+    if (typeof bundle.rescore === 'function') {
+      original = (await bundle.rescore(termWeights, 160)).hits;
+    } else if (bundle.fromBmw && root) {
+      const rescored = await searchBmwBm25F(root, task, {
+        fields: activeBm25Fields, stats: bundle.stats, termWeights, limit: 160,
+        expectedBuild, expectedTree, hydrateRows: false,
+      });
+      if (rescored) original = rescored.hits;
+    } else if (Array.isArray(bundle.rows) && bundle.rows.length) {
+      original = scoreFtsBm25F(bundle.rows, task, { fields: activeBm25Fields, stats: bundle.stats, termWeights });
+    }
+  }
+  const ranking = rankingOf(original);
+  const feedbackInput = feedbackOf(ranking);
+  // One margin per query, on the bm25f list served, over non-meta documents: the guard, CCAE,
+  // selective expansion and family pooling all read it, so "0.30" names one threshold on one list.
+  // It equals the unweighted margin whenever the gate kept the list; measuring a reweighted verbose
+  // list on its unweighted margin cost recall@10 on the internal verbose-body stratum.
+  const top1Margin = termWeights ? computeTop1Margin(feedbackInput) : unweightedMargin;
   const hasScope = /^[a-z]+\([^)]+\):/i.test(String(task ?? '').trim());
   const topLexPaths = new Set(feedbackInput.slice(0, 5).map(({ path }) => path));
   const directLexMatch = (hasScope && stems.length > 0) || (topLexPaths.size > 0 && (
@@ -217,9 +240,6 @@ export async function rankMapV2(root, graph, task, {
     || fileGraph.resolver.slice(0, 5).some(({ path }) => topLexPaths.has(path))
   ));
   const exactAnchor = hasExactAnchor(entities.anchors);
-  // One margin per query, on raw bm25f over non-meta documents: the guard, CCAE, selective
-  // expansion and family pooling all read it, so "0.30" names one threshold on one list.
-  const top1Margin = computeTop1Margin(feedbackInput);
   const bareSymbolQuery = entities.anchors.size > 0 && fieldQueryTerms(task).length <= 1;
   const useCcae = leverOn('ccae');
   const expansionSchedule = !useCcae && leverOn('selective-expansion')
@@ -313,18 +333,10 @@ export async function rankMapV2(root, graph, task, {
       ? Promise.resolve(cleanCsr.conceptualPartners(couplingSources, { limit: 60 }))
       : nativeConceptualPartners(root, couplingSources))
     : null;
-  const verbosePrunedWeights = termWeights
-    && queryWeightInfo?.distillation?.regime === 'verbose'
-    && (termWeights.pruned?.size > 0 || [...termWeights.values()].some((w) => w <= 0.35))
-    ? termWeights
-    : null;
-  const useCommitSeeds = leverOn('commit-walk') || leverOn('hyper-walk') || Boolean(verbosePrunedWeights);
-  const commitIrTermWeights = (leverOn('commit-walk') || leverOn('hyper-walk'))
-    ? termWeights
-    : verbosePrunedWeights;
+  const useCommitSeeds = leverOn('commit-walk') || leverOn('hyper-walk');
   const commitIrPromise = commitIr
     ? (useCommitSeeds
-      ? searchCommitIrWithSeeds(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir'), termWeights: commitIrTermWeights })
+      ? searchCommitIrWithSeeds(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') })
       : searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') }))
     : null;
   const translationPromise = leverOn('translation')

@@ -53,7 +53,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV03 | Hold v3 to a pinned reference on the real panels | P0 | qualification | M | `scripts/qualify-retrieval.mjs`, `test/retrieval-v3-freeze.test.mjs` | RV02 | Queued | — |
 | RV04 | Revise the qualification contract for statistical power | P1 | qualification | L | `packages/bench/src/retrieval-ablation.mjs` | RV01,RV02 | Queued | — |
 | RV05 | Make the scale audit exercise the history-learned channels | P1 | qualification | M | `scripts/qualify-scale.mjs` | — | Queued | — |
-| RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Queued | — |
+| RV06 | Cut qualification wall time without weakening its checks | P2 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs` | RV02 | Queued | — |
 | RV07 | Draw every adoption bootstrap from the shared generator | P0 | learning | S | `src/index/ranker-guard.mjs`, `src/measure/stats.mjs` | — | Queued | — |
 | RV08 | Fit learned curves and the ranker only on reachable candidates | P0 | learning | M | `src/index/ranker.mjs`, `src/index/calibrate.mjs`, `src/index/training.mjs` | — | Queued | — |
 | RV09 | Judge adoption on the order that is served | P0 | learning | M | `src/index/ranker-guard.mjs`, `src/index/ranker.mjs` | RV08 | Queued | — |
@@ -141,7 +141,7 @@ The ledger's own attribution for the same rows reads translation 13, commit_ir 3
 - gold reciprocal rank and recall;
 - the active levers and the reasons each guard fired.
 
-Each base gets every adoption decision: calibration, CORD, ranker, family weights and conformal. Record the decision, its reason and the statistics it was judged on. Keep the receipt small enough to archive with the evidence report, and name its digest in the report. `scripts/qualify-retrieval.mjs` is already 849 lines against a 1,000-line limit, and RV03 and RV06 also add to it, so write the receipt in a module of its own.
+Each base gets every adoption decision: calibration, CORD, ranker, family weights and conformal. Record the decision, its reason and the statistics it was judged on. Keep the receipt small enough to archive with the evidence report, and name its digest in the report. RV03 and RV06 also add to `scripts/qualify-retrieval.mjs`, so write the receipt in a module of its own, as the index build and base cache already are.
 
 **Accept.** One qualification run reproduces this review's analyses, from ledger attribution to the adoption rate per mode, without rebuilding an index. The receipt for 876 tasks and three arms is under 10 MB compressed.
 
@@ -243,8 +243,8 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 
 **Observed.** The internal replay at the reviewed baseline took 28.5 minutes on eight workers, with about half of the 287 bases already cached. Building the remaining bases took about 23 minutes; evaluating 876 tasks across three arms took about 6.
 
-- **Cold builds by design.** The [preindex worker](../../scripts/qualify-retrieval.mjs#L216) deletes `.simt` before every base, even though each worker's bases are adjacent in history.
-- **The cache is keyed on the evaluator's HEAD** ([key](../../scripts/qualify-retrieval.mjs#L349)). Any commit, including a docs-only one, invalidates every cached index.
+- **Cold builds by design.** The [preindex worker](../../scripts/qualify-index.mjs#L74) deletes `.simt` before every base, even though each worker's bases are adjacent in history.
+- **The cache is keyed on the evaluator's HEAD** ([key](../../scripts/qualify-retrieval.mjs#L263)). Any commit, including a docs-only one, invalidates every cached index.
 - **Every (task, arm) pair is evaluated three times** ([loop](../../packages/bench/src/retrieval-ablation.mjs#L506)) as a determinism check.
 - **The three panels run one after another.**
 
@@ -257,7 +257,7 @@ These are the channels whose cost grows with history. A fixture shaped like the 
 
 **Accept.** A docs-only commit reuses the cache. A full v3/v4/v5 run on three panels takes under a third of the current wall time. A deliberately introduced nondeterminism is still caught by the sampled check.
 
-**Files.** `scripts/qualify-retrieval.mjs`, `packages/bench/src/retrieval-ablation.mjs`.
+**Files.** `scripts/qualify-retrieval.mjs`, `scripts/qualify-index.mjs`, `packages/bench/src/retrieval-ablation.mjs`.
 
 **Verify.** `node --test test/retrieval-ablation.test.mjs test/retrieval-v4-determinism.test.mjs test/retrieval-v5-determinism.test.mjs`.
 

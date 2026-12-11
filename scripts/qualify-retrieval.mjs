@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,7 +25,7 @@ import { readRankerState } from '../src/index/ranker.mjs';
 import {
   ALL_LEVERS, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS, isV4OrHigher, isV5,
 } from '../src/index/retrieval-mode.mjs';
-import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
+import { searchFtsBm25FBundle } from '../src/index/store.mjs';
 import { fingerprint } from '../src/resolve/fingerprint.mjs';
 import { run } from '../src/run.mjs';
 import { git, gitText } from '../src/sys/git.mjs';
@@ -37,6 +37,7 @@ import {
   V4_RETRIEVAL_ARMS, V5_RETRIEVAL_ARMS, evaluateRetrievalGates, replayRetrievalAblation, retrievalArmFeatures, runRetrievalAblation,
 } from '../packages/bench/src/retrieval-ablation.mjs';
 import { DEFAULT_EMBED_MODEL, configureQualificationEmbedding, denseIndexReceipt, denseQueryReceipt, qualificationEncoder } from './qualify-dense.mjs';
+import { buildQualificationIndex, preindexBaseShas, saveQualificationIndex } from './qualify-index.mjs';
 import { hookEvaluation, scaleEvaluation } from './qualify-scale.mjs';
 
 const fixtureCommit = ['-c', 'gc.auto=0', '-c', 'commit.gpgsign=false', '-c', 'user.name=Retrieval Qualification',
@@ -151,17 +152,6 @@ async function addCommitHistory(root, commits = []) {
   }
 }
 
-export async function buildQualificationIndex(root, embed, model = DEFAULT_EMBED_MODEL) {
-  if (embed) await configureQualificationEmbedding(root, model);
-  const result = await reindex(root, { fielded: true, embed });
-  if (embed) {
-    if (!['embedded', 'cached'].includes(result.embedState)) {
-      throw new Error(`dense qualification index build ${result.embedState}: ${result.embedError ?? root}`);
-    }
-    denseIndexReceipt(root, model);
-  }
-}
-
 function armRetrievalMode(arm) {
   if (arm === 'full-v5' || arm.startsWith('full-v5+') || arm.startsWith('full-v5-no-')) return 'v5';
   if (arm.startsWith('+') && V5_ONLY_SET.has(arm.slice(1))) return 'v5';
@@ -169,82 +159,6 @@ function armRetrievalMode(arm) {
   if (arm.startsWith('+') && V4_LEVER_SET.has(arm.slice(1))) return 'v4';
   if (arm === 'full-v3') return 'v3';
   return 'v2';
-}
-
-export async function saveQualificationIndex(root, dest) {
-  if (existsSync(join(dest, '.done'))) return;
-  const parent = dirname(dest);
-  await mkdir(parent, { recursive: true });
-  const staging = await mkdtemp(join(parent, '.index-'));
-  try {
-    await cp(join(root, '.simt'), staging, { recursive: true });
-    await writeFile(join(staging, '.done'), '1\n');
-    try {
-      await rename(staging, dest);
-    } catch (error) {
-      if (!existsSync(join(dest, '.done'))) throw error;
-    }
-  } finally {
-    await rm(staging, { recursive: true, force: true });
-  }
-}
-
-async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { needsEmbed = false, embedModel = DEFAULT_EMBED_MODEL } = {}) {
-  const unique = [...new Set(bases.filter(Boolean))].sort();
-  const missing = unique.filter((sha) => !existsSync(join(simtCacheDir, sha, '.done')));
-  if (!missing.length) return new Set(unique);
-  await mkdir(simtCacheDir, { recursive: true });
-  // Order commits chronologically and assign contiguous slices so each worker
-  // walks small 1-to-few-file incremental diffs instead of jumping across history.
-  let ordered = missing;
-  try {
-    const revList = (await gitText(baselinePath, ['rev-list', '--reverse', '--all'])).split('\n').filter(Boolean);
-    const pos = new Map(revList.map((sha, i) => [sha, i]));
-    ordered = [...missing].sort((a, b) => (pos.get(a) ?? Infinity) - (pos.get(b) ?? Infinity));
-  } catch { /* fall back to input order */ }
-  const workerCount = Math.min(Math.max(1, cpus().length - 2), 8, ordered.length);
-  process.stderr.write(`preindex ${ordered.length} unique bases across ${workerCount} processes\n`);
-  const chunkSize = Math.ceil(ordered.length / workerCount);
-  const buckets = Array.from({ length: workerCount }, (_, idx) => ordered.slice(idx * chunkSize, (idx + 1) * chunkSize))
-    .filter((b) => b.length > 0);
-  const qualifierUrl = import.meta.url;
-  const gitUrl = pathToFileURL(resolve(dirname(new URL(import.meta.url).pathname), '../src/sys/git.mjs')).href;
-  const workerScript = `
-    import { rm } from 'node:fs/promises';
-    import { join } from 'node:path';
-    import { buildQualificationIndex, saveQualificationIndex } from ${JSON.stringify(qualifierUrl)};
-    import { git } from ${JSON.stringify(gitUrl)};
-    const [workerDir, cacheDir, workerIdx, ...shas] = process.argv.slice(1);
-    const embed = process.env.SIMT_PREINDEX_EMBED === '1';
-    const model = process.env.SIMT_PREINDEX_EMBED_MODEL;
-    for (let i = 0; i < shas.length; i += 1) {
-      const sha = shas[i];
-      await git(workerDir, ['checkout', '-q', '-f', '--detach', sha]);
-      await rm(join(workerDir, '.simt'), { recursive: true, force: true });
-      await buildQualificationIndex(workerDir, embed, model);
-      await saveQualificationIndex(workerDir, join(cacheDir, sha));
-      if ((i + 1) % 5 === 0 || i + 1 === shas.length) {
-        process.stderr.write(\`preindex w\${workerIdx}: \${i + 1}/\${shas.length} (\${sha.slice(0, 8)})\\n\`);
-      }
-    }
-  `;
-  const workers = Array.from({ length: buckets.length }, (_, idx) => join(directory, `preindex-worker-${idx}`));
-  await Promise.all(workers.map((w) => rm(w, { recursive: true, force: true })
-    .then(() => git(directory, ['clone', '-q', '--shared', '--no-checkout', baselinePath, w]))));
-  try {
-    await Promise.all(workers.map((worker, idx) => new Promise((resolveDone, rejectDone) => {
-      const child = execFile(
-        process.execPath,
-        ['--input-type=module', '-e', workerScript, worker, simtCacheDir, String(idx), ...buckets[idx]],
-        { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, SIMT_PREINDEX_EMBED: needsEmbed ? '1' : '0', SIMT_PREINDEX_EMBED_MODEL: embedModel } },
-        (err) => (err ? rejectDone(err) : resolveDone()),
-      );
-      child.stderr?.pipe(process.stderr);
-    })));
-  } finally {
-    await Promise.all(workers.map((w) => rm(w, { recursive: true, force: true })));
-  }
-  return new Set(unique);
 }
 
 async function parallelShardEvaluation({

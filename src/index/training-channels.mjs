@@ -425,6 +425,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
 
     // Serving derives the flag from the raw BM25 ranking, before expansion and kind priors.
     const feedbackInput = intent === 'docs' ? primary : nonMeta(primary);
+    const leadMargin = computeTop1Margin(feedbackInput);
     const topLexPaths = new Set(feedbackInput.slice(0, 5).map(({ path }) => path));
     const directLexMatch = (hasScope && stems.length > 0) || (topLexPaths.size > 0 && (
       stems.slice(0, 5).some(({ path }) => topLexPaths.has(path))
@@ -560,15 +561,14 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       const causalMf = multiFileCountFrom[minAge] ?? 0;
       const commitWalkHits = applyHyperMultiFileDamp(rawHyperHits, causalMf);
 
-      const v5Top1Margin = computeTop1Margin(v5Lexical);
       const v5History = guardHistoricalHits({
-        exactAnchor, directLexMatch, top1Margin: v5Top1Margin, tier1,
+        exactAnchor, top1Margin: leadMargin, tier1,
         lexical: v5Lexical, commitHits, translationHits, intent,
       });
       const servedWalkHits = commitWalkHits.filter(({ path }) => !v5History.guardedDocPaths.has(path));
-      const v5Confident = exactAnchor || (directLexMatch && v5Top1Margin >= 0.30);
+      const v5Confident = exactAnchor || (leadMargin >= 0.30);
       const commitWalkWeight = v5Confident ? 0.25 : 0.65;
-      const transWeight = exactAnchor ? 0.0 : (directLexMatch && v5Top1Margin >= 0.30 ? 0.15 : 0.40);
+      const transWeight = exactAnchor ? 0.0 : (leadMargin >= 0.30 ? 0.15 : 0.40);
       const codeLsaWeight = v5Confident ? 0.35 : 0.75;
       const lists = [
         ...(tier1.length ? [{ id: 'entity', qppId: 'entity', weight: 3, items: tier1 }] : []),
@@ -612,7 +612,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     if (needV4) {
       const expansionSchedule = selectiveExpansionWeights(lexicalNqc(feedbackInput), {
         top1Probability: null,
-        top1Margin: computeTop1Margin(feedbackInput),
+        top1Margin: leadMargin,
         hasScope,
         directLexMatch,
       });
@@ -624,13 +624,12 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       const v4CommitWalkHits = commitSeeds.length
         ? runCommitWalk(checkpoint.commitCsr, commitSeeds, { allowPath, limit: STAGE1_CAPS.commit_walk })
         : [];
-      const v4Top1Margin = computeTop1Margin(v4EffectiveLexical);
       const v4History = guardHistoricalHits({
-        exactAnchor, directLexMatch, top1Margin: v4Top1Margin, tier1,
+        exactAnchor, top1Margin: leadMargin, tier1,
         lexical: v4EffectiveLexical, commitHits, translationHits, intent,
       });
-      const v4CommitWalkWeight = (exactAnchor || (directLexMatch && v4Top1Margin >= 0.30)) ? 0.25 : 0.65;
-      const v4TransWeight = exactAnchor ? 0.0 : (directLexMatch && v4Top1Margin >= 0.30 ? 0.15 : 0.40);
+      const v4CommitWalkWeight = (exactAnchor || (leadMargin >= 0.30)) ? 0.25 : 0.65;
+      const v4TransWeight = exactAnchor ? 0.0 : (leadMargin >= 0.30 ? 0.15 : 0.40);
       const v4Lists = [
         ...(tier1.length ? [{ id: 'entity', qppId: 'entity', weight: 3, items: tier1 }] : []),
         ...(tier2.length ? [{ id: 'entity', qppId: tier1.length ? 'entity_tier2' : 'entity', weight: 0.35, items: tier2 }] : []),
@@ -648,7 +647,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         const cent = computeCentrality(allowTests ? allowedSet : new Set([...allowedSet].filter(allowPath)), allowedEdges);
         if (cent.length) v4Lists.push({ id: 'centrality', weight: 1, items: cent });
       }
-      const v4QppFused = fuseQppChannels(v4Lists, poolsHistoryFamilies(exactAnchor, v4Top1Margin) ? { families: CHANNEL_FAMILIES } : {});
+      const v4QppFused = fuseQppChannels(v4Lists, poolsHistoryFamilies(exactAnchor, leadMargin) ? { families: CHANNEL_FAMILIES } : {});
       const v4Stage1Sorted = v4QppFused.ranked
         .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
         .sort(tierFirst((row) => tierMap.get(row.path) === 1));

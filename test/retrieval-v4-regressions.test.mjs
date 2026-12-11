@@ -8,6 +8,7 @@ import { assembleBrief } from '../src/brief/assemble.mjs';
 import { BM25F_FIELDS, V3_BM25F_FIELDS, scoreFtsBm25F } from '../src/index/bm25f.mjs';
 import { CALIBRATION_ADOPTION_KEY, CALIBRATION_STATE_KEY, RANKER_ADOPTION_KEY, fitChannelCalibration } from '../src/index/calibrate.mjs';
 import { buildV4ChannelRegistry } from '../src/index/channels.mjs';
+import { computeTop1Margin } from '../src/index/ccae.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { V4_DEFAULT_LEVERS } from '../src/index/retrieval-mode.mjs';
@@ -398,12 +399,14 @@ test('v4 and v5 corroborate history at a lexical lead and keep translation for v
     assert.equal(codeQuery.ranked[0].path, target);
     assert.equal(codeQuery.evidence.find(({ path }) => path === notes)?.channels.commit_ir, undefined);
     const docsQuery = await rankMapV2(root, graph, 'guide for reconciliation ledger', opts);
-    assert.ok(docsQuery.evidence.find(({ path }) => path === notes)?.channels.commit_ir);
+    // The leader's margin alone guards history now: a missing stem match no longer lets a
+    // single-commit documentation hit through behind a decisive lexical lead.
+    assert.equal(docsQuery.evidence.find(({ path }) => path === notes)?.channels.commit_ir, undefined);
     const independentHistory = await rankMapV2(root, graph, 'reconciliation ledger', {
       ...opts,
       commitRows: [...commitRows, { sha: 'another', age: 1, fileCount: 1, files: [notes], subject: 'reconciliation ledger' }],
     });
-    assert.equal(independentHistory.evidence.find(({ path }) => path === notes)?.channels.commit_ir.commits.length, 2);
+    assert.equal(independentHistory.evidence.find(({ path }) => path === notes)?.channels.commit_ir, undefined);
     const gap = await rankMapV2(root, graph, 'chargeback', opts);
     assert.equal(gap.ranked[0].path, stale);
     assert.ok(gap.evidence[0].channels.translation);
@@ -474,4 +477,71 @@ test('RV15: pooled history evidence leaves a confident lexical leader first unde
   assert.ok(fused(pooled, 'src/dedupe.mjs') > fused(pooled, distractor));
   const unpooled = await run(V4_DEFAULT_LEVERS.filter((lever) => lever !== 'family-pooling'));
   assert.ok(fused(unpooled, 'src/dedupe.mjs') < fused(unpooled, distractor), 'without the lever the correlated history channels outvote the leader');
+});
+
+async function stageNoDirectMatchLeader() {
+  const root = await tempDir('rv16-leader-');
+  const files = {
+    'package.json': JSON.stringify({ name: 'rv16', type: 'module' }) + '\n',
+    '.gitignore': '.simt/\n',
+    // The query terms sit in a comment, so no file-name or symbol stem matches them.
+    'src/zeta.mjs': 'export function zeta() { return 1; }\n// reconcile ledger balances: reconcile every ledger entry against the ledger\n',
+    'src/other.mjs': 'export function other() { return "ledger"; }\n',
+    'src/impl/unit11.mjs': 'export function unitEleven(x) { return x; }\n',
+    'src/impl/unit12.mjs': 'export function unitTwelve(x) { return x; }\n',
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    await mkdir(dirname(join(root, rel)), { recursive: true });
+    await writeFile(join(root, rel), body);
+  }
+  await ensureGit(root);
+  await reindex(root, { fielded: true });
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  try {
+    db.prepare('insert into translation_model(prose_term, code_term, p, support) values (?, ?, ?, ?)').run('reconcile', 'unitEleven', 0.9, 10);
+  } finally {
+    db.close();
+  }
+  return root;
+}
+
+test('RV16: a lexical leader with no stem or resolver match still guards the history channels', async () => {
+  const root = await stageNoDirectMatchLeader();
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true });
+  const distractor = 'src/impl/unit11.mjs';
+  const commitRows = [{ sha: 'h', age: 0, fileCount: 1, files: [distractor], subject: 'reconcile ledger' }];
+  for (const retrieval of ['v4', 'v5']) {
+    const real = buildV4ChannelRegistry();
+    let seen = null;
+    const channels = {
+      ...real,
+      async evaluate(context) {
+        seen = context;
+        return real.evaluate(context);
+      },
+    };
+    const res = await rankMapV2(root, graph, 'reconcile ledger', {
+      retrieval, commitIr: true, commitRows, channels, calibration: null, ranker: null,
+    });
+    assert.equal(seen.directLexMatch, false, 'the fixture must not match by stem or resolver');
+    assert.ok(seen.top1Margin >= 0.30);
+    assert.equal(seen.commitHits.length, 0, `${retrieval}: uncorroborated commit_ir hits are dropped behind the leader`);
+    assert.equal(seen.translationHits.some(({ path }) => path === distractor), false);
+    assert.equal(res.ranked[0].path, 'src/zeta.mjs');
+  }
+});
+
+test('RV16: the guard reads the raw non-meta bm25f margin, not the effective lexical one', async () => {
+  const root = await stageNoDirectMatchLeader();
+  const graph = await loadLiveGraph(root, { fielded: true, nativeLexical: true, binding: true });
+  const task = 'reconcile ledger';
+  const bundle = await searchFtsBm25FBundle(root, task, { fields: BM25F_FIELDS });
+  const raw = computeTop1Margin(scoreFtsBm25F(bundle.rows, task, { fields: BM25F_FIELDS, stats: bundle.stats })
+    .filter(({ path }) => !path.startsWith('docs/')));
+  const real = buildV4ChannelRegistry();
+  let seen = null;
+  const channels = { ...real, async evaluate(context) { seen = context; return real.evaluate(context); } };
+  await rankMapV2(root, graph, task, { retrieval: 'v4', channels, calibration: null, ranker: null });
+  assert.ok(Math.abs(seen.top1Margin - raw) < 1e-9, `shared margin ${seen.top1Margin} should equal raw ${raw}`);
+  assert.notEqual(seen.top1Margin, computeTop1Margin(seen.effectiveLexical), 'the effective list applies priors the shared margin must not');
 });

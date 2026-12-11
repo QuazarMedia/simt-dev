@@ -217,12 +217,15 @@ export async function rankMapV2(root, graph, task, {
     || fileGraph.resolver.slice(0, 5).some(({ path }) => topLexPaths.has(path))
   ));
   const exactAnchor = hasExactAnchor(entities.anchors);
+  // One margin per query, on raw bm25f over non-meta documents: the guard, CCAE, selective
+  // expansion and family pooling all read it, so "0.30" names one threshold on one list.
+  const top1Margin = computeTop1Margin(feedbackInput);
   const bareSymbolQuery = entities.anchors.size > 0 && fieldQueryTerms(task).length <= 1;
   const useCcae = leverOn('ccae');
   const expansionSchedule = !useCcae && leverOn('selective-expansion')
     ? selectiveExpansionWeights(lexicalNqc(feedbackInput), {
       top1Probability,
-      top1Margin: computeTop1Margin(feedbackInput),
+      top1Margin,
       hasScope,
       directLexMatch,
     })
@@ -454,15 +457,15 @@ export async function rankMapV2(root, graph, task, {
         exactAnchor,
         hasScope,
         directLexMatch,
+        top1Margin,
         intent,
         isMeta,
       })
       : { hits: [], ccaeAnchors: [], ccaeTerms: [], cLex: 1, weight: 0, mode: 'none', blocked: 'lexical-anchors' })
     : null;
-  const top1Margin = computeTop1Margin(effectiveLexical);
   const historical = twoStage
     ? guardHistoricalHits({
-      exactAnchor, directLexMatch, top1Margin, tier1, lexical: effectiveLexical, commitHits, translationHits, intent,
+      exactAnchor, top1Margin, tier1, lexical: effectiveLexical, commitHits, translationHits, intent,
     })
     : { commitHits, translationHits, guardedDocPaths: new Set() };
   const commitWalkHits = useHyperWalk && historical.guardedDocPaths.size

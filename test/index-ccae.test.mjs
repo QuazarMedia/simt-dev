@@ -260,3 +260,12 @@ test('CCAE enforces multi-anchor support>=2, meta-doc exclusion, monotonic 1-cLe
   assert.equal(suppressedMargin.hits.length, 0);
   assert.equal(suppressedMargin.weight, 0);
 });
+
+test('CCAE reads the margin it is given instead of re-deriving one from its own list', () => {
+  const hits = [{ path: 'src/a.mjs', score: 1.0 }, { path: 'src/b.mjs', score: 0.98 }];
+  const derived = runCcaeExpansionSync('prevent burst spike', { bm25fHits: hits });
+  const shared = runCcaeExpansionSync('prevent burst spike', { bm25fHits: hits, top1Margin: 0.9 });
+  assert.notEqual(derived.blocked, 'lexical-margin');
+  assert.equal(shared.blocked, 'lexical-margin');
+  assert.equal(shared.cLex, 1);
+});

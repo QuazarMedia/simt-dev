@@ -62,8 +62,8 @@ export function createChannelRegistry(initial = []) {
   return registry;
 }
 
-export function guardHistoricalHits({ exactAnchor, directLexMatch, top1Margin, tier1, lexical, commitHits, translationHits, intent }) {
-  const confident = !exactAnchor && directLexMatch && top1Margin >= 0.30;
+export function guardHistoricalHits({ exactAnchor, top1Margin, tier1, lexical, commitHits, translationHits, intent }) {
+  const confident = !exactAnchor && top1Margin >= 0.30;
   const [commitHead] = commitHits;
   const docFromOneCommit = intent !== 'docs' && lexical.length > 0 && !isDocPath(lexical[0].path)
     && commitHead?.commits?.length === 1 && isDocPath(commitHead.path);
@@ -138,19 +138,19 @@ export const CORE_V4_CHANNELS = Object.freeze([
   },
   {
     id: 'commit_walk',
-    weight: (ctx) => (ctx.exactAnchor || (ctx.directLexMatch && (ctx.top1Margin ?? 0) >= 0.30) ? 0.25 : 0.65),
+    weight: (ctx) => (ctx.exactAnchor || ((ctx.top1Margin ?? 0) >= 0.30) ? 0.25 : 0.65),
     maxPhi: 1.25,
     produce: (ctx) => ctx.commitWalkHits ?? [],
   },
   {
     id: 'translation',
-    weight: (ctx) => (ctx.exactAnchor ? 0.0 : (ctx.directLexMatch && (ctx.top1Margin ?? 0) >= 0.30 ? 0.15 : 0.40)),
+    weight: (ctx) => (ctx.exactAnchor ? 0.0 : ((ctx.top1Margin ?? 0) >= 0.30 ? 0.15 : 0.40)),
     maxPhi: 0.90,
     produce: (ctx) => ctx.translationHits ?? [],
   },
   {
     id: 'code_lsa',
-    weight: (ctx) => (ctx.exactAnchor || (ctx.directLexMatch && (ctx.top1Margin ?? 0) >= 0.30) ? 0.35 : 0.75),
+    weight: (ctx) => (ctx.exactAnchor || ((ctx.top1Margin ?? 0) >= 0.30) ? 0.35 : 0.75),
     maxPhi: 1.25,
     produce: (ctx) => ctx.codeLsaHits ?? [],
   },

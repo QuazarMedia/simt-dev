@@ -87,6 +87,8 @@ with open(os.path.join(args.out, 'train-result.json'), 'w') as handle:
   return path;
 }
 
+// Each step runs with --json, which reports a failure on stdout, so a failing step's message
+// is in stdout when stderr is empty.
 test('the whole loop runs from a fixture repository', { timeout: 300000 }, async () => {
   const root = await stageRepo();
   const trainer = await writeTrainer(root);
@@ -97,7 +99,7 @@ test('the whole loop runs from a fixture repository', { timeout: 300000 }, async
     ['finetune', 'export', '--root', root, '--cutoff', '2026-03-15', '--yes', '--json'],
     { cwd: root, env },
   );
-  assert.equal(exported.code, 0, exported.stderr);
+  assert.equal(exported.code, 0, exported.stderr || exported.stdout);
   assert.equal(JSON.parse(exported.stdout).written, true);
   const dataset = join(root, DEFAULT_OUT_DIR);
   assert.ok(existsSync(join(dataset, 'manifest.json')), 'the export is the dataset the trainer reads');
@@ -112,7 +114,7 @@ test('the whole loop runs from a fixture repository', { timeout: 300000 }, async
     ['finetune', 'env', '--root', root, '--requirements', pins, '--python', 'python3', '--yes', '--json'],
     { cwd: root, env },
   );
-  assert.equal(provisioned.code, 0, provisioned.stderr);
+  assert.equal(provisioned.code, 0, provisioned.stderr || provisioned.stdout);
   const provision = JSON.parse(provisioned.stdout);
   assert.equal(provision.written, true);
   assert.ok(provision.envDir.startsWith(join(root, DEFAULT_ENV_DIR)), 'the environment is repository-local');
@@ -125,7 +127,7 @@ test('the whole loop runs from a fixture repository', { timeout: 300000 }, async
     ['finetune', 'train', '--root', root, '--python', provision.envPython, '--trainer', trainer, '--yes', '--json'],
     { cwd: root, env },
   );
-  assert.equal(trained.code, 0, trained.stderr);
+  assert.equal(trained.code, 0, trained.stderr || trained.stdout);
   const train = JSON.parse(trained.stdout);
   assert.equal(train.written, true);
   assert.equal(train.artifacts.length, 4, 'every declared inference artefact was verified');
@@ -136,7 +138,7 @@ test('the whole loop runs from a fixture repository', { timeout: 300000 }, async
     ['finetune', 'import', '--root', root, '--name', MODEL, '--yes', '--json'],
     { cwd: root, env },
   );
-  assert.equal(imported.code, 0, imported.stderr);
+  assert.equal(imported.code, 0, imported.stderr || imported.stdout);
   const importedDoc = JSON.parse(imported.stdout);
   assert.equal(importedDoc.written, true);
   assert.equal(importedDoc.name, MODEL);
@@ -156,7 +158,7 @@ test('the whole loop runs from a fixture repository', { timeout: 300000 }, async
   await writeFile(join(root, 'simt.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
   const doctor = await simt(['local', 'doctor', '--root', root, '--json'], { cwd: root, env });
-  assert.equal(doctor.code, 0, doctor.stderr);
+  assert.equal(doctor.code, 0, doctor.stderr || doctor.stdout);
   const probe = JSON.parse(doctor.stdout);
   assert.equal(probe.embed.ok, true, probe.embed.error);
   assert.equal(probe.embed.model, MODEL);
@@ -170,7 +172,7 @@ test('the whole loop runs from a fixture repository', { timeout: 300000 }, async
     ['finetune', 'evaluate', '--root', root, '--model', MODEL, '--yes', '--json'],
     { cwd: root, env },
   );
-  assert.equal(evaluated.code, 0, evaluated.stderr);
+  assert.equal(evaluated.code, 0, evaluated.stderr || evaluated.stdout);
   const evaluation = JSON.parse(evaluated.stdout);
   assert.equal(evaluation.written, true);
   const receiptPath = join(root, DEFAULT_RECEIPT_DIR, `${MODEL}.json`);

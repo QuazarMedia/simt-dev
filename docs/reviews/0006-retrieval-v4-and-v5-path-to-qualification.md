@@ -86,6 +86,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Complete | 99c455abb5ff5b76dc441636e2fdc8fc6aae9fb9 |
 | RV37 | Rank dense and sparse runs on the same working tree | P0 | qualification | S | `scripts/qualify-dense.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs` | — | Complete | fe5508b1131b67495ed1ab0285017ca4e116f072 |
 | RV38 | Keep shard workers from pruning the cache | P1 | qualification | S | `scripts/qualify-retrieval.mjs` | RV34 | Complete | d70be968da2b0a14f808571cc137067d1c563df0 |
+| RV39 | Diagnose the native-runtime failures under load | P2 | qualification | S | `test/finetune-loop.test.mjs`, `packages/embed/src/inference.mjs`, `src/index/embed-builtin.mjs` | — | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -1103,3 +1104,29 @@ So `--cache-keep` holds only for runs too small to shard, under 64 tasks.
 **Verify.** `node --test test/retrieval-ablation.test.mjs`.
 
 **Outcome.** A shard worker no longer prunes the cache; the parent prunes once, before it spawns them. A worker run against a cache root holding three other keys now leaves all three, where the old evaluator removed them.
+
+### RV39 — Diagnose the native-runtime failures under load
+
+**Observed.** Two kinds of test failure appeared only in loaded multi-file runs, and neither run said why:
+
+- **`embed-builtin.test.mjs` exited on SIGABRT** in two `gate --changed` runs, during RV21 and RV27. Once, it died 440 ms in with no subtest reported, where the file alone takes about 2 s. Each rerun passed.
+- **`finetune-loop.test.mjs` failed at `finetune import`** in one of three full runs of all 377 test files: exit 2, with an empty message. Exit 2 is a usage-kind failure. On a first import, the only one that can occur is "cannot load the @simt-dev/embed adapter". The step runs with `--json`, so the message went to stdout, and the assertion printed only stderr.
+
+Neither has reproduced on demand:
+
+- 60 runs of `embed-builtin.test.mjs`, twelve at a time;
+- 40 runs of it with `index-dense-calibrated.test.mjs`, with 16 busy processes holding every core;
+- three full runs, in which no SIGABRT appeared.
+
+Both point at ONNX Runtime under load, but that is a hypothesis. `scripts/run-tests.mjs` already runs the two ONNX test files without `--test-force-exit`, because forcing exit aborts the runtime's thread pool on macOS. `gate --changed` never passes that flag, so it is not the cause there.
+
+**Change.** Make the next failure readable, then fix what it shows:
+
+- **Done here:** `finetune-loop.test.mjs` now prints stdout when a `--json` step fails with an empty stderr.
+- **On a recurrence:** read the raw gate log, `.simt/local/gate/gate-*.log`, not the compacted summary. A child test's stderr appears there as `# ` lines before its `not ok`. An abort message from the runtime would name the failure.
+
+**Accept.** The failure's message is captured, its cause is named, and a fix ships with a test or a written reason why none can hold it.
+
+**Files.** `test/finetune-loop.test.mjs`, then whatever the message points to: likely `packages/embed/src/inference.mjs` or `src/index/embed-builtin.mjs`.
+
+**Verify.** `node --test test/finetune-loop.test.mjs test/embed-builtin.test.mjs test/index-dense-calibrated.test.mjs`.

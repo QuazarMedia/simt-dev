@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -113,4 +115,20 @@ test('a reference without a v3 arm is refused when it is read, before any panel 
   }));
   await assert.rejects(readV3Reference(reference.path), /has no full-v3 arm/);
   await assert.rejects(readV3Reference(join(reference.dir, 'missing.json.gz')), /ENOENT/);
+});
+
+// Replacing the reference changes what v3 is, so it needs a record that supersedes dev:ADR-305's
+// ruling 2; this pin is what makes a silent replacement fail.
+test('the pinned internal v3 reference is the one dev:ADR-305 names', async () => {
+  const path = join(import.meta.dirname, '..', 'docs', 'research', 'evidence', 'v3-reference-internal.json.gz');
+  const digest = createHash('sha256').update(await readFile(path)).digest('hex');
+  assert.equal(digest, 'f4456838cfc24542c26739abb28caf2f3d6d7ceb83016e0a835ac6c8d66c6a16');
+  const record = await readFile(join(import.meta.dirname, '..', 'docs', 'dev-decisions',
+    'ADR-305-v3-retrieval-keeps-the-research-chore-and-writing-task-kinds.md'), 'utf8');
+  assert.ok(record.includes(digest));
+  const { receipt } = await readV3Reference(path);
+  assert.deepEqual(Object.keys(receipt.arms), ['full-v3']);
+  assert.equal(Object.keys(receipt.tasks).length, 876);
+  const self = compareV3Reference(receipt, receipt);
+  assert.deepEqual([self.tasksCompared, self.tasksMoved], [780, 0]);
 });

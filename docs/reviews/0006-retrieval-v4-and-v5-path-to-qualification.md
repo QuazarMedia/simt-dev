@@ -191,6 +191,11 @@ The `full-v3` arm runs the candidate checkout's own v3 code, so every paired com
 
 **Verify.** `node --test test/retrieval-v3-freeze.test.mjs test/retrieval-v3-compat.test.mjs`.
 
+**Outcome.** RV03 landed in `15c4dfd3`. That commit message records only the tests, so here is the end-to-end evidence, from real panel runs:
+
+- **The gate on the real panel.** The first run checked against a pinned reference, at `8429bb82` and pinned by RV32, compared 780 v3 rankings and moved none.
+- **Replay from receipts.** Two internal panel runs were replayed from their receipts: one at `c1b6636c`, one at `8429bb82` with RV04 applied. Each reproduced its run's `full-v3` summary in all 12 strata: reciprocal rank and recall@10 match to within 4.4 × 10⁻⁸, the receipt's six-place rounding, with the same measured counts.
+
 ### RV04 — Revise the qualification contract for statistical power
 
 **Observed.** These figures are recomputed from the archived p-values and intervals.
@@ -709,7 +714,8 @@ The sparse arm has 20 severe rows, so Accept holds on this panel. The v3, v4 and
 
 - **Dense still adds no gain with the bundled encoder.** No setting in the sweep moved more rows up than down.
 - **The top-1 guard and the 20-hit limit decided no row here.**
-- **`v5` dense is unmeasured,** because qualification has no `full-v5+dense` arm.
+- **`v5` dense was first measured at `c1b6636c`.** The `full-v5+dense` arm existed, but no run had selected it. Against sparse `full-v5`, 7 tasks move, 4 up and 3 down, for a reciprocal-rank sum of +1.33: two tasks of one commit go from 0.5 to 1, and one `real-composite` task from 0 to 0.33. Its gates under dev:ADR-306 are those of sparse v5 (18 of 19, failing only the commit cap). Severe-gain commits rise from 49 to 51.
+- **`v4` dense, remeasured at `c1b6636c`, matches the figures above:** 3 tasks move, 1 up and 2 down, and its gates are those of sparse v4.
 - **The constants were fitted on this panel only;** no other panel confirms them.
 - **A gated query now fuses nothing,** so the dense receipt also counts scan hits and gated queries.
 
@@ -1067,7 +1073,7 @@ So every dense panel ranked every arm, v3 included, on a tree with an edit no sp
 Two things are worth knowing about the fix and the runs before it:
 
 - **A preindex worker now clears the flag before each base checkout.** Nine bases built on eight workers, each worker running two checkouts.
-- **Earlier dense numbers need remeasuring.** That covers RV12's and every earlier `+dense` figure, and v3 or v4 figures taken from a dense run.
+- **Earlier dense numbers need remeasuring.** That covers RV12's and every earlier `+dense` figure, and v3 or v4 figures taken from a dense run. RV21's outcome has both dense arms remeasured at `c1b6636c`.
 
 ### RV38 — Keep shard workers from pruning the cache
 

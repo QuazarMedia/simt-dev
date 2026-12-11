@@ -8,13 +8,14 @@ import { guardHistoricalHits } from './channels.mjs';
 import { buildCodeLsa, prepareCodeLsaBase, queryCodeLsa } from './code-lsa.mjs';
 import { buildCommitFtsRows, isUntangledCommit, scoreCommitRows } from './commit-ir.mjs';
 import { buildCommitCsr, buildCommitGraphRows, runCommitWalk } from './commit-walk.mjs';
+import { CHANNEL_FAMILIES } from './cord-calibrate.mjs';
 import { lexicalNqc, selectiveExpansionWeights } from './explain.mjs';
 import { buildHyperGraph } from './hyper-csr.mjs';
 import { applyHyperMultiFileDamp, runHyperCodeWalk } from './hyper-walk.mjs';
 import { collectFileTerms } from './lexical.mjs';
 import { rankByFileGraph } from './map.mjs';
 import {
-  couplingHits, stemBoosts, structuralHits, subsystemCohesionDirs,
+  couplingHits, poolsHistoryFamilies, stemBoosts, structuralHits, subsystemCohesionDirs,
 } from './map-v2.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
 import {
@@ -647,7 +648,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         const cent = computeCentrality(allowTests ? allowedSet : new Set([...allowedSet].filter(allowPath)), allowedEdges);
         if (cent.length) v4Lists.push({ id: 'centrality', weight: 1, items: cent });
       }
-      const v4QppFused = fuseQppChannels(v4Lists);
+      const v4QppFused = fuseQppChannels(v4Lists, poolsHistoryFamilies(exactAnchor, v4Top1Margin) ? { families: CHANNEL_FAMILIES } : {});
       const v4Stage1Sorted = v4QppFused.ranked
         .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
         .sort(tierFirst((row) => tierMap.get(row.path) === 1));

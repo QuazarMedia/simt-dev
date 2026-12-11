@@ -45,6 +45,15 @@ export {
 const LIMIT = 30;
 const SEED_CAP = 12;
 const CONFIDENT_LEADER_MARGIN = 0.30;
+
+/**
+ * Whether v4 fusion pools the history families. Pooling only helps behind a confident lexical
+ * leader; elsewhere the history channels are the best evidence available and damping them
+ * cost recall.
+ */
+export function poolsHistoryFamilies(exactAnchor, top1Margin) {
+  return exactAnchor || top1Margin >= CONFIDENT_LEADER_MARGIN;
+}
 const byScore = (a, b) => b.score - a.score || cmp(a.path, b.path);
 
 function arraysEqual(a, b) {
@@ -522,9 +531,7 @@ export async function rankMapV2(root, graph, task, {
   }
   const tier = new Map(exact.map(({ path, tier: value }) => [path, value]));
   const usePhaseFusion = leverOn('phase-fusion');
-  // Pooling only helps behind a confident lexical leader; elsewhere the history channels
-  // are the best evidence available and damping them cost recall.
-  const poolHistory = twoStage && leverOn('family-pooling') && (exactAnchor || top1Margin >= CONFIDENT_LEADER_MARGIN);
+  const poolHistory = twoStage && leverOn('family-pooling') && poolsHistoryFamilies(exactAnchor, top1Margin);
   const calState = !usePhaseFusion && leverOn('calibrated-fusion') && loadedCalibration?.adopted ? loadedCalibration : null;
   // An adopted calibration blends the QPP baseline at 70% with learned log-odds that already
   // weigh the lexical leader, so its baseline pools on every query: on the synthetic composite

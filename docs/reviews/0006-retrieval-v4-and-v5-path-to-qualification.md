@@ -229,6 +229,27 @@ Keep the saturated rank-1 gate. Move the harness's bootstrap onto the shared gen
 
 **Verify.** `node --test test/retrieval-noninferiority.test.mjs test/retrieval-ablation.test.mjs`.
 
+**Outcome.** dev:ADR-306 replaces dev:ADR-273's statistical design, and the harness implements it.
+
+- **One primary endpoint per stratum.** It is reciprocal rank for ranking strata, `minSubtaskCoverage@2048` for the composite strata and `precisionAt10` for `impact-governance`. Recall@10 and the other metrics are reported, not gated.
+- **Correction covers the gated families only.** One family is non-inferiority across every stratum; the other is superiority across the four targeted strata.
+- **Margins are sized to the stratum.** Each is `clamp(2.80 × σ / √n, 0.010, 0.050)`, with `σ` declared per stratum, and every gate prints its margin and its power at a 0.03 effect.
+- **The ledger counts commits.** The 2% cap now counts commits with a severe loss. A second gate requires the 95% upper bound of net harm (loss commits minus gain commits) to be at most 0.
+- **The bootstrap uses the shared generator.** Every p-value is unchanged.
+- **Receipts record each task's commit.**
+
+The documented exercise reran the internal panel at `8429bb82` under the new gates. It is not a qualification: the endpoints are registered for RV26's fresh panel. Every ranking matched the earlier run.
+
+| Gate | v4 | v5 |
+| --- | --- | --- |
+| Non-inferiority, 12 strata | 12/12 | 12/12 |
+| Superiority, 4 targeted strata | 2/4 (fails `lexical-heldout`, `real-composite`) | 4/4 |
+| Severe-loss commits ≤ 2% | fail: 16 of 471 (3.40%) | fail: 13 of 471 (2.76%) |
+| Net harm upper bound ≤ 0 | pass: −0.042 (53 gain commits) | pass: −0.042 (49 gain commits) |
+| Saturated rank-1 | pass | pass |
+
+On this panel, v5 now fails only the commit cap. Counted per commit, that cap is stricter than the 2% of tasks it replaces, which v5 missed at 2.05%.
+
 ### RV05 — Make the scale audit exercise the history-learned channels
 
 **Observed.** `scripts/qualify-scale.mjs` now times suite v4 and v5 (the S01 fix). Its 50k fixture is still a set of one-line modules with almost no commit history, and its one prompt names exact paths, which turns translation off. The 50k latency figure therefore excludes:

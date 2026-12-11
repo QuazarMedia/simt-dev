@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -153,7 +154,9 @@ test('dense full-stack arms add exactly one feature', () => {
   }
 });
 
-test('qualification replays pinned historical tasks with independent sparse and dense caches', async () => {
+// A two-file repository and the frozen v4 panel pinned to its HEAD, narrowed to one lexical and one
+// composite task.
+async function frozenPanel() {
   const repo = await tempDir('qualify-frozen-repo-');
   const output = await tempDir('qualify-frozen-output-');
   const manifest = join(output, 'frozen.json');
@@ -170,6 +173,11 @@ test('qualification replays pinned historical tasks with independent sparse and 
   for (const task of frozen.tasks) task.base = base;
   await writeFile(manifest, formatV4Manifest({ ...frozen, baseline: base, trainingCutSha: base }));
   await writeFile(idFile, JSON.stringify(selected.map(({ id }) => id)));
+  return { repo, output, manifest, idFile, base, selected };
+}
+
+test('qualification replays pinned historical tasks with independent sparse and dense caches', async () => {
+  const { repo, output, manifest, idFile, base, selected } = await frozenPanel();
   // HEAD moves after the panel is frozen. The evaluator must still check out the named base.
   await git(repo, ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false',
     '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'Advance HEAD']);
@@ -210,3 +218,18 @@ test('qualification replays pinned historical tasks with independent sparse and 
   assert.equal(workerManifest.local.chat.model, 'unchanged');
   assert.equal(workerManifest.local.embed.mode, 'builtin');
 });
+
+test('RV38: a shard worker leaves other cache keys alone', async () => {
+  const { repo, output, manifest, idFile } = await frozenPanel();
+  const cache = join(output, 'cache');
+  const others = ['a', 'b', 'c'].map((digit) => join(cache, digit.repeat(64)));
+  await Promise.all(others.map((dir) => mkdir(dir, { recursive: true })));
+  const checkout = fileURLToPath(new URL('../', import.meta.url));
+  await promisify(execFile)(process.execPath, [
+    join(checkout, 'scripts/qualify-retrieval.mjs'), checkout, join(output, 'worker'), 'quality', '--suite', 'v5',
+    '--corpus-repo', repo, '--corpus-manifest', manifest, '--arms', 'full-v4', '--task-ids-file', idFile,
+    '--observations-out', join(output, 'observations.json'),
+  ], { cwd: checkout, env: { ...process.env, SIMT_CACHE_DIR: cache } });
+  for (const dir of others) assert.ok(existsSync(dir), `${dir} was pruned by a worker`);
+});
+

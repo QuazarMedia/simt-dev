@@ -259,7 +259,9 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   const encoder = needsEmbed ? digest(receipts.encoder) : null;
   const cacheKey = qualificationCacheKey({ evaluatorContent: receipts.evaluatorContent, encoder });
   const simtCacheDir = join(cacheRoot, cacheKey);
-  const pruned = await pruneCacheKeys(cacheRoot, cacheKey, cacheKeep);
+  // A shard worker leaves the cache to its parent, which pruned it before spawning: workers are
+  // not passed --cache-keep, and pruning at the default deleted keys the parent kept (RV38).
+  const pruned = observationsOut ? [] : await pruneCacheKeys(cacheRoot, cacheKey, cacheKeep);
   if (pruned.length) process.stderr.write(`cache: removed ${pruned.length} old key(s)\n`);
   const preindexedBases = corpus.tasks.some(({ base }) => base) && isV4Suite
     ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed, embedModel })

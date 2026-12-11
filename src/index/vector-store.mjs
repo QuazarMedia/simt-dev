@@ -6,9 +6,12 @@ export function sameEncoder(a, b) {
   return a?.encoder === b?.encoder && a?.encoderKey === b?.encoderKey && a?.dims === b?.dims;
 }
 
+export function validEmbeddingIdentity(row) {
+  return digest.test(row?.encoder) && digest.test(row?.encoderKey) && Number.isInteger(row.dims);
+}
+
 export function validEmbeddingRow(row) {
-  return digest.test(row?.encoder) && digest.test(row?.encoderKey) && Number.isInteger(row.dims)
-    && hasVectorSignal(decodeVectorBlob(row.vec), row.dims);
+  return validEmbeddingIdentity(row) && hasVectorSignal(decodeVectorBlob(row.vec), row.dims);
 }
 
 export function writeEmbeddingRows(db, ids, rows, replace = false) {

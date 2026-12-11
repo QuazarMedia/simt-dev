@@ -94,6 +94,14 @@ export async function rankMapV2(root, graph, task, {
     const evidence = explain ? explainRanks(ranked, [{ id: 'centrality', weight: 1, items: structural }], new Map()) : [];
     return { ranked, evidence, matched: 0, feedback: null };
   }
+  // The encoder's cold start (tens to hundreds of ms) overlaps the lexical work below
+  // instead of following it; the rejection is still delivered where the result is awaited.
+  const shouldEmbed = (explicitLevers === null
+    ? twoStage || retrieval === 'v3' : leverOn('dense-calibrated')) && embed;
+  const queryEmbedding = !queryVector && shouldEmbed && graph.embeddings?.length > 0
+    ? embedTaskQuery(root, task, { embed: true, allowRemote })
+    : null;
+  queryEmbedding?.catch(() => {});
   const fts = graph.nativeLexical ? undefined : graph.fieldedRows;
   const overlayRows = graph.nativeLexical ? (graph.fieldedRows ?? []) : [];
   const activeBm25Fields = leverOn('doc-expansion') ? BM25F_FIELDS : V3_BM25F_FIELDS;
@@ -415,15 +423,11 @@ export async function rankMapV2(root, graph, task, {
   const couplingList = coupling
     ? couplingHits(fts ?? overlayRows, changes, couplingAnchors, paths, nativePartners, stage1Limit('coupling'))
     : [];
-  const shouldEmbed = (explicitLevers === null
-    ? twoStage || retrieval === 'v3' : leverOn('dense-calibrated')) && embed;
-  const effectiveQueryVector = queryVector ?? (
-    shouldEmbed && graph.embeddings?.length > 0
-      ? await embedTaskQuery(root, task, { embed: true, allowRemote })
-      : null
-  );
+  const effectiveQueryVector = queryVector ?? await queryEmbedding;
   const embeddingHits = effectiveQueryVector && graph.embeddings?.length
-    ? rankByCosine(graph.embeddings, effectiveQueryVector).filter(({ path }) => paths.has(path)).slice(0, stage1Limit('embedding'))
+    ? rankByCosine(graph.embeddings, effectiveQueryVector, {
+      limit: stage1Limit('embedding'), accept: (path) => paths.has(path),
+    })
     : [];
   const ccaeResult = useCcae
     ? (feedbackEnabled && !exactOnly && !exactAnchor && !hasScope && !directLexMatch

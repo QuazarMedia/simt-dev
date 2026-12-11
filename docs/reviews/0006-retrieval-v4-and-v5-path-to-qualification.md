@@ -71,7 +71,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV21 | Gate the dense channel by its own confidence | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs`, `src/index/qpp.mjs`, `src/index/phase-fusion.mjs` | RV15,RV19 | Queued | — |
 | RV22 | Encode each input alone and bind the runtime version | P1 | dense | M | `packages/embed/src/inference.mjs`, `packages/embed/src/identity.mjs` | — | Queued | — |
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
-| RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/store.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Queued | — |
+| RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Queued | — |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Queued | — |
 | RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30 | Queued | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Queued | — |
@@ -642,7 +642,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 **Observed.** These timings are from a synthetic 50k × 384 index.
 
-- **Loading.** [`readEmbeddings`](../../src/index/store.mjs#L741) runs on every graph load where dense is on and costs 250–520 ms of SQL. Its `order by path` alone costs about 165 ms. Decoding plus per-float revalidation adds 135 ms.
+- **Loading.** [`readEmbeddings`](../../src/index/embed-build.mjs#L92) runs on every graph load where dense is on and costs 250–520 ms of SQL. Its `order by path` alone costs about 165 ms. Decoding plus per-float revalidation adds 135 ms.
 - **Scoring.** [`rankByCosine`](../../src/index/vectors.mjs#L50) recomputes both norms per row and sorts all N rows, for 33 ms. A pre-normalised contiguous `Float32Array` with top-80 selection returns the identical top 80 in 11.6 ms.
 - **Cold start.** The query embedding's cold start (89–211 ms) is awaited after the lexical work, not started on entry.
 
@@ -656,7 +656,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 **Accept.** At 50k files, vector load plus scoring takes under 40 ms warm. The top-80 output is identical to the current implementation on the fixture.
 
-**Files.** `src/index/store.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs`.
+**Files.** `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs`.
 
 **Verify.** `node --test test/index-dense-calibrated.test.mjs test/scale-latency-regression.test.mjs`.
 

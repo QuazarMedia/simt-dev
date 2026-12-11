@@ -545,7 +545,7 @@ export function evaluateGamAdoption(examples, model, _calibration = null, {
       const fv = buildFeatureVector(c, pStats, model.precisionPriors, recencyMap);
       const baseScore = Number(c.baseScore ?? c.v3Score ?? 0);
       const res = scoreResLambdaCandidate(baseScore, fv, model, { deltaMax: pStats.deltaMax, eta: 1 });
-      return { path: c.path, baseScore, residualDelta: res.residualDelta };
+      return { path: c.path, baseScore, residualDelta: res.residualDelta, tier1: fv.tier1Anchor === 1 };
     });
     return {
       ex,

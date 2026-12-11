@@ -355,7 +355,7 @@ test('Q04: evaluateGamAdoption rejects harmful GAM residual even when baseScore 
       v3Order: ['src/dist.mjs', 'src/gold.mjs'],
       candidates: [
         { path: 'src/gold.mjs', label: 1, inStage1: true, inV3Pool: true, baseScore: 9.0, channels: { code_lsa: { rank: 5, score: 0 } }, features: {} },
-        { path: 'src/dist.mjs', label: 0, inStage1: true, inV3Pool: true, baseScore: 8.9, channels: { code_lsa: { rank: 1, score: 0.99 } }, features: {} },
+        { path: 'src/dist.mjs', label: 0, inStage1: true, inV3Pool: true, baseScore: 8.9, channels: { code_lsa: { rank: 1, score: 0.99 } }, features: { tier1Anchor: 1 } },
       ],
     });
   }

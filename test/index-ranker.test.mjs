@@ -406,13 +406,13 @@ test('historical precision uses only earlier commits and weights both views once
   }), {});
 });
 
-test('Q04: evaluateGamAdoption rejects phantom lift from stage1Order vs baseScore mismatch when GAM eta > 0 adds no gain over eta = 0', () => {
+test('Q04: evaluateGamAdoption rejects a no-gain GAM because the baseline is the served order, not a second comparison', () => {
   const tables = Object.fromEntries(GAM_FEATURES.map((f) => [f.name, new Array(f.bins).fill(0)]));
   tables.codeLsaScore[7] = 0.05;
   const model = { version: 2, tables, precisionPriors: {} };
   const holdout = [];
   for (let i = 0; i < 90; i += 1) {
-    // baseScore already ranks gold 1st (zeroOrder beats stage1Order), while GAM residual is zero/inert
+    // the tier-1 distractor is served first although gold scores higher; the GAM residual is inert
     holdout.push({
       sha: `mismatch-${i}`,
       fold: 'holdout',
@@ -421,7 +421,7 @@ test('Q04: evaluateGamAdoption rejects phantom lift from stage1Order vs baseScor
       v3Order: ['src/dist.mjs', 'src/gold.mjs', 'src/pad.mjs'],
       candidates: [
         { path: 'src/gold.mjs', label: 1, inStage1: true, inV3Pool: true, baseScore: 9.0, channels: {}, features: {} },
-        { path: 'src/dist.mjs', label: 0, inStage1: true, inV3Pool: true, baseScore: 8.5, channels: {}, features: {} },
+        { path: 'src/dist.mjs', label: 0, inStage1: true, inV3Pool: true, baseScore: 8.5, channels: {}, features: { tier1Anchor: 1 } },
         { path: 'src/pad.mjs', label: 0, inStage1: true, inV3Pool: true, baseScore: 7.0, channels: {}, features: {} },
       ],
     });
@@ -430,6 +430,32 @@ test('Q04: evaluateGamAdoption rejects phantom lift from stage1Order vs baseScor
   assert.equal(res.adopted, 0);
   assert.equal(res.eta, 0);
   assert.equal(res.gainTail, 0.025 / ((SHRINKAGE_ETA.length - 1) * 2));
+});
+
+test('RV09: eta = 0 reproduces stage1Order for tier-1 anchors and the guard compares each endpoint once', () => {
+  const tables = Object.fromEntries(GAM_FEATURES.map((f) => [f.name, new Array(f.bins).fill(0)]));
+  const model = { version: 2, tables, precisionPriors: {} };
+  const holdout = [];
+  for (let i = 0; i < 20; i += 1) {
+    holdout.push({
+      sha: `tier-${i}`,
+      fold: 'holdout',
+      positives: ['src/gold.mjs'],
+      stage1Order: ['src/anchor.mjs', 'src/gold.mjs'],
+      v3Order: ['src/anchor.mjs', 'src/gold.mjs'],
+      candidates: [
+        { path: 'src/gold.mjs', label: 1, inStage1: true, inV3Pool: true, baseScore: 9.0, channels: {}, features: {} },
+        { path: 'src/anchor.mjs', label: 0, inStage1: true, inV3Pool: true, baseScore: 2.0, channels: {}, features: { tier1Anchor: 1 } },
+      ],
+    });
+  }
+  const res = evaluateGamAdoption(holdout, model, null, { eta: 0 });
+  const [entry] = res.etaGridResults;
+  assert.equal(entry.eta, 0);
+  assert.equal(entry.deltaMrrMean, 0);
+  assert.equal(entry.deltaR10Mean, 0);
+  assert.equal(entry.meanGamMrr, res.meanV3Mrr);
+  assert.deepEqual(Object.keys(entry).filter((k) => /zero/i.test(k)), []);
 });
 
 test('RV07 pairedBootstrapLower95 false-adoption rate on pure noise is flat across n, powers of two included', () => {

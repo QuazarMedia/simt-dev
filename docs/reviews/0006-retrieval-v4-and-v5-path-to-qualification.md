@@ -82,6 +82,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV32 | Rule on the classifier kinds that moved v3 | P1 | qualification | S | `docs/dev-decisions/`, `src/brief/kind.mjs` | RV03 | Queued | — |
 | RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Complete | 14a7f8fab8bc4ae2376ede4b85d23e5638df8a8b |
 | RV34 | Build bases incrementally and bound the cache | P1 | qualification | M | `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs` | RV06 | In progress | — |
+| RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs` | RV33 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -865,6 +866,14 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 
 **Verify.** `node --test test/index-training-parity.test.mjs test/index-calibrate.test.mjs test/brief-conformal.test.mjs`.
 
+**Outcome.** RV33 closed three items:
+
+- **Translation candidates.** Training caps them as serving does: the bm25f top 200, plus the 200 documents with the most target-term tokens.
+- **v5 CORD inputs.** A v5 example's CORD rows are rebuilt from its phase-fused lists. The stored baseline score was already v5's served rank. What differed was the pool (120 rows against serving's 200) and the tier-1 flag, which counted tier-2 restarts.
+- **Conformal's fallback.** v4 and v5 rows now carry the tier-1 anchor and bm25f score it reads, so the fallback anchors on tier-1 entities rather than on resolver matches. v3 rows are unchanged.
+
+The first out-of-fold fold keeps the pooled QPP rank, because serving ranks that rank when no calibration is adopted. The causal builds of `history_terms`, the concept map and the query embedding moved to RV35.
+
 ### RV34 — Build bases incrementally and bound the cache
 
 **Observed.** Since RV06, the cache key follows the content of the index inputs. Any change under `src/`, committed or not, therefore rebuilds all 287 bases, which takes about 45 minutes. Each key also keeps about 24 GB, and nothing removes an old key. Comparing a slice with `main` costs two full builds, and a few comparisons fill the disk.
@@ -882,3 +891,25 @@ The [preindex worker](../../scripts/qualify-index.mjs#L74) still deletes `.simt`
 **Files.** `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs`.
 
 **Verify.** `node --test test/qualify-cache-key.test.mjs test/retrieval-ablation.test.mjs`.
+
+### RV35 — Build history terms, the concept map and query embeddings causally
+
+**Observed.** RV33 left three inputs that training cannot see the way serving does:
+
+- **`history_terms`.** `computeHistoryTerms` scans every commit record. Training blanks the field, so every training view ranks without it.
+- **The concept map.** `buildConceptMap` computes PPMI over all commits. Training has no concept-expansion step at all.
+- **The embedding channel.** Its file vectors come from the HEAD index. Its query vector needs the opt-in encoder for every training view.
+
+A causal build of `history_terms` also shifts the bm25f document-frequency and length statistics. `buildStaticTrainingContext` holds those once for all checkpoints.
+
+**Change.**
+
+- Add each commit's term counts incrementally as the checkpoint advances, and keep per-checkpoint bm25f statistics.
+- Rebuild the concept PPMI per checkpoint at the cost class of translation's checkpoints.
+- Encode training queries when an encoder is installed, and otherwise record that the embedding channel is untrained.
+
+**Accept.** The parity test compares `history_terms`, concept expansion and, when an encoder is installed, the embedding channel at six-place equality. A training run's wall time is reported before and after.
+
+**Files.** `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs`.
+
+**Verify.** `node --test test/index-training-parity.test.mjs test/index-training.test.mjs`.

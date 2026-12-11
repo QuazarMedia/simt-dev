@@ -162,21 +162,26 @@ function fuseQppByFamily(lists, { k, gamma, families, secondaryDamp }) {
       if (!byFamily) { byFamily = new Map(); perPath.set(path, byFamily); }
       let slot = byFamily.get(family);
       if (!slot) { slot = { contribs: [], confident: 0 }; byFamily.set(family, slot); }
-      slot.contribs.push(contrib);
+      slot.contribs.push({ id, value: contrib });
       if (phi >= CONFIDENT_PHI) slot.confident = Math.max(slot.confident, phi);
       if (typeof entry === 'object' && typeof entry?.score === 'number') bestScore.set(path, Math.max(bestScore.get(path) ?? 0, entry.score));
     }
   }
+  const contribs = new Map();
   const ranked = [...perPath.entries()].map(([path, byFamily]) => {
     let base = 0;
     let confident = 0;
+    const shares = {};
     for (const family of [...byFamily.keys()].sort()) {
       const slot = byFamily.get(family);
-      slot.contribs.sort((a, b) => b - a);
-      base += slot.contribs[0] + secondaryDamp * slot.contribs.slice(1).reduce((sum, v) => sum + v, 0);
+      slot.contribs.sort((a, b) => b.value - a.value);
+      base += slot.contribs[0].value + secondaryDamp * slot.contribs.slice(1).reduce((sum, c) => sum + c.value, 0);
       confident += slot.confident;
+      slot.contribs.forEach(({ id, value }, i) => { shares[id] = (shares[id] ?? 0) + (i === 0 ? value : secondaryDamp * value); });
     }
-    return { path, rank: Math.round(base * (1 + gamma * confident) * 1e9) / 1e9, score: bestScore.get(path) ?? 0 };
+    const mnz = 1 + gamma * confident;
+    contribs.set(path, Object.fromEntries(Object.entries(shares).map(([id, value]) => [id, round(value * mnz)])));
+    return { path, rank: Math.round(base * mnz * 1e9) / 1e9, score: bestScore.get(path) ?? 0 };
   }).sort((a, b) => (a.rank !== b.rank ? (a.rank < b.rank ? 1 : -1) : cmp(a.path, b.path)));
-  return { ranked, qpp: channelStats };
+  return { ranked, qpp: channelStats, contribs };
 }

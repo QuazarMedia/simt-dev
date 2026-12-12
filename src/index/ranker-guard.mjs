@@ -1,5 +1,6 @@
-import { createRng, mean } from '../measure/stats.mjs';
+import { mean } from '../measure/stats.mjs';
 import { cmp, tierFirst } from '../util/sort.mjs';
+import { ADOPTION_ALPHA, SEVERE_DROP, selectArm } from './adoption-guard.mjs';
 import { groupCommitViews, meanByCommit } from './learning-views.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
 import { openResolvedRead } from './sqlite-read.mjs';
@@ -70,25 +71,6 @@ export function recallAtK(order, positives, k = 10) {
   return hits / posSet.size;
 }
 
-/** Paired bootstrap lower bound (95% CI, default B=2000) over per-task metric deltas. */
-export function pairedBootstrapLower95(deltas, iterations = 2000, lowerTail = 0.025) {
-  const n = deltas.length;
-  if (n === 0) return 0;
-  // A mod-2^32 LCG's low bits cycle, so `state % n` made every resample a permutation when n
-  // was a power of two and the bound collapsed to the sample mean.
-  const rng = createRng(0x51a70007);
-  const means = new Float64Array(iterations);
-  for (let b = 0; b < iterations; b += 1) {
-    let sum = 0;
-    for (let i = 0; i < n; i += 1) {
-      sum += deltas[Math.floor(rng() * n)];
-    }
-    means[b] = sum / n;
-  }
-  means.sort();
-  return round6(means[Math.floor(lowerTail * iterations)]);
-}
-
 function candidateFamilyVector(cand) {
   const vec = { F_lex: 0, F_hist: 0, F_sem: 0, F_graph: 0 };
   for (const [id, hit] of Object.entries(cand?.channels ?? {})) {
@@ -144,10 +126,6 @@ function buildExamplePhaseLists(ex) {
   return lists;
 }
 
-const FAMILY_SEVERE_DROP = -0.25;
-const FAMILY_DROP_BUDGET = 0.015;
-const FAMILY_ENDPOINTS = 2;
-
 /**
  * Rank exactly as serving does: fuse the lists, then tier-1 anchors first (`tierFirst`).
  * The baseline and every candidate pass through here, so a delta compares two served orders.
@@ -184,7 +162,7 @@ function familyDeltas(views, weights) {
     const dm = reciprocalRank(ord, view.ex.positives) - view.baseRR;
     dMrr.push(dm);
     dR10.push(recallAtK(ord, view.ex.positives, 10) - view.baseR10);
-    drops.push(Number(dm <= FAMILY_SEVERE_DROP));
+    drops.push(Number(dm <= SEVERE_DROP));
   }
   return { dMrr, dR10, drops };
 }
@@ -262,58 +240,47 @@ export function tuneFamilyWeights(examples) {
 
   const holdoutViews = prepareFamilyViews(holdout);
   const { dMrr, dR10, drops } = familyDeltas(holdoutViews, selected.weights);
-  const mrrByCommit = meanByCommit(holdoutGroups, dMrr);
-  const r10ByCommit = meanByCommit(holdoutGroups, dR10);
-  const gainTail = 0.025 / FAMILY_ENDPOINTS;
-  const deltaMrrLower95 = pairedBootstrapLower95(mrrByCommit);
-  const deltaR10Lower95 = pairedBootstrapLower95(r10ByCommit);
-  const adjustedMrrLower95 = pairedBootstrapLower95(mrrByCommit, 2000, gainTail);
-  const adjustedR10Lower95 = pairedBootstrapLower95(r10ByCommit, 2000, gainTail);
-  const severeDropRate = round6(mean(meanByCommit(holdoutGroups, drops)));
-  const gainOk = (adjustedMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
-    || (adjustedR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
-  const dropsOk = severeDropRate <= FAMILY_DROP_BUDGET;
-  const adopted = gainOk && dropsOk;
+  // Ten weightings were compared and one is confirmed: at the full level 4% of noise series were
+  // adopted on this 90-commit holdout, so the level is shared between them.
+  const { entries, failedTest, reason } = selectArm([{
+    eta: 1,
+    mrr: meanByCommit(holdoutGroups, dMrr),
+    r10: meanByCommit(holdoutGroups, dR10),
+    severe: meanByCommit(holdoutGroups, drops),
+  }], { alpha: ADOPTION_ALPHA / candidates.length });
+  const [confirmed] = entries;
   const stats = {
     alphaMix: selected.alphaMix,
     selectedWeights: selected.weights,
     innerMeanMrr: selected.innerMeanMrr,
     holdoutCount: holdoutGroups.length,
-    gainTail,
-    deltaMrrMean: round6(mean(mrrByCommit)),
-    deltaMrrLower95,
-    deltaR10Mean: round6(mean(r10ByCommit)),
-    deltaR10Lower95,
-    adjustedMrrLower95,
-    adjustedR10Lower95,
-    severeDropRate,
+    deltaMrrMean: confirmed.deltaMrrMean,
+    deltaMrrLower95: confirmed.deltaMrrLower95,
+    deltaR10Mean: confirmed.deltaR10Mean,
+    deltaR10Lower95: confirmed.deltaR10Lower95,
+    severeDropRate: confirmed.severeDropRate,
+    severeDropUpper95: confirmed.severeDropUpper95,
+    ...(failedTest ? { failedTest } : {}),
   };
-  if (!adopted) {
-    return rejected(dropsOk ? 'no-significant-gain' : 'regression-budget-exceeded', stats);
-  }
+  if (reason !== 'adopted') return rejected(reason, stats);
   return { ...stats, familyWeights: selected.weights, adopted: 1, reason: 'adopted' };
 }
 
 /**
- * Guarded tiered shrinkage adoption check on held-out fold (`eta in {0, 0.25, 0.5, 0.75, 1.0}`).
+ * Guarded tiered shrinkage adoption over `eta in {0.125, 0.25, 0.5, 0.75, 1.0}`: the commits
+ * judged are the pooled rolling-origin folds and the holdout, every arm tested at a level shared
+ * between them (`selectArm`). `holdoutCommits` is how many of them are the holdout.
  */
-export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = SHRINKAGE_ETA } = {}) {
-  const groups = groupCommitViews(holdout);
+export function evaluateShrinkageGrid(evaluated, prepped, { eta = null, etaGrid = SHRINKAGE_ETA, holdoutCommits = null } = {}) {
+  const groups = groupCommitViews(evaluated);
   const n = groups.length;
   const clustered = (values) => meanByCommit(groups, values);
   const average = (values) => round6(values.reduce((a, b) => a + b, 0) / n);
   const meanV3Mrr = average(clustered(prepped.map((row) => row.baseRR)));
-  const etas = eta !== null
-    ? [eta]
-    : [...etaGrid].filter((e) => e > 0).sort((a, b) => b - a);
+  const etas = eta !== null ? [eta] : [...etaGrid].filter((e) => e > 0);
 
-  // Two endpoints (MRR and Recall@10) across `etas.length` shrinkage tiers.
-  const gainTail = 0.025 / Math.max(1, etas.length * 2);
-  const etaGridResults = [];
-  let selected = null;
-  let bestDiagnostic = null;
-
-  for (const e of etas) {
+  const gamMrr = new Map();
+  const arms = etas.map((e) => {
     const dMrr = [];
     const dMrrV3 = [];
     const dR10 = [];
@@ -325,67 +292,39 @@ export function evaluateShrinkageGrid(holdout, prepped, { eta = null, etaGrid = 
         .sort(tierFirst((c) => c.tier1))
         .map((r) => r.path);
       const gamRR = reciprocalRank(ord, item.ex.positives);
-      const gamR10 = recallAtK(ord, item.ex.positives, 10);
       const dm = gamRR - item.baseRR;
       dMrr.push(dm);
       dMrrV3.push(gamRR - item.v3RR);
-      dR10.push(gamR10 - item.baseR10);
+      dR10.push(recallAtK(ord, item.ex.positives, 10) - item.baseR10);
       gamRanks.push(gamRR);
-      drops.push(Number(dm <= -0.25));
+      drops.push(Number(dm <= SEVERE_DROP));
     }
-    const mrrByCommit = clustered(dMrr);
-    const r10ByCommit = clustered(dR10);
-    const deltaMrrMean = average(mrrByCommit);
-    const deltaR10Mean = average(r10ByCommit);
-    const deltaMrrLower95 = pairedBootstrapLower95(mrrByCommit, 2000);
-    const deltaMrrVsV3Lower95 = pairedBootstrapLower95(clustered(dMrrV3), 2000);
-    const deltaR10Lower95 = pairedBootstrapLower95(r10ByCommit, 2000);
-    const adjustedMrrLower95 = pairedBootstrapLower95(mrrByCommit, 2000, gainTail);
-    const adjustedR10Lower95 = pairedBootstrapLower95(r10ByCommit, 2000, gainTail);
-    const severeDropRate = average(clustered(drops));
-    const dropsOk = severeDropRate <= 0.015;
-    const gainOk = (adjustedMrrLower95 > 0 && deltaR10Lower95 >= -0.005)
-      || (adjustedR10Lower95 > 0 && deltaMrrLower95 >= -0.005);
-    const v3Ok = deltaMrrVsV3Lower95 >= -0.005;
-    const passed = dropsOk && gainOk && v3Ok;
+    gamMrr.set(e, average(clustered(gamRanks)));
+    return { eta: e, mrr: clustered(dMrr), r10: clustered(dR10), severe: clustered(drops), vsV3: clustered(dMrrV3) };
+  });
 
-    const entry = {
-      eta: e,
-      passed,
-      meanGamMrr: average(clustered(gamRanks)),
-      deltaMrrMean,
-      deltaMrrLower95,
-      deltaMrrVsV3Lower95,
-      adjustedMrrLower95,
-      adjustedR10Lower95,
-      deltaR10Mean,
-      deltaR10Lower95,
-      severeDropRate,
-    };
-    etaGridResults.push(entry);
-    if (passed && !selected) selected = entry;
-    if (!bestDiagnostic || deltaMrrLower95 > bestDiagnostic.deltaMrrLower95) bestDiagnostic = entry;
-  }
-
+  const { selected, entries, failedTest, reason } = selectArm(arms);
+  const etaGridResults = entries.map((entry) => ({ ...entry, passed: entry === selected, meanGamMrr: gamMrr.get(entry.eta) }));
+  const bestDiagnostic = entries.reduce((best, entry) => (!best || entry.deltaMrrLower95 > best.deltaMrrLower95 ? entry : best), null);
   const ref = selected ?? bestDiagnostic;
   return {
     adopted: selected ? 1 : 0,
     eta: selected ? selected.eta : 0,
-    holdoutCount: n,
-    holdoutViews: holdout.length,
-    gainTail,
+    holdoutCount: holdoutCommits ?? n,
+    holdoutViews: evaluated.length,
+    evaluatedCommits: n,
     meanV3Mrr,
-    meanGamMrr: selected ? selected.meanGamMrr : meanV3Mrr,
+    meanGamMrr: selected ? gamMrr.get(selected.eta) : meanV3Mrr,
     deltaMrrMean: selected ? selected.deltaMrrMean : 0,
     deltaMrrLower95: ref?.deltaMrrLower95 ?? 0,
     deltaR10Mean: selected ? selected.deltaR10Mean : 0,
     deltaR10Lower95: ref?.deltaR10Lower95 ?? 0,
     regressionRate: ref?.severeDropRate ?? 0,
     severeDropRate: ref?.severeDropRate ?? 0,
+    severeDropUpper95: ref?.severeDropUpper95 ?? 0,
+    ...(failedTest ? { failedTest } : {}),
     etaGridResults,
-    reason: selected
-      ? 'adopted'
-      : ((ref?.severeDropRate ?? 0) > 0.015 ? 'regression-budget-exceeded' : 'no-significant-gain'),
+    reason,
   };
 }
 

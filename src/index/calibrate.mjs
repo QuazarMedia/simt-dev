@@ -5,12 +5,12 @@ import {
   recalibrateRecentBlock, round4, round6, sigmoid,
 } from './cord-calibrate.mjs';
 import {
-  commitViewWeights, groupCommitViews, meanByCommit, reachabilitySummary, restrictToReachable, temporalViews,
+  commitViewWeights, groupCommitViews, reachabilitySummary, restrictToReachable, temporalViews,
 } from './learning-views.mjs';
 import { readSqliteRows } from './persist.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
 import { computeQppMetrics, fuseQppChannels } from './qpp.mjs';
-import { pairedBootstrapLower95, recallAtK, reciprocalRank } from './ranker-guard.mjs';
+import { commitFolds } from './adoption-guard.mjs';
 
 export {
   cordScaleProbabilities, extractTop1Features, fitPlattMarginLogistic,
@@ -43,7 +43,7 @@ export const V4_CALIBRATED_CHANNELS = Object.freeze([
 
 const CORR_SECONDARY_DAMP = 0.5;
 const MARGIN_GAMMA = 0.05;
-const V4_DEFAULT_WEIGHTS = Object.freeze({
+export const V4_DEFAULT_WEIGHTS = Object.freeze({
   entity: 3,
   bm25f: 2.35,
   ccae: 0.70,
@@ -58,7 +58,7 @@ const V4_DEFAULT_WEIGHTS = Object.freeze({
   coupling: 0.15,
   embedding: 1.5,
 });
-const V4_DEFAULT_MAX_PHI = Object.freeze({
+export const V4_DEFAULT_MAX_PHI = Object.freeze({
   pagerank: 1.0,
   directional: 1.0,
   commit_walk: 1.25,
@@ -421,16 +421,13 @@ export function scoreExampleCandidates(ex, pav = null) {
  * with recency weighting (`w_i = 2^(-age_i / 120)`), post-OOF recent-block recalibration,
  * and CORD prediction preservation (`TPCR === 0`).
  */
-export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS } = {}) {
+export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS, rolling = null } = {}) {
   const groups = temporalViews(examples);
   const holdoutGroups = groups.filter((group) => group.some((ex) => ex.fold === 'holdout'));
   const trainGroups = groups.filter((group) => !group.some((ex) => ex.fold === 'holdout'));
   const holdout = holdoutGroups.flat();
   const fitSet = trainGroups.flat();
-  const foldIdx = trainGroups.map((group, i) => {
-    const declared = group.find((ex) => ex.oofFold != null)?.oofFold;
-    return declared ?? Math.floor(i * 5 / trainGroups.length);
-  });
+  const foldIdx = commitFolds(trainGroups);
   const hasBaseScores = trainGroups.length > 0 && trainGroups.every(
     (group) => group.every((ex) => (ex.candidates ?? []).some((c) => Number.isFinite(c.baseScore ?? c.v3Score))),
   );
@@ -439,6 +436,14 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
     const earlier = trainGroups.filter((_, i) => foldIdx[i] < f);
     if (!earlier.length && !hasBaseScores) continue;
     const foldPav = earlier.length ? fitTemporalPav(earlier, channels) : null;
+    // The out-of-fold fits are also the rolling-origin fits the adoption guard judges: each is
+    // paired with the commits it never saw.
+    if (foldPav) {
+      rolling?.push({
+        calibration: { ...foldPav, channels: foldPav.activeChannels },
+        examples: trainGroups.filter((_, i) => foldIdx[i] === f).flat(),
+      });
+    }
     for (const [i, group] of trainGroups.entries()) {
       if (foldIdx[i] !== f) continue;
       const age = trainGroups.length - 1 - i;
@@ -756,114 +761,6 @@ function cordInputRows(scored) {
     tier1Anchor: s.tier1Anchor,
     bm25fScore: s.bm25fScore,
   }));
-}
-
-function listsFromExample(ex, allowedChannels) {
-  // A v5 example keeps the lists serving fuses under `lists`; v4 keeps them under `v4Lists`.
-  if (Array.isArray(ex.v4Lists) && ex.v4Lists.length) return ex.v4Lists;
-  if (Array.isArray(ex.lists) && ex.lists.length) return ex.lists;
-  const present = new Set();
-  for (const c of ex.candidates ?? []) {
-    for (const id of Object.keys(c.channels ?? {})) {
-      if (!allowedChannels || allowedChannels.has(id)) present.add(id);
-    }
-  }
-  const lists = [];
-  for (const id of [...present].sort(cmp)) {
-    const items = (ex.candidates ?? [])
-      .filter((c) => c.channels?.[id])
-      .sort((a, b) => (a.channels[id].rank ?? 999999) - (b.channels[id].rank ?? 999999) || cmp(a.path, b.path))
-      .map((c) => ({
-        path: c.path,
-        score: Number.isFinite(c.channels[id].score) ? c.channels[id].score : (1 / Math.max(1, c.channels[id].rank ?? 1)),
-      }));
-    if (!items.length) continue;
-    lists.push({
-      id,
-      weight: V4_DEFAULT_WEIGHTS[id] ?? 1,
-      ...(V4_DEFAULT_MAX_PHI[id] !== undefined ? { maxPhi: V4_DEFAULT_MAX_PHI[id] } : {}),
-      items,
-    });
-  }
-  return lists;
-}
-
-/**
- * Independent held-out adoption guard for `calibrated-fusion` vs `fuseQppChannels`
- * on the same `v4` channels (`severeDropRate <= 0.015`, `deltaMrrLower95 >= -0.002`, `deltaR10Lower95 >= 0`).
- */
-export function evaluateCalibrationAdoption(examples, calibration, { channels = null } = {}) {
-  const holdout = (examples ?? []).filter((ex) => ex.fold === 'holdout');
-  const groups = groupCommitViews(holdout);
-  if (groups.length < 5 || !calibration?.curves) {
-    return {
-      adopted: 0,
-      holdoutCount: groups.length,
-      holdoutViews: holdout.length,
-      severeDropRate: 0,
-      deltaMrrMean: 0,
-      deltaMrrLower95: 0,
-      deltaR10Mean: 0,
-      deltaR10Lower95: 0,
-      reason: 'insufficient-holdout',
-    };
-  }
-
-  const allowedSet = Array.isArray(channels) && channels.length
-    ? new Set(channels)
-    : new Set(V4_CALIBRATED_CHANNELS);
-  const dMrr = [];
-  const dR10 = [];
-  const drops = [];
-
-  for (const ex of holdout) {
-    const positives = ex.positives?.length
-      ? ex.positives
-      : (ex.candidates ?? []).filter((c) => c.label).map((c) => c.path);
-    const lists = listsFromExample(ex, allowedSet);
-    if (!lists.length) {
-      dMrr.push(0);
-      dR10.push(0);
-      drops.push(0);
-      continue;
-    }
-    // An adopted calibration pools the history families on every query. The order it is judged
-    // against is what serving ranks without it, which pools only behind a confident leader; an
-    // example that does not record that decision is compared pooled.
-    const qppOrder = fuseQppChannels(lists, ex.v4PoolsHistory === false ? {} : { families: CHANNEL_FAMILIES })
-      .ranked.map((r) => r.path);
-    const calOrder = fuseCalibratedChannels(lists, calibration, { adopted: true, families: CHANNEL_FAMILIES }).ranked.map((r) => r.path);
-    const dm = reciprocalRank(calOrder, positives) - reciprocalRank(qppOrder, positives);
-    const dr = recallAtK(calOrder, positives, 10) - recallAtK(qppOrder, positives, 10);
-    dMrr.push(dm);
-    dR10.push(dr);
-    drops.push(Number(dm <= -0.25));
-  }
-
-  const n = groups.length;
-  const mrrByCommit = meanByCommit(groups, dMrr);
-  const recallByCommit = meanByCommit(groups, dR10);
-  const average = (values) => round6(values.reduce((a, b) => a + b, 0) / n);
-  const severeDropRate = average(meanByCommit(groups, drops));
-  const deltaMrrMean = average(mrrByCommit);
-  const deltaMrrLower95 = pairedBootstrapLower95(mrrByCommit);
-  const deltaR10Mean = average(recallByCommit);
-  const deltaR10Lower95 = pairedBootstrapLower95(recallByCommit);
-  const passed = severeDropRate <= 0.015 && deltaMrrLower95 >= -0.002 && deltaR10Lower95 >= 0;
-
-  return {
-    adopted: passed ? 1 : 0,
-    holdoutCount: n,
-    holdoutViews: holdout.length,
-    severeDropRate,
-    deltaMrrMean,
-    deltaMrrLower95,
-    deltaR10Mean,
-    deltaR10Lower95,
-    reason: passed
-      ? 'adopted'
-      : (severeDropRate > 0.015 ? 'regression-budget-exceeded' : 'holdout-guard-failed'),
-  };
 }
 
 export function formatChannelNatsExplain(contribution) {

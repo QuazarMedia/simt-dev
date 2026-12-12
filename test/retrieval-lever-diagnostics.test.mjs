@@ -22,7 +22,8 @@ import { assembleBrief } from '../src/brief/assemble.mjs';
 import { readConformalState } from '../src/brief/conformal.mjs';
 import { MAX_EXACT_ITEMS } from '../src/brief/exact-pack.mjs';
 import { packSubmodular } from '../src/brief/submodular.mjs';
-import { evaluateCalibrationAdoption, fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
+import { evaluateCalibrationAdoption } from '../src/index/calibration-adoption.mjs';
+import { fitChannelCalibration, fuseCalibratedChannels } from '../src/index/calibrate.mjs';
 import { runCcaeExpansionSync } from '../src/index/ccae.mjs';
 import { completeChangeSet } from '../src/index/change-grammar.mjs';
 import { buildCodeLsa, queryCodeLsa } from '../src/index/code-lsa.mjs';
@@ -311,8 +312,10 @@ test('LF08(fix): calibrated-fusion preserves .score, continuous margins, damps d
   ], cal, { adopted: true });
   assert.equal(fused.ranked[0].score, 10);
   assert.equal(fused.ranked[1].score, 2);
+  // The order is unchanged, so the guard measures no gain and does not adopt (RV10: superiority, not non-inferiority).
   const adopt = evaluateCalibrationAdoption(examples, cal, { channels: ['bm25f'] });
-  assert.equal(adopt.adopted, 1);
+  assert.equal(adopt.deltaMrrMean, 0);
+  assert.equal(adopt.adopted, 0);
 });
 
 test('LF09(fix): phase-fusion restores bm25f maxPhi=2.0 and gates rank-15/19 consensus out of top-10', () => {

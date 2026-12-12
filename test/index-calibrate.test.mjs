@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
+import { evaluateCalibrationAdoption } from '../src/index/calibration-adoption.mjs';
 import { CHANNEL_FAMILIES, extractTop1Features } from '../src/index/cord-calibrate.mjs';
 import {
   ABSENT_RANK_BIN,
@@ -11,7 +12,6 @@ import {
   CALIBRATION_STATE_KEY,
   RANKER_ADOPTION_KEY,
   cordScaleProbabilities,
-  evaluateCalibrationAdoption,
   expectedCalibrationError,
   fitChannelCalibration,
   fitMonotoneNonIncreasingPav,
@@ -317,7 +317,7 @@ test('RV31: the calibration guard judges the pooled lists serving fuses, whichev
   // both pool; unpooled, the history channels push `y` above `pos` and the guard saw a drop.
   const pooled = evaluateCalibrationAdoption(holdout(['pos'], 'v4Lists'), model);
   assert.equal(pooled.deltaMrrMean, 0);
-  assert.equal(pooled.adopted, 1);
+  assert.equal(pooled.severeDropRate, 0);
 
   // A v5 example carries the served lists under `lists`; ignoring them judged an empty example.
   const v5 = evaluateCalibrationAdoption(holdout(['y'], 'lists'), model);

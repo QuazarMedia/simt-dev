@@ -257,7 +257,11 @@ test('X09 shrinkage guard selects eta = 0.5 when eta = 1.0 exceeds 1.5% severe d
   assert.deepEqual(SHRINKAGE_ETA, [0.0, 0.125, 0.25, 0.5, 0.75, 1.0]);
   // Construct a synthetic fitted model that rewards codeLsaScore bin 7 by +0.9 and leaves others at 0
   const tables = Object.fromEntries(GAM_FEATURES.map((f) => [f.name, new Array(f.bins).fill(0)]));
+  // One function may spend a quarter of the bound (dev:ADR-309), so four agree on the lift.
   tables.codeLsaScore[7] = 0.9;
+  tables.keyConceptCoverage[7] = 0.9;
+  tables.grammarConf[7] = 0.9;
+  tables.kindPrior[5] = 0.9;
   const model = { version: 2, tables, precisionPriors: {} };
 
   const holdout = [];
@@ -272,7 +276,7 @@ test('X09 shrinkage guard selects eta = 0.5 when eta = 1.0 exceeds 1.5% severe d
         inStage1: true,
         baseScore: goldScore,
         channels: { code_lsa: { rank: isDropCase ? 5 : 1, score: isDropCase ? 0.0 : 0.99 } },
-        features: {},
+        features: isDropCase ? {} : { keyConceptCoverage: 0.99, grammarConf: 0.99, kindPrior: 1.5 },
       },
       {
         path: 'src/dist.mjs',
@@ -280,7 +284,7 @@ test('X09 shrinkage guard selects eta = 0.5 when eta = 1.0 exceeds 1.5% severe d
         inStage1: true,
         baseScore: distScore,
         channels: { code_lsa: { rank: isDropCase ? 1 : 5, score: isDropCase ? 0.99 : 0.0 } },
-        features: {},
+        features: isDropCase ? { keyConceptCoverage: 0.99, grammarConf: 0.99, kindPrior: 1.5 } : {},
       },
       { path: 'src/pad1.mjs', label: 0, inStage1: true, baseScore: 7.0, channels: {}, features: {} },
     ];

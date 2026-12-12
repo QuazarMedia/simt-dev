@@ -73,7 +73,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
 | RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Complete | 4a299f0e5db16348050953cc4fb3138679074ddd |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Queued | — |
-| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40 | Queued | — |
+| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40,RV41 | Queued | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Complete | ab7f49038e6dc4757ccfea500163be5e24bc0f28 |
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
@@ -87,7 +87,8 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV37 | Rank dense and sparse runs on the same working tree | P0 | qualification | S | `scripts/qualify-dense.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs` | — | Complete | fe5508b1131b67495ed1ab0285017ca4e116f072 |
 | RV38 | Keep shard workers from pruning the cache | P1 | qualification | S | `scripts/qualify-retrieval.mjs` | RV34 | Complete | d70be968da2b0a14f808571cc137067d1c563df0 |
 | RV39 | Diagnose the native-runtime failures under load | P2 | qualification | S | `test/finetune-loop.test.mjs`, `packages/embed/src/inference.mjs`, `src/index/embed-builtin.mjs` | — | Blocked | blocked: needs a recurrence: 103 attempts did not reproduce it; read the raw gate log when it fails |
-| RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV10 | Complete | 59374f51f90274cc9cdfe6738d90cdb3b29423fd |
+| RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training.mjs` | RV10 | Complete | 51f9e54a3bba50d0b1a83d135cc593a9513dfcaf |
+| RV41 | Adopt learned state only for a gain worth serving | P1 | learning | M | `src/index/adoption-guard.mjs` | RV40 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -1190,6 +1191,43 @@ Measure on the composite tasks and the real panel, not on the guard alone.
 - On a cold rebuild of the internal panel, v5 composite non-inferiority passes again. Real-base ranking is no worse than RV10's (net −0.21 over 17 moved tasks).
 - The guard's own adoption does not fall by more than the change explains.
 
-**Files.** `src/index/ranker.mjs`, `src/index/training-channels.mjs`.
+**Files.** `src/index/ranker.mjs`, `src/index/training.mjs`.
 
 **Verify.** `node --test test/index-ranker.test.mjs test/index-res-lambda-gam.test.mjs test/adoption-guard.test.mjs`, then a cold rebuild of the internal panel with `scripts/qualify-retrieval.mjs`.
+
+**Outcome.** dev:ADR-309 narrows dev:ADR-287 ruling 1: one shape function may contribute at most a quarter of a pool's residual bound, `0.25 · Δ_max`, in fitting and in serving. `LEARNING_VERSION` rises to 3, so every stored ranker refits under the bound.
+
+The cause was in the fit, not in a train and serve skew. Boosting scores candidates through the clamped residual. On the fixture, 99.6% of training candidates were past `Δ_max` by round 20, so a function that separates the training positives runs to the ±4 table limit. "No commit-walk evidence" is such a function there: 0.8% of bin-0 candidates are gold, against 4.4% above it. Training and serving compute the feature the same way. The bound leaves the saturation in place and makes it harmless: at least four functions must agree to spend the whole residual.
+
+The share was chosen on the four composite tasks, after they had been seen. At 0.5 all four still fail. At 0.125 the v5 ranker is no longer adopted on the fixture. On the fixture at 0.25, all 30 composite tasks keep full coverage. The ranker is still adopted there, with v5 ΔMRR 0.055 (was 0.064) and v4 0.207 (was 0.167).
+
+On a cold rebuild of the internal panel:
+
+| | Before RV10 | RV10 | RV40 |
+| --- | --- | --- | --- |
+| v5 gates | 19/19 | 17/19 | 19/19 |
+| v5 severe-loss commits | 13 (2.76%) | 17 (3.61%) | 14 (2.97%) |
+| v4 gates | 16/19 | 16/19 | 16/19 |
+| v5 ranker adopted, of 288 | 5 | 73 | 78 |
+| v4 ranker adopted, of 288 | 0 | 22 | 29 |
+
+The Accept bar on real bases is missed:
+
+- **v5:** against RV10, 12 real tasks move, 6 up and 6 down, for a net −0.35 reciprocal rank. One of them, `masked-7bfda030…`, crosses the severe line against v3 on a 0.083 drop.
+- **v4:** 6 real tasks move, for a net −0.17.
+
+Every moved task is a single swap at ranks 2 to 10. Each sits on a base whose adopted ranker has an MRR lower bound between 0.00006 and 0.003. At 258 commits the guard calls a gain that small significant, so a refit reshuffles which panel tasks it touches. The user chose to land RV40 and to stop adopting negligible gains in RV41.
+
+### RV41 — Adopt learned state only for a gain worth serving
+
+**Observed.** RV40's panel rebuild moved 12 real v5 tasks and 6 real v4 tasks, about as many down as up. Every one sits on a base whose adopted ranker has an MRR lower bound between 0.00006 and 0.003. dev:ADR-308 adopts on `lower95(ΔMRR) > 0`. At 258 pooled commits that admits gains far too small to be worth serving, and their effect on any one query is a coin flip. v5 adopts the ranker on 78 of 288 bases and v4 on 29.
+
+**Change.** Require the gain's lower bound to clear a minimum practical effect δ, not zero, for every learned state the shared guard decides. Choose δ by simulation against dev:ADR-308's figures. The aim is to give up little power at ΔMRR 0.04 and to stop adopting gains the panel cannot tell from noise. File a dev decision that narrows dev:ADR-308 ruling 2.
+
+**Accept.**
+- At ΔMRR 0.04, power is at least 80% for one arm. Noise adoption stays at or below dev:ADR-308's figures.
+- On a cold rebuild of the internal panel, no adopted state has an MRR lower bound below δ. Real tasks moved by learned state are net non-negative against the pre-RV10 run. v5 keeps 19/19 gates.
+
+**Files.** `src/index/adoption-guard.mjs`.
+
+**Verify.** `node --test test/adoption-guard.test.mjs test/adoption-power.test.mjs test/index-ranker.test.mjs test/index-res-lambda-gam.test.mjs test/index-calibrate.test.mjs`, then a cold rebuild of the internal panel with `scripts/qualify-retrieval.mjs`.

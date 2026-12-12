@@ -57,7 +57,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV07 | Draw every adoption bootstrap from the shared generator | P0 | learning | S | `src/index/ranker-guard.mjs`, `src/measure/stats.mjs` | — | Complete | 79c053981709b1e42632006f3b77b06d5563d254 |
 | RV08 | Fit learned curves and the ranker only on reachable candidates | P0 | learning | M | `src/index/ranker.mjs`, `src/index/calibrate.mjs`, `src/index/training.mjs` | — | Complete | 2642a444b344d6e85ba2c48b9ca5269cf093f1c4 |
 | RV09 | Judge adoption on the order that is served | P0 | learning | M | `src/index/ranker-guard.mjs`, `src/index/ranker.mjs` | RV08 | Complete | a38adeaa2abfcd4d6bd59e55c9ab297c274859e3 |
-| RV10 | Give the adoption guards the power to accept real gains | P1 | learning | L | `src/index/ranker-guard.mjs`, `src/index/calibrate.mjs` | RV04,RV07,RV09 | Queued | — |
+| RV10 | Give the adoption guards the power to accept real gains | P1 | learning | L | `src/index/ranker-guard.mjs`, `src/index/calibrate.mjs` | RV04,RV07,RV09 | Complete | 352133ed5a767a306b2f069ec61a09a5de1585e1 |
 | RV11 | Select family weights on data the guard has not seen | P1 | learning | M | `src/index/ranker-guard.mjs` | RV09 | Complete | 35b7578712e4ff19d51cc56549ca5fd7d4b52451 |
 | RV12 | Remove train and serve skew from features, lists and pools | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV08 | Complete | aa75cb40cce02b24caed798e427f67ea5d4276b2 |
 | RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/index/cord-calibrate.mjs`, `src/brief/conformal.mjs` | RV07,RV10,RV15 | Queued | — |

@@ -18,7 +18,7 @@ import {
   computeDeltaMax,
   evaluateGamAdoption,
   fitAndPersistLearning,
-  fitMonotoneGam,
+  fitModeLearning,
   poolStatsForCandidates,
   readRankerState,
 } from '../src/index/ranker.mjs';
@@ -26,51 +26,8 @@ import { RANKER_V5_ADOPTION_KEY } from '../src/index/calibrate.mjs';
 import { readRankerSupportBatch } from '../src/index/ranker-guard.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { buildTrainingSet, readLearningState, writeLearningState } from '../src/index/training.mjs';
+import { makeHeadroomNoise } from './adoption-sim.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
-
-function makeShuffledNoisePool(seed, count = 80) {
-  let rng = seed >>> 0;
-  const rand = () => {
-    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
-    return rng / 0xffffffff;
-  };
-  const examples = [];
-  for (let i = 0; i < count; i += 1) {
-    const fold = i < Math.floor(count * 0.7) ? 'train' : 'holdout';
-    const goldIdx = Math.floor(rand() * 8);
-    const order = [`src/mod-${goldIdx}.mjs`];
-    for (let c = 0; c < 8; c += 1) {
-      if (c !== goldIdx) order.push(`src/mod-${c}.mjs`);
-    }
-    const candidates = Array.from({ length: 8 }, (_, c) => ({
-      path: `src/mod-${c}.mjs`,
-      label: c === goldIdx ? 1 : 0,
-      inStage1: true,
-      inV3Pool: true,
-      baseScore: c === goldIdx ? 5 : 1 + rand() * 0.5,
-      channels: {
-        bm25f: { rank: Math.floor(rand() * 8) + 1, score: rand() * 5 },
-        commit_walk: { rank: Math.floor(rand() * 8) + 1, score: rand() * 3 },
-      },
-      features: {
-        kindPrior: rand() * 1.5,
-        grammarConf: rand(),
-        recency: rand(),
-        commitCount: Math.floor(rand() * 50),
-        keyConceptCoverage: rand(),
-      },
-    }));
-    examples.push({
-      sha: `noise-${seed}-${i}`,
-      fold,
-      positives: [`src/mod-${goldIdx}.mjs`],
-      stage1Order: order,
-      v3Order: order,
-      candidates,
-    });
-  }
-  return examples;
-}
 
 test('LF11 serve-time GAM features match training.mjs within 1e-6 across all 12 features including recency, weighted keyConceptCoverage, and ADR kindPrior', async () => {
   const root = await tempDir('lf11-feature-parity-');
@@ -323,25 +280,24 @@ test('LF11 computeDeltaMax scales inversely with top1Margin across v5 non-negati
   assert.ok(signedTie > signedRunaway);
 });
 
-test('LF11 0/20 noise adoption across 20 deterministic shuffled seeds on both v4 and v5 pools', () => {
-  let v4Adopted = 0;
-  let v5Adopted = 0;
-  for (let s = 1; s <= 20; s += 1) {
-    const v4Examples = makeShuffledNoisePool(1000 + s, 60);
-    const v4Model = fitMonotoneGam(v4Examples);
-    const v4Res = evaluateGamAdoption(v4Examples, v4Model);
-    if (v4Res.adopted === 1) v4Adopted += 1;
-
-    const v5Examples = makeShuffledNoisePool(2000 + s, 60).map((ex) => ({
-      ...ex,
-      candidates: ex.candidates.map((c) => ({ ...c, familyConsensusCount: 2 })),
-    }));
-    const v5Model = fitMonotoneGam(v5Examples);
-    const v5Res = evaluateGamAdoption(v5Examples, v5Model);
-    if (v5Res.adopted === 1) v5Adopted += 1;
+test('RV10 noise with headroom is adopted at or below the guard nominal rate by every learned state, in both modes', () => {
+  const series = 40;
+  const adopted = { calibration: 0, ranker: 0, familyWeights: 0 };
+  for (const mode of ['v4', 'v5']) {
+    for (let s = 1; s <= series; s += 1) {
+      const learned = fitModeLearning(makeHeadroomNoise((mode === 'v4' ? 1000 : 2000) + s), { mode });
+      adopted.calibration += learned.calAdoption.adopted;
+      adopted.ranker += learned.summary.adopted;
+      adopted.familyWeights += learned.familyTune.adopted;
+    }
   }
-  assert.equal(v4Adopted, 0, `expected 0/20 v4 noise adoptions, got ${v4Adopted}`);
-  assert.equal(v5Adopted, 0, `expected 0/20 v5 noise adoptions, got ${v5Adopted}`);
+  // Calibration and the ranker are judged on pooled rolling-origin folds and the holdout. Family weights
+  // are confirmed on the holdout alone, 90 commits, at a level shared across the ten weightings compared.
+  const nominal = { calibration: 0.025, ranker: 0.025, familyWeights: 0.025 };
+  for (const [state, count] of Object.entries(adopted)) {
+    const judged = state === 'familyWeights' ? series : 2 * series;
+    assert.ok(count / judged <= nominal[state], `${state}: ${count}/${judged} noise series adopted`);
+  }
 });
 
 test('Q04: evaluateGamAdoption rejects harmful GAM residual even when baseScore alone outperforms stage1Order', () => {

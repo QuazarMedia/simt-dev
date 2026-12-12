@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 
-import { RANKER_ADOPTION_KEY, RANKER_V5_ADOPTION_KEY, fitChannelCalibration } from '../src/index/calibrate.mjs';
+import { RANKER_ADOPTION_KEY, RANKER_V5_ADOPTION_KEY } from '../src/index/calibrate.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
@@ -21,19 +21,22 @@ import {
   computeHistoricalPrecisionPriors,
   evaluateGamAdoption,
   fitAndPersistLearning,
+  fitModeLearning,
   fitMonotoneGam,
   readRankerState,
   scoreGamCandidate,
   scoreResLambdaCandidate,
   tuneFamilyWeights,
 } from '../src/index/ranker.mjs';
+import { bootstrapMeans, lowerBound } from '../src/index/adoption-guard.mjs';
 import { fusePhaseChannels } from '../src/index/phase-fusion.mjs';
 import {
-  FAMILY_WEIGHTS_V5_KEY, FILE_RECENCY_KEY, pairedBootstrapLower95, readRankerSupportBatch,
+  FAMILY_WEIGHTS_V5_KEY, FILE_RECENCY_KEY, readRankerSupportBatch,
 } from '../src/index/ranker-guard.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { LEARNING_STATE_DDL, writeLearningState } from '../src/index/training.mjs';
 import { createRng } from '../src/measure/stats.mjs';
+import { makeHeadroomNoise } from './adoption-sim.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
 
 function makeStructuredExamples(count) {
@@ -79,52 +82,6 @@ function makeStructuredExamples(count) {
       positives: ['src/mod-2.mjs'],
       stage1Order: ['src/magnet.mjs', 'src/mod-1.mjs', 'src/mod-2.mjs', 'src/mod-3.mjs'],
       v3Order: ['src/magnet.mjs', 'src/mod-1.mjs', 'src/mod-2.mjs', 'src/mod-3.mjs'],
-      candidates,
-    });
-  }
-  return examples;
-}
-
-function makeShuffledNoiseExamples(count) {
-  let rng = 0x1234567;
-  const rand = () => {
-    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
-    return rng / 0xffffffff;
-  };
-  const examples = [];
-  for (let i = 0; i < count; i += 1) {
-    const fold = i < Math.floor(count * 0.7) ? 'train' : 'holdout';
-    const goldIdx = Math.floor(rand() * 8);
-    // In v3Order, gold is at rank 1 on holdout, while features are uncorrelated noise
-    const v3Order = [`src/mod-${goldIdx}.mjs`];
-    for (let c = 0; c < 8; c += 1) {
-      if (c !== goldIdx) v3Order.push(`src/mod-${c}.mjs`);
-    }
-    const candidates = Array.from({ length: 8 }, (_, c) => ({
-      path: `src/mod-${c}.mjs`,
-      label: c === goldIdx ? 1 : 0,
-      inStage1: true,
-      inV3Pool: true,
-      v3Rank: c === goldIdx ? 1 : c + 2,
-      baseScore: c === goldIdx ? 5 : 1,
-      v3Score: c === goldIdx ? 5 : 1,
-      channels: {
-        bm25f: { rank: Math.floor(rand() * 8) + 1, score: rand() },
-      },
-      features: {
-        kindPrior: rand(),
-        grammarConf: rand(),
-        recency: rand(),
-        commitCount: Math.floor(rand() * 50),
-        keyConceptCoverage: rand(),
-      },
-    }));
-    examples.push({
-      sha: `noise-${i}`,
-      fold,
-      positives: [`src/mod-${goldIdx}.mjs`],
-      stage1Order: v3Order,
-      v3Order,
       candidates,
     });
   }
@@ -214,11 +171,13 @@ test('fitMonotoneGam preserves monotone lookup tables, lifts MRR >= +0.15 on top
 });
 
 test('shuffled-noise history refuses adoption without disabling deterministic v4 channels', async () => {
-  const noise = makeShuffledNoiseExamples(80);
-  const cal = fitChannelCalibration(noise, { channels: ['bm25f'] });
-  const gam = fitMonotoneGam(noise, cal);
-  const adoption = evaluateGamAdoption(noise, gam, cal);
+  // Gold ranks at random among the candidates, so there is room to gain and to lose.
+  const noise = makeHeadroomNoise(31);
+  const learned = fitModeLearning(noise, { mode: 'v4' });
+  const adoption = learned.summary;
   assert.equal(adoption.adopted, 0);
+  assert.equal(adoption.evaluatedCommits, 258, 'the guard judged the pooled rolling-origin folds and the holdout');
+  assert.equal(learned.calAdoption.adopted, 0);
 
   const root = await tempDir('index-ranker-noise-');
   await mkdir(join(root, 'src'), { recursive: true });
@@ -342,7 +301,7 @@ test('X09 shrinkage guard selects eta = 0.5 when eta = 1.0 exceeds 1.5% severe d
   assert.ok(adoption.deltaMrrLower95 > 0);
 
   // On shuffled noise, both eta and family weights fall back cleanly
-  const noise = makeShuffledNoiseExamples(80);
+  const noise = makeHeadroomNoise(32);
   const noiseAdoption = evaluateGamAdoption(noise, fitMonotoneGam(noise));
   assert.equal(noiseAdoption.adopted, 0);
   assert.equal(noiseAdoption.eta, 0);
@@ -432,7 +391,8 @@ test('Q04: evaluateGamAdoption rejects a no-gain GAM because the baseline is the
   const res = evaluateGamAdoption(holdout, model);
   assert.equal(res.adopted, 0);
   assert.equal(res.eta, 0);
-  assert.equal(res.gainTail, 0.025 / ((SHRINKAGE_ETA.length - 1) * 2));
+  assert.equal(res.etaGridResults.length, SHRINKAGE_ETA.length - 1);
+  assert.equal(res.failedTest, 'mrr');
 });
 
 test('RV09: eta = 0 reproduces stage1Order for tier-1 anchors and the guard compares each endpoint once', () => {
@@ -461,7 +421,7 @@ test('RV09: eta = 0 reproduces stage1Order for tier-1 anchors and the guard comp
   assert.deepEqual(Object.keys(entry).filter((k) => /zero/i.test(k)), []);
 });
 
-test('RV07 pairedBootstrapLower95 false-adoption rate on pure noise is flat across n, powers of two included', () => {
+test('RV07 the bootstrap lower bound false-adoption rate on pure noise is flat across n, powers of two included', () => {
   const sizes = [31, 32, 33, 63, 64, 65, 90, 127, 128, 129];
   const series = 120;
   const rates = sizes.map((n) => {
@@ -469,7 +429,7 @@ test('RV07 pairedBootstrapLower95 false-adoption rate on pure noise is flat acro
     for (let s = 0; s < series; s += 1) {
       const rng = createRng(0x9e3779b1 + s * 7919 + n);
       const deltas = Array.from({ length: n }, () => rng() - 0.5);
-      if (pairedBootstrapLower95(deltas, 400) > 0) positive += 1;
+      if (lowerBound(bootstrapMeans([deltas], 400)[0]) > 0) positive += 1;
     }
     return positive / series;
   });
@@ -481,11 +441,11 @@ test('RV07 pairedBootstrapLower95 false-adoption rate on pure noise is flat acro
   assert.ok(Math.max(...rates) - Math.min(...rates) <= 0.08, `rate spread across n: ${rates.join(',')}`);
 });
 
-test('RV07 pairedBootstrapLower95 at n=64 is not the sample mean on a small positive-mean series', () => {
+test('RV07 the bootstrap lower bound at n=64 is not the sample mean on a small positive-mean series', () => {
   const rng = createRng(0x1234abcd);
   const deltas = Array.from({ length: 64 }, () => rng() - 0.5 + 0.012);
   const sampleMean = deltas.reduce((a, b) => a + b, 0) / deltas.length;
-  assert.ok(pairedBootstrapLower95(deltas) < sampleMean - 0.01);
+  assert.ok(lowerBound(bootstrapMeans([deltas])[0]) < sampleMean - 0.01);
 });
 
 test('RV08 fitMonotoneGam ignores injected positives stage-1 never retrieved and reports them as a recall ceiling', () => {

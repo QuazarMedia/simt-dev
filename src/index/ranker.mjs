@@ -9,9 +9,11 @@ import {
   CALIBRATION_ADOPTION_KEY, CALIBRATION_STATE_KEY,
   CALIBRATION_V5_ADOPTION_KEY, CALIBRATION_V5_STATE_KEY,
   RANKER_ADOPTION_KEY, RANKER_V5_ADOPTION_KEY,
-  cordScaleProbabilities, evaluateCalibrationAdoption, extractTop1Features, fitChannelCalibration,
+  cordScaleProbabilities, extractTop1Features, fitChannelCalibration,
   fuseCalibratedChannels, predictTop1Cord, scoreExampleCandidates,
 } from './calibrate.mjs';
+import { rollingOriginSplits } from './adoption-guard.mjs';
+import { evaluateCalibrationAdoption } from './calibration-adoption.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
 import {
   commitViewWeights, groupCommitViews, reachabilitySummary, reachableCandidates, temporalViews,
@@ -510,13 +512,38 @@ export function scoreResLambdaCandidate(baseScore, features, model, { deltaMax =
   return { score: finalScore, baseScore: round6(baseScore), residualDelta, eta, contributions };
 }
 
+/** The stage-1 and v3 reference orders and the zero-shrinkage residual of every example, scored by `model`. */
+function prepareGamExamples(examples, model, recencyMap) {
+  return examples.map((ex) => {
+    const baseOrder = ex.stage1Order ?? ex.v3Order ?? [];
+    const v3Order = ex.v3Order ?? baseOrder;
+    const pool = (ex.candidates ?? []).filter((c) => c.inStage1 !== false && c.inV3Pool !== false);
+    const pStats = poolStatsForCandidates(pool);
+    const scoredZero = pool.map((c) => {
+      const fv = buildFeatureVector(c, pStats, model.precisionPriors, recencyMap);
+      const baseScore = Number(c.baseScore ?? c.v3Score ?? 0);
+      const res = scoreResLambdaCandidate(baseScore, fv, model, { deltaMax: pStats.deltaMax, eta: 1 });
+      return { path: c.path, baseScore, residualDelta: res.residualDelta, tier1: fv.tier1Anchor === 1 };
+    });
+    return {
+      ex,
+      scoredZero,
+      baseRR: reciprocalRank(baseOrder, ex.positives),
+      v3RR: reciprocalRank(v3Order, ex.positives),
+      baseR10: recallAtK(baseOrder, ex.positives, 10),
+    };
+  });
+}
+
 /**
- * Guarded tiered shrinkage adoption check on held-out fold (`eta in {0, 0.25, 0.5, 0.75, 1.0}`).
+ * Guarded tiered shrinkage adoption check over the holdout and the `rolling` fits
+ * (`rollingOriginSplits`, each paired with the model fit on the folds before it).
  */
 export function evaluateGamAdoption(examples, model, _calibration = null, {
   recencyMap = null,
   eta = null,
   etaGrid = SHRINKAGE_ETA,
+  rolling = [],
 } = {}) {
   const holdout = examples.filter((ex) => ex.fold === 'holdout');
   const holdoutCommits = groupCommitViews(holdout).length;
@@ -538,27 +565,9 @@ export function evaluateGamAdoption(examples, model, _calibration = null, {
     };
   }
 
-  const prepped = holdout.map((ex) => {
-    const baseOrder = ex.stage1Order ?? ex.v3Order ?? [];
-    const v3Order = ex.v3Order ?? baseOrder;
-    const pool = (ex.candidates ?? []).filter((c) => c.inStage1 !== false && c.inV3Pool !== false);
-    const pStats = poolStatsForCandidates(pool);
-    const scoredZero = pool.map((c) => {
-      const fv = buildFeatureVector(c, pStats, model.precisionPriors, recencyMap);
-      const baseScore = Number(c.baseScore ?? c.v3Score ?? 0);
-      const res = scoreResLambdaCandidate(baseScore, fv, model, { deltaMax: pStats.deltaMax, eta: 1 });
-      return { path: c.path, baseScore, residualDelta: res.residualDelta, tier1: fv.tier1Anchor === 1 };
-    });
-    return {
-      ex,
-      scoredZero,
-      baseRR: reciprocalRank(baseOrder, ex.positives),
-      v3RR: reciprocalRank(v3Order, ex.positives),
-      baseR10: recallAtK(baseOrder, ex.positives, 10),
-    };
-  });
-
-  return evaluateShrinkageGrid(holdout, prepped, { eta, etaGrid });
+  const judged = [...rolling.map((fit) => ({ examples: fit.evaluate, model: fit.model })), { examples: holdout, model }];
+  const prepped = judged.flatMap((part) => prepareGamExamples(part.examples, part.model, recencyMap));
+  return evaluateShrinkageGrid(judged.flatMap((part) => part.examples), prepped, { eta, etaGrid, holdoutCommits });
 }
 
 /** Read persisted GAM + adoption status from SQLite learning_state. */
@@ -600,14 +609,16 @@ export async function readRankerState(root, { mode = 'v4' } = {}) {
   }
 }
 
-function fitModeLearning(examples, { mode = 'v4' } = {}) {
-  const calibration = fitChannelCalibration(examples);
-  const calAdoption = evaluateCalibrationAdoption(examples, calibration);
+export function fitModeLearning(examples, { mode = 'v4' } = {}) {
+  const calibrationFolds = [];
+  const calibration = fitChannelCalibration(examples, { rolling: calibrationFolds });
+  const calAdoption = evaluateCalibrationAdoption(examples, calibration, { rolling: calibrationFolds });
   const familyTune = mode === 'v5'
     ? tuneFamilyWeights(examples)
     : { familyWeights: { ...DEFAULT_FAMILY_WEIGHTS }, alphaMix: 0, adopted: 0, reason: 'not-applicable' };
   const ranker = fitMonotoneGam(examples, calibration);
-  const adoption = evaluateGamAdoption(examples, ranker, calibration);
+  const rankerFolds = rollingOriginSplits(examples).map((split) => ({ ...split, model: fitMonotoneGam(split.fit) }));
+  const adoption = evaluateGamAdoption(examples, ranker, calibration, { rolling: rankerFolds });
   const holdoutGroups = temporalViews(examples.filter((ex) => ex.fold === 'holdout'));
   const split = Math.ceil(holdoutGroups.length / 2);
   const fitConformal = holdoutGroups.slice(0, split).flat();

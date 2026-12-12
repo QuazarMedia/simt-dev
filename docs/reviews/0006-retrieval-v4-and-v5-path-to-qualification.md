@@ -88,7 +88,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV38 | Keep shard workers from pruning the cache | P1 | qualification | S | `scripts/qualify-retrieval.mjs` | RV34 | Complete | d70be968da2b0a14f808571cc137067d1c563df0 |
 | RV39 | Diagnose the native-runtime failures under load | P2 | qualification | S | `test/finetune-loop.test.mjs`, `packages/embed/src/inference.mjs`, `src/index/embed-builtin.mjs` | — | Blocked | blocked: needs a recurrence: 103 attempts did not reproduce it; read the raw gate log when it fails |
 | RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training.mjs` | RV10 | Complete | 51f9e54a3bba50d0b1a83d135cc593a9513dfcaf |
-| RV41 | Adopt learned state only for a gain worth serving | P1 | learning | M | `src/index/adoption-guard.mjs` | RV40 | Queued | — |
+| RV41 | Adopt learned state only for a gain worth serving | P1 | learning | M | `src/index/adoption-guard.mjs` | RV40 | Accepted | no change: dev:ADR-308's rule stands; see Outcome |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -1231,3 +1231,37 @@ Every moved task is a single swap at ranks 2 to 10. Each sits on a base whose ad
 **Files.** `src/index/adoption-guard.mjs`.
 
 **Verify.** `node --test test/adoption-guard.test.mjs test/adoption-power.test.mjs test/index-ranker.test.mjs test/index-res-lambda-gam.test.mjs test/index-calibrate.test.mjs`, then a cold rebuild of the internal panel with `scripts/qualify-retrieval.mjs`.
+
+**Outcome.** Not landed. dev:ADR-308's rule stands: an arm is adopted when its corrected MRR lower bound is above zero.
+
+A draft compared two rules by simulation, at 258 commits:
+
+- **A.** The lower bound must clear δ.
+- **B.** The lower bound must clear zero, and the mean gain must reach δ.
+
+| Rule | Power at 0.04, calibration / ranker | Adopted at a true 0.01 | Noise adopted |
+| --- | --- | --- | --- |
+| dev:ADR-308 | 82% / 100% | 61% / 41% | 1.3% / 0.6% |
+| A, δ 0.01 | 82% / 98% | 1.8% / 0.1% | 0% / 0% |
+| A, δ 0.02 | 77% / 68% | 0% / 0% | 0% / 0% |
+| B, δ 0.01 | 82% / 100% | 45% / 38% | 0.7% / 0.6% |
+| B, δ 0.02 | 82% / 100% | 1.5% / 1.4% | 0% / 0% |
+
+Under rule A, δ up to 0.01 costs no power at 0.04, because the severe-loss bound caps power before the lower bound does. Rule B is a coin flip at its own threshold. The draft chose rule A at δ = 0.01, a third of dev:ADR-306's `MINIMUM_EFFECT`. It did not pick δ from panel task outcomes.
+
+The panel's adopted states gain less than that on their own history. On the RV40 rebuild, the adopted v5 rankers had a median ΔMRR of 0.008. Every adopted state's lower bound was below 0.005. A cold rebuild with the draft adopted 2 of the 155 states RV40 had adopted: one ranker in v4 and one in v5.
+
+| | Before RV10 | RV40 | RV41 draft |
+| --- | --- | --- | --- |
+| v5 gates | 19/19 | 19/19 | 19/19 |
+| v5 severe-loss commits | 13 (2.76%) | 14 (2.97%) | 13 (2.76%) |
+| v4 gates | 16/19 | 16/19 | 16/19 |
+| v4 severe-loss commits | 16 (3.40%) | 15 (3.18%) | 16 (3.40%) |
+| Learned states adopted, v4 + v5 | 13 | 155 | 2 |
+
+The real tasks went the other way from the slice's premise:
+
+- **Against before RV10:** 7 real v5 tasks move, 1 up and 6 down, for a net −1.19 reciprocal rank. Each falling task sat on a base where the earlier run adopted family weights or a ranker gaining 0.005 to 0.016.
+- **Against RV40:** 17 real v5 tasks move, 6 up and 11 down, for a net −0.62. 7 real v4 tasks move, 4 up and 3 down, for a net −0.84, with 2 new severe losses.
+
+So RV40's reading, that gains this small move panel tasks at random, is not borne out. A small gain measured on a repository's own history did, on balance, help that repository's panel tasks. Seven to seventeen moved tasks cannot separate the rules statistically, so neither result is a ruling either way. The user chose to keep dev:ADR-308's rule. RV26's fresh panel is where the size of adopted gains gets judged again.

@@ -103,8 +103,10 @@ function header(own) {
 # packageManager pin. Those are findings to fix, not a reason to gate every push on a
 # job that starts red.
 #
-# Every step runs from this checkout: this package has zero dependencies, so there is
-# nothing to install and no binary to resolve. Nothing here can pass by skipping - a
+# Every step runs from this checkout. The package ships zero runtime dependencies,
+# but this repository carries devDependencies, so the gate installs them with a frozen
+# \`npm ci\` before the suite runs: the embed tests load onnxruntime-node out of the
+# embed workspace and the lint step runs eslint. Nothing here can pass by skipping - a
 # step that cannot run fails the job.
 `;
   }
@@ -349,6 +351,19 @@ export function renderWorkflow({ own = false, npm = true, manager = null, versio
       [
         checkout(),
         setupNode('${{ matrix.node }}'),
+        // The repository is not the package. The package ships zero runtime
+        // dependencies, but this checkout carries devDependencies, and the suite
+        // loads them: the embed test imports onnxruntime-node out of the embed
+        // workspace, and the lint step runs eslint. A runner that never installed
+        // them fails the gate with ERR_MODULE_NOT_FOUND before an assertion runs -
+        // that is how `main` stayed red on every gate run from at least
+        // 2026-12-04 while every local run passed against a node_modules nobody
+        // had committed. The command is the
+        // manager record's own, so this copy cannot drift from the consumer
+        // template's. Frozen install: a lockfile out of sync with package.json
+        // fails the job instead of silently mutating the tree.
+        '      - name: install dependencies',
+        `        run: ${nodeInstallCommands('npm').install}`,
         // The two checks `.githooks/pre-push` runs, named here rather than discovered,
         // because a reader of this file has to be able to answer "what stops a merge"
         // without opening a shell script in another directory.

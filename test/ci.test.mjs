@@ -32,6 +32,7 @@ import {
   WORKFLOWS_DIR,
 } from '../src/ci/workflow.mjs';
 import { renderShim, EVENTS } from '../src/hooks/shim.mjs';
+import { installCommands } from '../src/ecosystem/node-runner.mjs';
 import { BIN_ENV, CLI, PACKAGE_NAME } from '../src/name.mjs';
 import { renderLocator } from '../src/locate.mjs';
 import { PACKAGE_ROOT } from '../src/workspace.mjs';
@@ -156,6 +157,29 @@ test("the own gate also runs on a push to main, because this repository merges l
   assert.match(own, /^ {4}timeout-minutes: 15$/m);
   assert.doesNotMatch(renderWorkflow(), /push:/, 'an adopting repo is not given a push trigger it did not ask for');
   assert.match(renderWorkflow(), /^ {4}timeout-minutes: 5$/m);
+});
+
+test('the own gate installs the devDependencies before the suite', () => {
+  // The runner checks out with no node_modules, and the suite loads devDependencies:
+  // the embed test imports onnxruntime-node from the embed workspace, the lint step
+  // runs eslint. Without an install step the gate failed with ERR_MODULE_NOT_FOUND
+  // before an assertion ran, and `main` stayed red on every gate run from at least
+  // 2026-12-04 while every local run passed against an uncommitted node_modules.
+  const own = renderWorkflow({ own: true });
+  const lines = own.split('\n');
+  const install = lines.indexOf('      - name: install dependencies');
+  const tests = lines.indexOf('      - name: tests');
+  assert.ok(install > 0, 'the install step is missing');
+  assert.ok(tests > install, 'the suite must run after the install, or it fails on a missing module');
+  // The command is the manager record's own - the same source the consumer template
+  // reads - so this copy cannot drift into a manager the repo does not use.
+  assert.ok(
+    lines.includes(`        run: ${installCommands('npm').install}`),
+    'the install must run the frozen manager command, not a bare install',
+  );
+  // The header used to claim there was nothing to install; that claim is what let
+  // the step go missing, so the rendered bytes must not make it again.
+  assert.doesNotMatch(own, /nothing to install/);
 });
 
 test('the workflow is gated on pull requests and does not rewrite itself', () => {

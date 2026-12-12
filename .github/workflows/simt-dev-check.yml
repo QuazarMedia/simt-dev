@@ -14,8 +14,10 @@
 # packageManager pin. Those are findings to fix, not a reason to gate every push on a
 # job that starts red.
 #
-# Every step runs from this checkout: this package has zero dependencies, so there is
-# nothing to install and no binary to resolve. Nothing here can pass by skipping - a
+# Every step runs from this checkout. The package ships zero runtime dependencies,
+# but this repository carries devDependencies, so the gate installs them with a frozen
+# `npm ci` before the suite runs: the embed tests load onnxruntime-node out of the
+# embed workspace and the lint step runs eslint. Nothing here can pass by skipping - a
 # step that cannot run fails the job.
 name: simt-dev own gate
 
@@ -54,6 +56,8 @@ jobs:
           # a gate that cannot start on a supported version is not a gate, and the
           # first release of a major can carry warnings its successors dropped.
           node-version: '${{ matrix.node }}'
+      - name: install dependencies
+        run: npm ci
       - name: tests
         run: npm test
       - name: skill registry lint

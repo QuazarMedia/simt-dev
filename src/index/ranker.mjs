@@ -49,6 +49,15 @@ export const DEFAULT_RESIDUAL_LR = 0.06;
 export const DEFAULT_RESIDUAL_L2 = 1.5;
 export { DEFAULT_FAMILY_WEIGHTS, FILE_RECENCY_KEY, SHRINKAGE_ETA, SIMPLEX_ALPHA, tuneFamilyWeights };
 
+/**
+ * The most of a pool's residual bound (`deltaMax`) any one shape function may contribute. Boosting
+ * scores training candidates through the clamped residual, so once a pool's residual saturates its
+ * gradient stops shrinking and a function that separates the training positives runs to the table
+ * limit; on a query that lacks the feature, the absent bin then spends the whole bound alone.
+ * A quarter means at least four functions must agree to reach it.
+ */
+export const GAM_FUNCTION_SHARE = 0.25;
+
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
 const clamp = (lo, hi, v) => Math.min(hi, Math.max(lo, v));
@@ -376,6 +385,8 @@ export function fitMonotoneGam(examples, _calibration = null, {
   const F = GAM_FEATURES.length;
   const flatBins = new Int32Array(numCands * F);
   const rawRes = new Float64Array(numCands);
+  const fnCap = new Float64Array(numCands);
+  for (const q of queries) for (const cid of q.cIds) fnCap[cid] = GAM_FUNCTION_SHARE * q.deltaMax;
   const curScores = new Float64Array(numCands);
 
   for (let i = 0; i < numCands; i += 1) {
@@ -383,7 +394,7 @@ export function fitMonotoneGam(examples, _calibration = null, {
     const b = candBins[i];
     for (let j = 0; j < F; j += 1) {
       flatBins[i * F + j] = b[j];
-      s += tables[j][b[j]];
+      s += clamp(-fnCap[i], fnCap[i], tables[j][b[j]]);
     }
     rawRes[i] = s;
   }
@@ -465,7 +476,8 @@ export function fitMonotoneGam(examples, _calibration = null, {
         const projected = projectMonotone(nextTbl, weights, def.monotone);
         for (let i = 0; i < numCands; i += 1) {
           const b = flatBins[i * F + j];
-          const delta = projected[b] - tbl[b];
+          const cp = fnCap[i];
+          const delta = clamp(-cp, cp, projected[b]) - clamp(-cp, cp, tbl[b]);
           if (delta !== 0) {
             rawRes[i] += delta;
             const dm = queries[candQuery[i]].deltaMax;
@@ -491,7 +503,8 @@ export function fitMonotoneGam(examples, _calibration = null, {
   };
 }
 
-export function scoreGamCandidate(features, model) {
+export function scoreGamCandidate(features, model, deltaMax = Infinity) {
+  const cap = GAM_FUNCTION_SHARE * deltaMax;
   const bins = featurizeBins(features);
   let score = 0;
   const contributions = [];
@@ -499,14 +512,15 @@ export function scoreGamCandidate(features, model) {
     const name = GAM_FEATURES[j].name;
     const bin = bins[j];
     const value = model?.tables?.[name]?.[bin] ?? SHIPPED_GAM_PRIOR[name]?.[bin] ?? 0;
-    score += value;
-    contributions.push({ feature: name, bin, value: round4(value) });
+    const served = clamp(-cap, cap, value);
+    score += served;
+    contributions.push({ feature: name, bin, value: round4(value), applied: round4(served) });
   }
   return { score: round6(score), contributions };
 }
 
 export function scoreResLambdaCandidate(baseScore, features, model, { deltaMax = 0.25, eta = 1 } = {}) {
-  const { score: rawResidual, contributions } = scoreGamCandidate(features, model);
+  const { score: rawResidual, contributions } = scoreGamCandidate(features, model, deltaMax);
   const residualDelta = round6(clamp(-deltaMax, deltaMax, rawResidual));
   const finalScore = round6(baseScore + eta * residualDelta);
   return { score: finalScore, baseScore: round6(baseScore), residualDelta, eta, contributions };

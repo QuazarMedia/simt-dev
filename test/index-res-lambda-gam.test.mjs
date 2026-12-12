@@ -217,7 +217,11 @@ test('LF11 serve-time GAM features match training.mjs within 1e-6 across all 12 
 test('LF11 SHRINKAGE_ETA includes 0.125 tier and selects 0.125 when 0.25+ breaches severe drop budget', () => {
   assert.deepEqual(SHRINKAGE_ETA, [0.0, 0.125, 0.25, 0.5, 0.75, 1.0]);
   const tables = Object.fromEntries(GAM_FEATURES.map((f) => [f.name, new Array(f.bins).fill(0)]));
+  // One function may spend a quarter of the bound (dev:ADR-309), so four agree on the lift.
   tables.codeLsaScore[7] = 0.9;
+  tables.keyConceptCoverage[7] = 0.9;
+  tables.grammarConf[7] = 0.9;
+  tables.kindPrior[5] = 0.9;
   const model = { version: 2, tables, precisionPriors: {} };
 
   const holdout = [];
@@ -242,7 +246,7 @@ test('LF11 SHRINKAGE_ETA includes 0.125 tier and selects 0.125 when 0.25+ breach
           inStage1: true,
           baseScore: goldScore,
           channels: { code_lsa: { rank: isDropCase ? 5 : 1, score: isDropCase ? 0 : 0.99 } },
-          features: {},
+          features: isDropCase ? {} : { keyConceptCoverage: 0.99, grammarConf: 0.99, kindPrior: 1.5 },
         },
         {
           path: 'src/dist.mjs',
@@ -250,7 +254,7 @@ test('LF11 SHRINKAGE_ETA includes 0.125 tier and selects 0.125 when 0.25+ breach
           inStage1: true,
           baseScore: distScore,
           channels: { code_lsa: { rank: isDropCase ? 1 : 5, score: isDropCase ? 0.99 : 0 } },
-          features: {},
+          features: isDropCase ? { keyConceptCoverage: 0.99, grammarConf: 0.99, kindPrior: 1.5 } : {},
         },
         { path: 'src/pad.mjs', label: 0, inStage1: true, baseScore: 7.0, channels: {}, features: {} },
       ],

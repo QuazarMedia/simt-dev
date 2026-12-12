@@ -38,7 +38,7 @@ import { withFindingCauses } from '../kernel/finding-causes.mjs';
 import { runDeclaredChecks } from '../kernel/checks.mjs';
 import { lintDecisionCorpus } from '../memory/decide.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
-import { repositoryIndexState } from '../decisions/index-doc.mjs';
+import { planRepositoryIndexRefresh, repositoryIndexState } from '../decisions/index-doc.mjs';
 import { knowledgeInputFindings } from '../knowledge/inputs.mjs';
 import { planLint } from '../plan/lint.mjs';
 import { loadFormat } from '../plan/template.mjs';
@@ -309,6 +309,29 @@ export async function syncCommand(positional, flags) {
   }
   const manifestChanged = manifestPlan !== null;
 
+  // The decision index is the third file this tool generates into a repository, and the
+  // same disagreement the manifest had: `check` named the stale index while `sync` - whose
+  // job is regenerating what this tool owns - reported "already current". A records set
+  // that could not be read plans nothing: a note, never a failed sync, because an index
+  // drawn from it would be missing rows.
+  let indexPlan = null;
+  try {
+    indexPlan = await planRepositoryIndexRefresh(root, { owner: 'sync', reason: 'the index lists the decision records' });
+  } catch (error) {
+    note(`index    not refreshed (${error.message}); run: ${CLI} rules decisions --yes`);
+  }
+  if (indexPlan !== null) {
+    targets.push({
+      file: indexPlan.relPath,
+      surface: 'decisions',
+      action: 'updated',
+      bytes: Buffer.byteLength(indexPlan.after),
+      previousBytes: Buffer.byteLength(indexPlan.before ?? ''),
+    });
+  }
+  const pendingCount = changed.length + pointersAdded.length + (manifestChanged ? 1 : 0) + (indexPlan === null ? 0 : 1);
+  const idle = pendingCount === 0;
+
   // The `--diff` pairs, read before anything is written so the before side is
   // true in preview and in apply alike . Pointers carry no bytes, so the
   // plan line naming the link target is already the whole story for them.
@@ -329,6 +352,7 @@ export async function syncCommand(positional, flags) {
                 after: manifestPlan.text,
               },
             ]),
+        ...(indexPlan === null ? [] : [{ path: indexPlan.relPath, before: indexPlan.before, after: indexPlan.after }]),
       ])
       : [];
 
@@ -368,8 +392,9 @@ export async function syncCommand(positional, flags) {
         change({ path: t.path, before: await readBefore(t.path), after: t.text, owner: 'sync', reason: 'the region is stale' }),
       ),
     );
-    await applyPlan(root, targetChanges, { mode, journal, commit: false });
+    await applyPlan(root, indexPlan === null ? targetChanges : [...targetChanges, indexPlan.change], { mode, journal, commit: false });
     for (const t of changed) note(`wrote    ${t.file}`);
+    if (indexPlan !== null) note(`wrote    ${indexPlan.relPath}`);
     await commitJournal(root, 'sync', journal);
     // The regions moved, so the last `check` no longer describes this tree.
     // Invalidated rather than refreshed: `sync` does not run gates, checkers
@@ -398,7 +423,7 @@ export async function syncCommand(positional, flags) {
         // `ok` follows the exit code, which now reports drift for a previewing run
         // too. Leaving it `true` here would break the invariant ADR-035 sets for
         // every command, and the contract table asserts it for this one.
-        ok: changed.length === 0 && pointersAdded.length === 0 && !manifestChanged ? true : mode.apply,
+        ok: idle ? true : mode.apply,
         command: checkOnly ? 'sync --check' : 'sync',
         root,
         stack: result.stack,
@@ -408,7 +433,7 @@ export async function syncCommand(positional, flags) {
         sha: result.targets[0].sha,
         targets,
         pointers: pointersAdded,
-        written: mode.apply ? changed.length + pointersAdded.length + (manifestChanged ? 1 : 0) : 0,
+        written: mode.apply ? pendingCount : 0,
         dryRun: !mode.apply,
         ...diffField(diffs, flags),
       },
@@ -430,7 +455,7 @@ export async function syncCommand(positional, flags) {
       ),
       ...pointerPlan.map((p) => `${p.file}  added  pointer -> ${p.to}`),
     ];
-    if (changed.length === 0 && pointerPlan.length === 0 && !manifestChanged) lines.push('already current; nothing written');
+    if (idle) lines.push('already current; nothing written');
     else if (checkOnly) lines.push('would write; rerun without --check');
     else if (!mode.apply) {
       // The preview names the command that writes it. A preview that reports what
@@ -439,7 +464,7 @@ export async function syncCommand(positional, flags) {
       lines.push(
         flags.dryRun === true
           ? 'dry-run; nothing written'
-          : `would write ${changed.length + pointersAdded.length + (manifestChanged ? 1 : 0)} file(s); apply with: ${CLI} sync --yes`,
+          : `would write ${pendingCount} file(s); apply with: ${CLI} sync --yes`,
       );
     }
     emit(lines.join('\n'));
@@ -447,7 +472,6 @@ export async function syncCommand(positional, flags) {
     emitDiffs(diffs, flags);
   }
 
-  const idle = changed.length === 0 && pointerPlan.length === 0 && !manifestChanged;
   if (checkOnly) return idle ? EXIT.OK : EXIT.FAIL;
   // A preview that found work is not a success: `simt sync --yes` with no flags is a
   // check that also prints the plan, and a check that exits 0 while reporting drift

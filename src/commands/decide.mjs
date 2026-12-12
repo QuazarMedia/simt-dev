@@ -6,7 +6,6 @@ import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/i
 import { CLI } from '../name.mjs';
 import { lintDecisionCorpus, scaffoldDecision } from '../memory/decide.mjs';
 import { refreshRepositoryIndex, repositoryIndexState } from '../decisions/index-doc.mjs';
-import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { commitJournal } from '../journal.mjs';
 import { diffField, emitDiffs } from '../diff.mjs';
 import { parsePathList } from '../argv.mjs';
@@ -152,7 +151,7 @@ export async function decideCommand(args, flags) {
  */
 async function indexOutcome(root, apply, journal) {
   if (!apply) {
-    const state = await repositoryIndexState(root, await loadDecisionAuthority(root).catch(() => null));
+    const state = await repositoryIndexState(root, null);
     return state.inUse ? { path: state.relPath, written: false } : null;
   }
   try {

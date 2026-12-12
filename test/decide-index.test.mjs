@@ -2,8 +2,9 @@
 //
 // `simt decide --yes` used to file the record and leave the generated index for whoever
 // remembered; `check` then reported it stale and `doctor` offered to fix it. These tests
-// hold the writer to the index: it is brought current in the same journaled run, only when
-// a repository relies on one, and never from a record set that was not fully read.
+// hold the writers to the index: `decide` brings it current in the same journaled run,
+// `sync` does it for records that arrived another way, only when a repository relies on
+// one, and never from a record set that was not fully read.
 
 import './isolate.mjs';
 
@@ -163,4 +164,77 @@ test('doctor --fix brings a stale index current, and refuses to empty it', async
   const failed = JSON.parse(refused.stdout).fix.failed;
   assert.ok(failed.some((f) => f.id === 'decision-index-stale' && /incomplete/.test(f.error)), refused.stdout.slice(0, 600));
   assert.equal(await readFile(join(root, INDEX), 'utf8'), current, 'the index kept its rows');
+});
+
+/** A repository whose index exists and whose adoption is already current, so only a record can make `sync` drift. */
+async function adoptedRepository(t) {
+  const root = await indexedRepository(t);
+  const adopted = await cli(['sync', '--yes', '--root', root]);
+  assert.equal(adopted.code, 0, adopted.stderr);
+  const idle = await cli(['sync', '--check', '--root', root]);
+  assert.equal(idle.code, 0, `adoption left drift behind: ${idle.stdout}`);
+  return root;
+}
+
+const byHand = (root) => writeFile(join(root, 'policy', 'adr', 'ADR-002-by-hand.md'), RECORD('002', 'by hand'));
+
+test('sync lists a record written by hand in the index, and undo takes it back', async (t) => {
+  const root = await adoptedRepository(t);
+  const before = await readFile(join(root, INDEX), 'utf8');
+  await byHand(root);
+
+  // The preview and --check say what --yes will write, and fail as they do for any
+  // generated file that is out of date.
+  const check = await cli(['sync', '--check', '--json', '--root', root]);
+  assert.equal(check.code, 1, check.stdout.slice(0, 400));
+  const planned = JSON.parse(check.stdout);
+  assert.deepEqual(planned.targets.filter((target) => target.surface === 'decisions').map((target) => target.file), [INDEX]);
+  assert.equal(planned.written, 0);
+  assert.equal(await readFile(join(root, INDEX), 'utf8'), before, 'a preview writes nothing');
+
+  const applied = await cli(['sync', '--yes', '--diff', '--json', '--root', root]);
+  assert.equal(applied.code, 0, applied.stderr);
+  const payload = JSON.parse(applied.stdout);
+  assert.equal(payload.written, 1);
+  assert.ok(payload.diff?.includes('ADR-002-by-hand.md'), 'the diff shows the index row');
+  const after = await readFile(join(root, INDEX), 'utf8');
+  assert.match(after, /\[ADR-002\]\(\.\.\/\.\.\/policy\/adr\/ADR-002-by-hand\.md\)/);
+
+  // The same index the dedicated command writes, and nothing left to do.
+  const regenerated = await cli(['rules', 'decisions', '--yes', '--root', root]);
+  assert.equal(regenerated.code, 0, regenerated.stderr);
+  assert.equal(await readFile(join(root, INDEX), 'utf8'), after);
+  const again = await cli(['sync', '--check', '--root', root]);
+  assert.equal(again.code, 0, again.stdout);
+  assert.match(again.stdout, /already current/);
+
+  const undone = await cli(['undo', '--yes', '--root', root]);
+  assert.equal(undone.code, 0, undone.stderr);
+  assert.equal(await readFile(join(root, INDEX), 'utf8'), before, 'undo restores the index sync wrote');
+  assert.equal(existsSync(join(root, 'policy', 'adr', 'ADR-002-by-hand.md')), true, 'and leaves the record, which sync did not write');
+});
+
+test('sync leaves an index alone when it cannot read every record, and says so', async (t) => {
+  const root = await adoptedRepository(t);
+  const before = await readFile(join(root, INDEX), 'utf8');
+  await byHand(root);
+  await withOversizedRecord(root);
+
+  const applied = await cli(['sync', '--yes', '--json', '--root', root]);
+  assert.equal(applied.code, 0, 'an index that cannot be trusted is a note, not a failed sync');
+  assert.match(applied.stderr, /index\s+not refreshed \(the decision records are incomplete: /);
+  assert.equal(JSON.parse(applied.stdout).targets.some((target) => target.surface === 'decisions'), false);
+  assert.equal(await readFile(join(root, INDEX), 'utf8'), before);
+});
+
+test('sync creates no index nobody asked for', async (t) => {
+  const root = await repository(t, { dir: 'policy/adr' });
+  const adopted = await cli(['sync', '--yes', '--root', root]);
+  assert.equal(adopted.code, 0, adopted.stderr);
+  await byHand(root);
+
+  const preview = await cli(['sync', '--json', '--root', root]);
+  assert.equal(preview.code, 0, preview.stdout.slice(0, 400));
+  assert.equal(JSON.parse(preview.stdout).targets.some((target) => target.surface === 'decisions'), false);
+  assert.equal(existsSync(join(root, 'docs', 'decisions-index.md')), false);
 });

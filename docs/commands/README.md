@@ -260,7 +260,7 @@ simt status [--line]                                                            
 simt studio [--port <n>] [--no-open]                                                                                                            # serve the local dashboard over a loopback socket, guarded by a one-time token
 
 # sync
-simt sync --yes                                                                                                                                 # re-render the generated regions from the rule content
+simt sync --yes                                                                                                                                 # re-render the generated regions from the rule content, and the decision index from the records
 
 # tests
 simt tests <path> [--cochange]  |  --run [--changed] [--precise]                                                                                # the stored test edges that exercise a file; --run asks the gate instead

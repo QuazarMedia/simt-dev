@@ -107,7 +107,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt init --yes`: adopt this repository: manifest, region, agents, agent-hooks; git hooks install separately
 - `simt doctor --yes` [mcp: `doctor`]: report what is wrong with this installation
 - `simt check` [mcp: `check`]: report stale or missing generated regions and every check finding
-- `simt sync --yes`: re-render the generated regions from the rule content
+- `simt sync --yes`: re-render the generated regions from the rule content, and the decision index from the records
 - `simt ignore --yes`: render the one ignore list into every harness ignore file
 - `simt workspace upgrade --yes`: replace this installation with the pinned release
 

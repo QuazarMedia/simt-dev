@@ -191,7 +191,7 @@ export const SPEC = [
   // `--check` is the spelling bare `sync` replaced: the command already reports before it
   // writes, so the flag asked a question the default answer answers. It keeps working and
   // says what replaced it, rather than disappearing from under a script.
-  { path: 'sync', usage: '--yes', summary: 're-render the generated regions from the rule content', writes: 'repo', deprecated: { check: 'sync' }, flags: ['yes', 'baselines', 'check', 'diff', 'dry-run', 'surfaces', 'explain'] },
+  { path: 'sync', usage: '--yes', summary: 're-render the generated regions from the rule content, and the decision index from the records', writes: 'repo', deprecated: { check: 'sync' }, flags: ['yes', 'baselines', 'check', 'diff', 'dry-run', 'surfaces', 'explain'] },
   { path: 'tests', usage: '<path> [--cochange]  |  --run [--changed] [--precise]', summary: 'the stored test edges that exercise a file; --run asks the gate instead', progress: 'running focused tests — this can take a while', flags: ['changed', 'cochange', 'conservative', 'precise', 'run', 'strict'] },
   { path: 'tokens', usage: '[--repos] [--session]', summary: 'count tokens per instruction file and per skill', aliases: ['harness cost'], flags: ['repos', 'session'] },
   { path: 'undo', usage: '--yes', summary: 'restore the last journaled set of writes, if untouched', writes: 'repo', flags: ['yes', 'diff', 'dry-run'] },

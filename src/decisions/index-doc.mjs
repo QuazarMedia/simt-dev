@@ -169,17 +169,45 @@ export function decisionReadErrors(view) {
 }
 
 /**
+ * The change that would bring the repository index current, or null when none applies.
+ *
+ * Planned apart from applied because one writer previews before it writes: `sync` reports
+ * the index beside its other generated files and applies them as one set. Whoever adds or
+ * changes records brings the index with them, so `undo` takes both back and nobody
+ * re-indexes by hand.
+ *
+ * Only an index that is in use is touched (see `repositoryIndexState`), and the records are
+ * not loaded to find that out. A record set the authority could not fully read throws
+ * rather than plans: the table drawn from it is missing rows, and writing it over a full
+ * one turns a failed read into lost rows.
+ *
+ * @param {string} root
+ * @param {{owner: string, reason: string}} why
+ * @returns {Promise<{change: object, relPath: string, before: string|null, after: string}|null>}
+ */
+export async function planRepositoryIndexRefresh(root, { owner, reason }) {
+  if (!(await repositoryIndexState(root, null)).inUse) return null;
+  const authority = await loadDecisionAuthority(root);
+  const [incomplete] = decisionReadErrors(authority);
+  if (incomplete) throw new Error(`the decision records are incomplete: ${incomplete}`);
+  const state = await repositoryIndexState(root, authority);
+  if (!state.stale) return null;
+  return {
+    change: change({ path: state.path, before: state.before, after: state.after, owner, reason }),
+    relPath: state.relPath,
+    before: state.before,
+    after: state.after,
+  };
+}
+
+/**
  * Bring the repository index current, inside the caller's own journaled run.
  *
  * A record is filed by one command and listed by another, and the table between them
  * went stale the moment the first one ran: `simt decide --yes` wrote the record and left
  * the index for whoever remembered, which `check` then reported and `doctor` offered to
- * fix. Whoever adds or changes records now brings the index with them, so `undo` takes
- * both back and nobody re-indexes by hand.
- *
- * Only an index that is in use is touched (see `repositoryIndexState`). A record set the
- * authority could not fully read throws rather than renders: the table drawn from it is
- * missing rows, and writing it over a full one turns a failed read into lost rows.
+ * fix. The writer that has no preview of its own plans and applies in one step here;
+ * the caller owns the journal commit.
  *
  * @param {string} root
  * @param {{journal: object[], owner: string, reason: string, label: string}} run
@@ -187,12 +215,8 @@ export function decisionReadErrors(view) {
  *   what was written, or null when no index applies or it was already current
  */
 export async function refreshRepositoryIndex(root, { journal, owner, reason, label }) {
-  const authority = await loadDecisionAuthority(root);
-  const [incomplete] = decisionReadErrors(authority);
-  if (incomplete) throw new Error(`the decision records are incomplete: ${incomplete}`);
-  const state = await repositoryIndexState(root, authority);
-  if (!state.stale) return null;
-  const entry = change({ path: state.path, before: state.before, after: state.after, owner, reason });
-  await applyPlan(root, [entry], { mode: { apply: true }, journal, label, commit: false });
-  return { relPath: state.relPath, action: entry.action, before: state.before, after: state.after };
+  const planned = await planRepositoryIndexRefresh(root, { owner, reason });
+  if (planned === null) return null;
+  await applyPlan(root, [planned.change], { mode: { apply: true }, journal, label, commit: false });
+  return { relPath: planned.relPath, action: planned.change.action, before: planned.before, after: planned.after };
 }

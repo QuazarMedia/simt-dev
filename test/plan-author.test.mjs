@@ -228,6 +228,47 @@ test('planAdd takes a dotted row id under the delivered pattern, and refuses the
   assert.equal(lint.ok, true, JSON.stringify(lint.findings));
 });
 
+test('planAdd takes a dashed row id under the delivered pattern, and refuses the malformed edges (ADR-316)', async () => {
+  const root = await repo({
+    '.simt/docs/plans/0001-work.md': `# Work
+
+## Waves
+
+| Wave | Slices |
+| --- | --- |
+| **0: core** | R17 |
+
+## Tracker
+
+| ID | State | Slice | Lane | Tier | Depends on | SHA / evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| R17 | Queued | init | core | M | — | — |
+
+### R17 — init
+
+**Accept.** passes.
+`,
+  });
+
+  // The malformed edges the pattern refuses never reach the writer.
+  for (const bad of ['-Y788', 'GH676-', 'R17-', 'R17--11', 'R17-Y11']) {
+    const refused = await planAdd(root, '0001', bad, 'Bad');
+    assert.match(refused.error ?? '', /does not match template pattern/, bad);
+  }
+
+  // A dashed id is accepted, written as a row, and its dependency on the
+  // undashed row resolves through the same linker the lint reads. The
+  // letter/digit separator form R-67 stays valid beside it (ADR-316 ruling 2).
+  const added = await planAdd(root, '0001', 'R17-11', 'Dashed', { depends: 'R17', tier: 'L', lane: 'core', dryRun: false });
+  assert.equal(added.error, undefined, added.error);
+  assert.equal(added.changed, true);
+  const body = await readFile(join(root, '.simt/docs/plans/0001-work.md'), 'utf8');
+  assert.match(body, /\| R17-11 \| Queued \| Dashed \| core \| L \| R17 \| — \|/);
+
+  const lint = await planLint(root);
+  assert.equal(lint.ok, true, JSON.stringify(lint.findings));
+});
+
 test('research scaffolds milestones by default; --slices keeps the slice tracker (ADR-302)', async () => {
   const root = await repo();
   const created = cli(['plan', 'new', 'Retrieval Programme', '--kind', 'research', '--yes', '--root', root]);

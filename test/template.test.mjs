@@ -51,6 +51,22 @@ test('the delivered row id takes dots between digits and refuses the malformed e
   }
 });
 
+test('the delivered row id takes dashes between digits and refuses the malformed edges (ADR-316)', async () => {
+  const { format } = await loadFormat(await rootWith());
+  // The dash group is zero or more and the letter/digit separator is untouched, so the
+  // change only adds: every id the pattern accepted before still matches, including the
+  // S-01 / S 01 / TASK-12 forms ADR-315 ruling 2 keeps readable on upgrade.
+  for (const id of ['S01', '0002', 'S-01', 'S 01', 'TASK-12', 'A1', '1', 'M1']) {
+    assert.ok(format.idRe.test(id), id);
+  }
+  for (const id of ['X23.234', 'DF23.4.1234', 'R17-11', 'R17-25', 'R17-28', '1-2', 'X23.234-5678', 'R17-11.5']) {
+    assert.ok(format.idRe.test(id), id);
+  }
+  for (const id of ['-Y788', 'GH676-', 'R17-', 'R17--11', '-R17', 'R17-Y11', 'X23-']) {
+    assert.equal(format.idRe.test(id), false, id);
+  }
+});
+
 test('a directory without a path defaults to .simt/docs/<kind>, and a declared path wins (ADR-304)', async () => {
   const { format, error } = await loadFormat(await rootWith({
     directories: [

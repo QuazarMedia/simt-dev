@@ -618,8 +618,19 @@ async function installHooks(root, flags, ctx = repoContext(root)) {
     const detail = state.foreign.length > 0
       ? state.foreign.map((f) => `  git runs ${f.event} at ${f.path} (${f.bytes} bytes)`)
       : [`  existing ${HOOKS_PATH_KEY} = ${current}`];
+    // The refusal is a decision for the repository owner, not an error to clear. Read as
+    // "re-run with --yes", an agent takes over hooks another tool wrote without asking; the
+    // remedy names whose decision this is and what keeping their hooks costs, so the
+    // question reaches a human before --yes does. (ADR-018.)
+    const remedy = [
+      `This takeover is the repository owner's decision, not one to force with --yes.`,
+      `Ask whether they want ${CLI} to replace their hooks or keep them, and re-run with`,
+      `--yes only after they choose. If they keep their hooks, the git-time gates,`,
+      `tree-SHA evidence ledger, focused pre-push, and hooks timing stay inactive,`,
+      `but ${CLI} still adopts and serves every read-only surface.`,
+    ];
     if (isJson(flags)) {
-      emitJson({ ok: false, command: 'hooks install', root, currentHooksPath: current, wouldSet: leaves, takeover: true, foreign: state.foreign, plan, filesWritten: false });
+      emitJson({ ok: false, command: 'hooks install', root, currentHooksPath: current, wouldSet: leaves, takeover: true, foreign: state.foreign, plan, remedy: remedy.join(' '), filesWritten: false });
       return EXIT.FAIL;
     }
     emit(
@@ -629,8 +640,9 @@ async function installHooks(root, flags, ctx = repoContext(root)) {
         `plan     would set ${HOOKS_PATH_KEY} = ${wants}`,
         '',
         `BLOCKED  ${root} already runs git hooks that ${CLI} did not write.`,
-        '         Taking over replaces that routing. Inspect the existing hooks first,',
-        '         then re-run with --yes to accept, or set core.hooksPath yourself.',
+        '         Taking over replaces that routing.',
+        `REMEDY   ${remedy[0]}`,
+        ...remedy.slice(1).map((line) => `         ${line}`),
       ].join('\n'),
     );
     return EXIT.FAIL;

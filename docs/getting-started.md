@@ -99,6 +99,30 @@ simt index                      # the local code graph, from git blobs
 simt check                      # what is stale, missing, or a finding
 ```
 
+**`simt hooks install` is opt-in, and never over a repository that already has its own git
+hooks.** Check first: `git config --get core.hooksPath` (anything other than `.simt/hooks`
+means hooks are routed elsewhere), a `.husky/` directory, or a `"prepare": "husky"` script.
+When one is present the command refuses by design — it will not take over hooks it did not
+write — and that refusal is a decision for the person, not an error to clear with `--yes`.
+Ask whether they want simt to replace their hooks or keep them; do not force the takeover.
+
+If they keep their own framework, only the git-time layer is lost. `simt init`, `simt index`,
+`simt brief`, `simt check`, `simt evidence`, `simt pr-body` and the MCP surface are
+unaffected, but these are **not** active:
+
+- **Git-time gate enforcement.** `gates.preCommit` / `gates.prePush` in `simt.json` are
+  declarative; nothing runs them on commit or push unless the repository's own hooks call
+  `simt hooks run <event>`.
+- **The tree-SHA evidence ledger** (ADR-087, ADR-120). The pre-push skip that avoids
+  re-running tests for an unchanged tree lives in the hooks dispatcher, so it does not
+  happen. `simt evidence` still verifies a run triggered by hand.
+- **The focused pre-push gate.** Diff-affected test selection on push is wired into the
+  dispatcher; without the hook, a push runs whatever the repository's own hooks run.
+- **`simt hooks timing`.** It summarises the dispatcher's gate timings and skip hits, so it
+  has nothing to report.
+- **The git-time half of the dual checkpoint.** `simt agent-hooks install --yes` still
+  enforces pre-tool policies, but the commit/push checkpoint is gone.
+
 `simt init` writes only what the repository can run: an ecosystem with no profile yet gets
 the core rules and no gates, and a hook that would run nothing is not installed. Add
 `--baselines` if you want the `.editorconfig` and `.gitattributes` regions; a repository

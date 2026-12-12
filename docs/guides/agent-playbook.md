@@ -135,11 +135,19 @@ Need live flags or a newly added command? Run `simt help <group>`, `simt help <c
    `--cochange` for historical co-change pairs) and `simt gate --changed` to execute only
    tests reachable from the diff (`--precise` narrows via bound symbols; `--conservative`
    uses full file import closure).
-2. **Respect dual checkpoints.** `simt agent-hooks install --yes` enforces pre-tool
-   policies (unapproved `git push`, history rewrites, file leases, generated-region edits)
-   and matches post-tool failures against promoted lessons; inspect any payload judgment
-   with `simt agent-hooks explain --harness <id>`. `simt hooks install --yes` installs
-   Git-time gates backed by the tree-SHA evidence ledger.
+2. **Respect dual checkpoints — and never install git hooks over someone else's.**
+   `simt agent-hooks install --yes` enforces pre-tool policies (unapproved `git push`,
+   history rewrites, file leases, generated-region edits) and matches post-tool failures
+   against promoted lessons; inspect any payload judgment with
+   `simt agent-hooks explain --harness <id>`. `simt hooks install --yes` installs the
+   Git-time gates backed by the tree-SHA evidence ledger — but only where the repository
+   has no git hooks of its own. Check `git config --get core.hooksPath`, a `.husky/`
+   directory, and a `"prepare": "husky"` script first. If hooks are already routed
+   elsewhere the command refuses by design; that refusal is a decision for the human, not
+   an error to clear with `--yes`. Ask before overriding. If they keep their framework,
+   simt still adopts and serves every read-only surface, but the git-time gate, the
+   evidence ledger, the focused pre-push, and `simt hooks timing` stay inactive — see
+   [getting started](../getting-started.md).
 3. **Verify drift, evidence, and reviews before landing:**
    - `simt check` (MCP `check`) checks projection drift, manifest, and policy rules; fix
      projection drift with `simt sync --yes`.

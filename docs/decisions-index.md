@@ -226,3 +226,4 @@ in [architecture/history.md](architecture/history.md).
 | [314](decisions/ADR-314-a-dependency-names-rows-the-way-a-tracker-writes-them.md) | a dependency names rows the way a tracker writes them | accepted · 2026-12-10 |
 | [315](decisions/ADR-315-a-row-id-takes-dots-only-between-its-digits.md) | a row id takes dots only between its digits | accepted · 2026-12-11 |
 | [316](decisions/ADR-316-a-row-id-takes-dashes-only-between-its-digits.md) | a row id takes dashes only between its digits | accepted · 2026-12-12 |
+| [317](decisions/ADR-317-the-command-that-files-a-record-keeps-the-generated-index-current.md) | the command that files a record keeps the generated index current | accepted · 2026-12-12 |

@@ -17,7 +17,7 @@
 import { realpath } from 'node:fs/promises';
 import { repoContext } from '../context.mjs';
 import { join, relative, resolve, sep } from 'node:path';
-import { renderDecisionsIndex, renderRepositoryDecisionsIndex } from '../decisions/index-doc.mjs';
+import { decisionReadErrors, renderDecisionsIndex, renderRepositoryDecisionsIndex } from '../decisions/index-doc.mjs';
 import { applyPlan, change } from '../write/plan.mjs';
 import { readBefore } from '../diff.mjs';
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
@@ -32,14 +32,6 @@ import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
 
 const PACKAGE_ROOT = resolve(DECISIONS_DIR, '..', '..');
-const DECISION_READ_ERRORS = new Set([
-  'decision-config-invalid',
-  'decision-source-escape',
-  'decision-profile-invalid',
-  'decision-id-mismatch',
-  'decision-read-bound-exceeded',
-]);
-
 const kb = (bytes) => `${(bytes / 1000).toFixed(1)}k`;
 
 /**
@@ -211,12 +203,6 @@ function ruleDecisionSource(rule, view = null) {
   return repositories.length === 1 ? repositories[0].id : DEFAULT_SOURCE_ID;
 }
 
-function decisionErrors(view) {
-  return view.findings
-    .filter((finding) => finding.blocking && DECISION_READ_ERRORS.has(finding.code))
-    .map((finding) => finding.detail);
-}
-
 function effectiveDecision(record, view, decisions) {
   const index = new Map(decisions.map((decision) => [decision.key, decision]));
   const incoming = new Map();
@@ -342,7 +328,7 @@ function decisionFacts(record, view, decisions) {
 /** The canonical decision index, with legacy bare-ID provenance kept alongside it. */
 async function loadDecisionsFor(root, all) {
   const view = await loadDecisionAuthority(root ?? PACKAGE_ROOT, { all });
-  const errors = decisionErrors(view);
+  const errors = decisionReadErrors(view);
   const decisions = view.records.map(publicDecision);
   const origins = {};
   const byKey = {};

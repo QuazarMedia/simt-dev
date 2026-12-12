@@ -314,13 +314,13 @@
         "agent",
         "install"
       ],
-      "bytes": 18468,
+      "bytes": 18505,
       "sources": [
         {
           "repo": "simt-dev",
           "path": "skills/simt-commands",
-          "bytes": 18468,
-          "sha256": "c5af5a910ecb1f100fdbf331afb9a9254d0b7aaf706e55da800e902eff629c4d",
+          "bytes": 18505,
+          "sha256": "5781089bf948f9e12a47765c6414ff1b6928e3bfef692aac110381b3fbdc3706",
           "role": "canonical"
         }
       ],

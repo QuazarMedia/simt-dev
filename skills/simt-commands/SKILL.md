@@ -44,7 +44,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt conf show`: show typed decision and plan settings, origins and resolved sources
 - `simt conf unset --yes`: remove one typed decision or plan setting, previewed before it writes
 - `simt decide lint`: check every decision record for the structure a supersession needs
-- `simt decide new --yes`: scaffold a numbered decision record with its frontmatter
+- `simt decide new --yes`: scaffold a numbered decision record with its frontmatter, and keep the decision index current
 - `simt rules decisions --yes`: every known decision, and which layer each came from
 - `simt rules list` [mcp: `rules_list`]: the rule catalogue, marked with what applies to this repository
 - `simt rules show`: one rule body

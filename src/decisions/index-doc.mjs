@@ -2,6 +2,8 @@ import { readFile, realpath } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { applyPlan, change } from '../write/plan.mjs';
+import { loadDecisionAuthority } from './authority.mjs';
 import { resolveDecisionSources } from './source.mjs';
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -93,16 +95,32 @@ export function renderRepositoryDecisionsIndex(rows, { indexPath = null } = {}) 
   return `${REPOSITORY_HEADER}${lines.join('\n')}\n`;
 }
 
+// What every caller gets when no repository index applies. In the package checkout the
+// index ships and `rules decisions --yes` owns it; a repository whose `decisions.index` is
+// null has declined one.
+const NO_INDEX = Object.freeze({
+  configured: false,
+  stale: false,
+  inUse: false,
+  path: null,
+  relPath: null,
+  before: null,
+  after: null,
+});
+
+/**
+ * The configured repository index against the records, and whether anyone relies on it.
+ *
+ * `inUse` is a file that exists: `rules decisions --yes` is how a repository opts into an
+ * index, and from then on whoever changes the records keeps it current. Nothing else
+ * writes one into a repository that never asked.
+ */
 export async function repositoryIndexState(inputRoot, authority) {
   const root = await realpath(inputRoot).catch(() => resolve(inputRoot));
   const packageRoot = await realpath(PACKAGE_ROOT).catch(() => PACKAGE_ROOT);
-  if (root === packageRoot) {
-    return { configured: false, stale: false, path: null, relPath: null, before: null, after: null };
-  }
+  if (root === packageRoot) return NO_INDEX;
   const resolved = await resolveDecisionSources(root);
-  if (!resolved.ok || !resolved.indexPath) {
-    return { configured: false, stale: false, path: null, relPath: null, before: null, after: null };
-  }
+  if (!resolved.ok || !resolved.indexPath) return NO_INDEX;
   const repoRows = (authority?.records ?? [])
     .filter((record) => record.sourceKind !== 'package')
     .map((record) => ({
@@ -123,10 +141,58 @@ export async function repositoryIndexState(inputRoot, authority) {
   return {
     configured: true,
     stale,
+    inUse: before !== null,
     path: resolved.indexPath,
     relPath,
     before,
     after,
     count: repoRows.length,
   };
+}
+
+// The findings that mean the authority did not read every record it was pointed at. A
+// source that cannot be read does not fail the load: it yields the records that were
+// readable, so anything drawn from the result is missing rows.
+const DECISION_READ_ERRORS = new Set([
+  'decision-config-invalid',
+  'decision-source-escape',
+  'decision-profile-invalid',
+  'decision-id-mismatch',
+  'decision-read-bound-exceeded',
+]);
+
+/** The details of every blocking finding that says the record set is incomplete; empty when it is whole. */
+export function decisionReadErrors(view) {
+  return (view.findings ?? [])
+    .filter((finding) => finding.blocking && DECISION_READ_ERRORS.has(finding.code))
+    .map((finding) => finding.detail);
+}
+
+/**
+ * Bring the repository index current, inside the caller's own journaled run.
+ *
+ * A record is filed by one command and listed by another, and the table between them
+ * went stale the moment the first one ran: `simt decide --yes` wrote the record and left
+ * the index for whoever remembered, which `check` then reported and `doctor` offered to
+ * fix. Whoever adds or changes records now brings the index with them, so `undo` takes
+ * both back and nobody re-indexes by hand.
+ *
+ * Only an index that is in use is touched (see `repositoryIndexState`). A record set the
+ * authority could not fully read throws rather than renders: the table drawn from it is
+ * missing rows, and writing it over a full one turns a failed read into lost rows.
+ *
+ * @param {string} root
+ * @param {{journal: object[], owner: string, reason: string, label: string}} run
+ * @returns {Promise<{relPath: string, action: 'create'|'update', before: string|null, after: string}|null>}
+ *   what was written, or null when no index applies or it was already current
+ */
+export async function refreshRepositoryIndex(root, { journal, owner, reason, label }) {
+  const authority = await loadDecisionAuthority(root);
+  const [incomplete] = decisionReadErrors(authority);
+  if (incomplete) throw new Error(`the decision records are incomplete: ${incomplete}`);
+  const state = await repositoryIndexState(root, authority);
+  if (!state.stale) return null;
+  const entry = change({ path: state.path, before: state.before, after: state.after, owner, reason });
+  await applyPlan(root, [entry], { mode: { apply: true }, journal, label, commit: false });
+  return { relPath: state.relPath, action: entry.action, before: state.before, after: state.after };
 }

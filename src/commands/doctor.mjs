@@ -39,7 +39,7 @@ import { readCapability } from '../hooks/capability.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
-import { repositoryIndexState } from '../decisions/index-doc.mjs';
+import { refreshRepositoryIndex, repositoryIndexState } from '../decisions/index-doc.mjs';
 import { resolveDecisionSources } from '../decisions/source.mjs';
 import { BASIS_SQL, governanceBasis, governanceInputState } from '../index/governance-store.mjs';
 import { candidatePaths } from '../index/live.mjs';
@@ -51,7 +51,6 @@ import { loadFormat } from '../plan/template.mjs';
 import { collectSliceStatus } from './slice-ops.mjs';
 import { briefPlace, mainCheckout, recordPath, removeIfPresent } from './slice-shared.mjs';
 import { SPEC_PATHS } from './spec.mjs';
-import { applyPlan, change } from '../write/plan.mjs';
 
 /**
  * One config-health finding: what is wrong, how to fix it, and whether
@@ -395,13 +394,12 @@ async function decisionDiagnosis(root, withDiffs, manifestError = null) {
       safe: true,
       diffs: withDiffs ? [{ path: indexState.relPath, before, after: indexState.after }] : [],
       apply: async (rt, journal) => {
-        const latest = await repositoryIndexState(rt, await loadDecisionAuthority(rt).catch(() => null));
-        if (!latest.configured || !latest.path) return;
-        await applyPlan(
-          rt,
-          [change({ path: latest.path, before: await readBefore(latest.path), after: latest.after, owner: 'doctor', reason: 'regenerate configured repository decision index' })],
-          { mode: { apply: true }, journal, label: 'doctor --fix' },
-        );
+        await refreshRepositoryIndex(rt, {
+          journal,
+          owner: 'doctor',
+          reason: 'regenerate configured repository decision index',
+          label: 'doctor --fix',
+        });
       },
     });
   }

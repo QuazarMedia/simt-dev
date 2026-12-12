@@ -112,7 +112,7 @@ simt conf unset <key> [--yes]                                                   
 
 # decide
 simt decide lint                                                                                                                                # check every decision record for the structure a supersession needs
-simt decide new "<title>" [--source <id>] --yes                                                                                                 # scaffold a numbered decision record with its frontmatter
+simt decide new "<title>" [--source <id>] --yes                                                                                                 # scaffold a numbered decision record with its frontmatter, and keep the decision index current
 
 # distill
 simt distill <skill|doc>                                                                                                                        # turn a repository into a skill or rule proposal

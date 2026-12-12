@@ -73,7 +73,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
 | RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Complete | 4a299f0e5db16348050953cc4fb3138679074ddd |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Queued | — |
-| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30 | Queued | — |
+| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40 | Queued | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Complete | ab7f49038e6dc4757ccfea500163be5e24bc0f28 |
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
@@ -87,6 +87,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV37 | Rank dense and sparse runs on the same working tree | P0 | qualification | S | `scripts/qualify-dense.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs` | — | Complete | fe5508b1131b67495ed1ab0285017ca4e116f072 |
 | RV38 | Keep shard workers from pruning the cache | P1 | qualification | S | `scripts/qualify-retrieval.mjs` | RV34 | Complete | d70be968da2b0a14f808571cc137067d1c563df0 |
 | RV39 | Diagnose the native-runtime failures under load | P2 | qualification | S | `test/finetune-loop.test.mjs`, `packages/embed/src/inference.mjs`, `src/index/embed-builtin.mjs` | — | Blocked | blocked: needs a recurrence: 103 attempts did not reproduce it; read the raw gate log when it fails |
+| RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV10 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -409,6 +410,33 @@ Rewrite the noise test with real headroom. Report the adoption rate per mode in 
 **Files.** `src/index/ranker-guard.mjs`, `src/index/calibrate.mjs`, plus one new record filed with `node bin/simt.mjs decide`.
 
 **Verify.** `node --test test/index-ranker.test.mjs test/index-res-lambda-gam.test.mjs test/index-calibrate.test.mjs`.
+
+**Outcome.** dev:ADR-308 replaces the guard thresholds of dev:ADR-275 ruling 3, and one module, `src/index/adoption-guard.mjs`, now decides adoption for calibration, the ranker and v5 family weights.
+
+- **Pooled rolling-origin evaluation.** Each of the five training folds after the first is judged by a fit on the folds before it, and the results are pooled with the holdout: 258 commits where the holdout alone gave 90.
+- **Arms corrected, not sequenced.** Every shrinkage arm is tested for MRR superiority and R@10 non-inferiority (margin 0.025) at α/k. The largest arm that passes and is eligible is adopted. Eligible means its severe-loss share has a 95% upper bound of at most 0.03 and it is not worse than v3. Family weights divide α by the ten weightings they compare.
+- **10,000 bootstrap draws** from the shared generator.
+
+Simulated at 258 commits, one arm has 82% power at ΔMRR 0.04; the old calibration guard had 2.3%. Noise adoption is 1.3% overall and 2.8% with no severe losses, against a 2.5% target that dev:ADR-308 accepts and explains. On real learners with headroom noise, calibration adopted 0 of 300 series, where the old guard adopted all 300.
+
+A first draft tested the arms as a fixed sequence, largest η first. A cold rebuild of the internal panel rejected it: every ranker adoption was at η = 1, and on 49 v4 bases and 78 v5 bases a smaller arm passed every test and was never reached.
+
+| Adopted, of 288 bases | Before | Fixed sequence | Landed rule |
+| --- | --- | --- | --- |
+| v4 calibration | 1 | 2 | 2 |
+| v4 ranker | 0 | 1 | 22 |
+| v5 calibration | 5 | 28 | 28 |
+| v5 ranker | 5 | 37 | 73 |
+| v5 family weights | 7 | 20 | 18 |
+
+Calibration meets the Accept bar. v5 adopts on all 28 bases where its MRR bound is positive and R@10 is non-inferior. v4 adopts on 2 of 36; the severe-loss bound refuses the other 34.
+
+The panel's gates did not improve:
+
+- **v4** stays at 16/19, with severe-loss commits at 15 (3.18%), down from 16. On real bases, 3 tasks rise (+1.00 reciprocal rank), and 2 severe losses are fixed.
+- **v5** falls from 19/19 to 17/19. It fails composite non-inferiority, and severe-loss commits reach 17 (3.61%). On real bases, 17 tasks move, 8 up and 9 down, for a net −0.21 reciprocal rank.
+
+All four new severe losses are synthetic composite tasks: `composite-010`, `-015`, `-019` and `-020`. The guard now adopts the v5 ranker on the generated fixture repository: ΔMRR +0.064 on its commit history, lower bound +0.020 at α/5. On one subtask of each prompt, the ranker's bounded residual pushes the gold source file below a distractor. That subtask's relevance falls from 1.0 to 0.59, and the 2048-byte packet then covers the subtask with its guide document and drops the source. Switching off the v5 ranker on the fixture restores all four. Switching off calibration restores none. RV40 takes the defect on.
 
 ### RV11 — Select family weights on data the guard has not seen
 
@@ -1132,3 +1160,36 @@ Both point at ONNX Runtime under load, but that is a hypothesis. `scripts/run-te
 **Files.** `test/finetune-loop.test.mjs`, then whatever the message points to: likely `packages/embed/src/inference.mjs` or `src/index/embed-builtin.mjs`.
 
 **Verify.** `node --test test/finetune-loop.test.mjs test/embed-builtin.test.mjs test/index-dense-calibrated.test.mjs`.
+
+### RV40 — Keep the ranker from reading an absent feature as evidence
+
+**Observed.** Once RV10 let the guards adopt, the v5 ranker on the panel's generated fixture repository passed: ΔMRR +0.064 on its commit history. It also cost four synthetic composite prompts their full coverage (RV10's outcome). On subtask 3 of `composite-010`, "Refactor the handling of the case where memory grows without bound when downloads are slow":
+
+| Candidate | Base score | Residual | Served |
+| --- | --- | --- | --- |
+| `src/impl/unit05.mjs` | 4.97 | +0.894 | 5.86 |
+| `src/backpressure.mjs` (gold) | 5.89 | −0.894 | 5.00 |
+
+Both residuals sit at the bound (`deltaMax`). Two shape functions carry them, each at its ±4 limit:
+
+- **`hyperWalk2Hop`.** The gold file has no two-hop link, and that bin scores −4. The distractor's link scores +1.39.
+- **`bm25fVsHistBalance`.** The distractor's bin scores +4; the gold's scores +0.33.
+
+The fixture's history was generated for the v3 strata, so its commits say nothing about these prompts. Still, a bin that reads "no evidence" as strong evidence will mislead on any query whose shape training did not cover, such as a subtask clause. RV08 saw the same saturation, with the `bm25fVsHistBalance` bin for "no lexical and no history evidence" at +4.
+
+**Change.** Find out why an absent feature's bin learns a large weight, and stop it:
+
+- Check whether `hyperWalk2Hop` is computed for training examples the way serving computes it for a subtask query. If it is not, fix the skew.
+- Otherwise, give a feature's absent bin a weight with support behind it. Options are shrinking it towards zero by the examples that reach it, or pinning it to zero.
+- Bound how much one shape function can contribute, so a single absent feature cannot use the whole residual.
+
+Measure on the composite tasks and the real panel, not on the guard alone.
+
+**Accept.**
+- With the ranker adopted on the fixture, `composite-010`, `-015`, `-019` and `-020` keep full coverage at 2048 bytes.
+- On a cold rebuild of the internal panel, v5 composite non-inferiority passes again. Real-base ranking is no worse than RV10's (net −0.21 over 17 moved tasks).
+- The guard's own adoption does not fall by more than the change explains.
+
+**Files.** `src/index/ranker.mjs`, `src/index/training-channels.mjs`.
+
+**Verify.** `node --test test/index-ranker.test.mjs test/index-res-lambda-gam.test.mjs test/adoption-guard.test.mjs`, then a cold rebuild of the internal panel with `scripts/qualify-retrieval.mjs`.

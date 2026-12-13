@@ -22,7 +22,16 @@ import { matchesGlob, syntheticPathFor } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
 import { configPaths, PACKAGE_ROOT, resolveWorkspace } from '../workspace.mjs';
 import { implicitRoot } from '../repo-root.mjs';
-import { registryShapeErrors, versionError } from './shape.mjs';
+import {
+  DEFAULT_DEFERRED_THRESHOLD,
+  deferredThresholdOf,
+  isRepoName,
+  isThreshold,
+  registryShapeErrors,
+  staysInside,
+  versionError,
+} from './shape.mjs';
+import { nameProblems } from './spec.mjs';
 import { lintSourcesOnDisk } from './sources.mjs';
 
 // Re-exported because they were this module's, and `package.json` exports it by that name.
@@ -107,17 +116,7 @@ async function defaultRegistry(flags) {
     };
   }
 
-  const members = [];
-  let entries;
-  try {
-    entries = await readdir(ws.root, { withFileTypes: true });
-  } catch {
-    entries = null;
-  }
-  for (const entry of entries ?? []) {
-    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue;
-    if (existsSync(join(ws.root, entry.name, 'graph', 'skills.graph.json'))) members.push(entry.name);
-  }
+  const members = await registryMembers(ws.root);
 
   if (members.length === 1) {
     return { where: join(ws.root, members[0], 'graph', 'skills.graph.json'), errors: [], workspace: info };
@@ -142,6 +141,28 @@ async function defaultRegistry(flags) {
 }
 
 /**
+ * The members of a workspace that hold a registry of their own.
+ *
+ * The directory order is the file system's, and the first of them is what an ambiguity
+ * message would name first, so a caller that prints the list gets one that is the same on
+ * every machine only if it is sorted here.
+ */
+export async function registryMembers(root) {
+  let entries;
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const members = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+    if (existsSync(join(root, entry.name, 'graph', 'skills.graph.json'))) members.push(entry.name);
+  }
+  return members.sort();
+}
+
+/**
  * Where sibling repos live. Sources are declared as `repo/path`, so resolving one
  * needs a directory that CONTAINS repositories.
  *
@@ -152,9 +173,8 @@ async function defaultRegistry(flags) {
  * failure to resolve is a WARNING, not 38 `ENOENT` lines (ADR-014).
  *
  * Memoised per the inputs that decide the answer: the `--workspace` flag, the
- * `SIMT_DEV_WORKSPACE` environment, the user-config location, and the current
- * directory, whose manifest declares the workspace the variable may point into
- * (ADR-119). A single
+ * `SIMT_DEV_WORKSPACE` environment, the user-config location, and the repository
+ * root, whose manifest declares the workspace the variable may point into (ADR-119). A single
  * first-call-wins promise served one caller's workspace to every later caller with
  * different flags  — `skills_index({workspace: ws})` followed by
  * `skills_index({})` answered `ws` twice. Callers with the same inputs still share
@@ -180,7 +200,6 @@ async function revisionOf(path) {
 
 /** The first user config a reader would actually load, by the same precedence. */
 async function userConfigRevision() {
-  const { configPaths } = await import('../workspace.mjs');
   for (const path of configPaths()) {
     const revision = await revisionOf(path);
     if (revision !== 'absent') return `${path}:${revision}`;
@@ -361,10 +380,12 @@ export async function loadRegistry(path = null, flags = {}) {
     // Exists, but holds none of the directories the registry names. Either the
     // reader pointed at the wrong directory or the repos are not cloned there. Both
     // are one fact with one remedy, and neither is 38 ENOENT lines.
-    const named = [...new Set((registry.skills ?? []).flatMap((s) => (s.sources ?? []).map((x) => x.repo)))].sort();
+    const named = [...new Set((registry.skills ?? []).flatMap((s) => (s.sources ?? []).map((x) => x.repo)).filter(Boolean))].sort();
     warnings.push(
-      `workspace-member sources were not verified: ${ws.root} (from ${ws.detail}) contains none of the ` +
-        `repositories the registry names (${named.slice(0, 4).join(', ')}${named.length > 4 ? ', …' : ''})`,
+      named.length === 0
+        ? `workspace-member sources were not verified: the registry names no repository, so there is nothing to look for in ${ws.root} (from ${ws.detail})`
+        : `workspace-member sources were not verified: ${ws.root} (from ${ws.detail}) contains none of the ` +
+            `repositories the registry names (${named.slice(0, 4).join(', ')}${named.length > 4 ? ', …' : ''})`,
     );
   }
 
@@ -452,7 +473,7 @@ export function lintRegistry(registry, vocabulary = KNOWN_TAGS) {
   const capabilities = new Map((registry.capabilities ?? []).map((c) => [c.id, c]));
   const skills = registry.skills ?? [];
   const index = new Map();
-  const threshold = registry.deferredThreshold ?? 20000;
+  const threshold = deferredThresholdOf(registry);
 
   // --- shape -----------------------------------------------------------------
   // Every check below assumes arrays of objects. A registry that fails the shape
@@ -468,22 +489,39 @@ export function lintRegistry(registry, vocabulary = KNOWN_TAGS) {
   if (errors.length > 0) {
     return { sync: errors, warnings, index };
   }
+  if (registry.deferredThreshold !== undefined && !isThreshold(registry.deferredThreshold)) {
+    err(`deferredThreshold ${JSON.stringify(registry.deferredThreshold)} is not a number of bytes; set the size above which a skill is deferred, or remove it to use ${DEFAULT_DEFERRED_THRESHOLD}`);
+  }
   for (const c of registry.capabilities ?? []) {
     if (!c.id || !c.summary) err(`capability ${c.id ?? '<no id>'}: needs id and summary`);
   }
+  for (const id of duplicates((registry.capabilities ?? []).map((c) => c.id).filter(Boolean))) {
+    err(`capability "${id}" is declared twice; merge the two entries or rename one`);
+  }
 
-  // --- duplicate names -------------------------------------------------------
-  for (const skill of skills) {
+  // --- names -------------------------------------------------------------------
+  // A skill is addressed by the name its SKILL.md declares, and a client resolves it by
+  // that name and no other, so a registry name no client could ever match is a skill
+  // nobody can reach. The rules are the ones `skills install` and `--spec` apply.
+  skills.forEach((skill, i) => {
+    if (typeof skill.name !== 'string' || skill.name === '') {
+      err(`skills[${i}]: has no name; every skill is addressed by the name its SKILL.md declares`);
+      return;
+    }
+    const broken = nameProblems(skill.name);
+    if (broken !== null) {
+      err(`skills[${i}]: name "${skill.name}" ${broken}; rename the skill and its directory`);
+    }
     if (index.has(skill.name)) {
       err(`duplicate skill name: ${skill.name}`);
     } else {
       index.set(skill.name, skill);
     }
-  }
+  });
 
   // --- per-skill checks ------------------------------------------------------
-  for (const skill of skills) {
-    const at = skill.name ?? '<unnamed>';
+  for (const [position, skill] of skills.entries()) {
+    const at = typeof skill.name === 'string' && skill.name !== '' ? skill.name : `skills[${position}]`;
 
     if (!skill.summary) err(`${at}: missing summary`);
     for (const source of skill.sources ?? []) {
@@ -714,6 +752,15 @@ function checkSources(at, skill, err, warn) {
   // typo produces one actionable error instead of a second confusing complaint.
   let shapeOk = true;
   for (const source of sources) {
+    // A source is `repo/path` under the workspace. A repo that is a path, or a path that
+    // climbs out of its repository, names a body in another repository's tree, and the
+    // measurement would read it without a word.
+    if (typeof source.repo === 'string' && source.repo !== '' && !isRepoName(source.repo)) {
+      err(`${at}: source repo "${source.repo}" must be one directory name in the workspace, not a path`);
+    }
+    if (typeof source.path === 'string' && source.path !== '' && !staysInside(source.path)) {
+      err(`${at}: source path "${source.path}" must stay inside its repository: relative, with no ".." segment`);
+    }
     if (!VALID_ROLES.has(source.role)) {
       err(`${at}: source ${source.repo}/${source.path} has invalid role "${source.role}" (expected one of ${[...VALID_ROLES].join(', ')})`);
       shapeOk = false;
@@ -744,7 +791,13 @@ function checkSources(at, skill, err, warn) {
   if (canonical.length === 0 && !skill.aliasOf) {
     err(`${at}: no canonical source; exactly one is required unless the node is an aliasOf another skill`);
   }
-for (const duplicate of duplicates(sources.map((s) => `${s.repo}/${s.path}`))) {
+  // The node's size is what resolution budgets with, and without variants it is the one
+  // body's size. A node that says 5 bytes over a 126-byte body budgets a context window
+  // with a number nobody measured.
+  if (canonical.length === 1 && (skill.variants ?? []).length === 0 && skill.bytes !== canonical[0].bytes) {
+    err(`${at}: bytes ${skill.bytes} is not its canonical source's ${canonical[0].bytes} bytes; a node without variants is that one body`);
+  }
+  for (const duplicate of duplicates(sources.map((s) => `${s.repo}/${s.path}`))) {
     warn(`${at}: declares the same source path twice (${duplicate})`);
   }
 }

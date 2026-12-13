@@ -136,6 +136,8 @@ export function checkSkill({ directoryName, fileName = 'SKILL.md', text, at }) {
   const compatibilityLength = [...(meta.compatibility ?? '').trim()].length;
   if (retyped('compatibility')) {
     fail(notString('compatibility'));
+  } else if (present.includes('compatibility') && compatibilityLength === 0) {
+    fail('compatibility is empty; the specification requires 1 to 500 characters when the field is present, so write it or remove it');
   } else if (compatibilityLength > 500) {
     fail(`compatibility is ${compatibilityLength} characters; the specification allows at most 500`);
   }
@@ -161,7 +163,9 @@ export function checkSkill({ directoryName, fileName = 'SKILL.md', text, at }) {
   }
 
   // --- body -------------------------------------------------------------------
-  const bytes = Buffer.byteLength(text);
+  // The body alone: the specification budgets what loads when the skill activates, and the
+  // frontmatter is what loads before it does.
+  const bytes = Buffer.byteLength(body);
   const tokens = Math.ceil(bytes / BYTES_PER_TOKEN);
   if (tokens > BODY_TOKEN_BUDGET) {
     warn(`body is ~${tokens} tokens (${bytes} bytes); the specification recommends under ${BODY_TOKEN_BUDGET}, with detail in reference files`);

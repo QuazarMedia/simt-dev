@@ -79,7 +79,7 @@ test('a task that names a file still surfaces its skill and lesson', async (t) =
           keywords: ['escrow'],
           paths: ['src/keep.mjs'],
           bytes: 4096,
-          sources: [{ repo: 'f', path: 'src/keep.mjs', role: 'canonical', bytes: 24 }],
+          sources: [{ repo: 'f', path: 'src/keep.mjs', role: 'canonical', bytes: 4096 }],
         },
         // A tree-wide declaration, the shape `src/**` has in a real registry.
         {
@@ -90,7 +90,7 @@ test('a task that names a file still surfaces its skill and lesson', async (t) =
           keywords: ['widespread'],
           paths: ['src/**'],
           bytes: 512,
-          sources: [{ repo: 'f', path: 'src/keep.mjs', role: 'canonical', bytes: 24 }],
+          sources: [{ repo: 'f', path: 'src/keep.mjs', role: 'canonical', bytes: 512 }],
         },
         // A specific config file: the case the tree-wide guard must not take with it.
         {
@@ -101,7 +101,7 @@ test('a task that names a file still surfaces its skill and lesson', async (t) =
           keywords: ['semver'],
           paths: ['package.json'],
           bytes: 512,
-          sources: [{ repo: 'f', path: 'package.json', role: 'canonical', bytes: 24 }],
+          sources: [{ repo: 'f', path: 'package.json', role: 'canonical', bytes: 512 }],
         },
       ],
     }, null, 2)}\n`,

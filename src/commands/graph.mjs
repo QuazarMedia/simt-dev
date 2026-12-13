@@ -8,6 +8,7 @@
 
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { loadRegistry } from '../graph/load.mjs';
+import { deferredThresholdOf } from '../graph/shape.mjs';
 import { lintSpec } from '../graph/speccheck.mjs';
 import { SPEC, SPEC_SOURCE } from '../graph/spec.mjs';
 import { CLI } from '../name.mjs';
@@ -121,9 +122,10 @@ export async function lintCommand(positional, flags) {
     );
   }
 
-  const deferred = registry.skills.filter((s) => s.deferred);
+  const threshold = deferredThresholdOf(registry);
+  const deferred = registry.skills.filter((s) => s.bytes > threshold);
   lines.push(
-    `deferred  ${deferred.length} over ${registry.deferredThreshold} bytes ` +
+    `deferred  ${deferred.length} over ${threshold} bytes ` +
       `(${deferred.map((s) => s.name).join(', ') || 'none'})`,
   );
 

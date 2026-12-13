@@ -8,6 +8,8 @@
 // registry it refuses is reported as a registry error naming the field, because the reader's
 // fix is an edit to that field.
 
+import { isAbsolute } from 'node:path';
+
 /** The version this lint reads. A future shape with the same arrays would otherwise pass
  *  every check below it by coincidence (A30). */
 export const SUPPORTED_VERSION = 1;
@@ -18,6 +20,26 @@ export function versionError(registry) {
     ? null
     : `version: ${registry?.version ?? '<missing>'} is not the supported version ${SUPPORTED_VERSION}`;
 }
+
+/** The size above which a skill is deferred when the registry names none. */
+export const DEFAULT_DEFERRED_THRESHOLD = 20000;
+
+export const isThreshold = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/**
+ * The threshold a registry's report and its lint both use: its own when it is a number,
+ * the default otherwise. The report used to print "over undefined bytes" for a registry
+ * that omitted it while the lint silently used 20000, so the two disagreed about the line.
+ */
+export function deferredThresholdOf(registry) {
+  return isThreshold(registry?.deferredThreshold) ? registry.deferredThreshold : DEFAULT_DEFERRED_THRESHOLD;
+}
+
+/** A source's `repo` is a directory name under the workspace, never a path. */
+export const isRepoName = (repo) => repo !== '.' && repo !== '..' && !/[\\/]/.test(repo);
+
+/** A source's `path` is relative and never climbs out of its repository. */
+export const staysInside = (path) => !isAbsolute(path) && !path.split(/[\\/]/).includes('..');
 
 /** A skill field that holds a list of strings. */
 const STRING_LISTS = ['capabilities', 'stack', 'paths', 'keywords', 'requires'];

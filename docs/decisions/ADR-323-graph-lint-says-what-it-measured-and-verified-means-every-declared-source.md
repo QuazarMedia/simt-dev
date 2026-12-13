@@ -1,5 +1,5 @@
 ---
-simt-affects: ["src/graph/load.mjs", "src/graph/shape.mjs", "src/graph/sources.mjs", "src/graph/speccheck.mjs", "src/commands/graph.mjs", "src/commands/spec.mjs", "src/commands/help.mjs", "src/text/frontmatter.mjs", "src/graph/spec.mjs", "src/projection/disclosure.mjs", "test/graph-shape.test.mjs", "test/graph-verified.test.mjs", "test/frontmatter-yaml.test.mjs", "test/graph-lint-wiring.test.mjs", "scripts/unused-imports.mjs", "src/ci/workflow.mjs"]
+simt-affects: ["src/graph/load.mjs", "src/graph/shape.mjs", "src/graph/sources.mjs", "src/graph/speccheck.mjs", "src/commands/graph.mjs", "src/commands/spec.mjs", "src/commands/help.mjs", "src/text/frontmatter.mjs", "src/graph/spec.mjs", "src/projection/disclosure.mjs", "test/graph-shape.test.mjs", "test/graph-verified.test.mjs", "test/frontmatter-yaml.test.mjs", "test/graph-lint-wiring.test.mjs", "test/graph-integrity.test.mjs", "scripts/unused-imports.mjs", "src/ci/workflow.mjs"]
 simt-supersedes: []
 ---
 
@@ -34,6 +34,16 @@ registry. Three of its answers were not supported by the repository's state.
   blank line and `>2` was the value `>2`. The lint passed or failed on text a client would
   never see, and the same reader built the Disclosure section projected into every
   adopter's AGENTS.md, so the truncated text shipped.
+
+- A registry could say things that were false and pass. A skill directory on disk that no
+  source names, a skill with no name or a name no client can address, a registry name that is
+  not the one in its `SKILL.md`, a duplicate capability id, a source path that climbs out of
+  its repository, a node whose `bytes` is not its only body's, and a `deferredThreshold` of
+  `"abc"` all passed. Every disk failure ended in "registry points at a path that does not
+  exist", including a permission, a loop and a dangling link; a symlink inside a body was
+  followed and counted, and a stray `.DS_Store` failed the byte count without being named.
+  The report printed `over undefined bytes` and `names ()`, and counted deferred skills by a
+  flag it was not checking.
 
 ADR-014 ruling 4 makes a missing workspace a fact reported once and never a fatal error, and
 that stays. What the lint must not do is claim a count was checked when nobody checked it.
@@ -94,6 +104,35 @@ that stays. What the lint must not do is claim a count was checked when nobody c
     source code, because a repository that declares it as its `lint` gate has no code lint
     unless it adds one. The generated workflow no longer says its lint step runs eslint.
 
+11. **A registry is checked against itself.** Every skill has a name, and the name is
+    lowercase letters, digits and hyphens (the rule `--spec` applies); a capability id is
+    declared once; a source's `repo` is one directory name and its `path` is relative with no
+    `..` segment; a node with no variants has the `bytes` of its canonical source;
+    `deferredThreshold` is a number of bytes. Each is an error that names the skill and the
+    edit. One `DEFAULT_DEFERRED_THRESHOLD` (20000) is used by the lint and by the report, so
+    a registry that omits the field gets the same line in both, and deferred skills are the
+    ones whose `bytes` exceed it.
+12. **A measured body is checked against what the registry says about it.** The name its
+    `SKILL.md` gives (canonical, variant and duplicate sources; a stub or a deprecated source
+    carries the retired name on purpose) must be the registry's. A directory beside a
+    registered body that holds a `SKILL.md` and that no source names is an error, whether or
+    not `--spec` is given, because resolution cannot reach a skill the registry does not
+    list. Only directories next to a located body are read, hidden directories are skipped, a
+    link to a registered body is that body, and the directory a vendored body of this
+    package lives in is not read, because a consumer that vendors one shipped skill does not
+    own the rest.
+13. **A read that fails says why.** A body that does not exist, a dangling link, a parent
+    that is a file, a permission, a loop, a directory with no `SKILL.md` and an entry that is
+    neither file nor directory each have their own sentence. A link inside a body is an
+    error naming the link, because it points at bytes that are not in the body; the entry
+    point itself may be a link. A byte mismatch names the editor and operating-system files
+    the body holds (`.DS_Store`, `Thumbs.db`, `._*`) with their sizes. `bytes: 0` is one
+    finding, the mismatch.
+14. **The report is the registry's.** An empty workspace names what the registry names, or
+    says it names nothing; the members of an ambiguous workspace are sorted; `--spec` counts
+    the body's tokens without the frontmatter and reports `compatibility: ""` as the error
+    it is.
+
 ## Consequences
 
 - Invalidates the report text of `graph lint`: its first line is now the verdict, and the
@@ -112,6 +151,12 @@ that stays. What the lint must not do is claim a count was checked when nobody c
   block now keeps its body. A closing line with trailing spaces still closes.
 - `npm run lint:imports` stops fixing: a caller that used it to repair imports runs
   `npm run fix:imports`. Earlier changelog entries still name the old behaviour.
+- A workspace whose repositories hold a skill the registry does not list now fails
+  `graph lint` with exit 4 where it passed, and so does a registry whose node `bytes` was
+  never reconciled with its body. Both are the registry being wrong; the remedy is in the
+  message. This repository's own registry passes.
+- Following a link is still what installing and resolving a skill do; only the lint refuses
+  one, so the identity `skills install` records is unchanged.
 - Repositories that kept `lint` green with unmeasured sources keep it green; they gain
   `simt graph lint --strict` as the gate that fails when the measurement did not happen.
 

@@ -82,7 +82,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV32 | Rule on the classifier kinds that moved v3 | P1 | qualification | S | `docs/dev-decisions/`, `src/brief/kind.mjs` | RV03 | Complete | 90be43f2e488def0b524104ea30d1264d0ee0998 |
 | RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Complete | 14a7f8fab8bc4ae2376ede4b85d23e5638df8a8b |
 | RV34 | Build bases incrementally and bound the cache | P1 | qualification | M | `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs` | RV06 | Complete | 2ff90d8a9de800f0b8a700e628070cbaacf32d29 |
-| RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs` | RV33 | Complete | 75b164eff4347268e935f11d1eb19d2e36430c67 |
+| RV35 | Build history terms, the concept map and query embeddings causally | P3 | learning | L | `src/index/training-context.mjs`, `src/index/training-history.mjs`, `src/index/training-concepts.mjs`, `src/index/training-embedding.mjs`, `src/index/persist.mjs` | RV33 | Complete | 774e047266a71793e63a0e0f4b77be59257f6dae |
 | RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Complete | 99c455abb5ff5b76dc441636e2fdc8fc6aae9fb9 |
 | RV37 | Rank dense and sparse runs on the same working tree | P0 | qualification | S | `scripts/qualify-dense.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs` | — | Complete | fe5508b1131b67495ed1ab0285017ca4e116f072 |
 | RV38 | Keep shard workers from pruning the cache | P1 | qualification | S | `scripts/qualify-retrieval.mjs` | RV34 | Complete | d70be968da2b0a14f808571cc137067d1c563df0 |
@@ -1193,6 +1193,23 @@ A causal build of `history_terms` also shifts the bm25f document-frequency and l
 **Files.** `src/index/training-context.mjs`, `src/index/training-channels.mjs`, `src/index/doc-expansion.mjs`, `src/index/concept-map.mjs`.
 
 **Verify.** `node --test test/index-training-parity.test.mjs test/index-training.test.mjs`.
+
+**Outcome.** dev:ADR-315 rules the change. Training now ranks each view with the three inputs serving uses, each built from the commits before its checkpoint at translation's checkpoint cadence. `LEARNING_VERSION` rises to 7.
+
+- **`history_terms`.** Recomputed per checkpoint with serving's `computeHistoryTerms`, not counted incrementally as the slice proposed: its usefulness filter reads statistics over the whole slice, so an incremental count would not equal serving. A per-checkpoint overlay gives bm25f that field's postings, lengths and document frequencies.
+- **The concept map.** Rebuilt per checkpoint from the stored concept inputs and the slice's commits, without files added after the checkpoint, and expanded as serving expands it in v4 and v5.
+- **The embedding channel.** Training queries are encoded with the local encoder when one is installed. Otherwise `training_meta.embedding` records `trained: false` and the reason.
+
+Three parity tests compare all three against a staged serving index at six places. A training run on a 2,299-commit clone took 62.7 s and 62.5 s, against 59.8 s and 59.3 s before (+5%). On pure noise the guard adopted a ranker in 37 of 1,500 runs per mode, as on `main`.
+
+The internal panel compared RV35 with `main` at the same commit, `2b47eeff`:
+
+- **`full-v3`.** All 780 top-20 rankings are identical.
+- **v5.** 19/19 gates on both. Severe losses fell from 14 to 13 units (2.97% → 2.76%). 13 real tasks moved, 7 up and 6 down, mostly by one rank; their RR fell by 0.61 in total.
+- **v4.** 16/19 gates on both. Severe losses rose from 15 to 16 units (3.18% → 3.40%), on a gate `main` already fails. The new loss is commit `bfaa439d`: `main`'s training adopted calibration on its base, RV35's fails the holdout guard there, and without calibrated fusion commit-walk takes rank 1. The other 6 real tasks that moved gained 0.03 RR in total.
+- **Adoption.** v4 calibration fell from 2 bases to 0 and its ranker from 29 to 17. v5 calibration rose from 28 to 33 and its ranker fell from 78 to 72. Where v5 adopts a ranker, it now causes no severe loss; on `main` it caused one.
+
+**v3 drift on `main`.** A first comparison against the older baseline at `9ca2c314` moved `full-v3`, and the cause is on `main`, not in RV35. Between `9ca2c314` and `2b47eeff`, 19 of the 780 top-20 v3 rankings moved, and 4 of them changed RR. On one base, an index built at `2b47eeff` holds 4 more decision records, 46 more governance edges and 11 more concept-map rows than one built at RV35's branch point. Review 0007's frontmatter parsing (`src/text/frontmatter.mjs`) reads those records, and v3's concept-map channel reads the rows. Against the reference pinned by dev:ADR-305, `full-v3` moved 7 of 780 rankings at `9ca2c314` and 18 at `2b47eeff`. RV26 has to report this drift: it is either removed, or a record superseding dev:ADR-305 pins a new reference.
 
 ### RV36 — Make learned state independent of how the index was built
 

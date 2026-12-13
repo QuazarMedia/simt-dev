@@ -63,6 +63,10 @@ that is not the one served (RV35 of review 0006).
 - Training costs more per checkpoint (a history recompute and a PPMI rebuild); measured in the
   commit message.
 - `writeSqlite` in `persist.mjs` awaits the query encoder before fitting.
+- On the internal panel against `main` at the same commit, `full-v3` kept all 780 top-20
+  rankings and no gate changed verdict. v5 severe losses fell from 14 to 13 units; v4's rose
+  from 15 to 16, where honest training no longer adopts calibration on one base. Adoption on
+  pure noise stayed at 37 of 1,500 runs per mode (RV35 of review 0006).
 
 ## Rejected
 

@@ -266,7 +266,7 @@ test('the archive/ convention is not archived once another directory is configur
   assert.deepEqual(await planPaths(unset, { archivedOnly: true }), ['docs/plans/archive/0000-legacy-plan.md']);
 });
 
-test('the dry-run text, the applied text and the stale-reference list all name the configured folder', async () => {
+test('the dry-run text, the applied text and the rewritten references all name the configured folder', async () => {
   const root = await closedFolders({ archiveDirectory: 'completed' });
   await put(root, 'README.md', 'The plan lives at docs/plans/0002-done-plan.md for now.\n');
   await git(['-C', root, 'init', '-q']);
@@ -276,12 +276,14 @@ test('the dry-run text, the applied text and the stale-reference list all name t
   assert.equal(dry.code, 0, dry.stderr);
   assert.match(dry.stdout, /dry-run\s+docs\/plans\/0002-done-plan\.md -> docs\/plans\/completed\/0002-done-plan\.md/);
   assert.equal(dry.stdout.includes('archive/'), false, dry.stdout);
+  assert.match(dry.stdout, /README\.md\n\s+line 1\s+path\s+docs\/plans\/0002-done-plan\.md -> docs\/plans\/completed\/0002-done-plan\.md/);
   assert.match(dry.stdout, /plan archive Q1 --yes/);
 
   const applied = await simt(['plan', 'archive', 'Q1', '--root', root, '--yes'], { env: ENV });
   assert.equal(applied.code, 0, applied.stderr);
   assert.match(applied.stdout, /archived\s+docs\/plans\/0002-done-plan\.md -> docs\/plans\/completed\/0002-done-plan\.md/);
-  assert.match(applied.stdout, /README\.md:1\s+→ use docs\/plans\/completed\/0002-done-plan\.md/);
+  assert.match(applied.stdout, /1 updated in 1 file/);
+  assert.equal(await readFile(join(root, 'README.md'), 'utf8'), 'The plan lives at docs/plans/completed/0002-done-plan.md for now.\n');
 
   const again = await simt(['plan', 'archive', 'Q1', '--root', root, '--yes'], { env: ENV });
   assert.notEqual(again.code, 0);

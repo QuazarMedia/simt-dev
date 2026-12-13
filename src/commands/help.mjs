@@ -252,7 +252,8 @@ export const ENTRIES = {
                            append a validated slice row and section to a tracked document`,
   'plan archive': `${CLI} plan archive <id>       close a finished plan or review and move it to its
                            archive directory: archive/ unless plans.archiveDirectory
-                           names another (dry-run unless --yes; refuses an
+                           names another, and rewrite the links and paths that
+                           named it (dry-run lists every change; refuses an
                            unfinished document without --force)`,
   'plan batch': `${CLI} plan batch             select up to N conflict-free ready slices for parallel work`,
   'plan done': `${CLI} plan done <id> [<sha>]  mark one row; dry-run unless --yes`,

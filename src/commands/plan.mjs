@@ -17,6 +17,7 @@ import {
 } from '../plan/index.mjs';
 import { planList } from '../plan/list.mjs';
 import { planArchive } from '../plan/archive.mjs';
+import { relinkLines } from '../plan/relink.mjs';
 import { diffField, emitDiffs } from '../diff.mjs';
 import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
@@ -330,22 +331,11 @@ async function runArchive(root, id, flags) {
     return EXIT.OK;
   }
   const lines = [`repo     ${root}`, `document ${result.doc}  (${result.rows} row(s))`];
-  if (result.dryRun) {
-    lines.push(`dry-run  ${result.from} -> ${result.to}`);
-    lines.push(`status   ${result.status}`);
-    if (result.unfinished > 0) lines.push(`forced   ${result.unfinished} unfinished row(s) would be archived`);
-    if (result.remedy) lines.push(`apply    ${result.remedy}`);
-  } else {
-    lines.push(`archived ${result.from} -> ${result.to}`);
-    lines.push(`status   ${result.status}`);
-    if (result.references && result.references.length > 0) {
-      lines.push('');
-      lines.push(`stale refs ${result.references.length} file(s) still reference ${result.from}:`);
-      for (const ref of result.references) {
-        lines.push(`  ${ref.file}:${ref.line}  → use ${result.to}`);
-      }
-    }
-  }
+  lines.push(result.dryRun ? `dry-run  ${result.from} -> ${result.to}` : `archived ${result.from} -> ${result.to}`);
+  lines.push(`status   ${result.status}`);
+  if (result.dryRun && result.unfinished > 0) lines.push(`forced   ${result.unfinished} unfinished row(s) would be archived`);
+  lines.push(...relinkLines(result.links, !result.dryRun));
+  if (result.remedy) lines.push(`apply    ${result.remedy}`);
   emit(lines.join('\n'));
   return EXIT.OK;
 }

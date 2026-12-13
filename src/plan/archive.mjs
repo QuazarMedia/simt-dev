@@ -3,10 +3,9 @@
 // A tracker that stays in the directory it was written in keeps answering `plan next` and
 // keeps being counted as live work; recursive Markdown discovery keeps a finished
 // document counted, which is a different thing from being unfinished. Moving it via
-// `plan archive` updates its status line atomically under the repository write lock.
+// `plan archive` updates its status line, and every link and path that named it, atomically
+// under the repository write lock (the reference rules are in relink.mjs).
 
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 
@@ -18,6 +17,7 @@ import { withWriteLock } from '../write/lock.mjs';
 import { invalidatePlanCache } from './cache.mjs';
 import { DEFAULT_ARCHIVE_DIRECTORY } from './config.mjs';
 import { archiveDestination } from './doc-status.mjs';
+import { describeRelinks, planRelinks } from './relink.mjs';
 import { loadPlanState, matchesDoc, parseSliceRef } from './index.mjs';
 import { linkSlices, parseDocument } from './parser.mjs';
 
@@ -27,73 +27,6 @@ function rel(root, path) {
 
 function exists(path) {
   return readFile(path, 'utf8').then(() => true, () => false);
-}
-
-/** Common text extensions always scanned for path references. */
-const COMMON_EXTENSIONS = new Set(['.md', '.txt']);
-/** Stack-specific extensions, keyed by the stack name in simt.json. */
-const STACK_EXTENSIONS = {
-  node: ['.mjs', '.js', '.ts', '.json'],
-  python: ['.py', '.toml'],
-};
-
-/**
- * Get the set of file extensions to scan, based on the repo's declared stack.
- */
-function scanExtensions(root) {
-  const exts = new Set(COMMON_EXTENSIONS);
-  try {
-    const manifest = JSON.parse(readFileSync(join(root, 'simt.json'), 'utf8'));
-    const stacks = Array.isArray(manifest.stack) ? manifest.stack : [];
-    for (const stack of stacks) {
-      for (const ext of STACK_EXTENSIONS[stack] ?? []) exts.add(ext);
-    }
-  } catch {
-    // no simt.json or unparseable: common extensions only
-  }
-  return exts;
-}
-
-function extname(name) {
-  const idx = name.lastIndexOf('.');
-  return idx > 0 ? name.slice(idx) : '';
-}
-
-/**
- * Get all tracked files from git (respects .gitignore).
- * Returns an array of repo-relative paths.
- */
-function trackedFiles(root) {
-  try {
-    const out = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
-    return out.split('\0').filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Scan tracked files for references to a given path (relative to root).
- * Returns an array of `{ file, line }` for each reference found.
- */
-async function findPathReferences(root, oldRelPath) {
-  const exts = scanExtensions(root);
-  const files = trackedFiles(root).filter((f) => exts.has(extname(f)));
-  const refs = [];
-  for (const fileRel of files) {
-    try {
-      const text = await readFile(join(root, fileRel), 'utf8');
-      const lines = text.split('\n');
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].includes(oldRelPath)) {
-          refs.push({ file: fileRel, line: i + 1 });
-        }
-      }
-    } catch {
-      // unreadable file, skip
-    }
-  }
-  return refs;
 }
 
 function today(at) {
@@ -237,6 +170,8 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
   }
 
   const target = archiveDestination(targetDoc.path, archiveDirectory);
+  const fromRel = rel(root, targetDoc.path);
+  const toRel = rel(root, target);
   // The name is one validated segment, so the join stays in the document's own directory;
   // what it cannot rule out is a link already on disk (the directory, or one above it)
   // that carries the write out of the repository. The journal refuses such a write too, but
@@ -263,6 +198,7 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
   }
 
   let finalPlan = initialPlan;
+  let finalLinks = await planRelinks(root, { from: fromRel, to: toRel, movedText: initialPlan.rewritten.text });
   let finalRowCount = initialRows.length;
   if (!dryRun) {
     const locked = await withWriteLock(root, async () => {
@@ -287,11 +223,18 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
       const lockedPlan = computePlan(freshDoc, freshSlices);
       if (lockedPlan.error) return lockedPlan;
 
+      // Read again under the lock, like the document: the files are rewritten from what they
+      // hold now, not from what a preview saw.
+      const lockedLinks = await planRelinks(root, { from: fromRel, to: toRel, movedText: lockedPlan.rewritten.text });
       finalPlan = lockedPlan;
+      finalLinks = lockedLinks;
       finalRowCount = freshSlices.length;
       const journal = [];
       await mkdir(dirname(target), { recursive: true });
-      await journaledWriteFile(root, journal, target, lockedPlan.rewritten.text, { record: true });
+      for (const { file, text } of lockedLinks.files) {
+        await journaledWriteFile(root, journal, join(root, file), text, { record: true });
+      }
+      await journaledWriteFile(root, journal, target, lockedLinks.moved.text, { record: true });
       await journaledRemoveFile(root, journal, targetDoc.path, { record: true });
       await commitJournal(root, 'plan', journal);
       invalidatePlanCache(root);
@@ -304,33 +247,18 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
       data: {
         action: 'plan.archive',
         doc: targetDoc.name,
-        from: rel(root, targetDoc.path),
-        to: rel(root, target),
+        from: fromRel,
+        to: toRel,
         rows: finalRowCount,
+        links: describeRelinks(finalLinks).changes,
       },
     });
   }
 
   const docOpt = docFilter ? ` --doc ${JSON.stringify(docFilter)}` : '';
   const forceOpt = force ? ' --force' : '';
-  const fromRel = rel(root, targetDoc.path);
-  const toRel = rel(root, target);
-
-  // After archiving, scan for files that still reference the old path.
-  let references = null;
-  if (!dryRun) {
-    references = await findPathReferences(root, fromRel);
-  }
-
-  let remedy;
-  if (dryRun) {
-    remedy = `run: ${CLI} plan archive ${id}${docOpt}${forceOpt} --yes`;
-  } else if (references && references.length > 0) {
-    const fileList = references.map((r) => `  ${r.file}:${r.line}`).join('\n');
-    remedy = `${references.length} file(s) still reference the old path ${fromRel}. Update them to use ${toRel}:\n${fileList}`;
-  } else {
-    remedy = null;
-  }
+  const links = describeRelinks(finalLinks);
+  const remedy = dryRun ? `run: ${CLI} plan archive ${id}${docOpt}${forceOpt} --yes` : null;
 
   return {
     root,
@@ -345,7 +273,7 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
     statusInserted: finalPlan.rewritten.inserted,
     dryRun,
     changed: !dryRun,
-    references,
+    links,
     remedy,
   };
 }

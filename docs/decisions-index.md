@@ -241,3 +241,4 @@ in [architecture/history.md](architecture/history.md).
 | [332](decisions/ADR-332-the-folder-plan-archive-files-closed-work-in-is-a-typed-setting.md) | the folder `plan archive` files closed work in is a typed setting | accepted · 2026-12-13 |
 | [333](decisions/ADR-333-one-finding-table-classifies-every-status.md) | one finding table classifies every status; weight, severity, slot, remedy and explanation are its columns | accepted · 2026-12-13 |
 | [334](decisions/ADR-334-a-document-status-follows-its-rows-and-plan-done-writes-it.md) | a document's status follows its rows, and `plan done` writes it | accepted · 2026-12-13 |
+| [335](decisions/ADR-335-plan-archive-rewrites-the-references-it-can-prove-and-reports-the-rest.md) | `plan archive` rewrites the references it can prove and reports the rest | accepted · 2026-12-13 |

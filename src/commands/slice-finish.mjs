@@ -5,7 +5,7 @@ import { relative, sep } from 'node:path';
 
 import { renderGateReport, runGates } from '../hooks/dispatcher.mjs';
 import { splitPreCommitGates } from '../hooks/precommit-skip.mjs';
-import { indexTreeId, passEntryForGate, readLedgerTail } from '../ledger/index.mjs';
+import { indexTreeId, passEntryForGate, readLedgerTail, treeId } from '../ledger/index.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
 import { PLAN_LAND_STRATEGIES } from '../plan/config.mjs';
@@ -284,7 +284,10 @@ export async function finishSlice(root, id, flags) {
     const afterTree = await indexTreeId(work).catch(() => null);
     if (afterTree !== null && afterTree !== split.tree) {
       const { entries } = await readLedgerTail(work, { entries: 300, bytes: 256 * 1024 }).catch(() => ({ entries: [] }));
-      const stale = skipped.filter((s) => passEntryForGate(entries, s.name, afterTree) === null);
+      const afterWorktree = skipped.some((s) => s.worktreeTree !== null) ? await treeId(work).catch(() => null) : null;
+      const stale = skipped.filter(
+        (s) => passEntryForGate(entries, s.name, afterTree, s.worktreeTree === null ? {} : { worktreeTree: afterWorktree }) === null,
+      );
       if (stale.length > 0) {
         const rerun = await runGates('pre-commit', {
           root: work,

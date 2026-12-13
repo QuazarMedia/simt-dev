@@ -195,6 +195,7 @@ export async function executeProcessTask(task, ctx, { signal = null } = {}) {
     canCache: canUsePreCommitCache,
     gateName: name,
     gate,
+    resolution,
     snapshot,
     getEntries: getPreCommitEntries,
     toolchain: toolchainIdentity(runner),

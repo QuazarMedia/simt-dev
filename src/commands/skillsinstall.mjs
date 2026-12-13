@@ -142,7 +142,7 @@ export async function installCommand(args, flags) {
     from: `${pick.source.repo}/${pick.source.path}`,
     variant: pick.variant,
     bytes: measured.bytes,
-    sha: await fileSha(src),
+    sha: measured.entrySha,
   };
 
   const payload = {
@@ -496,14 +496,6 @@ export async function wrapFlat(src, name) {
     .filter((l) => !/^name:/.test(l))
     .join('\n');
   return `---\nname: ${name}\n${keys}\n---\n\n${text.slice(block.length).trim()}\n`;
-}
-
-async function fileSha(path) {
-  const { createHash } = await import('node:crypto');
-  const entry = (await stat(path)).isDirectory() ? join(path, 'SKILL.md') : path;
-  const digest = createHash('sha256');
-  digest.update(await readFile(entry));
-  return digest.digest('hex').slice(0, 12);
 }
 
 /**

@@ -748,4 +748,28 @@ export const EXPLAIN_CODES = {
     fix: 'Make the skill’s repository available in the workspace so its body can be read, and run the lint again.',
     example: '`2 skills were not checked against the specification`.',
   },
+  'pin-bytes-drift': {
+    what: 'The size of the copy of a skill this repository holds is not the size its `localSkills` record in the manifest declares.',
+    why: 'ADR-329: a `localSkills` record is a claim about the installed copy, and a claim nothing measures goes stale the first time the copy is regenerated. The copy is measured, not the source it came from, because a record may lag its source on purpose.',
+    fix: `If the installed copy is the one to keep, record it again with \`${CLI} skills install <name> --yes\`; if it was edited by hand, restore it first.`,
+    example: '`localSkills simt-commands: .agents/skills/simt-commands: declared 17439 bytes, on disk 18546 (+1107)`.',
+  },
+  'pin-digest-drift': {
+    what: 'The digest of SKILL.md in the installed copy is not the one the `localSkills` record declares, which is what a changed body of the same size looks like.',
+    why: 'ADR-329: the record keeps the first twelve characters of the sha256 of the entry point, the same value `skills install` writes, so a byte count alone cannot hide a body that changed.',
+    fix: `Record the copy again with \`${CLI} skills install <name> --yes\` if it is the one to keep, or restore it.`,
+    example: '`declared sha 55a3c7624051, on disk 63d4a5665107`.',
+  },
+  'pin-unreadable': {
+    what: 'The installed copy a `localSkills` record names exists and could not be read: a permission, a loop, or a directory with no SKILL.md.',
+    why: 'ADR-329 and ADR-323: every disk failure names its own cause, so a permission error is not reported as a missing file.',
+    fix: 'Read the cause the finding names and repair the copy, then run the lint again.',
+    example: '`localSkills alpha: .agents/skills/alpha: is a directory with no SKILL.md, so it is not a skill`.',
+  },
+  'pin-unmeasured': {
+    what: 'A `localSkills` record declares a size or a digest, and the repository holds no installed copy to measure it against.',
+    why: 'ADR-329: absence is a warning and not drift, the rule a registry source follows (ADR-014); under `--strict` the gate asked for the measurement and a record nobody could check fails.',
+    fix: `Install the skill with \`${CLI} skills install <name> --yes\`, or remove the record from \`localSkills\` if the repository no longer carries it.`,
+    example: '`localSkills alpha: .agents/skills/alpha was not measured: it does not exist in the repository`.',
+  },
 };

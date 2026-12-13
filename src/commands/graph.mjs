@@ -8,7 +8,10 @@
 
 import { EXIT, fail } from '../output/index.mjs';
 import { loadRegistry } from '../graph/load.mjs';
+import { resolveContext } from '../graph/location.mjs';
+import { lintLocalPins } from '../graph/pins.mjs';
 import { deferredThresholdOf } from '../graph/shape.mjs';
+import { pinResolvers } from '../graph/sources.mjs';
 import { lintSpec } from '../graph/speccheck.mjs';
 import { SPEC, SPEC_SOURCE } from '../graph/spec.mjs';
 import { CLI } from '../name.mjs';
@@ -25,9 +28,14 @@ export async function lintCommand(positional, flags) {
   // The resolved path comes back from the loader, because when no positional is given it
   // falls back to the member that holds the registry in this workspace (ADR-061) - and the
   // reader should see where it actually looked, not a constant that no longer exists.
+  //
+  // The repository, the registry and the workspace are resolved once, here, and every pass
+  // below reads that one answer.
+  const context = await resolveContext(flags, { path: positional[0] ?? null });
   const { registry, verified, workspace, path, sources, findings: loaded } = await loadRegistry(
     positional[0] ?? null,
     flags,
+    { context },
   );
   const findings = [...loaded];
 
@@ -44,7 +52,7 @@ export async function lintCommand(positional, flags) {
   let specReport = { findings: [], checked: 0 };
   if (spec !== null) {
     if (registry) {
-      specReport = await lintSpec(registry, workspace.root);
+      specReport = await lintSpec(registry, pinResolvers(context));
     } else {
       findings.push(
         finding({
@@ -72,6 +80,13 @@ export async function lintCommand(positional, flags) {
       );
     }
   }
+
+  // The repository's own `localSkills` records are pins too, measured against the copies it
+  // holds. Without a registry to describe them they are still the repository's claims, so
+  // they are checked whether or not one loaded.
+  const local = await lintLocalPins(context, { strict });
+  findings.push(...local.findings);
+
   const errors = detailsOf(findings, 'error');
   const warnings = detailsOf(findings, 'warning');
 
@@ -95,6 +110,8 @@ export async function lintCommand(positional, flags) {
       // is derived from these lists, so a reader who wants more than the boolean has the
       // sources it counted.
       sources,
+      // The repository's `localSkills` pins, counted the way `sources` counts the registry's.
+      pins: local.pins,
       workspace,
       // Present only when asked for, so a reader of the default output is not told
       // about a pass that never ran. `null` is the honest value; `true` would be a
@@ -133,6 +150,14 @@ export async function lintCommand(positional, flags) {
         lines.push(
           `spec      ${specReport.checked} skills checked against ${SPEC_SOURCE}` +
             `${specReport.checked === 0 ? ' (none had a readable SKILL.md)' : ''}`,
+        );
+      }
+
+      if (local.pins.declared > 0) {
+        const { declared, measured } = local.pins;
+        lines.push(
+          `pins      ${measured.length === declared ? `${declared} localSkills` : `${measured.length} of ${declared} localSkills`} ` +
+            `${declared === 1 ? 'record' : 'records'} checked against the installed ${declared === 1 ? 'copy' : 'copies'}`,
         );
       }
 

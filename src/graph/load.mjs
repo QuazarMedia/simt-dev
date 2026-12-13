@@ -11,233 +11,23 @@
 // Measuring the bodies the registry declares is `./sources.mjs`; this file is the registry
 // itself, where it is found, and whether it is well formed.
 
-import { createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { knownTags } from '../resolve/fingerprint.mjs';
 import { detailsOf, finding } from '../report.mjs';
-import { configPaths, PACKAGE_ROOT, resolveWorkspace } from '../workspace.mjs';
-import { implicitRoot } from '../repo-root.mjs';
+import { configPaths } from '../workspace.mjs';
+import { resolveContext } from './location.mjs';
 import { registryShapeErrors, versionError } from './shape.mjs';
 import { lintRegistry } from './rules.mjs';
-import { lintSourcesOnDisk } from './sources.mjs';
+import { lintSourcesOnDisk, pinResolvers } from './sources.mjs';
 
 // Re-exported because they were this module's, and `package.json` exports it by that name.
 export { digestOfFiles, measureSkill } from './sources.mjs';
+export { registryLocation, registryMembers, workspace } from './location.mjs';
 export { lintRegistry };
-
-/**
- * The registry is workspace data (ADR-061): it describes which skill bodies a particular
- * workspace holds, where they are, how big they are, and which tags separate the variants.
- * It therefore lives in a MEMBER of the workspace, not in the workspace root - the root is
- * the directory that CONTAINS the member repositories, and it holds no `graph/` of its own.
- * An explicitly named path always wins over everything below.
- */
-function defaultRegistryPath() {
-  return join(PACKAGE_ROOT, 'graph', 'skills.graph.json');
-}
-
-/**
- * A registry the repository being operated on owns.
- *
- * ADR-061 makes the registry workspace data; a single repository with no workspace still
- * needs a way to say which bodies it holds. `.simt/skills.graph.json` is that path -
- * inside the repository, beside the other adopted state, and never in the package's
- * published files. It outranks the source-checkout catalogue because the repository the
- * reader named is more specific than the checkout the binary happens to live in.
- */
-function repoRegistryPath(flags) {
-  return join(repositoryRoot(flags), '.simt', 'skills.graph.json');
-}
-
-/**
- * The repository the reader is in, not the directory they typed the command from: run
- * `simt graph lint` inside `src/` and the registry at the top level is still the
- * repository's own, and so is the workspace its manifest declares. `implicitRoot` is the
- * same answer `commandRoot` gives every command, memoised per directory - resolving cwd
- * here made the repo-local tier exist only for callers that passed `--root`, which is not
- * the tier ADR-202 ruling 3 names, and made the manifest's `workspace` invisible from any
- * subdirectory.
- */
-function repositoryRoot(flags) {
-  return flags?.root ? resolve(process.cwd(), String(flags.root)) : implicitRoot();
-}
-
-/**
- * The registry to read when the reader names none, in order (ADR-061 ruling 3):
- *
- * 1. The package root, when it holds one. In a source checkout that is how the tool
- *    finds its own registry, sitting next to the code that reads it. An installed
- *    package holds no registry (ADR-061 ruling 2): the catalogue is workspace data,
- *    and an install serving another estate's skills to an adopting repository would
- *    be a confident wrong answer. This tier is a source-checkout convenience; when it
- *    is empty, resolution falls through to the workspace member or an honest absence.
- * 2. A member of the resolved workspace, when exactly one holds one: reachable in a checkout
- *    whose package root holds no registry. More than one holding it is ambiguity and the
- *    reader must pick; none is an honest absence, reported with the
- *    workspace that was looked in.
- *
- * Every step is file existence plus the configured workspace, so the answer can be
- * explained to whoever asks (determinism). `findings` empty means a path was found.
- *
- * @returns {Promise<{where: string|null, errors: string[], findings: object[],
- *   workspace: {root: string|null, source: string, detail: string}|null}>}
- */
-async function defaultRegistry(flags) {
-  const local = repoRegistryPath(flags);
-  if (existsSync(local)) return { where: local, errors: [], findings: [], workspace: null };
-  const own = defaultRegistryPath();
-  if (existsSync(own)) return { where: own, errors: [], findings: [], workspace: null };
-
-  const ws = await workspace(flags);
-  const info = { root: ws.root, source: ws.source, detail: ws.detail };
-  const refusal = (where, entries) => ({
-    where,
-    errors: detailsOf(entries, 'error'),
-    findings: entries,
-    workspace: info,
-  });
-  const missing = (detail) => finding({ code: 'registry-not-found', subject: own, detail });
-  const absent = `no skill registry at ${own}; create one there, or name it explicitly`;
-  if (ws.error) {
-    return refusal(own, [
-      finding({ code: 'workspace-config-invalid', subject: ws.detail, detail: `${ws.detail}: ${ws.error}` }),
-      missing(absent),
-    ]);
-  }
-  if (ws.root === null) return refusal(own, [missing(absent)]);
-  if (!existsSync(ws.root)) {
-    return refusal(own, [missing(`no skill registry: the configured workspace ${ws.root} (${ws.detail}) does not exist`)]);
-  }
-
-  const members = await registryMembers(ws.root);
-
-  if (members.length === 1) {
-    return { where: join(ws.root, members[0], 'graph', 'skills.graph.json'), errors: [], findings: [], workspace: info };
-  }
-  if (members.length > 1) {
-    return refusal(null, [
-      finding({
-        code: 'registry-ambiguous',
-        subject: ws.root,
-        detail:
-          `ambiguous registry: ${members.length} members of workspace ${ws.root} each hold ` +
-          `graph/skills.graph.json (${members.join(', ')}); name one explicitly`,
-      }),
-    ]);
-  }
-  return refusal(own, [
-    missing(`no skill registry in workspace ${ws.root} (${ws.detail}); create one in a member, or name it explicitly`),
-  ]);
-}
-
-/**
- * The members of a workspace that hold a registry of their own.
- *
- * The directory order is the file system's, and the first of them is what an ambiguity
- * message would name first, so a caller that prints the list gets one that is the same on
- * every machine only if it is sorted here.
- */
-export async function registryMembers(root) {
-  let entries;
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const members = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue;
-    if (existsSync(join(root, entry.name, 'graph', 'skills.graph.json'))) members.push(entry.name);
-  }
-  return members.sort();
-}
-
-/**
- * Where sibling repos live. Sources are declared as `repo/path`, so resolving one
- * needs a directory that CONTAINS repositories.
- *
- * This used to be `resolve(HERE, '..', '..', '..')`, which is correct in the checkout
- * and wrong in `node_modules`, where it lands inside the scope directory and every
- * source resolves to a path that cannot exist. It is now configuration - flag,
- * environment, user config file, then a sibling heuristic that must verify - and a
- * failure to resolve is a WARNING, not 38 `ENOENT` lines (ADR-014).
- *
- * Memoised per the inputs that decide the answer: the `--workspace` flag, the
- * `SIMT_DEV_WORKSPACE` environment, the user-config location, and the repository
- * root, whose manifest declares the workspace the variable may point into (ADR-119). A single
- * first-call-wins promise served one caller's workspace to every later caller with
- * different flags  — `skills_index({workspace: ws})` followed by
- * `skills_index({})` answered `ws` twice. Callers with the same inputs still share
- * the one resolution, which is where the cost was.
- */
-const workspacePromises = new Map();
-const MAX_WORKSPACE_CACHE = 16;
-
-/**
- * The revision of a file that decides a workspace answer, or `absent`.
- *
- * Content, not mtime: a config edited twice within a filesystem timestamp tick is
- * exactly the case a cache keyed on time would keep serving, and these files are a few
- * hundred bytes. Reading one absent path costs a failed `open`, not a parse.
- */
-async function revisionOf(path) {
-  try {
-    return createHash('sha1').update(await readFile(path)).digest('hex');
-  } catch {
-    return 'absent';
-  }
-}
-
-/** The first user config a reader would actually load, by the same precedence. */
-async function userConfigRevision() {
-  for (const path of configPaths()) {
-    const revision = await revisionOf(path);
-    if (revision !== 'absent') return `${path}:${revision}`;
-  }
-  return 'absent';
-}
-
-/**
- * The workspace for these inputs, cached by the inputs that decide it - including the
- * current revision of the files it reads.
- *
- * The cache used to be keyed by the cwd and environment alone, so a `simt.json` or user
- * config edited between two calls in one process kept answering the first value. The key
- * now carries a digest of both files, and the map is bounded so a long-lived process that
- * walks many directories does not retain every answer.
- */
-export async function workspace(flags = {}, { repoRoot = repositoryRoot(flags) } = {}) {
-  const key = JSON.stringify([
-    flags?.workspace ?? null,
-    process.env.SIMT_DEV_WORKSPACE ?? null,
-    process.env.XDG_CONFIG_HOME ?? null,
-    repoRoot,
-    await revisionOf(join(repoRoot, MANIFEST_FILE)),
-    await userConfigRevision(),
-  ]);
-  if (!workspacePromises.has(key)) {
-    if (workspacePromises.size >= MAX_WORKSPACE_CACHE) {
-      workspacePromises.delete(workspacePromises.keys().next().value);
-    }
-    workspacePromises.set(key, resolveWorkspace(flags, { repoRoot }));
-  }
-  return workspacePromises.get(key);
-}
-
-/**
- * Which registry the tiers select for this root, without reading or verifying it.
- *
- * `loadRegistry` answers with the document and its disk checks; a caller that only needs
- * the file the order lands on (why maps skill names to paths) would otherwise copy the
- * order here and drift from it.
- */
-export async function registryLocation(flags = {}) {
-  return defaultRegistry(flags);
-}
 
 /**
  * What a registry that could not be read answers: no document, nothing counted, and the
@@ -272,34 +62,32 @@ function refused(path, findings, workspaceInfo = null) {
  * `errors` and `warnings` are the sentences of `findings`, which carry the same text with a
  * code, a severity and the thing each is about.
  *
+ * `context` is what `resolveContext` answered; a command that also reads the workspace or the
+ * repository root passes the one it resolved, so the run asks those questions once.
+ *
  * @returns {Promise<{ok: boolean, registry: object|null, errors: string[], warnings: string[],
  *                    findings: object[], verified: boolean,
  *                    workspace: {root: string|null, source: string, detail: string},
  *                    sources: {declared: number, measured: object[], unmeasured: object[], unreadable: object[]}}>}
  */
-export async function loadRegistry(path = null, flags = {}) {
-  // An explicitly named path wins over the default (ADR-061). When none is given,
-  // `defaultRegistry` looks in the package root and then in the workspace's members; its
-  // errors are facts about ABSENCE - no registry here, or more than one and the reader must
-  // pick - and are reported as such. A named path that is missing is a different fact: the
-  // reader pointed at a file that is not there, and it names that path.
+export async function loadRegistry(path = null, flags = {}, { context = null } = {}) {
+  // An explicitly named path wins over the default (ADR-061). When none is given, the
+  // context looks in the repository, the package root and then the workspace's members;
+  // what it reports is a fact about ABSENCE - no registry here, or more than one and the
+  // reader must pick. A named path that is missing is a different fact: the reader pointed
+  // at a file that is not there, and it names that path.
   //
   // Resolution order for the registry itself: positional path,
   // then `--registry`, then `SIMT_REGISTRY`, then the default tiers above.
-  const explicit =
-    path ?? flags?.registry ?? process.env.SIMT_REGISTRY ?? process.env.SIMT_DEV_REGISTRY ?? null;
-  let where = explicit;
-  if (explicit === null) {
-    const found = await defaultRegistry(flags);
-    where = found.where;
-    if (found.findings.length > 0) return refused(where, found.findings, found.workspace);
-  }
+  const resolved = context ?? (await resolveContext(flags, { path }));
+  const where = resolved.registry.where;
+  if (resolved.registry.findings.length > 0) return refused(where, resolved.registry.findings, resolved.registry.workspace);
 
   let registry;
   try {
     registry = JSON.parse(await readFile(where, 'utf8'));
   } catch (error) {
-    const absent = explicit === null && error.code === 'ENOENT';
+    const absent = !resolved.explicit && error.code === 'ENOENT';
     const message = absent
       ? `no skill registry at ${where}; create one there, or name it explicitly`
       : error.code === 'EISDIR'
@@ -328,8 +116,7 @@ export async function loadRegistry(path = null, flags = {}) {
   }
 
   const findings = [];
-  const root = repositoryRoot(flags);
-  findings.push(...lintRegistry(registry, knownTags(root)).findings);
+  findings.push(...lintRegistry(registry, knownTags(resolved.root)).findings);
 
   // The migration path for a byte-only registry: the old check still runs, but the
   // reader learns that a same-size body can satisfy a declaration whose whole identity
@@ -349,7 +136,7 @@ export async function loadRegistry(path = null, flags = {}) {
     );
   }
 
-  const ws = await workspace(flags, { repoRoot: root });
+  const ws = resolved.workspace;
   const unverified = (code, detail) => finding({ code, severity: 'warning', subject: ws.root ?? 'workspace', detail });
 
   if (ws.error) {
@@ -392,9 +179,7 @@ export async function loadRegistry(path = null, flags = {}) {
   // silent in exactly the environment that needs it most (the pre-push gate runs in a
   // disposable worktree whose "workspace: .." points at a directory holding none of the
   // repositories the registry names).
-  const disk = await lintSourcesOnDisk(registry, ws.error ? null : ws.root, {
-    noWorkspace: ws.error ? 'the workspace could not be resolved (see the error above)' : undefined,
-  });
+  const disk = await lintSourcesOnDisk(registry, pinResolvers(resolved));
   findings.push(...disk.findings);
 
   const sources = {

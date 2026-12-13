@@ -259,9 +259,11 @@ const GRAPH_SOURCES = [
   'src/graph/load.mjs',
   'src/graph/sources.mjs',
   'src/graph/speccheck.mjs',
+  'src/graph/location.mjs',
+  'src/graph/pins.mjs',
   'src/commands/graph.mjs',
 ];
-const GRAPH_CODE = /'((?:registry|skill|source|sources|capability|workspace|spec|stack|path|keyword|requires|alias|variant|sibling)-[a-z-]+)'/g;
+const GRAPH_CODE = /'((?:registry|skill|source|sources|capability|workspace|spec|stack|path|keyword|requires|alias|variant|sibling|pin)-[a-z-]+)'/g;
 
 test('every code the graph lint modules can emit has an explain entry', async () => {
   const emitted = new Set([...REGISTRY_RULES, ...SPEC_RULES].map((rule) => rule.code));

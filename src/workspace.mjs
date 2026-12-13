@@ -20,6 +20,7 @@
 // wrong directory is worse than no answer at all, because every downstream answer is then
 // confidently wrong.
 
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 import { namedRoot } from './repo-root.mjs';
@@ -274,6 +275,67 @@ function disabled(value, source, detail, searched) {
         error: null,
       }
     : null;
+}
+
+const workspacePromises = new Map();
+const MAX_WORKSPACE_CACHE = 16;
+
+/**
+ * The revision of a file that decides a workspace answer, or `absent`.
+ *
+ * Content, not mtime: a config edited twice within a filesystem timestamp tick is
+ * exactly the case a cache keyed on time would keep serving, and these files are a few
+ * hundred bytes. Reading one absent path costs a failed `open`, not a parse.
+ */
+async function revisionOf(path) {
+  try {
+    return createHash('sha1').update(await readFile(path)).digest('hex');
+  } catch {
+    return 'absent';
+  }
+}
+
+/** The first user config a reader would actually load, by the same precedence. */
+async function userConfigRevision() {
+  for (const path of configPaths()) {
+    const revision = await revisionOf(path);
+    if (revision !== 'absent') return `${path}:${revision}`;
+  }
+  return 'absent';
+}
+
+/**
+ * `resolveWorkspace`, answered once for the inputs that decide it.
+ *
+ * Memoised per the `--workspace` flag, the `SIMT_DEV_WORKSPACE` environment, the user-config
+ * location, and the repository root with the current revision of the manifest that
+ * declares the workspace (ADR-119). A single first-call-wins promise served one caller's
+ * workspace to every later caller with different flags - `skills_index({workspace: ws})`
+ * followed by `skills_index({})` answered `ws` twice - and a key of the cwd and environment
+ * alone kept answering the first value after a `simt.json` or user config was edited in
+ * the same process. Callers with the same inputs share the one resolution, which is where
+ * the cost was, and the map is bounded so a long-lived process that walks many directories
+ * does not retain every answer.
+ *
+ * @param {object} flags
+ * @param {{repoRoot: string}} options the repository whose manifest declares the workspace
+ */
+export async function memoisedWorkspace(flags, { repoRoot }) {
+  const key = JSON.stringify([
+    flags?.workspace ?? null,
+    process.env.SIMT_DEV_WORKSPACE ?? null,
+    process.env.XDG_CONFIG_HOME ?? null,
+    repoRoot,
+    await revisionOf(join(repoRoot, MANIFEST_FILE)),
+    await userConfigRevision(),
+  ]);
+  if (!workspacePromises.has(key)) {
+    if (workspacePromises.size >= MAX_WORKSPACE_CACHE) {
+      workspacePromises.delete(workspacePromises.keys().next().value);
+    }
+    workspacePromises.set(key, resolveWorkspace(flags, { repoRoot }));
+  }
+  return workspacePromises.get(key);
 }
 
 /**

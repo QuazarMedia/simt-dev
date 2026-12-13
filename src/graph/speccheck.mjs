@@ -11,7 +11,7 @@ import { basename, join } from 'node:path';
 
 import { detailsOf, finding } from '../report.mjs';
 import { checkSkillFindings } from './spec.mjs';
-import { locateSource } from './sources.mjs';
+import { locateSource, pinResolvers } from './sources.mjs';
 
 /**
  * Check every skill the registry names against the Agent Skills specification.
@@ -28,10 +28,13 @@ import { locateSource } from './sources.mjs';
  * whatever the checkout directory is called.
  *
  * @param {{skills: object[]}} registry
- * @param {string|null} workspaceRoot
+ * @param {string|null|Record<string, Function>} where a workspace directory, null for none, or
+ *   the resolvers the registry pass already used (`pinResolvers`), so both passes read the
+ *   same places
  * @returns {Promise<{findings: object[], errors: string[], warnings: string[], checked: number, unchecked: string[]}>}
  */
-export async function lintSpec(registry, workspaceRoot) {
+export async function lintSpec(registry, where) {
+  const resolvers = typeof where === 'object' && where !== null ? where : pinResolvers({ workspace: { root: where ?? null } });
   const findings = [];
   const unchecked = [];
   let checked = 0;
@@ -41,7 +44,7 @@ export async function lintSpec(registry, workspaceRoot) {
     const source = (skill.sources ?? []).find((s) => s.role === 'canonical');
     if (!source?.repo || !source?.path) continue;
     const at = `${skill.name}: ${source.repo}/${source.path}`;
-    const located = locateSource(skill, source, workspaceRoot);
+    const located = locateSource(skill, source, resolvers);
     if (located.full === undefined) {
       unchecked.push(skill.name);
       continue;

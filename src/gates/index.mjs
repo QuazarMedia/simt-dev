@@ -315,13 +315,15 @@ function ecosystemCommands(facts = [], capability = null, root = null) {
 }
 
 /**
- * Build a manifest from a fingerprint. Pure, so the whole default surface is
- * testable without a filesystem.
+ * Declared gates this repo cannot run, as findings.
  *
- * When `capability` is supplied, newly proposed gates the repo cannot run are dropped.
- * Gates the repo ALREADY declared are kept regardless: that is the repo's choice to
- * make, and quietly disarming a gate somebody declared on purpose is a worse surprise
- * than a visible one.
+ * `init` no longer writes them, but a manifest written by an older version still
+ * carries them and a hand-edited one can add them back. Leaving that to
+ * `hooks status` means the repo is green until someone installs hooks, at which
+ * point every commit fails and the first exit anyone finds is `--no-verify`.
+ * So the check that guards the generated rules also reports the landmine.
+ *
+ * @returns {{file: string, status: string, gate: string, detail: string, remedy: string}[]}
  */
 export function unrunnableGates(manifest, capability) {
   const declared = [...gateList(manifest, 'preCommit'), ...gateList(manifest, 'prePush')];
@@ -395,6 +397,10 @@ function unknownGateFinding(manifest, name, commands) {
   };
 }
 
+/**
+ * Gate names the shared dispatcher knows how to run (step 8). Choosing these from
+ * the detected stack rather than asking a human keeps `init` non-interactive.
+ */
 function defaultGates(stack, facts = [], root = null) {
   // Tags and facts are one signal set for gate purposes: a row in `GATES_BY_STACK`
   // keys on a tag, a row in `ECOSYSTEMS` on a fact, and the two never name each

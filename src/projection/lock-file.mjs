@@ -20,7 +20,9 @@ import { LOCK_FILE, LOCK_LEGACY } from '../name.mjs';
  *
  * The current name wins when both exist. A missing lock is `text: null`, not an
  * error; anything else that prevents reading it is thrown so a caller can decide
- * whether damage is a missing lock.
+ * whether damage is a missing lock. The thrown error carries `lockFile`: a directory
+ * and a denied read both arrive as an `fs` error that says nothing of which of the two
+ * names it was reading.
  *
  * @param {string} root
  * @returns {Promise<{text: string|null, name: string|null, path: string}>}
@@ -31,7 +33,7 @@ export async function readLockText(root) {
     try {
       return { text: await readFile(path, 'utf8'), name, path };
     } catch (error) {
-      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw Object.assign(error, { lockFile: name });
     }
   }
   return { text: null, name: null, path: join(root, LOCK_FILE) };

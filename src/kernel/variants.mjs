@@ -13,12 +13,13 @@ export const VARIANTS_MARKER = 'simt-variants';
 /**
  * Read the locked `variants` map from `simt.lock.json` in `root`, or `{}` when absent.
  * A lock under the legacy name is read until the next write migrates it (ADR-110); a
- * lock that exists but does not parse is damage, and damage is not repaired by an
- * older file.
+ * lock that exists but cannot be read or does not parse is damage, damage is not
+ * repaired by an older file, and it has no winners to fold. The gate reports it as
+ * `lock-unreadable`; a fold that threw instead would take every command down with it.
  */
 export async function readLockedVariants(root) {
   if (!root) return {};
-  const { text } = await readLockText(root);
+  const { text } = await readLockText(root).catch(() => ({ text: null }));
   if (text === null) return {};
   try {
     const parsed = JSON.parse(text);

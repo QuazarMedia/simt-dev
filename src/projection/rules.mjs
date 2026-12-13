@@ -387,7 +387,7 @@ export async function ruleBodies(root, manifest, flags) {
   const skipped = [];
   const bodies = [];
 
-  const { stack, facts } = await fingerprint(root);
+  const { stack, facts } = await fingerprint(root, { ctx: flags?.ctx });
   const signals = new Set([...stack, ...facts]);
 
   const rules = await loadMdcRules();
@@ -657,7 +657,7 @@ export async function packageRegions(root, flags, rootProfiles = null) {
   // already proves is a fact about the repository rather than about the directory a file
   // lands in — filtering a package by the package's own facts would keep a rule here and
   // drop it one directory up, which is the same rule treated as two.
-  const { proofs } = await inferableEvidence(root, await fingerprint(root));
+  const { proofs } = await inferableEvidence(root, await fingerprint(root, { ctx: flags?.ctx }));
   const regions = [];
   for (const pkg of packages) {
     const fp = await fingerprint(join(root, pkg.path));

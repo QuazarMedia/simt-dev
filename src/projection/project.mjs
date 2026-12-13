@@ -357,8 +357,8 @@ export async function checkTargets(root, flags = {}) {
   const desired = await desiredRegion(root, flags);
   // A frozen check compares the lock separately. Check findings never use a writer's lock target.
   const [projection, workflowPlan, dependabot, tsconfig, toolchain, all, budgetTotal, declared] = await Promise.all([
-    projectionTargets(root, flags, desired, false), planWorkflow(root), planDependabot(root),
-    checkTsconfig(root), checkToolchain(root), loadMdcRules(), alwaysOnBytes(root), readDeclared(root),
+    projectionTargets(root, flags, desired, false), planWorkflow(root), planDependabot(root, flags.ctx),
+    checkTsconfig(root), checkToolchain(root, flags.ctx), loadMdcRules(), alwaysOnBytes(root), readDeclared(root),
   ]);
   const findings = [];
   // The plan's own targets, in the order a reader meets them: the root region, then the

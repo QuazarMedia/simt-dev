@@ -313,10 +313,10 @@ export const EXPLAIN_CODES = {
     example: 'Hand-edited generated text with untouched rules, then `check --frozen`.',
   },
   'lock-unreadable': {
-    what: 'The lock file cannot be read or parsed: --frozen has a lock it cannot verify.',
-    why: 'ADR-086: an unreadable lock is not an absent one — deleting the distinction would let a corrupted lock pass as "not yet locked". The error text is the detail, because the remedy depends on what broke.',
-    fix: 'Read the error: repair the file, or delete it and run: simt sync --yes to rewrite it.',
-    example: 'A lock file truncated by a crashed write: LOCK-UNREADABLE names the parse error.',
+    what: 'The lock file cannot be used: it is a directory or will not open, is not valid JSON, is not a JSON object with `inputs` and `outputs`, or records a format version this build does not read.',
+    why: 'ADR-086: an unreadable lock is not an absent one — deleting the distinction would let a corrupted lock pass as "not yet locked". ADR-325: every check reports it, not only `--frozen`, because a lock that cannot be read is damage whether or not the comparison was asked for. The detail names the file and what is wrong with it, because the repair depends on what broke.',
+    fix: 'A document that reads but is wrong is rewritten by: simt sync --yes. A directory or a file that will not open is removed first: rm -r simt.lock.json (rm -f for a file), then simt sync --yes.',
+    example: 'A lock file truncated by a crashed write: LOCK-UNREADABLE says it is not valid JSON and names the parse error.',
   },
   'manifest-invalid': {
     what: 'The manifest itself is not usable: it does not parse, or a value in it has a shape the gate cannot run (a `gates.preCommit` written as a string, a `limits` that is not an object).',

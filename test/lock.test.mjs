@@ -7,17 +7,18 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, symlink, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { desiredRegion } from '../src/projection/rules.mjs';
 import { computeLock, readLock } from '../src/projection/lock.mjs';
 import { readLockedVariants } from '../src/kernel/variants.mjs';
-import { LOCK_FILE, LOCK_LEGACY } from '../src/name.mjs';
-import { frozenFindings, syncCommand } from '../src/commands/sync.mjs';
+import { CLI, LOCK_FILE, LOCK_LEGACY } from '../src/name.mjs';
+import { checkRepo, frozenFindings, syncCommand } from '../src/commands/sync.mjs';
 import { plan } from '../src/projection/project.mjs';
 import { initCommand } from '../src/commands/init.mjs';
+import { simt } from './fixture.mjs';
 
 async function capture(run) {
   const out = [];
@@ -204,4 +205,107 @@ test('the lock records the version of its own format, and absence still reads', 
   const broken = await readLock(root);
   assert.equal(broken.lock, null);
   assert.match(broken.error, /version must be an integer of at least 1/);
+});
+
+// Each way a lock that exists can be unusable. The first two are read failures and the rest
+// are documents; `remove` is whether the repair is to take the path away before `sync`
+// can write one, which is the only difference between the two kinds.
+const BAD_LOCKS = [
+  ['a directory', (root) => mkdir(join(root, LOCK_FILE)), /simt\.lock\.json is a directory, not a file/, true],
+  ['a symlink loop', (root) => symlink(LOCK_FILE, join(root, LOCK_FILE)), /simt\.lock\.json cannot be read \(ELOOP\)/, true],
+  ['invalid JSON', (root) => writeFile(join(root, LOCK_FILE), '{"version":'), /simt\.lock\.json is not valid JSON: /, false],
+  ['null', (root) => writeFile(join(root, LOCK_FILE), 'null'), /simt\.lock\.json must hold a JSON object, found null/, false],
+  ['an array', (root) => writeFile(join(root, LOCK_FILE), '[]'), /must hold a JSON object, found an array/, false],
+  ['a number', (root) => writeFile(join(root, LOCK_FILE), '42'), /must hold a JSON object, found a number/, false],
+  ['a string', (root) => writeFile(join(root, LOCK_FILE), '"lock"'), /must hold a JSON object, found a string/, false],
+  ['an object with no digests', (root) => writeFile(join(root, LOCK_FILE), '{}'), /must be an object with inputs and outputs/, false],
+  ['a version this build does not read', (root) => writeFile(join(root, LOCK_FILE), '{"version":2,"inputs":"a","outputs":"b"}'), /simt\.lock\.json is version 2, and this build reads up to version 1/, false],
+  ['a version that is not a positive integer', (root) => writeFile(join(root, LOCK_FILE), '{"version":0,"inputs":"a","outputs":"b"}'), /version must be an integer of at least 1/, false],
+];
+
+const unreadable = (result) => result.findings.filter((f) => f.status === 'lock-unreadable');
+
+for (const [shape, plant, reason, remove] of BAD_LOCKS) {
+  test(`a lock that is ${shape} is a blocking finding of a plain check, with a remedy that clears it`, async () => {
+    // A plain `check` used to crash on the first two (`ERROR ... remedy: run: simt --help`)
+    // and say nothing about the rest, which `--frozen` alone reported; version 2 was read
+    // as a lock this build could judge.
+    const root = await repo();
+    await plant(root);
+
+    assert.deepEqual(await readLockedVariants(root), {}, 'the fold has no winners to take from damage, and does not throw');
+    for (const flags of [{}, { frozen: true }]) {
+      const result = await checkRepo(root, flags);
+      const [finding, ...extra] = unreadable(result);
+      assert.ok(finding, `no lock-unreadable finding (${JSON.stringify(flags)})`);
+      assert.deepEqual(extra, [], 'one finding, not one per reader');
+      assert.equal(finding.file, LOCK_FILE);
+      assert.match(finding.detail, reason);
+      assert.equal(result.ok, false, 'a lock the gate cannot judge is blocking');
+      assert.ok(
+        finding.remedy.endsWith(`${CLI} sync --yes`) && (remove ? finding.remedy.startsWith('run: rm -') : finding.remedy === `run: ${CLI} sync --yes`),
+        finding.remedy,
+      );
+      assert.equal(result.findings.some((f) => f.status === 'lock-stale' || f.status === 'lock-absent'), false);
+    }
+
+    // The remedy, run as written: take the path away where the shape needs it, then sync.
+    if (remove) await rm(join(root, LOCK_FILE), { recursive: true, force: true });
+    const repaired = await capture(() => syncCommand([], { root, yes: true }));
+    assert.equal(repaired.code, 0, repaired.text);
+    assert.deepEqual(unreadable(await checkRepo(root, { frozen: true })), []);
+    assert.deepEqual(await frozenFindings(root, {}), []);
+    await rm(root, { recursive: true, force: true });
+  });
+}
+
+test('a damaged lock under the old name is named by that name', async () => {
+  const root = await repo();
+  await writeFile(join(root, LOCK_LEGACY), 'null');
+  const [finding] = unreadable(await checkRepo(root, {}));
+  assert.equal(finding.file, LOCK_LEGACY);
+  assert.match(finding.detail, /^simt-dev\.lock\.json must hold a JSON object, found null/);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('an absent lock is still not a finding of a plain check, and still one under --frozen', async () => {
+  const root = await repo();
+  const plain = await checkRepo(root, {});
+  assert.equal(plain.findings.some((f) => f.status.startsWith('lock-')), false, 'a repository that never locked is not drift');
+  const frozen = await checkRepo(root, { frozen: true });
+  assert.deepEqual(frozen.findings.filter((f) => f.status.startsWith('lock-')).map((f) => f.status), ['lock-absent']);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('a lock the user cannot read is a finding, not a crash', async (t) => {
+  const root = await repo();
+  const lock = await computeLock(root, {});
+  await writeFile(join(root, LOCK_FILE), `${JSON.stringify(lock, null, 2)}\n`);
+  await chmod(join(root, LOCK_FILE), 0o000);
+  // A superuser reads a mode-000 file, so there is no denied read to report; the symlink
+  // loop above is the case that holds for every user.
+  if (await readFile(join(root, LOCK_FILE)).then(() => true, () => false)) {
+    await chmod(join(root, LOCK_FILE), 0o644);
+    await rm(root, { recursive: true, force: true });
+    return t.skip('this user can read a mode-000 file');
+  }
+  const [finding] = unreadable(await checkRepo(root, {}));
+  assert.match(finding.detail, /simt\.lock\.json cannot be read \(EACCES\)/);
+  assert.equal(finding.remedy, `run: rm -f ${LOCK_FILE} && ${CLI} sync --yes`);
+  await chmod(join(root, LOCK_FILE), 0o644);
+  await rm(root, { recursive: true, force: true });
+});
+
+test('--json carries lock-unreadable and the exit code is the gate failure', async () => {
+  const root = await repo();
+  await mkdir(join(root, LOCK_FILE));
+  const { code, stdout } = await simt(['check', '--json', '--root', root]);
+  assert.equal(code, 1);
+  const document = JSON.parse(stdout);
+  assert.equal(document.ok, false);
+  const [finding] = document.findings.filter((f) => f.status === 'lock-unreadable');
+  assert.equal(finding.file, LOCK_FILE);
+  assert.match(finding.detail, /is a directory, not a file/);
+  assert.equal(finding.remedy, `run: rm -r ${LOCK_FILE} && ${CLI} sync --yes`);
+  await rm(root, { recursive: true, force: true });
 });

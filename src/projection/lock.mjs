@@ -12,6 +12,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { readLockedVariants } from '../kernel/variants.mjs';
+import { CLI, LOCK_FILE } from '../name.mjs';
 import { fingerprint } from '../resolve/fingerprint.mjs';
 import { desiredRegion, provenanceDigest, LOCAL_PROFILE_DIR } from './rules.mjs';
 import { readLockText } from './lock-file.mjs';
@@ -40,47 +41,73 @@ export async function computeLock(root, flags = {}, manifest = undefined) {
   const variants =
     flags?.variants !== undefined ? flags.variants : await readLockedVariants(root);
   const desired = await desiredRegion(root, { ...flags, variants });
-  const inputs = await inputDigest(root, variants, manifest);
+  const inputs = await inputDigest(root, variants, manifest, flags?.ctx);
   const outputs = createHash('sha256').update(desired.body).digest('hex');
   const hasVariants =
     variants && typeof variants === 'object' && Object.keys(variants).length > 0;
   return hasVariants ? { version: LOCK_VERSION, inputs, outputs, variants } : { version: LOCK_VERSION, inputs, outputs };
 }
 
-/** Read a lock, or null when the file is not there. A file that does not parse is an
+/** Read a lock, or null when the file is not there. A lock that cannot be used is an
  *  error the caller reports, not a missing lock: absence and damage are different
  *  repairs. A lock under the legacy name is a lock (ADR-110): it is read until the
  *  next write migrates it, and a permission failure on the new name is not an excuse
- *  to fall back to an older file. */
+ *  to fall back to an older file.
+ *
+ *  Damage comes back as `error` with the `file` it is in and the `remedy` that clears
+ *  it, because the repair depends on what broke: a directory or a file that will not
+ *  open is removed so `sync` can write one, and a document that reads but is wrong is
+ *  rewritten by `sync` itself (ADR-325). */
 export async function readLock(root) {
-  const { text } = await readLockText(root);
-  if (text === null) return { lock: null, error: null };
+  const damaged = (file, error, remedy = `run: ${CLI} sync --yes`) => ({ lock: null, error: `${file} ${error}`, file, remedy });
+  let read;
   try {
-    const lock = JSON.parse(text);
-    // Absent means 1; a version this build does not know is a lock it cannot judge,
-    // and reading it anyway would report drift for a format change.
-    if (lock.version !== undefined && (!Number.isInteger(lock.version) || lock.version < 1)) {
-      return { lock: null, error: 'version must be an integer of at least 1' };
-    }
-    if (typeof lock?.inputs !== 'string' || typeof lock?.outputs !== 'string') {
-      return { lock: null, error: 'must be an object with inputs and outputs' };
-    }
-    if (
-      lock.variants !== undefined &&
-      (typeof lock.variants !== 'object' || lock.variants === null || Array.isArray(lock.variants))
-    ) {
-      return { lock: null, error: 'variants must be an object' };
-    }
-    return { lock, error: null };
+    read = await readLockText(root);
   } catch (error) {
-    return { lock: null, error: error.message };
+    const file = error.lockFile ?? LOCK_FILE;
+    const isDirectory = error.code === 'EISDIR';
+    return damaged(
+      file,
+      isDirectory ? 'is a directory, not a file' : `cannot be read (${error.code ?? error.message})`,
+      `run: rm ${isDirectory ? '-r' : '-f'} ${file} && ${CLI} sync --yes`,
+    );
   }
+  const { text, name: file } = read;
+  if (text === null) return { lock: null, error: null };
+  let lock;
+  try {
+    lock = JSON.parse(text);
+  } catch (error) {
+    return damaged(file, `is not valid JSON: ${error.message.replace(/\s+/g, ' ')}`);
+  }
+  if (lock === null || typeof lock !== 'object' || Array.isArray(lock)) {
+    const found = lock === null ? 'null' : Array.isArray(lock) ? 'an array' : `a ${typeof lock}`;
+    return damaged(file, `must hold a JSON object, found ${found}`);
+  }
+  // Absent means 1. A version above this build's is a lock it cannot judge, and reading
+  // it anyway would report drift for a format change.
+  if (lock.version !== undefined && (!Number.isInteger(lock.version) || lock.version < 1)) {
+    return damaged(file, 'version must be an integer of at least 1');
+  }
+  if (lock.version > LOCK_VERSION) {
+    return damaged(file, `is version ${lock.version}, and this build reads up to version ${LOCK_VERSION}`);
+  }
+  if (typeof lock.inputs !== 'string' || typeof lock.outputs !== 'string') {
+    return damaged(file, 'must be an object with inputs and outputs');
+  }
+  if (
+    lock.variants !== undefined &&
+    (typeof lock.variants !== 'object' || lock.variants === null || Array.isArray(lock.variants))
+  ) {
+    return damaged(file, 'variants must be an object');
+  }
+  return { lock, error: null };
 }
 
-async function inputDigest(root, variants = {}, manifest = undefined) {
+async function inputDigest(root, variants = {}, manifest = undefined, ctx = null) {
   const hash = createHash('sha256');
   hash.update(`provenance:${await provenanceDigest()}\n`);
-  const { stack, facts } = await fingerprint(root);
+  const { stack, facts } = await fingerprint(root, { ctx });
   hash.update(`signals:${JSON.stringify({ stack, facts })}\n`);
   const owned = {};
   if (manifest === undefined) manifest = (await readManifest(root)).manifest;

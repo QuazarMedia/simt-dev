@@ -20,7 +20,7 @@ import { installedSkills } from './disclosure.mjs';
 import { KERNEL_CLASSES, ORIENTATION_POINTER, byPriorityThenId, crossRefProblems, frameSource, inferableEvidence, loadRules, projectionMode, provenanceDigest, render, ruleBodies, select, sourceTitle, stableOrder, stripFrontmatter, toolRule } from './rules.mjs';
 
 export async function desiredRegion(root, flags) {
-  const { stack, facts, manifest } = await fingerprint(root);
+  const { stack, facts, manifest } = await fingerprint(root, { ctx: flags?.ctx });
   const lockedVariants =
     flags?.variants !== undefined ? flags.variants : await readLockedVariants(root);
   const all = await loadRules(root);

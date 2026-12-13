@@ -45,101 +45,54 @@ import { planLint } from '../plan/lint.mjs';
 import { loadFormat } from '../plan/template.mjs';
 import { commandRoot } from '../repo-root.mjs';
 
-/** Findings `sync` reports and does not fail on.
- *
- *  `pointer-unread` is a misaimed pointer whose reader this repository serves. `sync`
- *  must not refuse on it: the remedy is `simt sync --yes`, so a `sync` that blocked
- *  would be a gate whose remedy is the command being run — ADR-025 ruling 6's hazard, and
- *  worse than a noisy gate. `check` disagrees, and the reason is the whole of ADR-051.
- *
- *  `orphaned` is here for a stronger version of the same reason. A generated rule file
- *  whose surface now folds the rule into `AGENTS.md` cannot be repaired by any
- *  command: `sync` will not write it again, and ADR-021 ruling 6 forbids deleting
- *  it. Blocking on it would put every commit in every migrated repo behind a file
- *  only a human may remove, which is a gate nothing can satisfy and therefore worse
- *  than a gate that is merely noisy. It is reported, with the delete command in the
- *  remedy, and it does not fail.
- *
- *  A *missing* pointer is not reported at all: every editor that matters already reads
- *  `AGENTS.md`, and the pointer saves one symlink. A gate that goes red for it is a gate
- *  people learn to ignore. A *foreign* one — a real file or a real directory where the
- *  pointer belongs — is reported loudly with what is in the way, because that one is a
- *  decision somebody has to make. */
 const GRAPH_ADVISORIES = ['dead-export', 'graph-coverage-warn', 'hub-fanin-warn', 'hub-fanout-warn'];
 const DECISION_ADVISORY = 'decision-authority-warning';
-
-export const SYNC_NON_BLOCKING = new Set([
-  ...GRAPH_ADVISORIES,
-  DECISION_ADVISORY,
-  // An unknown manifest key is named, not failed, in both commands.
-  // The manifest is the repository's file; a key this build does not read says the
-  // repository is newer or older than the tool, and neither is something `sync` can
-  // repair. It belongs in this set as well as `CHECK_NON_BLOCKING`, because the gate
-  // may never tolerate a finding the writer blocks on.
-  'manifest-unknown-key',
-  'pointer-unread',
-  'orphaned',
-  'pack-unpinned',
-  'budget',
-  'budget-cut',
-  'file-lines-warn',
-  'check-unbuilt',
-  // the tsconfig strictness findings. The base file is repo-owned —
-  // init no longer writes it, so neither can `sync` — and both findings' remedies are
-  // a decision about the repo's own compiler policy, not a missing file. Blocking on
-  // them would fail every fresh TypeScript adoption over a file the tool does not write.
-  'inert',
-  'inconsistent',
-  // The two `.github` files: written once by `init` at adoption, and a repo that
-  // declines them is making a decision, not carrying a defect. `sync` offers,
-  // `check` reports with the remedy, and neither fails the gate over the refusal.
-  'optional',
-]);
 
 /**
  * Findings `check` reports and does not fail on.
  *
- *  A subset of `SYNC_NON_BLOCKING`, and the difference between the two sets is the whole
- *  of ADR-051. The same finding answers different questions in the two commands: `sync`
- *  writes the pointer, so refusing there names the command being run as the cure, while
- *  `check` is the gate CI runs and the one whose exit code a repository acts on — and a
- *  repository whose `CLAUDE.md` points at `README.md` has a reader reading nothing.
- *  Thirteen rule citations unread, `check` green, `compare` clean.
+ * `pointer-unread` is absent on purpose, and the absence is the whole of ADR-051. A
+ * `CLAUDE.md` that points at `README.md` leaves a reader reading nothing, and `check` is
+ * the gate CI runs and a repository acts on. `sync` reports the same finding as a note
+ * and carries on, because its remedy is the command being run (ADR-025 ruling 6). One
+ * set serving both commands is how that defect shipped: the rule written to keep `sync`
+ * quiet quietly quieted `check`'s exit code.
  *
- *  One set covering both commands is how the defect survived: the rule was written to
- *  keep `sync` quiet, and it quietly quieted `check` too — the writer's correct
- *  non-blocking finding silencing the gate's exit code. The first version of this fix
- *  reproduced that exactly, and a test asserting `check` exited 1 passed on a
- *  repository that was red for a missing `AGENTS.md`.
+ * `orphaned` is here because nothing can satisfy it. A generated rule file whose
+ * surface now folds the rule into `AGENTS.md` is not written again by `sync`, and
+ * ADR-021 ruling 6 forbids deleting it, so blocking on it would put every commit behind
+ * a file only a human may remove. It is reported, with the delete command in the
+ * remedy, and it does not fail.
  *
- *  `orphaned` stays non-blocking in both. Nothing can satisfy it, in either command.
+ * `pack-unpinned` is here and `pack-digest-mismatch` is not, which is the whole
+ * judgement. An unpinned pack still renders its rules correctly; what is missing
+ * is the record of which bytes were declared, and failing a gate over a field the
+ * tool does not require would fail every repository that vendored a pack and
+ * pinned it later. A pack whose bytes do not match its pin renders a region
+ * nobody can account for, so that one blocks.
+ *
+ * `budget` is here for the opposite reason, and it is a ruling rather than a patch
+ * (ADR-072). An over-budget finding says the projection is bigger than this repository
+ * said it would be, and the remedy is a decision about which rules to narrow — not a
+ * missing file. Nothing is cut: the projection is still in full mode, so a gate that
+ * failed here would be failing a repository for exceeding a ceiling it set itself,
+ * with no way to fix it except lowering the number it wrote down.
+ * `budget-cut` is here for the same reason and is the second half of the same ruling
+ * (ADR-083). It says the projection was cut to fit a ceiling this repository set, so the
+ * remedy is a decision about the number — and a cut the repository asked for by declaring
+ * a budget is the tool working, not a repository in need of a file.
+ *
+ * `inert` and `inconsistent` are here because the base file is repo-owned, so the gate
+ * reports the state of the repo's own compiler policy without failing it. A fresh
+ * TypeScript adoption has neither file in a state the tool can repair, and a gate that
+ * reddens on a policy decision is one the repo satisfies by choosing, not by running a
+ * command.
+ *
+ * `optional` is here because the two `.github` files (`simt-dev-check.yml`,
+ * `dependabot.yml`) are written once by `init` at adoption and are the repository's
+ * to decline. A repo without them gets the finding with its remedy, and the decision
+ * does not fail the gate.
  */
-// `pack-unpinned` is here and `pack-digest-mismatch` is not, which is the whole
-// judgement. An unpinned pack still renders its rules correctly; what is missing
-// is the record of which bytes were declared, and failing a gate over a field the
-// tool does not require would fail every repository that vendored a pack and
-// pinned it later. A pack whose bytes do not match its pin renders a region
-// nobody can account for, so that one blocks.
-//
-// `budget` is here for the opposite reason, and it is a ruling rather than a patch
-// (ADR-072). An over-budget finding says the projection is bigger than this repository
-// said it would be, and the remedy is a decision about which rules to narrow — not a
-// missing file. Nothing is cut: the projection is still in full mode, so a gate that
-// failed here would be failing a repository for exceeding a ceiling it set itself,
-// with no way to fix it except lowering the number it wrote down.
-// `budget-cut` is here for the same reason and is the second half of the same ruling
-// (ADR-083). It says the projection was cut to fit a ceiling this repository set, so the
-// remedy is a decision about the number — and a cut the repository asked for by declaring
-// a budget is the tool working, not a repository in need of a file.
-// `inert` and `inconsistent` are here for: the base file is repo-owned,
-// so the gate reports the state of the repo's own compiler policy without failing it.
-// A fresh TypeScript adoption has neither file in a state the tool can repair, and a
-// gate that reddens on a policy decision is one the repo satisfies by choosing, not by
-// running a command.
-// `optional` is here for: the two `.github` files (`simt-dev-check.yml`,
-// `dependabot.yml`) are written once by `init` at adoption and are the repository's
-// to decline. A repo without them gets the finding with its remedy, and the decision
-// does not fail the gate.
 export const CHECK_NON_BLOCKING = new Set([
   ...GRAPH_ADVISORIES,
   DECISION_ADVISORY,
@@ -690,7 +643,7 @@ export async function checkRepo(root, opts = {}) {
     const notRun =
       unrunnable.filter((f) => f.status === 'unrunnable').length + cwdFindings.length;
     gatesRun = Math.max(0, gatesTotal - notRun);
-    hooksOk = (await hooksSummary(root, manifest, exists)).ok;
+    hooksOk = (await hooksSummary(root, manifest, exists, ctx)).ok;
     // A pack the repository declares but cannot produce is reported here rather
     // than when a rule happens to be missing, because that is the failure mode
     // this guards: the region still renders, it renders SHORT, and `check` would
@@ -705,7 +658,10 @@ export async function checkRepo(root, opts = {}) {
     const drift = await manifestDrift(root, stack, await ctx.digest());
     if (drift) findings.push(drift);
   }
-  if (opts.frozen) findings.push(...(await frozenFindings(root, opts)));
+  // A lock that cannot be used is a finding of every check, not only a frozen one: it is
+  // damage whether or not the comparison was asked for (ADR-325).
+  const lockRead = await readLock(root);
+  if (lockRead.error || opts.frozen) findings.push(...(await frozenFindings(root, { ...opts, ctx }, lockRead)));
   // The checkers a selected rule declared (ADR-088). They read the rule source,
   // not the folded region, so a line that left the prompt is still the line that runs.
   const fp = await ctx.fingerprint();
@@ -842,13 +798,13 @@ export async function checkCommand(positional, flags) {
 
 /**
  * What `--frozen` adds to the gate. Nothing, when the lock matches. One finding
- * otherwise, and the wording says which of the two failures it was (ADR-086).
+ * otherwise, and the wording says which of the two failures it was (ADR-086). A lock
+ * that cannot be used is `lock-unreadable` whether or not `--frozen` was asked, and a
+ * caller that has already read the lock passes it as `read` rather than reading twice.
  */
-async function frozenFindings(root, flags) {
-  const { lock, error } = await readLock(root);
-  if (error) {
-    return [{ file: LOCK_FILE, status: 'lock-unreadable', detail: error, remedy: `run: ${CLI} sync --yes` }];
-  }
+async function frozenFindings(root, flags, read = null) {
+  const { lock, error, file, remedy } = read ?? (await readLock(root));
+  if (error) return [{ file, status: 'lock-unreadable', detail: error, remedy }];
   if (lock === null) {
     return [{
       file: LOCK_FILE,

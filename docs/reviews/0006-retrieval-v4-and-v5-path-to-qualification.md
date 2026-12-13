@@ -60,7 +60,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV10 | Give the adoption guards the power to accept real gains | P1 | learning | L | `src/index/ranker-guard.mjs`, `src/index/calibrate.mjs` | RV04,RV07,RV09 | Complete | 352133ed5a767a306b2f069ec61a09a5de1585e1 |
 | RV11 | Select family weights on data the guard has not seen | P1 | learning | M | `src/index/ranker-guard.mjs` | RV09 | Complete | 35b7578712e4ff19d51cc56549ca5fd7d4b52451 |
 | RV12 | Remove train and serve skew from features, lists and pools | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV08 | Complete | aa75cb40cce02b24caed798e427f67ea5d4276b2 |
-| RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/index/cord-calibrate.mjs`, `src/brief/conformal.mjs` | RV07,RV10,RV15 | In progress | — |
+| RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/brief/conformal.mjs`, `src/index/confidence-evidence.mjs`, `src/index/causal-pool.mjs` | RV07,RV10,RV15 | Complete | 8b34ab8c52c9e0a89468957310419d2dd21a944c |
 | RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs` | RV10,RV15 | Queued | — |
 | RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | Complete | 2dc648b9229c208cfda1e0639c9bc36b0eb682d4 |
 | RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Complete | 06a55d617af96805c0807276c3757d5138acb81a |
@@ -75,7 +75,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Complete | ceb2828c9621a6728ddee2c20a0a9aea5e5190a3 |
 | RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40,RV41 | Queued | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Complete | ab7f49038e6dc4757ccfea500163be5e24bc0f28 |
-| RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
+| RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | In progress | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
 | RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Complete | b6afbcf989164f944b87812bc00427bd32d3569b |
@@ -508,6 +508,31 @@ Confidence therefore never turns on, whatever the model's quality.
 
 **Verify.** `node --test test/index-cord-calib.test.mjs test/brief-conformal.test.mjs`.
 
+**Outcome.** dev:ADR-311 supersedes dev:ADR-294 ruling 3. Confidence is now judged on the causal out-of-fold predictions pooled with the holdout: 258 commits on every panel base. Each commit is predicted only by curves and a CORD calibrator fitted on earlier folds. Three tests replace the fixed bands:
+
+| Evidence | Test | Passes when |
+| --- | --- | --- |
+| Top-1 calibration | Equal-mass ECE against labels resampled from the model's own probabilities | p ≥ 0.05 and debiased ECE ≤ 0.040 |
+| Candidate calibration | Upper bound on the debiased ECE, from a bootstrap over whole commits | Bound ≤ 0.02 |
+| Coverage | Interval around the measured coverage of a threshold fitted on the earlier half | Interval holds the nominal level |
+
+Below 210 pooled commits there is no confidence. `CONFORMAL_EVIDENCE_VERSION` and `LEARNING_VERSION` both rise to 4. A version-3 state keeps dev:ADR-294's bands rather than falling to the laxer version-2 rule.
+
+The candidate test first asked for exact calibration, with a consistency p-value. The cold rebuild refused all 288 bases on it at p = 0.001, although their debiased candidate ECE was only 0.0015 to 0.014. With about 50,000 candidate rows, that test detects any miscalibration, however small. The landed test bounds the size of the miscalibration instead. Its tolerance tightens from dev:ADR-294's 0.025 to 0.02, which a model 0.05 too high still fails.
+
+In simulation at 258 commits, a calibrated model passes 94.0% of the time. Models 0.05 too high and too low pass 9.0% and 0.0%. Commit-level label correlation of 0.5 on the logit leaves the calibrated model at 90.6%. The bar does not hold at a correlation of 1.0: there the calibrated model passes only 59.6%.
+
+On a cold rebuild of the internal panel:
+
+| | Before | After |
+| --- | --- | --- |
+| v4 confidence on, of 288 | 1 | 119 |
+| v5 confidence on, of 288 | 0 | 168 |
+| v5 gates | 19/19, 14 severe | 19/19, 14 severe |
+| v4 gates | 16/19 | 16/19 |
+
+No graded task changed, including the 20 of 36 real-composite tasks on bases where v5 confidence is now on. Coverage refuses most of the rest: 131 bases in v4 and 109 in v5. A threshold fitted on a base's earlier commits does not hold on its later ones, which is a fair forward-in-time refusal.
+
 ### RV14 — Smooth recent-block shrinkage and serve the newest commits
 
 **Observed.**
@@ -831,6 +856,21 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 **Files.** `src/index/map-v2.mjs`, `src/index/query-terms.mjs`.
 
 **Verify.** `node --test test/retrieval-v5-determinism.test.mjs test/index-query-terms.test.mjs test/scale-latency-regression.test.mjs`.
+
+**Outcome.** v4 and v5 no longer build a token set for every lexical row. `queryTermMembership` (`src/index/map-v2.mjs`) splits a candidate's rows only when the ranker or the diversifier asks about that candidate. It keeps only query terms, the only thing either reads. The verbose probe now finds query terms in one regex pass over each row instead of splitting the row body.
+
+On this repository's index (six prompts, median of seven runs):
+
+| Per query | Native path, before | Native path, after | Non-native path, before | Non-native path, after |
+| --- | --- | --- | --- | --- |
+| v4 token cost | 11.6 ms | 2.0 ms | 320.3 ms | 8.5 ms |
+| v5 token cost | 12.5 ms | 1.9 ms | 329.0 ms | 8.3 ms |
+
+The probe's median over 72 prompts fell from 38.4 ms to 25.4 ms.
+
+Rankings are byte-identical in path, rank and score on 42 prompts (the six above plus 36 commit subjects), in v3, v4 and v5, on both paths: 252 comparisons. The probe's weights are identical on 72 prompts.
+
+Half of the planned change was not made: the probe still reads its rows through FTS5. It takes the 160 best rows by FTS5 `bm25`, and BMW ranks rows differently. Taking the rows from BMW would change the directory-locality weights, and so the rankings. Its 13 to 15 ms of SQL stays.
 
 ### RV26 — Requalify v4 and v5 on a fresh sealed panel
 

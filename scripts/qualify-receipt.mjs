@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
-import { conformalKeyForMode, hasConformalEvidence, CONFORMAL_STATE_KEY } from '../src/brief/conformal.mjs';
+import { conformalKeyForMode, conformalEvidenceFailures, CONFORMAL_STATE_KEY } from '../src/brief/conformal.mjs';
 import {
   CALIBRATION_ADOPTION_KEY, CALIBRATION_STATE_KEY, CALIBRATION_V5_ADOPTION_KEY, CALIBRATION_V5_STATE_KEY,
   RANKER_ADOPTION_KEY, RANKER_V5_ADOPTION_KEY,
@@ -38,15 +38,10 @@ function decisionOf(state, fallbackReason) {
 
 function conformalDecision(state) {
   if (!state) return absent;
-  const failed = [];
-  if (!(state.sampleCount >= 10)) failed.push('sample-count');
-  if (!(state.empirical?.total >= 10)) failed.push('empirical-total');
-  else if (!(state.empirical.coverage >= 0.88 && state.empirical.coverage <= 0.94)) failed.push('coverage-out-of-band');
-  if (!(typeof state.top1Ece === 'number' && state.top1Ece <= 0.040)) failed.push('top1-ece');
-  if (!(typeof state.candidateEce === 'number' && state.candidateEce <= 0.025)) failed.push('candidate-ece');
-  const active = hasConformalEvidence(state);
+  const failed = conformalEvidenceFailures(state);
+  const active = failed.length === 0;
   const { cord, ...stats } = state;
-  return { decision: active ? 'adopted' : 'rejected', reason: active ? 'evidence-bands-met' : failed.join('+'), stats };
+  return { decision: active ? 'adopted' : 'rejected', reason: active ? 'evidence-tests-passed' : failed.join('+'), stats };
 }
 
 /**

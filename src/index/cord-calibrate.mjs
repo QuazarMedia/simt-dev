@@ -4,7 +4,20 @@ const PROB_MAX = 1 - 1e-4;
 
 export const round4 = (v) => Math.round(v * 1e4) / 1e4;
 export const round6 = (v) => Math.round(v * 1e6) / 1e6;
-export const clampProb = (p) => Math.min(PROB_MAX, Math.max(PROB_MIN, p));
+
+/** A probability that is not a finite number reached calibration; ECE would drop the row and keep its weight. */
+export class NonFiniteProbabilityError extends TypeError {
+  constructor(value) {
+    super(`probability must be a finite number, got ${typeof value === 'number' ? String(value) : typeof value}`);
+    this.name = 'NonFiniteProbabilityError';
+    this.value = value;
+  }
+}
+
+export const clampProb = (p) => {
+  if (typeof p !== 'number' || !Number.isFinite(p)) throw new NonFiniteProbabilityError(p);
+  return Math.min(PROB_MAX, Math.max(PROB_MIN, p));
+};
 
 export const CHANNEL_FAMILIES = Object.freeze({
   entity: 'lex',
@@ -272,6 +285,23 @@ export function predictTop1Cord(weights, features) {
   return sigmoid(evalCordLogit(weights, features));
 }
 
+/** The recent block's prior weighs this many times its own weight while its drift is within noise. */
+const RECENT_PRIOR_STRENGTH = 4;
+/** Squared standard errors of drift within which the prior is kept whole: two standard errors. */
+const RECENT_DRIFT_NOISE = 4;
+
+/**
+ * Share of the full prior kept when the recent block's hit rate has drifted `z2` squared standard
+ * errors from a model that never saw it: whole within two standard errors, then (4 / z2)^2, so it
+ * is continuous at the edge of noise and sheds the prior as fast as the step it replaces once the
+ * drift is real (dev:ADR-312). A share of k / z2 would halve the prior at one standard error of
+ * pure noise, or keep a quarter of it under an eight-sigma shift.
+ */
+export function recentPriorShare(z2) {
+  if (!(z2 > RECENT_DRIFT_NOISE)) return 1;
+  return (RECENT_DRIFT_NOISE / z2) ** 2;
+}
+
 export function recalibrateRecentBlock(oofRows, baseWeights) {
   const groups = groupCommitViews(oofRows ?? []);
   if (groups.length < 10) return { weights: baseWeights, meta: null };
@@ -291,17 +321,20 @@ export function recalibrateRecentBlock(oofRows, baseWeights) {
   const zMean = zs.reduce((sum, z, index) => sum + z * weights[index], 0) / totalWeight;
   const recentHits = meanByCommit(recent, oofRows.map((row) => Number(row.y)));
   const recentHitRate = recentHits.reduce((sum, value) => sum + value, 0) / recent.length;
-  const recentMeanPrediction = meanByCommit(recent, oofRows.map((row) => predictTop1Cord(baseWeights, row.x)))
+  // `baseWeights` was fitted on the recent fold too, so it has already absorbed the drift being
+  // measured; the drift is the recent fold's departure from a model that never saw it.
+  const driftWeights = groupCommitViews(priorRows).length >= 5
+    ? fitPlattMarginLogistic(priorRows, { l2: null })
+    : baseWeights;
+  const recentMeanPrediction = meanByCommit(recent, oofRows.map((row) => predictTop1Cord(driftWeights, row.x)))
     .reduce((sum, value) => sum + value, 0) / recent.length;
   const baseVariance = Math.max(0.01, recentMeanPrediction * (1 - recentMeanPrediction));
   const samplingVariance = baseVariance / recent.length;
   const drift = (recentHitRate - recentMeanPrediction) ** 2;
   const z2 = drift / samplingVariance;
   // Shrink toward the base model's own prediction at zMean (no-shift prior at a=0, b=1);
-  // keep prior strong within <=2 sigma of binomial noise and shed weight on real shifts.
-  const priorWeight = z2 > 4
-    ? recent.length / (1 + (z2 - 3) ** 2)
-    : recent.length * 4;
+  // keep the prior whole within 2 sigma of binomial noise and shed it continuously on real shifts.
+  const priorWeight = recent.length * RECENT_PRIOR_STRENGTH * recentPriorShare(z2);
   const targetProb = sigmoid(zMean);
 
   let a = 0;
@@ -352,6 +385,7 @@ export function recalibrateRecentBlock(oofRows, baseWeights) {
       temp: round6(b),
       priorHitRate: round4(priorHitRate),
       priorWeight: round4(priorWeight),
+      driftZ2: round4(z2),
       recentHitRate: round4(recentHitRate),
       recentCount: recent.length,
       recentViews: recentRows.length,

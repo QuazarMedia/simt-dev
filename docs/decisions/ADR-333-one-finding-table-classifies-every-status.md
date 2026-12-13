@@ -3,7 +3,7 @@ simt-affects: ["src/kernel/finding-registry.mjs", "src/kernel/finding-rows.mjs",
 simt-supersedes: []
 ---
 
-# ADR-332 — one finding table classifies every status; weight, severity, slot, remedy and explanation are its columns
+# ADR-333 — one finding table classifies every status; weight, severity, slot, remedy and explanation are its columns
 
 Status: accepted · 2026-12-13
 

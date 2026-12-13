@@ -139,7 +139,7 @@ simt finetune train [--dataset <dir>] [--out <dir>] [--python <path>] [--trainer
 simt gate --changed [--precise | --conservative]                                                                                                # the tests a change reaches over the import closure, and only those
 
 # graph
-simt graph lint [--spec agentskills]                                                                                                            # check the skill registry against the skills on disk
+simt graph lint [<registry>] [--spec agentskills] [--strict]                                                                                    # check the skill registry against the skills on disk
 
 # harness
 simt harness detect [--user]                                                                                                                    # which harness is installed, and what it carries

@@ -229,3 +229,7 @@ in [architecture/history.md](architecture/history.md).
 | [317](decisions/ADR-317-the-command-that-files-a-record-keeps-the-generated-index-current.md) | the command that files a record keeps the generated index current | accepted · 2026-12-12 |
 | [318](decisions/ADR-318-sync-brings-the-generated-decision-index-current.md) | sync brings the generated decision index current | accepted · 2026-12-12 |
 | [319](decisions/ADR-319-agent-facing-text-names-the-file-length-tiers-not-their-default-numbers.md) | Agent-facing text names the file-length tiers, not their default numbers | accepted · 2026-12-13 |
+| [320](decisions/ADR-320-a-checker-that-could-not-read-the-tree-has-not-passed-it.md) | A checker that could not read the tree has not passed it | accepted · 2026-12-13 |
+| [321](decisions/ADR-321-the-gate-answers-from-the-repository-and-a-recorded-answer-says-when-it-went-stale.md) | The gate answers from the repository, and a recorded answer says when it went stale | accepted · 2026-12-13 |
+| [323](decisions/ADR-323-graph-lint-says-what-it-measured-and-verified-means-every-declared-source.md) | `graph lint` says what it measured, and `verified` means every declared source | accepted · 2026-12-13 |
+| [324](decisions/ADR-324-a-pre-commit-skip-for-a-working-tree-gate-needs-a-pass-from-that-working-tree.md) | A pre-commit skip for a working-tree gate needs a pass from that working tree | accepted · 2026-12-13 |

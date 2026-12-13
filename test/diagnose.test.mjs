@@ -10,13 +10,15 @@
 // `apply` closures only `--fix` can use.
 
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { diagnose, serialisedFindings } from '../src/commands/doctor.mjs';
+import { checkRepo } from '../src/commands/sync.mjs';
+import { EXPLAIN_CODES } from '../src/explain.mjs';
 import { EXIT } from '../src/output/index.mjs';
-import { simt, tempDir } from './fixture.mjs';
+import { ensureGit, git, simt, tempDir } from './fixture.mjs';
 
 test('a repository it can read is a diagnosis, not a failure', async () => {
   const root = await tempDir('doctor-');
@@ -98,4 +100,202 @@ test('doctor --json on an unreadable root carries the fingerprint finding and th
   assert.deepEqual(document.findings.map((f) => f.id), ['fingerprint']);
   assert.equal(document.findings[0].severity, 'error');
   assert.equal(document.decisions, null);
+});
+
+// Review 0007 CL13 (ADR-330). `doctor` collected its own findings beside `check`'s, so the two
+// disagreed about one tree: it listed `decision-duplicate-key` as an error and exited 0, and it
+// was silent about a pin of another release, a hand edit inside the region, a `gates.cwd` that
+// points nowhere and every other installation finding `check` fails on. Each case below is a
+// repository `check` fails, and the assertion is that `doctor` names it as an error under an id
+// `explain` answers, and fails the same tree.
+
+const MUTATIONS = [
+  ['duplicate decision keys', 'decision-duplicate-key', 'decision-duplicate-key', async (root) => {
+    const record = (title) => `# ADR-001 — ${title}\n\nStatus: accepted · 2026-11-28\n\n## Rulings\n\n1. **Keep this ruling.** It states a constraint clearly enough to be cited by number.\n`;
+    await mkdir(join(root, 'docs', 'decisions'), { recursive: true });
+    await writeFile(join(root, 'docs', 'decisions', 'ADR-001-first.md'), record('First'));
+    await writeFile(join(root, 'docs', 'decisions', 'ADR-001-second.md'), record('Second'));
+  }],
+  ['a pin of another release', 'version-mismatch', 'version-mismatch', (root) => editManifest(root, (m) => { m.projection.version = '0.0.1'; })],
+  ['a hand edit inside the generated region', 'drift', 'drift', async (root) => {
+    const text = await readFile(join(root, 'AGENTS.md'), 'utf8');
+    const at = text.indexOf('## Core');
+    await writeFile(join(root, 'AGENTS.md'), `${text.slice(0, at)}A line somebody added inside the region.\n\n${text.slice(at)}`);
+  }],
+  ['a gate whose cwd is missing', 'gate-cwd-missing', 'gate-cwd-missing', (root) => editManifest(root, (m) => { m.gates.cwd = { test: 'packages/absent' }; })],
+  ['a gates.cwd entry for a gate nobody declared', 'unknown-gate-cwd', 'unknown-gate-cwd', (root) => editManifest(root, (m) => { m.gates.cwd = { nosuchgate: 'packages/x' }; })],
+  ['a quarantined ecosystem record', 'ecosystem-record-invalid', 'ecosystem-record-invalid', async (root) => {
+    await mkdir(join(root, '.simt', 'ecosystems'), { recursive: true });
+    await writeFile(join(root, '.simt', 'ecosystems', 'bad.json'), '{ "id": 1 }\n');
+  }],
+  ['a pack the repository cannot produce', 'pack-name-invalid', 'pack-name-invalid', (root) => editManifest(root, (m) => { m.packs = ['nosuchpack']; })],
+  ['a manifest a generated field of which is stale', 'stale-generated-field', 'manifest-stale', (root) => editManifest(root, (m) => { delete m.$comment; })],
+  ['a knowledge input that is not JSON', 'invalid', 'invalid', async (root) => {
+    await mkdir(join(root, '.simt', 'knowledge'), { recursive: true });
+    await writeFile(join(root, '.simt', 'knowledge', 'claims.json'), 'not json');
+    assert.equal((await simt(['sync', '--yes', '--root', root])).code, 0);
+  }],
+  ['a lock that cannot be read', 'lock-unreadable', 'lock-unreadable', (root) => writeFile(join(root, 'simt.lock.json'), '{ not json')],
+];
+
+async function editManifest(root, edit) {
+  const file = join(root, 'simt.json');
+  const manifest = JSON.parse(await readFile(file, 'utf8'));
+  edit(manifest);
+  await writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+let adoptedBase = null;
+
+/** An adopted, committed repository whose `check` is green, copied so each case mutates its own. */
+async function adopted() {
+  if (adoptedBase === null) {
+    adoptedBase = await tempDir('doctor-adopted-');
+    await writeFile(join(adoptedBase, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0', scripts: { test: 'node --test' } }, null, 2));
+    await ensureGit(adoptedBase);
+    assert.equal((await simt(['init', '--yes', '--root', adoptedBase])).code, 0);
+    await git(['-C', adoptedBase, 'add', '-A']);
+    await git(['-C', adoptedBase, 'commit', '-qm', 'adopt']);
+  }
+  const root = await tempDir('doctor-case-');
+  await cp(adoptedBase, root, { recursive: true });
+  return root;
+}
+
+test('an adopted repository whose check is green is a diagnosis that exits 0', async () => {
+  const root = await adopted();
+  assert.equal((await checkRepo(root)).ok, true);
+  const diagnosis = await diagnose(root, {});
+  assert.deepEqual(diagnosis.findings.filter((f) => f.severity === 'error'), []);
+  assert.equal(diagnosis.code, EXIT.OK);
+});
+
+for (const [name, checkStatus, id, mutate] of MUTATIONS) {
+  test(`${name}: doctor reports what check fails on, as an error, and fails the same tree`, async () => {
+    const root = await adopted();
+    await mutate(root);
+    const gate = await checkRepo(root);
+    assert.equal(gate.ok, false, 'the case is not a failing repository');
+    assert.ok(gate.findings.some((f) => f.status === checkStatus), JSON.stringify(gate.findings.map((f) => f.status)));
+
+    const diagnosis = await diagnose(root, {});
+    const found = diagnosis.findings.find((f) => f.id === id);
+    assert.ok(found, JSON.stringify(diagnosis.findings.map((f) => `${f.id}:${f.severity}`)));
+    assert.equal(found.severity, 'error');
+    assert.equal(diagnosis.code, EXIT.CONFIG);
+    assert.ok(id in EXPLAIN_CODES, `explain has no row for ${id}`);
+    // A remedy is a command the reader can run: never an empty one, and never the absence of one
+    // reported as "no command repairs this" while the detail names it.
+    assert.ok(found.remedy === null || found.remedy.length > 0);
+    if (found.safe === false && found.remedy === null) assert.doesNotMatch(found.detail, /; run: /);
+  });
+}
+
+test('doctor exits as check does, in text and in --json, for duplicate decision keys', async () => {
+  const root = await adopted();
+  await MUTATIONS[0][3](root);
+  assert.equal((await simt(['check', '--root', root])).code, EXIT.FAIL);
+  const text = await simt(['doctor', '--root', root], { env: { NO_COLOR: '1' } });
+  assert.equal(text.code, EXIT.CONFIG, text.stderr);
+  assert.match(text.stdout, /finding {2}decision-duplicate-key/);
+  const json = await simt(['doctor', '--root', root, '--json']);
+  assert.equal(json.code, EXIT.CONFIG);
+  const document = JSON.parse(json.stdout);
+  assert.equal(document.ok, false);
+  assert.equal(document.exitCode, EXIT.CONFIG);
+  assert.equal(document.findings.find((f) => f.id === 'decision-duplicate-key').severity, 'error');
+});
+
+test('a warning is reported and does not fail the run', async () => {
+  const root = await adopted();
+  await editManifest(root, (m) => { m.gates.prePush = ['test']; });
+  const diagnosis = await diagnose(root, {});
+  const hooks = diagnosis.findings.find((f) => f.id === 'hooks-incomplete');
+  assert.equal(hooks?.severity, 'warning', JSON.stringify(diagnosis.findings.map((f) => `${f.id}:${f.severity}`)));
+  assert.equal(diagnosis.code, EXIT.OK);
+});
+
+test('an error that --fix repairs no longer fails the run', async () => {
+  const root = await adopted();
+  await MUTATIONS[7][3](root);
+  const before = await simt(['doctor', '--root', root, '--json']);
+  assert.equal(before.code, EXIT.CONFIG);
+  const fixed = await simt(['doctor', '--fix', '--yes', '--root', root, '--json']);
+  const document = JSON.parse(fixed.stdout);
+  assert.ok(document.fix.fixed.includes('manifest-stale'), JSON.stringify(document.fix));
+  assert.equal(fixed.code, EXIT.OK, fixed.stdout);
+  assert.equal(document.ok, true);
+  assert.equal((await simt(['doctor', '--root', root, '--json'])).code, EXIT.OK);
+});
+
+test('a repository that was never adopted is described, not failed, and reports no region', async () => {
+  const root = await tempDir('doctor-');
+  await writeFile(join(root, 'package.json'), '{"name":"bare"}\n');
+  await writeFile(join(root, 'AGENTS.md'), '# bare\n');
+  assert.equal((await simt(['check', '--root', root])).code, EXIT.FAIL, 'check fails the unmanaged file');
+  const diagnosis = await diagnose(root, {});
+  assert.ok(diagnosis.findings.some((f) => f.id === 'manifest-absent' && f.severity === 'warning'));
+  assert.equal(diagnosis.findings.some((f) => f.id === 'unmanaged'), false);
+  assert.equal(diagnosis.code, EXIT.OK);
+});
+
+// Review 0007 CL14. A lease file that is not JSON read as "no leases" in `collectSliceStatus`, and a
+// status that threw was swallowed as "no slices". Neither reached the report.
+
+test('a lease file that is not JSON is a finding that names it, and its remedy repairs it', async () => {
+  const root = await adopted();
+  await mkdir(join(root, '.simt', 'local'), { recursive: true });
+  await writeFile(join(root, '.simt', 'local', 'leases.json'), '{ not json');
+
+  const diagnosis = await diagnose(root, {});
+  const found = diagnosis.findings.find((f) => f.id === 'slice-lease-unreadable');
+  assert.ok(found, JSON.stringify(diagnosis.findings.map((f) => f.id)));
+  assert.equal(found.severity, 'warning');
+  assert.equal(found.safe, false);
+  assert.match(found.detail, /^\.simt\/local\/leases\.json is not valid JSON/);
+  assert.equal(found.remedy, 'run: mv .simt/local/leases.json .simt/local/leases.json.bad');
+  assert.equal(diagnosis.code, EXIT.OK, 'a coordination file is reported, and check does not gate on it');
+  assert.ok('slice-lease-unreadable' in EXPLAIN_CODES);
+
+  // The remedy is the command, run as printed from the repository, and it clears the finding.
+  const [, command, from, to] = found.remedy.match(/^run: (mv) (\S+) (\S+)$/);
+  assert.equal(command, 'mv');
+  await rename(join(root, from), join(root, to));
+  const after = await diagnose(root, {});
+  assert.equal(after.findings.some((f) => f.id === 'slice-lease-unreadable'), false);
+});
+
+test('a damaged legacy lease file is named as itself, not as the current one', async () => {
+  const root = await adopted();
+  await writeFile(join(root, '.simt', 'leases.json'), '{ not json');
+
+  const found = (await diagnose(root, {})).findings.find((f) => f.id === 'slice-lease-unreadable');
+  assert.ok(found);
+  assert.equal(found.remedy, 'run: mv .simt/leases.json .simt/leases.json.bad');
+});
+
+test('a repository with no lease file reports no lease finding', async () => {
+  const root = await adopted();
+  const ids = (await diagnose(root, {})).findings.map((f) => f.id);
+  assert.equal(ids.includes('slice-lease-unreadable'), false);
+  assert.equal(ids.includes('slice-status-unreadable'), false);
+});
+
+test('a slice status that cannot be collected is a warning, not an empty report', async () => {
+  const root = await adopted();
+  // A slice named by a brief whose worktree path is a regular file: git cannot run in it, and
+  // the status stops with ENOTDIR where it used to be dropped.
+  await mkdir(join(root, '.simt', 'local', 'worktrees'), { recursive: true });
+  await mkdir(join(root, '.simt', 'local', 'briefs'), { recursive: true });
+  await writeFile(join(root, '.simt', 'local', 'worktrees', 'x'), 'not a directory');
+  await writeFile(join(root, '.simt', 'local', 'briefs', 'x.md'), '# brief\n');
+
+  const diagnosis = await diagnose(root, {});
+  const found = diagnosis.findings.find((f) => f.id === 'slice-status-unreadable');
+  assert.ok(found, JSON.stringify(diagnosis.findings.map((f) => f.id)));
+  assert.equal(found.severity, 'warning');
+  assert.match(found.detail, /ENOTDIR/);
+  assert.equal(found.remedy, 'run: simt slice status');
+  assert.equal(diagnosis.code, EXIT.OK);
+  assert.ok('slice-status-unreadable' in EXPLAIN_CODES);
 });

@@ -236,3 +236,5 @@ in [architecture/history.md](architecture/history.md).
 | [325](decisions/ADR-325-a-lock-that-cannot-be-used-is-a-finding-of-every-check.md) | A lock that cannot be used is a finding of every check | accepted · 2026-12-13 |
 | [328](decisions/ADR-328-the-lints-share-one-report-one-exit-table-and-rules-as-rows.md) | The lints share one report, one exit table, and rules as rows | accepted · 2026-12-13 |
 | [329](decisions/ADR-329-one-verifier-measures-every-pin-against-the-disk-and-one-context-answers-where.md) | One verifier measures every pin against the disk, and one context answers where | accepted · 2026-12-13 |
+| [330](decisions/ADR-330-doctor-reports-what-check-fails-on-and-exits-by-severity.md) | `doctor` reports what `check` fails on, and its exit code is its severity | accepted · 2026-12-13 |
+| [331](decisions/ADR-331-a-lease-file-that-cannot-be-read-is-reported-not-read-as-empty.md) | A lease file that cannot be read is reported, not read as empty | accepted · 2026-12-13 |

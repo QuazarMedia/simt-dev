@@ -628,6 +628,10 @@ test('CLI: the environment variable is honoured in a repo that declared a worksp
   await writeFile(join(ws, 'member', 'package.json'), '{"name":"member"}');
   await writeFile(join(ws, 'member', 'simt.json'), JSON.stringify({ id: 'member', workspace: '..' }));
   const marker = await scratch();
+  // A manifest with no region is a repository `check` fails, and doctor fails with it; the
+  // member is adopted first so the exit code is about the workspace the variable chose.
+  const synced = await run(['sync', '--yes', '--root', join(ws, 'member')], { SIMT_DEV_WORKSPACE: marker }, join(ws, 'member'));
+  assert.equal(synced.code, 0, synced.stderr);
   const { code, stdout } = await run(['doctor', '--root', join(ws, 'member')], { SIMT_DEV_WORKSPACE: marker }, join(ws, 'member'));
   assert.equal(code, 0, stdout);
   assert.match(stdout, new RegExp(`^workspace\\s+${marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}  \\(env: SIMT_DEV_WORKSPACE\\)$`, 'm'));

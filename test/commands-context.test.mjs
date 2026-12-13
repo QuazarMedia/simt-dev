@@ -7,14 +7,16 @@ import { rulesCatalogue, rulesWhyFacts } from '../src/commands/rules.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 
-test('a diagnosis asks its context for both reads it makes', async () => {
+test('a diagnosis asks its context for each read it makes', async () => {
   const ctx = repoContext(repo);
   await diagnose(repo, { ctx });
-  // The fingerprint and the manifest are different questions, so both are misses - and
-  // a second diagnosis through the same context pays for neither.
-  assert.equal(ctx.stats.misses, 2, 'fingerprint and manifest were each read once');
+  // The fingerprint, the manifest and the rule digest are different questions, so each is a
+  // miss. The digest is the third since the diagnosis reports what `check` fails on: the
+  // manifest's generated fields and the region are both read against it. A second diagnosis
+  // through the same context pays for none of them.
+  assert.equal(ctx.stats.misses, 3, 'fingerprint, manifest and digest were each read once');
   await diagnose(repo, { ctx });
-  assert.equal(ctx.stats.misses, 2, 'the second diagnosis started no new computation');
+  assert.equal(ctx.stats.misses, 3, 'the second diagnosis started no new computation');
   assert.ok(ctx.stats.hits >= 2);
 });
 

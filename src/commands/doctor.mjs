@@ -1,12 +1,15 @@
-// `simt doctor [--fix] [--yes] [--json]`
+// `simt doctor [--fix] [--yes] [--diff] [--json]`
 //
-// Step 3 of the implementation sequence: classify a repo from marker files alone.
-// Deliberately shipped early — it needs no registry, no rules and no projection,
-// and it makes the tool useful before any content exists.
+// Classifies a repository from marker files, then reports what is wrong with how it is set
+// up. A finding comes from what `check` reads - the manifest, the installation findings in
+// `kernel/installation-findings.mjs`, the generated region, the knowledge inputs and the lock
+// - or from what only this command looks at: the hooks git routes, the journal's ignore entry,
+// the shared copy, the workspace file, decision authority, and the slice and lease state. A
+// finding is an `error` exactly when `check` fails on the same condition, and the exit code is
+// the configuration code when any error is left unrepaired (ADR-330).
 //
-// adds the findings table and `--fix`. Every finding carries its
-// remedy and whether that remedy is flagged safe, and `--fix` applies only the
-// safe ones while listing the rest with the reason each needs a human:
+// Every finding carries its remedy and whether that remedy is flagged safe, and `--fix`
+// applies only the safe ones while listing the rest with the reason each needs a human:
 //
 //   - safe means local, idempotent and journaled (the journal is the undo).
 //     `sync`'s manifest repair, a hooks install over routing this tool already
@@ -29,32 +32,56 @@ import { resolveWorkspace } from '../workspace.mjs';
 import { sharedWarning } from './shared.mjs';
 import { diffField, emitDiffs, readBefore } from '../diff.mjs';
 import { manifestPath, unknownKeys, writeManifest } from '../projection/manifest.mjs';
-import { planManifestRepair } from './sync.mjs';
-import { provenanceDigest } from '../projection/project.mjs';
+import { CHECK_NON_BLOCKING, frozenFindings, planManifestRepair } from './sync.mjs';
+import { checkTargets } from '../projection/project.mjs';
+import { readLock } from '../projection/lock.mjs';
 import { applyHooksInstall, plannedDiffs, planHooksInstall } from './hooks.mjs';
 import { fileFor } from '../hooks/shim.mjs';
 import { commitJournal, ignoreJournal, journalHygiene, journalIgnoreNext } from '../journal.mjs';
-import { unrunnableGates } from '../gates/index.mjs';
-import { readCapability } from '../hooks/capability.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
+import { installationFindings } from '../kernel/installation-findings.mjs';
+import { knowledgeInputFindings } from '../knowledge/inputs.mjs';
 import { commandRoot } from '../repo-root.mjs';
-import { loadDecisionAuthority } from '../decisions/authority.mjs';
-import { refreshRepositoryIndex, repositoryIndexState } from '../decisions/index-doc.mjs';
-import { resolveDecisionSources } from '../decisions/source.mjs';
-import { BASIS_SQL, governanceBasis, governanceInputState } from '../index/governance-store.mjs';
-import { candidatePaths } from '../index/live.mjs';
-import { sourceRoots } from '../index/govern.mjs';
-import { readSqliteRows } from '../index/persist.mjs';
-import { git, gitPaths } from '../sys/git.mjs';
+import { git } from '../sys/git.mjs';
 import { activeLeases, readLeases, withLeaseLock, writeLeases } from '../lease.mjs';
 import { loadFormat } from '../plan/template.mjs';
-import { collectSliceStatus } from './slice-ops.mjs';
+import { collectSliceStatus, leaseFileRemedy } from './slice-ops.mjs';
 import { briefPlace, mainCheckout, recordPath, removeIfPresent } from './slice-shared.mjs';
-import { SPEC_PATHS } from './spec.mjs';
+import { decisionDiagnosis } from './doctor-decisions.mjs';
 
 // `init` is no remedy for a path that is not a readable directory: it adopts a repository
 // that exists, and this root does not.
 const UNREADABLE_ROOT_REMEDY = `run: ${CLI} doctor (from inside the repository, or with --root set to a directory that exists)`;
+
+// `drift`, `absent` and `unmanaged` say their command inside the detail and carry no remedy
+// of their own, and `check` prints them that way. Read as they stand they would be listed as
+// findings no command repairs, which is the opposite of what the detail says.
+const COMMAND_CLAUSE = /;\s*(run: .+)$/;
+
+/**
+ * A finding `check` produced, in doctor's shape. It is an error exactly when `check` fails on
+ * it, so the exit code and the gate agree about one repository (ADR-330). None of them is
+ * applied by `--fix`: what repairs it is the repository's own file or a command a human runs.
+ */
+function asDoctorFinding({ file, line, status, detail, remedy, gate, cause }) {
+  const clause = !remedy && detail ? COMMAND_CLAUSE.exec(detail) : null;
+  const at = Number.isInteger(line) ? `${file}:${line}` : file;
+  return {
+    id: status,
+    severity: CHECK_NON_BLOCKING.has(status) ? 'warning' : 'error',
+    detail: !detail ? at : detail.includes(file) ? detail : `${at}: ${detail}`,
+    remedy: clause ? clause[1] : (remedy ?? null),
+    why: status === 'unrunnable' ? 'the repository owns the gate and runner' : 'a person repairs this; --fix never rewrites it',
+    safe: false,
+    ...(gate ? { gate } : {}),
+    ...(cause ? { cause } : {}),
+  };
+}
+
+// An error that `--fix` has repaired no longer fails the run: the exit code answers for the
+// repository as it is when doctor returns.
+const exitCode = (findings, failure) =>
+  failure || findings.some((f) => f.severity === 'error' && f.fixed !== true) ? EXIT.CONFIG : EXIT.OK;
 
 /**
  * One config-health finding: what is wrong, how to fix it, and whether
@@ -140,29 +167,30 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
         safe: false,
       });
     }
-    for (const { status, gate, detail, remedy, cause } of unrunnableGates(manifest, await readCapability(root))) {
-      if (status !== 'unrunnable') continue;
-      findings.push({ id: status, gate, severity: 'warning', detail, remedy,
-        why: 'the repository owns the gate and runner', safe: false, cause });
+    // What `check` fails on about this installation, named here so the two commands cannot
+    // disagree about one repository (ADR-330). Manifest drift is left out when a repair is
+    // planned: `manifest-stale` is that same defect with the fix attached.
+    const installed = await installationFindings(root, { manifest, ctx });
+    const repair = await planManifestRepair(root, result.stack, await ctx.digest());
+    findings.push(...installed.findings.filter((f) => repair === null || f !== installed.drift).map(asDoctorFinding));
+    if (repair !== null) {
+      const staleBefore = withDiffs ? await readBefore(await manifestPath(root)) : null;
+      findings.push({
+        id: 'manifest-stale',
+        severity: 'error',
+        detail: `generated field(s) ${repair.stale.join(', ')} do not match what this tool writes`,
+        remedy: `run: ${CLI} sync --root ${root} --yes`,
+        why: null,
+        safe: true,
+        diffs: withDiffs ? [{ path: MANIFEST_FILE, before: staleBefore, after: repair.text }] : [],
+        apply: async (rt, journal) => {
+          await writeManifest(rt, repair.manifest, journal);
+        },
+      });
     }
-    const sha = await provenanceDigest();
-    const repair = await planManifestRepair(root, result.stack, sha);    if (repair !== null) {
-        const staleBefore = withDiffs ? await readBefore(await manifestPath(root)) : null;
-        findings.push({
-          id: 'manifest-stale',
-          severity: 'warning',
-          detail: `generated field(s) ${repair.stale.join(', ')} do not match what this tool writes`,
-          remedy: `run: ${CLI} sync --root ${root} --yes`,
-          why: null,
-          safe: true,
-          diffs: withDiffs ? [{ path: MANIFEST_FILE, before: staleBefore, after: repair.text }] : [],
-          apply: async (rt, journal) => {
-            await writeManifest(rt, repair.manifest, journal);
-          },
-        });
-      }
+    findings.push(...(await checkTargets(root, { ctx })).filter((f) => f.status !== 'current').map(asDoctorFinding));
 
-    const planned = await planHooksInstall(root, { manifest, exists });
+    const planned = await planHooksInstall(root, { manifest, exists }, ctx);
     if (planned.takeover) {
       const foreign = planned.state.foreign
         .map((f) => `${f.event} runs ${f.path} (${f.bytes} bytes)`)
@@ -222,6 +250,11 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     }
   }
 
+  findings.push(...(await knowledgeInputFindings(root)).map(asDoctorFinding));
+  // A lock that cannot be used is damage whether or not anyone asked to compare it (ADR-325).
+  const lockRead = await readLock(root);
+  if (lockRead.error) findings.push(...(await frozenFindings(root, { ctx }, lockRead)).map(asDoctorFinding));
+
   if (shared.declared && shared.state !== 'current') {
     // The copy lives outside the repository (a reader's home directory), which
     // deliberately leaves unjournaled: `undo` must never reach past the
@@ -248,7 +281,7 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
   }
 
   const manifestUnreadable = Boolean(result.error ?? result.manifest?.error) || findings.some((f) => f.id === 'manifest-unreadable');
-  const decisionDiag = await decisionDiagnosis(root, withDiffs, manifestUnreadable);
+  const decisionDiag = await decisionDiagnosis(root, withDiffs, manifestUnreadable, result.signals);
   findings.push(...decisionDiag.findings);
 
   const sliceDiag = await sliceDiagnosis(root, exists && manifestError === null && manifestState.problems.length === 0);
@@ -272,8 +305,35 @@ async function sliceDiagnosis(root, checkPlanConfig) {
     }
   }
 
-  const sliceStatus = await collectSliceStatus(root).catch(() => null);
-  if (!sliceStatus || sliceStatus.error) return findings;
+  // A failure here used to read as "no slices", which is also what a repository that never
+  // used slices says, so a status that could not be read looked like a clean one.
+  let sliceStatus;
+  try {
+    sliceStatus = await collectSliceStatus(root);
+  } catch (error) {
+    sliceStatus = { error: error instanceof Error ? error.message : String(error) };
+  }
+  if (sliceStatus.error) {
+    findings.push({
+      id: 'slice-status-unreadable',
+      severity: 'warning',
+      detail: `the slice status could not be collected: ${sliceStatus.error}`,
+      remedy: `run: ${CLI} slice status`,
+      why: 'no slice, worktree or lease anomaly can be reported until the status reads; the command prints the failure itself',
+      safe: false,
+    });
+    return findings;
+  }
+  if (sliceStatus.leaseError) {
+    findings.push({
+      id: 'slice-lease-unreadable',
+      severity: 'warning',
+      detail: sliceStatus.leaseError.detail,
+      remedy: leaseFileRemedy(sliceStatus.leaseError.file),
+      why: 'the claims in the file are other sessions\u2019 state; doctor does not discard them',
+      safe: false,
+    });
+  }
 
   let expiredLeases = 0;
   for (const item of sliceStatus.slices) {
@@ -338,88 +398,6 @@ async function sliceDiagnosis(root, checkPlanConfig) {
     });
   }
   return findings;
-}
-
-async function decisionDiagnosis(root, withDiffs, manifestError = null) {
-  const authority = await loadDecisionAuthority(root).catch(() => null);
-  const [resolved, inputState] = await Promise.all([
-    resolveDecisionSources(root),
-    governanceInputState(root).catch(() => null),
-  ]);
-  let cacheState = 'cold';
-  if (inputState) {
-    const listed = await gitPaths(root, ['ls-files']).catch(() => []);
-    const files = new Set(candidatePaths(listed.map((path) => ({ path }))).map(({ path }) => path));
-    const ctx = { files, commands: new Set(SPEC_PATHS), roots: sourceRoots(files) };
-    const basis = await governanceBasis(root, ctx, inputState).catch(() => null);
-    const cached = await readSqliteRows(root, BASIS_SQL).catch(() => ({ error: true, rows: [] }));
-    if (!cached.error && cached.rows.length > 0) {
-      cacheState = basis && cached.rows[0]?.value === basis.basis ? 'warm' : 'stale';
-    }
-  }
-  const indexState = await repositoryIndexState(root, authority);
-  const findings = [];
-  const packageCheckout = authority?.sources?.length === 1
-    && authority.sources[0].kind === 'package'
-    && root === authority.sources[0].root;
-  if (authority) {
-    for (const finding of authority.findings ?? []) {
-      const isPackageOnly = !packageCheckout
-        && !finding.blocking
-        && (finding.source === 'simt' || (finding.keys?.length && finding.keys.every((key) => key.startsWith('simt:'))));
-      if (isPackageOnly) continue;
-      if (manifestError && finding.code === 'decision-config-invalid') continue;
-      findings.push({
-        id: finding.code,
-        severity: finding.blocking ? 'error' : 'warning',
-        detail: finding.detail,
-        remedy: finding.remedy ?? `run: ${CLI} decide lint`,
-        why: 'decision authority and configuration belong to a human; doctor never guesses a conflict winner or edits an ADR',
-        safe: false,
-      });
-    }
-  } else if (!resolved.ok && !manifestError) {
-    for (const problem of resolved.problems) {
-      findings.push({
-        id: 'decision-config-invalid',
-        severity: 'error',
-        detail: problem,
-        remedy: `run: ${CLI} conf lint`,
-        why: 'authority configuration fails closed until repaired by a human',
-        safe: false,
-      });
-    }
-  }
-  if (indexState.stale) {
-    const before = withDiffs ? (indexState.before ?? '') : null;
-    findings.push({
-      id: 'decision-index-stale',
-      severity: 'warning',
-      detail: `repository decision index is stale: ${indexState.relPath}`,
-      remedy: `run: ${CLI} rules decisions --yes`,
-      why: null,
-      safe: true,
-      diffs: withDiffs ? [{ path: indexState.relPath, before, after: indexState.after }] : [],
-      apply: async (rt, journal) => {
-        await refreshRepositoryIndex(rt, {
-          journal,
-          owner: 'doctor',
-          reason: 'regenerate configured repository decision index',
-          label: 'doctor --fix',
-        });
-      },
-    });
-  }
-  return {
-    summary: {
-      ok: resolved.ok && (authority?.ok ?? false),
-      sources: resolved.sources.map((s) => ({ id: s.id, kind: s.kind, dir: s.dir, profile: s.profile })),
-      index: indexState.configured ? { path: indexState.relPath, state: indexState.stale ? 'stale' : 'current' } : null,
-      cache: cacheState,
-      conflicts: authority?.conflicts?.length ?? 0,
-    },
-    findings,
-  };
 }
 
 async function applySafeFixes(root, findings) {
@@ -491,11 +469,7 @@ export async function diagnose(root, args = {}) {
           remedy: 'fix the JSON, or remove the file',
         }
       : null;
-  // An invalid manifest is a config failure even though the run completed: the finding
-  // names it, and the exit code says the repository is not in a state a reader can act on.
-  const invalidConfig = findings.some((f) => f.id === 'manifest-invalid' || f.id === 'decision-config-invalid' || f.id === 'plan-config-invalid');
-  const code = failure || invalidConfig ? EXIT.CONFIG : EXIT.OK;
-  return { result, ws, shared, decisions, findings: withFindingCauses(findings), failure, code };
+  return { result, ws, shared, decisions, findings: withFindingCauses(findings), failure, code: exitCode(findings, failure) };
 }
 
 /** The findings as JSON-safe data: drops the `apply` closures only `--fix` uses. */
@@ -517,7 +491,7 @@ export function serialisedFindings(findings) {
 
 export async function runDoctor(positional, flags) {
   const root = commandRoot(flags, positional);
-  const { result, ws, shared, decisions, findings, failure, code: diagnosisCode } = await diagnose(root, flags);
+  const { result, ws, shared, decisions, findings, failure } = await diagnose(root, flags);
 
   const fixMode = flags.fix === true;
   const mode = writeMode(flags);
@@ -526,6 +500,7 @@ export async function runDoctor(positional, flags) {
     fix = { requested: true, ...(await applySafeFixes(root, findings)) };
   }
   const failedFix = fix.failed.length > 0;
+  const diagnosisCode = exitCode(findings, failure);
 
   // A scripted consumer has only this document to go on, so `ok` is derived from
   // the exit code rather than written as a constant (S10). A failed fix is a
@@ -606,7 +581,7 @@ export async function runDoctor(positional, flags) {
   if (ws.error) {
     return fail(`workspace config ${ws.detail}: ${ws.error}`, EXIT.CONFIG, 'fix the JSON, or remove the file');
   }
-  // Both diagnostics above return their own failure; an invalid manifest has no separate
-  // stream, so its code is the one the report earned.
+  // Both diagnostics above return their own failure; every other error finding has no
+  // separate stream, so its code is the one the report earned.
   return diagnosisCode;
 }

@@ -194,3 +194,31 @@ test('PS10: slice status detects anomalies, slice block transitions with reason,
   assert.equal(afterLeases.leases.some((l) => l.slice === 'expired-one'), false, 'expired lease survived');
   await rm(wtDirty, { recursive: true, force: true });
 });
+
+// Review 0007 CL14: a lease file that is not JSON read as "no leases", so `slice status` said
+// `(none active)` and a leased slice looked unleased. The error is carried out of
+// `collectSliceStatus`, printed, and named in the JSON document with the command that repairs it.
+test('CL14: slice status names a lease file it cannot read instead of reporting none active', async () => {
+  const root = await setupRepo();
+
+  const healthy = await capture(() => sliceCommand('status', [], { root }));
+  assert.equal(healthy.code, 0, healthy.stderr);
+  assert.match(healthy.stdout, /slices {3}\(none active\)/);
+  const healthyJson = JSON.parse((await capture(() => sliceCommand('status', [], { root, json: true }))).stdout);
+  assert.equal('leaseError' in healthyJson, false, 'a readable lease file adds nothing to the document');
+
+  await mkdir(join(root, '.simt', 'local'), { recursive: true });
+  await writeFile(join(root, '.simt', 'local', 'leases.json'), '{ not json');
+
+  const text = await capture(() => sliceCommand('status', [], { root }));
+  assert.equal(text.code, 0, text.stderr);
+  assert.doesNotMatch(text.stdout, /\(none active\)/);
+  assert.match(text.stdout, /leases {3}\.simt\/local\/leases\.json is not valid JSON/);
+  assert.match(text.stdout, /run: mv \.simt\/local\/leases\.json \.simt\/local\/leases\.json\.bad/);
+
+  const json = JSON.parse((await capture(() => sliceCommand('status', [], { root, json: true }))).stdout);
+  assert.equal(json.leaseError.file, '.simt/local/leases.json');
+  assert.match(json.leaseError.detail, /^\.simt\/local\/leases\.json is not valid JSON/);
+  assert.equal(json.remedy, 'run: mv .simt/local/leases.json .simt/local/leases.json.bad');
+  assert.equal(json.ok, true, 'a report about a damaged file is still a report');
+});

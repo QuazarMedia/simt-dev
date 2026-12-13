@@ -839,6 +839,28 @@ test('CL12: the doctor tool reports an unreadable root as a payload its schema a
   }
 });
 
+// Review 0007 CL13: the tool answers from the same `diagnose`, so a finding `check` fails on
+// reaches it as an error whose id `explain` answers, in a payload its schema accepts.
+test('CL13: the doctor tool carries the findings check fails on, as errors', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-mcp-doctor-'));
+  try {
+    await exec('git', ['init', '-q', '-b', 'main'], { cwd: root });
+    await mkdir(join(root, 'docs', 'decisions'), { recursive: true });
+    const record = (title) => `# ADR-001 — ${title}\n\nStatus: accepted · 2026-11-28\n\n## Rulings\n\n1. **Keep this ruling.** It states a constraint clearly enough to be cited by number.\n`;
+    await writeFile(join(root, 'docs', 'decisions', 'ADR-001-first.md'), record('First'));
+    await writeFile(join(root, 'docs', 'decisions', 'ADR-001-second.md'), record('Second'));
+    const r = await handle(req('tools/call', { name: 'doctor', arguments: { root } }), TOOLS);
+    assert.equal(r.result.isError, false, JSON.stringify(r.result));
+    const packet = r.result.structuredContent;
+    const duplicate = packet.findings.find((f) => f.id === 'decision-duplicate-key');
+    assert.equal(duplicate?.severity, 'error', JSON.stringify(packet.findings.map((f) => `${f.id}:${f.severity}`)));
+    assert.ok(packet.findings.every((f) => f.severity === 'error' || f.severity === 'warning'));
+    assertValid(packet, TOOLS.find((t) => t.name === 'doctor').outputSchema, 'doctor');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('CL09: the check tool says when a run was scoped, and fails a root that does not exist', async () => {
   const root = await mkdtemp(join(tmpdir(), 'simt-mcp-scoped-'));
   try {

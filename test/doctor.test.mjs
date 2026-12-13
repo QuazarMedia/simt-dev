@@ -71,14 +71,19 @@ async function fiveFindingFixture(t) {
   const init = await runCli(['init', '--root', root, '--yes'], setupEnv);
   assert.equal(init.code, 0, init.stderr.slice(0, 500));
 
-  // Stale the pin, declare a gate (so shims are owed) and declare shared rules
-  // (so the absent copy is a finding). Gates and shared are chosen keys, so the
-  // only drift is the pin itself: still one finding, not three.
+  // Declare a gate (so shims are owed) and shared rules (so the absent copy is a finding), then
+  // bring the region up to date: both change what the region says, and a region that is behind
+  // its manifest is a `drift` finding of its own, which `check` fails on. Only then stale the
+  // pin, so the one manifest defect left is the pin itself.
   const manifestPath = join(root, 'simt.json');
+  const declared = JSON.parse(await readFile(manifestPath, 'utf8'));
+  declared.gates = { ...(declared.gates ?? {}), preCommit: ['test'], prePush: [] };
+  declared.shared = { level: 'user', rules: ['core'] };
+  await writeFile(manifestPath, `${JSON.stringify(declared, null, 2)}\n`, 'utf8');
+  const synced = await runCli(['sync', '--root', root, '--yes'], setupEnv);
+  assert.equal(synced.code, 0, synced.stderr.slice(0, 500));
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   manifest.projection.simtDevSha = '0'.repeat(40);
-  manifest.gates = { ...(manifest.gates ?? {}), preCommit: ['test'], prePush: [] };
-  manifest.shared = { level: 'user', rules: ['core'] };
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
   // A real journal set (via decide), then strip the ignore entry so the
@@ -190,12 +195,17 @@ test('R47: hooks routed elsewhere are a takeover finding, never taken over', asy
   const root = await freshRoot(t);
   const home = await scratchDir(t);
   const env = { HOME: home, SIMT_DEV_WORKSPACE: 'off' };
-  await writeFile(join(root, 'package.json'), '{"name":"taken"}\n', 'utf8');
+  // The declared gate has to be one this repository can run: an unrunnable gate is a finding
+  // `check` fails on, so it would fail this run for a reason that is not the takeover.
+  await writeFile(join(root, 'package.json'), '{"name":"taken","scripts":{"test":"exit 0"}}\n', 'utf8');
   assert.equal((await runCli(['init', '--root', root, '--yes'], env)).code, 0);
   const manifestPath = join(root, 'simt.json');
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   manifest.gates = { ...(manifest.gates ?? {}), preCommit: ['test'], prePush: [] };
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  // The gate changes what the region says, and a region behind its manifest is a `drift`
+  // finding that fails the run: this test is about the hook, so the region is brought current.
+  assert.equal((await runCli(['sync', '--root', root, '--yes'], env)).code, 0);
   // A live hand-written hook git actually runs: foreign means executable, and a
   // 644 file is a sample, not a hook. Without the bit this stages an install.
   const hookPath = join(root, '.git', 'hooks', 'pre-commit');

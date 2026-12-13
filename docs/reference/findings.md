@@ -22,17 +22,24 @@ the command that fixes it, and what a reader sees.
 | `DECISION-AUTHORITY-CONFLICT` | Two or more authority declarations conflict without an ordering edge. |
 | `DECISION-AUTHORITY-CYCLE` | Supersession edges form a cycle. |
 | `DECISION-AUTHORITY-DIGEST-DRIFT` | A pinned `simt-supersedes` target’s bytes changed since the edge was recorded. |
+| `DECISION-AUTHORITY-LEGACY-UNPINNED` | A structured supersession edge inside one source names its target without a digest. The edge is valid and counts; the finding is the migration note. |
 | `DECISION-AUTHORITY-MISSING-PIN` | A cross-source supersession edge does not pin the target’s raw-byte `sha256` digest. |
 | `DECISION-AUTHORITY-MISSING-RULING` | A ruling-level `simt-supersedes` edge names a ruling number absent from the target record. |
 | `DECISION-AUTHORITY-MISSING-TARGET` | A `simt-supersedes` edge points to a decision key that does not exist, or a status line states that a ruling was superseded, narrowed or withdrawn and names no record. Both are blocking in every source. |
+| `DECISION-AUTHORITY-PACKAGE-OVER-REPOSITORY` | A package decision claims to supersede a repository decision, so the edge is invalid and the repository decision stands. |
+| `DECISION-AUTHORITY-PROSE-ONLY` | A record states a supersession in prose that no structured `simt-supersedes` entry declares, or names a record in prose where the source’s historical cutoff says prose no longer establishes authority. The prose is not read as authority. |
 | `DECISION-AUTHORITY-WARNING` | An advisory decision-authority finding (such as an unpinned legacy edge, proposal, or stale generated index). |
 | `DECISION-CONFIG-INVALID` | The repository `decisions` configuration in `simt.json` is malformed or names an unknown key. |
 | `DECISION-DUPLICATE-KEY` | Multiple files in one source claim the same `<source>:ADR-NNN` key. |
 | `DECISION-ID-MISMATCH` | A decision record’s filename ID and heading ID disagree. |
+| `DECISION-INACTIVE-EDGE` | A record that is not accepted carries a supersession edge. Only an accepted record asserts one, so the edge is ignored. |
 | `DECISION-INCOMPARABLE-REPLACEMENTS` | Multiple accepted records supersede the same target or ruling without an ordering edge between them. |
+| `DECISION-INDEX-STALE` | The generated repository decision index, the file configured under decisions in the manifest, no longer matches the records it lists. |
 | `DECISION-PROFILE-INVALID` | A decision parser profile is missing, malformed, or uses an unsupported vocabulary. |
+| `DECISION-PROPOSAL-EDGE` | A proposed record names a supersession. The edge is held until the record is accepted and selects no authority meanwhile. |
 | `DECISION-READ-BOUND-EXCEEDED` | A decision record or corpus exceeds the configured byte or record count limit. |
 | `DECISION-SOURCE-ESCAPE` | A configured decision directory, profile, template, or index resolves outside the repository root. |
+| `DECISION-TARGET-DRIFT` | A decision record declares a `digest` in its frontmatter and its raw bytes hash to a different value: the record changed after the digest was written. |
 | `DECISION-TEMPLATE-INVALID` | A decision scaffold template is missing, unreadable, or contains unknown placeholders. |
 | `DIFF-OVERFLOW` | A file adds more text than check reads for one file, so a forbid-regex marker could not be checked against it. |
 | `DRIFT` | The file on disk differs from what the tool would write: someone edited the generated region, or the rules changed underneath it. |
@@ -40,6 +47,7 @@ the command that fixes it, and what a reader sees.
 | `ECOSYSTEM-RECORD-INVALID` | A record under .simt/ecosystems/ did not validate, so it was quarantined and the shipped record with its id (if any) is in force. |
 | `FILE-LINES` | A file is longer than the hard ceiling, limits.fileLines.error: it fails the gate. |
 | `FILE-LINES-WARN` | A file is longer than the review trigger, limits.fileLines.warn, but not the ceiling; or a limits.fileLines.exclude entry names no tracked path. Reported, and the gate stays green. |
+| `FINGERPRINT` | The root named could not be read as a repository: it is not a directory, or its files could not be listed. Nothing else can be said about it, so nothing else is reported. |
 | `FORBID-REGEX` | A rule forbids a pattern and the pattern occurs: the file contains text the repository’s own rules refuse. |
 | `FORBIDDEN-PATH` | A path the repository forbids was touched: the change reaches a file the rules say is out of bounds. |
 | `GATE-CWD-MISSING` | gates.cwd names a directory that is not a directory in this repository: the gate would run somewhere that does not exist. |
@@ -48,6 +56,8 @@ the command that fixes it, and what a reader sees.
 | `GIT-UNREADABLE` | git could not be run or could not read this repository, so the checkers that need the tracked files or the uncommitted diff did not run. The finding names git’s own error and the checkers. |
 | `GRAPH-COVERAGE-WARN` | A graph check could not see part of the repository: the dead-export review skipped a language or lacked a declared public entrypoint, or tracked files are in a language whose imports this tool does not read. |
 | `HOOKS-DISABLE` | The command removes or reroutes the git hooks the gates run in: core.hooksPath is unset or repointed, or the hooks directory is deleted. |
+| `HOOKS-INCOMPLETE` | The hooks this repository declares gates for are not all installed, or an installed shim is out of date: a declared gate has no hook running it, or a hook is routed that enforces nothing. |
+| `HOOKS-TAKEOVER` | Git runs hooks this tool did not write, or routes hooks somewhere other than its own hooks directory. Installing the shims would replace what runs today. |
 | `HUB-FANIN-WARN` | The module has more internal importers than limits.graph.maxFanIn allows. |
 | `HUB-FANOUT-WARN` | The module imports more internal modules than limits.graph.maxFanOut allows. |
 | `IMPORT-CYCLE` | The live import graph contains a dependency cycle. |
@@ -56,6 +66,7 @@ the command that fixes it, and what a reader sees.
 | `INERT` | The TypeScript base config is present but inert: nothing in the repository reads it, so it constrains no file. |
 | `INVALID` | A file the tool reads declares something it cannot use: a rule with unparseable frontmatter, a manifest surface no editor documents, or a checker error the compiler reports. |
 | `INVALID-DECISION-FRONTMATTER` | An ADR’s structured frontmatter does not parse: simt-supersedes names a record or ruling that does not exist, or the shape is not [{ adr, ruling }]. |
+| `JOURNAL-UNIGNORED` | The write journal that `undo` reads is on disk and .gitignore does not ignore .simt/local/, so the next commit would share local undo state. |
 | `KEYWORD-UNREACHABLE` | A keyword is made only of words the tokenizer drops, so no task description can produce it. |
 | `LEASE` | The path is leased by another session, so a write here collides with work happening right now. |
 | `LOCK-ABSENT` | No lock is recorded: the projection was never locked, so there is nothing `--frozen` can compare against. |
@@ -63,8 +74,11 @@ the command that fixes it, and what a reader sees.
 | `LOCK-UNEXPLAINED` | The projection changed and the inputs did not: the outputs moved with no input change to explain them. |
 | `LOCK-UNREADABLE` | The lock file cannot be used: it is a directory or will not open, is not valid JSON, is not a JSON object with `inputs` and `outputs`, or records a format version this build does not read. |
 | `MALFORMED` | The generated region’s markers do not parse: the begin/end lines are damaged, duplicated, or in the wrong order. |
+| `MANIFEST-ABSENT` | The repository has no simt.json: it was never adopted, so there is nothing to check the rest of it against. |
 | `MANIFEST-INVALID` | The manifest itself is not usable: it does not parse, or a value in it has a shape the gate cannot run (a `gates.preCommit` written as a string, a `limits` that is not an object). |
+| `MANIFEST-STALE` | Fields of the manifest that this tool writes (the projection pin, the stack, the generated comment) do not match what it would write now. doctor names the fields and offers the repair as a safe fix; `check` reports the same defect as stale-generated-field. |
 | `MANIFEST-UNKNOWN-KEY` | The manifest carries a key this build does not read. |
+| `MANIFEST-UNREADABLE` | simt.json exists and cannot be read or parsed as JSON. doctor lists it and leaves the file alone; `check` reports the same file as manifest-invalid and fails. |
 | `MISPLACED` | The region is intact but not at the top of the file, so it overrides the settings below it — and in this format the last matching definition wins, so the repository’s own settings silently stop applying. |
 | `OPTIONAL` | The repo runs GitHub Actions but lacks one of the two .github files `init` writes at adoption (“simt-dev-check.yml”, “dependabot.yml”): the file is offered, not present. |
 | `ORPHANED` | A managed rule file this run would not write: narrowing a surface’s output left a file the tool once generated and now ignores. |
@@ -98,6 +112,7 @@ the command that fixes it, and what a reader sees.
 | `REQUIRED-FILE` | A rule requires a file the repository does not have: the project is missing something its own rules demand. |
 | `REQUIRES-INVALID` | A skill requires a skill that does not exist, requires itself, or is part of a requires cycle. |
 | `REWRITE` | The command amends, rebases, resets --hard, force-pushes or passes --no-verify: each one rewrites history or skips a declared gate. |
+| `SHARED-COPY` | This repository declares shared rules in its manifest, and the copy they were moved into at user level is stale, absent, unreadable or not a target here. A reader without that copy loses the rules the region leaves out. |
 | `SIBLING-GROUP-INVALID` | A sibling group is malformed: a duplicate name, an unknown capability or member, a discriminator other than `stack`, members that do not declare it, or members no stack can tell apart; or a skill names a `variantOf` with no group. |
 | `SKILL-BYTES-MISMATCH` | A skill’s `bytes` is not its only canonical source’s byte count, and it has no variants to account for the difference. |
 | `SKILL-DEFERRED-MISSING` | A skill is over `deferredThreshold` bytes and is not marked `deferred`. |
@@ -106,6 +121,11 @@ the command that fixes it, and what a reader sees.
 | `SKILL-NAME-INVALID` | A skill has no name, a name no client can address, or a name another skill already has. |
 | `SKILL-PATHS-MISSING` | A skill declares no `paths`, so it can only be found by keyword or capability. |
 | `SKILL-UNREGISTERED` | A directory under a registered skills directory holds a SKILL.md that no registry source names. |
+| `SLICE-LEASE-EXPIRED` | The lease store, .simt/local/leases.json, still holds slice leases whose time has passed. Nothing treats an expired lease as held; they only hide which sessions are live. |
+| `SLICE-LEASE-UNREADABLE` | The lease store, .simt/local/leases.json (or the legacy .simt/leases.json), is not valid JSON, cannot be opened, or holds no leases array. Every command that reads claims reads none from it, so `slice status` and the hooks cannot tell which slices are leased. |
+| `SLICE-ORPHANED-WORKTREE` | A slice worktree has no active slice and no prompt record: work nothing tracks. A clean one is removed by --fix; one with uncommitted, untracked or unmerged work is listed with its counts. |
+| `SLICE-STATE-DRIFT` | The tracker and the local slice state disagree: a row is in progress with no worktree, or a worktree is missing for a slice the tracker says is started. |
+| `SLICE-STATUS-UNREADABLE` | The slice status, the collection of worktrees, prompt records, briefs and leases that `slice status` prints, failed with an error. doctor reports the failure instead of a list of slices it could not read. |
 | `SOURCE-BYTES-DRIFT` | The bytes of a source on disk are not the bytes the registry declares. |
 | `SOURCE-DIGEST-DRIFT` | The sha256 of a source on disk is not the digest the registry declares. |
 | `SOURCE-DUPLICATE` | A skill declares the same source path twice. |
@@ -128,6 +148,7 @@ the command that fixes it, and what a reader sees.
 | `UNRUNNABLE` | A declared gate cannot run here: the command it needs is not on PATH, or its runner is missing. |
 | `VARIANT-INVALID` | A skill’s variants are malformed: a missing or duplicate id, a stack tag the parent does not admit, a missing or oversize byte count, or two variants no stack can tell apart. |
 | `VERSION-MISMATCH` | The binary running the gate is not the version the manifest pins: the gate that runs is not the gate CI runs. A repository that declared `projection.follows: "source"` has no release pin, so this finding never applies to it. |
+| `WORKSPACE-CONFIG` | The workspace configuration file exists and does not parse, so doctor cannot say which workspace the tool would act on. |
 | `WORKSPACE-CONFIG-INVALID` | A workspace configuration file exists and does not parse, or names a workspace the tool cannot resolve. |
 | `WORKSPACE-UNCONFIGURED` | No workspace is configured, so the byte counts of workspace-member sources were not verified. |
 | `WORKSPACE-UNUSABLE` | A workspace is configured, and it is missing or holds none of the repositories the registry names. |

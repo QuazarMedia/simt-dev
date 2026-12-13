@@ -178,9 +178,11 @@ async function fileSig(filePath) {
  * Missing is `{ leases: [] }` — a repository that never leased anything is the
  * default state, not a failure. Everything else (permissions, a half-written file, a
  * hand edit that no longer parses) comes back as `error` with no leases, and the
- * caller decides which way that fails.
+ * caller decides which way that fails. `file` names the one that failed, which is the legacy
+ * file when that is the damaged one: `path` is always the current file, so a remedy built
+ * from it would send the reader to repair a file that reads fine.
  *
- * @returns {Promise<{path: string, leases: object[], error: string|null}>}
+ * @returns {Promise<{path: string, leases: object[], error: string|null, file?: string}>}
  */
 export async function readLeases(root) {
   const path = join(root, LEASE_FILE);
@@ -204,16 +206,16 @@ export async function readLeases(root) {
       text = await readFile(candidate.path, 'utf8');
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR') continue;
-      return { path, leases: [], error: `${candidate.name} could not be read (${error.message})` };
+      return { path, leases: [], error: `${candidate.name} could not be read (${error.message})`, file: candidate.name };
     }
     let parsed;
     try {
       parsed = JSON.parse(text);
     } catch (error) {
-      return { path, leases: [], error: `${candidate.name} is not valid JSON (${error.message})` };
+      return { path, leases: [], error: `${candidate.name} is not valid JSON (${error.message})`, file: candidate.name };
     }
     if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.leases)) {
-      return { path, leases: [], error: `${candidate.name} is not a lease document (no leases array)` };
+      return { path, leases: [], error: `${candidate.name} is not a lease document (no leases array)`, file: candidate.name };
     }
     // A malformed entry is dropped rather than trusted: an expiry that is not a number
     // would otherwise live forever, which is the opposite of what a TTL promises.

@@ -102,7 +102,9 @@ export const output = {
           type: 'object',
           properties: {
             id: { type: 'string' },
-            severity: { type: 'string' },
+            // `error` is the severity that makes the command exit with the configuration
+            // code: every finding `check` fails on arrives as one (ADR-330).
+            severity: { type: 'string', enum: ['error', 'warning'] },
             detail: { type: 'string' },
             remedy: { type: ['string', 'null'] },
             why: { type: ['string', 'null'] },

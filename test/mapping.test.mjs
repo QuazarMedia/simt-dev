@@ -154,7 +154,7 @@ const GOLD = {
   'src/compare/row.mjs': ['test/compare.test.mjs', 'test/compare2.test.mjs'],
   'src/decisions/index.mjs': ['test/leaks.mjs', 'test/rules.test.mjs', 'test/rules-catalogue.test.mjs', 'test/shipped.test.mjs', 'test/decide.test.mjs', 'test/decisions.test.mjs', 'test/shipped-decisions.test.mjs'],
   'src/graph/load.mjs': ['test/fixture.mjs', 'test/graph.test.mjs', 'test/install.test.mjs', 'test/compile.test.mjs', 'test/graph-vendored.test.mjs', 'test/graph-version.test.mjs', 'test/ecosystem-probes.test.mjs', 'test/graph-shape.test.mjs', 'test/graph-verified.test.mjs'],
-  'src/graph/spec.mjs': ['test/graphspec.test.mjs', 'test/compile.test.mjs', 'test/graph.test.mjs'],
+  'src/graph/spec.mjs': ['test/graphspec.test.mjs', 'test/compile.test.mjs', 'test/graph.test.mjs', 'test/frontmatter-yaml.test.mjs'],
   'src/graph/speccheck.mjs': ['test/graphspec.test.mjs', 'test/graph-verified.test.mjs'],
   'src/hooks/capability.mjs': ['test/hooks.test.mjs', 'test/init.test.mjs', 'test/install.test.mjs', 'test/hooks-install.test.mjs', 'test/hooks2-fixture.mjs', 'test/hooks2.test.mjs', 'test/hooks3.test.mjs', 'test/init2.test.mjs'],
   'src/hooks/dispatcher.mjs': ['test/follows-source.test.mjs', 'test/gate-cwd.test.mjs', 'test/hooks.test.mjs', 'test/ledger.test.mjs', 'test/ledger-evidence.test.mjs', 'test/ledger-failures.test.mjs', 'test/lessons.test.mjs', 'test/secrets.test.mjs', 'test/hooks-dispatcher.test.mjs', 'test/hooks-focused-dispatch.test.mjs', 'test/hooks-install.test.mjs', 'test/hooks-push.test.mjs', 'test/hooks-push-targets.test.mjs', 'test/hooks-rerun-failures.test.mjs', 'test/hooks2-fixture.mjs', 'test/hooks2.test.mjs', 'test/hooks3.test.mjs'],

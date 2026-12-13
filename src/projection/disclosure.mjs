@@ -8,7 +8,7 @@
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { readFrontmatter } from '../graph/spec.mjs';
+import { readFrontmatter } from '../text/frontmatter.mjs';
 
 /**
  * Where an installed skill can live. These are the directories `skills install` writes
@@ -52,13 +52,21 @@ export function skillsDir(_root, entries) {
  * @returns {{name: string, trigger: string, dir: string, path: string}}
  */
 export function projectedSkill(text, path) {
-  const { meta } = readFrontmatter(text);
   const parts = path.split('/');
   const dir = parts.slice(0, -2).join('/');
   const fallback = parts.length >= 2 ? parts[parts.length - 2] : path;
-  const name = typeof meta.name === 'string' && meta.name !== '' ? meta.name : fallback;
-  const trigger = typeof meta.description === 'string' ? meta.description.replace(/\s+/g, ' ').trim() : '';
-  return { name, trigger, dir, path };
+  return { ...nameAndTrigger(text, fallback), dir, path };
+}
+
+/**
+ * The name and trigger a skill's frontmatter gives, on one line each. A block scalar's
+ * line breaks are the file's layout, and an index entry that kept them would be several
+ * lines of the region.
+ */
+function nameAndTrigger(text, fallback) {
+  const { meta } = readFrontmatter(text);
+  const oneLine = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
+  return { name: oneLine(meta.name) || fallback, trigger: oneLine(meta.description) };
 }
 
 /**
@@ -107,11 +115,8 @@ export async function installedSkills(root, { planned = [] } = {}) {
         if (error.code === 'ENOENT') continue;
         throw error;
       }
-      const { meta } = readFrontmatter(text);
       const fallback = entry.isDirectory() ? entry.name : entry.name.replace(/\.md$/, '');
-      const name = typeof meta.name === 'string' && meta.name !== '' ? meta.name : fallback;
-      const trigger = typeof meta.description === 'string' ? meta.description.replace(/\s+/g, ' ').trim() : '';
-      skills.push({ name, trigger, dir, file: key });
+      skills.push({ ...nameAndTrigger(text, fallback), dir, file: key });
     }
   }
   for (const p of planned) {

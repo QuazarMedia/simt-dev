@@ -1,5 +1,5 @@
 ---
-simt-affects: ["src/graph/load.mjs", "src/graph/shape.mjs", "src/graph/sources.mjs", "src/graph/speccheck.mjs", "src/commands/graph.mjs", "src/commands/spec.mjs", "src/commands/help.mjs", "test/graph-shape.test.mjs", "test/graph-verified.test.mjs"]
+simt-affects: ["src/graph/load.mjs", "src/graph/shape.mjs", "src/graph/sources.mjs", "src/graph/speccheck.mjs", "src/commands/graph.mjs", "src/commands/spec.mjs", "src/commands/help.mjs", "src/text/frontmatter.mjs", "src/graph/spec.mjs", "src/projection/disclosure.mjs", "test/graph-shape.test.mjs", "test/graph-verified.test.mjs", "test/frontmatter-yaml.test.mjs"]
 simt-supersedes: []
 ---
 
@@ -22,6 +22,11 @@ registry. Three of its answers were not supported by the repository's state.
   machine and the report still ended in `OK`.
 - The workspace a manifest declares was read from the working directory, so the same
   repository answered differently from a subdirectory.
+- A skill's frontmatter was read one line at a time. A description written over two lines
+  was its first line, a quoted `#` cut the value short, a folded scalar stopped at its first
+  blank line and `>2` was the value `>2`. The lint passed or failed on text a client would
+  never see, and the same reader built the Disclosure section projected into every
+  adopter's AGENTS.md, so the truncated text shipped.
 
 ADR-014 ruling 4 makes a missing workspace a fact reported once and never a fatal error, and
 that stays. What the lint must not do is claim a count was checked when nobody checked it.
@@ -54,6 +59,22 @@ that stays. What the lint must not do is claim a count was checked when nobody c
    rule instead of skipping the pass unless every body verified. The skills it could not
    read are one warning that names them.
 
+6. **A skill's frontmatter is read as the YAML it is.** `src/text/frontmatter.mjs` holds the
+   one reader: plain, single- and double-quoted scalars over several lines with YAML's
+   folding and escapes, comments that start only after whitespace and outside quotes, folded
+   and literal block scalars with chomping and indentation indicators, and a nested
+   `metadata` map. Values are strings and each key reports its YAML type beside it. Text YAML
+   would refuse (a quote that never closes, text after the closing quote) is read as written,
+   because a lint that cannot parse a file reports nothing about the rest of it. The
+   Disclosure projection and `--spec` call it, and nothing else reads a skill's fields.
+7. **The closing `---` is a whole line**, and an empty block is a block. `---x` and `----` no
+   longer end the frontmatter, and `---` directly followed by `---` no longer lets the first
+   rule in the body close it.
+8. **`--spec` reports what the YAML says.** A description is counted in code points without
+   the newline a block scalar ends in; `name`, `description` and `compatibility` that YAML
+   reads as a number or a boolean are errors; a `metadata` value that is not a string, or
+   `metadata` that is not a map, is a warning.
+
 ## Consequences
 
 - Invalidates the report text of `graph lint`: its first line is now the verdict, and the
@@ -66,11 +87,20 @@ that stays. What the lint must not do is claim a count was checked when nobody c
   the directory name.
 - A registry that previously loaded with a non-object in a list field now fails with exit 4
   instead of crashing or being half read.
+- A description that was truncated now projects whole, so the Disclosure section of a region
+  can change. The correction is the change; no skill shipped by this package changes.
+- A document whose body held a line beginning `---` directly after an empty frontmatter
+  block now keeps its body. A closing line with trailing spaces still closes.
 - Repositories that kept `lint` green with unmeasured sources keep it green; they gain
   `simt graph lint --strict` as the gate that fails when the measurement did not happen.
 
 ## Rejected
 
+- **A YAML library.** The package has no runtime dependencies (ADR-012), and the subset a
+  frontmatter block uses is small enough to read in one file whose cases are tests.
+- **Reject what YAML rejects.** A `: ` inside a plain description is invalid YAML, and a skill
+  of this repository once shipped one; the lint reads it as text and leaves the verdict on the
+  rest of the file.
 - **Strict by default.** Every lone clone of a repository whose registry names sibling
   repositories would fail, and ADR-014 ruling 4 exists so that the common case pays no
   configuration tax.

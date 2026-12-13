@@ -1,6 +1,7 @@
 import { relative } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
 import {
+  docStatusLines,
   formatCounts,
   planAdd,
   planBatch,
@@ -382,6 +383,7 @@ async function runDone(root, id, sha, flags) {
     lines.push(`changed  ${result.changed ? 'yes' : 'no'}  ${result.id}  ${result.doc}  line ${result.line}`);
     lines.push(result.from === result.to ? `state    ${result.to}` : `state    ${result.from} -> ${result.to}`);
   }
+  lines.push(...docStatusLines(result.docStatus));
   if (result.evidenceRecorded) {
     const parts = [result.sha, result.test ? `test: ${result.test}` : null, result.note].filter(Boolean);
     lines.push(`evidence ${parts.join('  ')}`);

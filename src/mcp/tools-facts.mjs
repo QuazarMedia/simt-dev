@@ -350,6 +350,7 @@ export const TOOLS_FACTS = [
         from: result.from,
         to: result.to,
         wouldChange: result.wouldChange,
+        docStatus: result.docStatus,
         dryRun: true,
         remedy: result.remedy,
       };

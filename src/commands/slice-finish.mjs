@@ -9,7 +9,7 @@ import { indexTreeId, passEntryForGate, readLedgerTail, treeId } from '../ledger
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
 import { PLAN_LAND_STRATEGIES } from '../plan/config.mjs';
-import { planDone } from '../plan/index.mjs';
+import { docStatusLines, planDone } from '../plan/index.mjs';
 import { loadFormat } from '../plan/template.mjs';
 import { readManifest } from '../projection/manifest.mjs';
 import { git, gitPaths, gitText } from '../sys/git.mjs';
@@ -451,6 +451,7 @@ export async function finishSlice(root, id, flags) {
         : {
             evidence: { recorded: row.evidenceRecorded, sha: row.sha, test: row.test, note: row.evidenceNote },
             row: { file: relative(main, row.file), line: row.line, from: row.from, to: row.to, changed: row.changed },
+            document: row.docStatus,
           }),
     });
     return EXIT.OK;
@@ -467,6 +468,7 @@ export async function finishSlice(root, id, flags) {
     lines.push(`state    (no tracker row; recorded at ${recRel})`);
   } else {
     lines.push(`state    ${row.from} -> ${row.to}`);
+    lines.push(...docStatusLines(row.docStatus));
     lines.push(`record   ${relative(main, row.file)} line ${row.line}  (${strategy === 'branch' ? 'updated in main checkout' : 'committed with the land'})`);
     if (row.evidenceRecorded) lines.push(`evidence ${sha}${test ? `  test: ${test}` : ''}`);
     else if (row.evidenceNote) lines.push(`note     ${row.evidenceNote}`);

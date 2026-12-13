@@ -6,7 +6,7 @@ import { relative } from 'node:path';
 
 import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
-import { planDone } from '../plan/index.mjs';
+import { docStatusLines, planDone } from '../plan/index.mjs';
 import { loadFormat } from '../plan/template.mjs';
 import { git, gitText } from '../sys/git.mjs';
 import {
@@ -224,6 +224,7 @@ export async function abandonSlice(root, id, flags) {
       worktree: relative(main, worktree),
       lease: released.released === true ? { slice: id, session, forced: force || session === null } : null,
       state: abandonStateJson,
+      ...(promptMode ? {} : { document: row.docStatus }),
     });
     return EXIT.OK;
   }
@@ -232,6 +233,7 @@ export async function abandonSlice(root, id, flags) {
     `slice    ${id}  ${doc}`,
     ...removed,
     promptMode ? `state    (no tracker row; removed ${recRel})` : `state    ${row.from} -> ${row.to}`,
+    ...(promptMode ? [] : docStatusLines(row.docStatus)),
     `lease    ${leaseLine}`,
   ];
   emit(lines.join('\n'));

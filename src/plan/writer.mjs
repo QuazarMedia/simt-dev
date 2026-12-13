@@ -8,6 +8,8 @@ import { noteEvent } from '../state/events.mjs';
 import { git } from '../sys/git.mjs';
 import { withWriteLock } from '../write/lock.mjs';
 import { invalidatePlanCache } from './cache.mjs';
+import { DEFAULT_ARCHIVE_DIRECTORY } from './config.mjs';
+import { archiveHint, syncDocStatus } from './doc-status.mjs';
 import { clean, cleanToken, escapeRegExp, hitsFor, parseDocument, parseSliceRef, splitRow } from './parser.mjs';
 
 export function replaceState(cell, display, fmt = null) {
@@ -223,6 +225,14 @@ export async function planDone(
   const changedCells = splitRow(original).join('\0') !== cells.join('\0');
   const newLine = changedCells ? rebuilt : original;
   const wouldChange = newLine !== original;
+
+  // The document's own status follows its rows, in the same write as the row.
+  const withRow = (lines, index) => {
+    const next = [...lines];
+    next[index] = newLine;
+    return syncDocStatus(format, next.join('\n'));
+  };
+  let synced = wouldChange ? withRow(found.lines, found.index) : null;
   if (wouldChange && !dryRun) {
     const failure = await withWriteLock(root, async () => {
       let current;
@@ -231,9 +241,9 @@ export async function planDone(
       } catch (error) {
         return { error: `cannot re-read ${slice.docName}: ${error.code ?? error.message}`, remedy: `run: ${CLI} plan status` };
       }
-      const snapshot = found.lines.join('\n');
-      let lines = found.lines;
-      if (current !== snapshot) {
+      if (current === found.lines.join('\n')) {
+        synced = withRow(found.lines, found.index);
+      } else {
         const again = locate(current, slice, format);
         if (!again) {
           return { error: `${slice.id} disappeared from ${slice.docName} while this ran`, remedy: `run: ${CLI} plan status` };
@@ -244,13 +254,10 @@ export async function planDone(
             remedy: `re-read the row, then run: ${CLI} plan done ${slice.id} --yes`,
           };
         }
-        lines = again.lines;
-        lines[again.index] = newLine;
-      } else {
-        found.lines[found.index] = newLine;
+        synced = withRow(again.lines, again.index);
       }
       const journal = [];
-      await journaledWriteFile(root, journal, slice.docPath, lines.join('\n'), { record: true });
+      await journaledWriteFile(root, journal, slice.docPath, synced.text, { record: true });
       await commitJournal(root, 'plan', journal);
       invalidatePlanCache(root);
       return null;
@@ -267,9 +274,20 @@ export async function planDone(
         to: cells[slice.stateIdx],
         sha: sha || null,
         test: test || null,
+        ...(synced.status?.changed ? { docStatus: { from: synced.status.from, to: synced.status.to } } : {}),
       },
     });
   }
+
+  const archiveDirectory = loaded.config?.archiveDirectory ?? DEFAULT_ARCHIVE_DIRECTORY;
+  const archivable = (loaded.config?.archivableKinds ?? ['plans', 'reviews']).includes(slice.doc.kind);
+  const completes = synced?.derived != null && format.satisfies.has(synced.derived);
+  const docStatus = synced?.status
+    ? {
+        ...synced.status,
+        hint: completes && archivable && !slice.archived && !dryRun ? archiveHint(root, slice.doc, archiveDirectory) : null,
+      }
+    : null;
 
   const docOpt = doc ? ` --doc ${JSON.stringify(doc)}` : ref.hasColon ? ` --doc ${JSON.stringify(slice.docName)}` : '';
   const stateOpt = display === format.doneWrite && (state == null || state === '') ? '' : ` --state ${JSON.stringify(display)}`;
@@ -297,6 +315,7 @@ export async function planDone(
     sha: sha || null,
     test: test || null,
     note: note || null,
+    docStatus,
     remedy: wouldChange && dryRun ? apply : null,
   };
 }

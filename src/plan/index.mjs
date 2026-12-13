@@ -33,6 +33,7 @@ import {
   splitRow,
 } from './parser.mjs';
 import { loadPlanState } from './state.mjs';
+import { docStatusLines } from './doc-status.mjs';
 import { planDone as writePlanDone } from './writer.mjs';
 
 function rankCounts(counts, order) {
@@ -44,7 +45,7 @@ function rankCounts(counts, order) {
   });
 }
 
-export { loadPlanState, planAdd, planBatch, planGraph, planLint, planNew, renderMermaidGraph };
+export { docStatusLines, loadPlanState, planAdd, planBatch, planGraph, planLint, planNew, renderMermaidGraph };
 
 const trimmed = (v) => (v == null ? '' : String(v).trim());
 

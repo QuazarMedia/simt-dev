@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 
 import { CLI } from '../name.mjs';
 import { commitJournal, journaledRemoveFile, journaledWriteFile } from '../journal.mjs';
@@ -17,6 +17,7 @@ import { within } from '../trust/paths.mjs';
 import { withWriteLock } from '../write/lock.mjs';
 import { invalidatePlanCache } from './cache.mjs';
 import { DEFAULT_ARCHIVE_DIRECTORY } from './config.mjs';
+import { archiveDestination } from './doc-status.mjs';
 import { loadPlanState, matchesDoc, parseSliceRef } from './index.mjs';
 import { linkSlices, parseDocument } from './parser.mjs';
 
@@ -235,8 +236,7 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
     return { root, id, doc: targetDoc.name, ...initialPlan };
   }
 
-  const dir = dirname(targetDoc.path);
-  const target = join(dir, archiveDirectory, basename(targetDoc.path));
+  const target = archiveDestination(targetDoc.path, archiveDirectory);
   // The name is one validated segment, so the join stays in the document's own directory;
   // what it cannot rule out is a link already on disk (the directory, or one above it)
   // that carries the write out of the repository. The journal refuses such a write too, but

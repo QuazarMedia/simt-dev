@@ -8,7 +8,7 @@ import { readLeases, withLeaseLock, writeLeases } from '../lease.mjs';
 import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
 import { assembleSliceBrief } from '../plan/brief.mjs';
-import { planDone } from '../plan/index.mjs';
+import { docStatusLines, planDone } from '../plan/index.mjs';
 import { loadPlanState } from '../plan/state.mjs';
 import { loadFormat } from '../plan/template.mjs';
 import { LOCAL_DIR } from '../state.mjs';
@@ -358,6 +358,7 @@ export async function blockSlice(root, id, flags) {
       reason,
       leaseReleased: released.released === true,
       state: { from: row.from, to: row.to, changed: row.changed },
+      document: row.docStatus,
     });
     return EXIT.OK;
   }
@@ -365,6 +366,7 @@ export async function blockSlice(root, id, flags) {
     `repo     ${root}`,
     `slice    ${id}  ${resolved.slice.doc}`,
     `state    ${row.from} -> ${row.to}`,
+    ...docStatusLines(row.docStatus),
     `reason   ${reason}`,
     `lease    ${released.released ? 'released' : 'unchanged'}`,
   ].join('\n'));

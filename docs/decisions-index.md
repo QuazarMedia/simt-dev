@@ -240,3 +240,4 @@ in [architecture/history.md](architecture/history.md).
 | [331](decisions/ADR-331-a-lease-file-that-cannot-be-read-is-reported-not-read-as-empty.md) | A lease file that cannot be read is reported, not read as empty | accepted · 2026-12-13 |
 | [332](decisions/ADR-332-the-folder-plan-archive-files-closed-work-in-is-a-typed-setting.md) | the folder `plan archive` files closed work in is a typed setting | accepted · 2026-12-13 |
 | [333](decisions/ADR-333-one-finding-table-classifies-every-status.md) | one finding table classifies every status; weight, severity, slot, remedy and explanation are its columns | accepted · 2026-12-13 |
+| [334](decisions/ADR-334-a-document-status-follows-its-rows-and-plan-done-writes-it.md) | a document's status follows its rows, and `plan done` writes it | accepted · 2026-12-13 |

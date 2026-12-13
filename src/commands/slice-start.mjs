@@ -8,7 +8,7 @@ import { assembleSliceBrief } from '../plan/brief.mjs';
 import { DEFAULT_TTL_SECONDS } from '../lease.mjs';
 import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
-import { planDone } from '../plan/index.mjs';
+import { docStatusLines, planDone } from '../plan/index.mjs';
 import { git } from '../sys/git.mjs';
 import {
   branchExists,
@@ -336,6 +336,7 @@ export async function startSlice(root, id, flags, prompt) {
       state: promptMode
         ? { row: false, record: relative(main, record) }
         : { from: row.from, to: row.to, changed: row.changed },
+      ...(promptMode ? {} : { document: row.docStatus }),
     });
     return EXIT.OK;
   }
@@ -349,6 +350,7 @@ export async function startSlice(root, id, flags, prompt) {
     promptMode
       ? `state    (no tracker row; recorded at ${relative(main, record)})`
       : `state    ${row.from} -> ${row.to}`,
+    ...(promptMode ? [] : docStatusLines(row.docStatus)),
     `finish   from ${main}: ${CLI} slice finish ${id}`,
   ];
   emit(lines.join('\n'));

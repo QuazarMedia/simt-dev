@@ -85,10 +85,10 @@ export const EXPLAIN_CODES = {
     example: 'A module longer than limits.fileLines.error with no exemption: FILE-LINES names the file, its line count and the ceiling.',
   },
   'file-lines-warn': {
-    what: 'A file is longer than the review trigger, limits.fileLines.warn, but not the ceiling: reported, and the gate stays green.',
+    what: 'A file is longer than the review trigger, limits.fileLines.warn, but not the ceiling; or a limits.fileLines.exclude entry names no tracked path. Reported, and the gate stays green.',
     why: 'ADR-300: the trigger exists to start a review, not to fail a gate. A warning that failed would turn every growing file into a red repository months before the ceiling mattered.',
-    fix: 'No fix needed unless the growth continues: review the file, say why it stays whole, or split it early.',
-    example: 'A file between the two thresholds: FILE-LINES-WARN names it and the trigger, and the exit is still 0.',
+    fix: 'No fix needed unless the growth continues: review the file, say why it stays whole, or split it early. For an exclude entry, name a tracked file or directory as a path (a pattern matches nothing), or remove the entry.',
+    example: 'A file between the two thresholds: FILE-LINES-WARN names it and the trigger, and the exit is still 0. An exclude entry of gen/** names nothing, so FILE-LINES-WARN names the entry on the manifest.',
   },
   'forbid-regex': {
     what: 'A rule forbids a pattern and the pattern occurs: the file contains text the repository\u2019s own rules refuse.',

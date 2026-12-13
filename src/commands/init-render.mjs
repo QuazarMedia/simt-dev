@@ -4,6 +4,7 @@
 import { adapters } from '../agents/render.mjs';
 import { renderDependabot } from '../ci/dependabot.mjs';
 import { renderWorkflow, WORKFLOWS_DIR } from '../ci/workflow.mjs';
+import { readFileLinesPolicy } from '../limits/file-lines.mjs';
 import { gateList } from '../manifest/schema.mjs';
 import { IDENTITY_FILE, INCLUDE_KEY } from '../identity.mjs';
 import { CLI, MANIFEST_FILE, PACKAGE_NAME } from '../name.mjs';
@@ -32,6 +33,7 @@ function render(payload, manifest, { npm = true, manager = null, version, packag
   ];
   for (const n of payload.notes) lines.push(`note        ${n}`);
 
+  const fileLines = readFileLinesPolicy(manifest);
   lines.push('', 'PLAN');
   lines.push(`  ${payload.manifest.action.padEnd(9)} ${MANIFEST_FILE}`);
   lines.push(
@@ -39,7 +41,7 @@ function render(payload, manifest, { npm = true, manager = null, version, packag
       `preCommit=${gateList(manifest, 'preCommit').join(',') || '(none)'} ` +
       `prePush=${gateList(manifest, 'prePush').join(',') || '(none)'} ` +
       `coverage=${manifest.limits.coverage ?? 'undeclared (ADR-006)'} ` +
-      `fileLines=${manifest.limits.fileLines.warn}/${manifest.limits.fileLines.error} (ADR-300)`,
+      `fileLines=${fileLines.warn}/${fileLines.error} (ADR-300)`,
   );
   // The identity line, with its source named. "Created" is a statement about somebody's
   // name landing in a file, so where the name came from is not a detail of the line.

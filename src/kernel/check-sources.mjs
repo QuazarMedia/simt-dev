@@ -23,13 +23,19 @@ export function changedNeighborhood(changes, graph) {
   return scope;
 }
 
-export async function readCheckSources(root, [staged, changes], includes) {
+/** The regular files a check may read: path to staged blob, or null where the work tree differs. */
+export function trackedFiles([staged, changes]) {
   const files = new Map(countablePaths(staged).filter(({ mode }) => mode.startsWith('100'))
     .map(({ path, blob }) => [path, blob]));
   for (const { path, status } of countablePaths(changes)) {
     if (status === 'deleted') files.delete(path);
     else files.set(path, null);
   }
+  return files;
+}
+
+export async function readCheckSources(root, state, includes) {
+  const files = trackedFiles(state);
   const selected = [...files.keys()].filter(includes).sort(cmp);
   if (!selected.length) return [];
   const records = await readSourceLineFacts(root);

@@ -1,5 +1,5 @@
 ---
-simt-affects: ["src/kernel/checks.mjs", "src/kernel/change-set.mjs", "src/kernel/check-sources.mjs", "src/kernel/graph-invariants.mjs", "src/kernel/graph-checks.mjs", "src/limits/file-lines.mjs", "src/index/live.mjs", "src/index/source-lines.mjs", "src/sys/git.mjs", "src/agenthooks/post.mjs", "src/projection/manifest.mjs", "src/manifest/schema.mjs", "src/explain.mjs", "docs/reference/manifest.md", "test/checks.test.mjs", "test/check-incremental.test.mjs", "test/manifest-schema.test.mjs", "test/agenthooks-delivery.test.mjs"]
+simt-affects: ["src/kernel/checks.mjs", "src/kernel/change-set.mjs", "src/kernel/check-sources.mjs", "src/kernel/graph-invariants.mjs", "src/kernel/graph-checks.mjs", "src/limits/file-lines.mjs", "src/index/live.mjs", "src/index/source-lines.mjs", "src/sys/git.mjs", "src/agenthooks/post.mjs", "src/projection/manifest.mjs", "src/commands/init-render.mjs", "src/manifest/schema.mjs", "src/text/fences.mjs", "src/text/paths.mjs", "src/explain.mjs", "docs/reference/manifest.md", "test/checks.test.mjs", "test/check-incremental.test.mjs", "test/manifest-schema.test.mjs", "test/agenthooks-delivery.test.mjs", "test/check-change-set.test.mjs", "test/file-lines-policy.test.mjs"]
 simt-supersedes: []
 ---
 
@@ -60,14 +60,20 @@ although ADR-300 says a tier the manifest has not named falls back to the defaul
    it claims is read again before it is exempted.
 
 6. **File length has one policy.** `src/limits/file-lines.mjs` holds the defaults from ADR-300
-   (800 and 1000), reads `limits.fileLines` and answers `{warn, error, exempt(path, facts)}`.
-   `check`, the post-edit hook, `init` and the manifest schema all call it. The block may be
-   partial: a tier it does not name is the default, and the pair that results must be ordered
-   (`warn` not above `error`), or the manifest is invalid. An unknown nested key is invalid,
-   because a misspelt `excludeTextFile` used to be accepted and ignored. A `limits.fileLines.exclude`
-   entry that matches no tracked path is reported as an advisory `file-lines-warn`. The hook
-   stops reading `.review` and `.max`. This changes a verdict: a manifest with a misspelt
-   nested key becomes invalid, and one with a partial block becomes valid.
+   (800 and 1000), reads `limits.fileLines` and answers `{warn, error, exempt(path, facts)}`
+   and a `verdict(lines)`. `check`, the post-edit hook, `init` and the manifest schema all
+   call it. The block may be partial: a tier it does not name is the default, and the pair
+   that results must be ordered, or the manifest is invalid and says which key to name:
+   `{ "warn": 1200 }` leaves the default ceiling of 1000 below its trigger, and
+   `{ "error": 600 }` leaves the default trigger of 800 above its ceiling. An unknown nested
+   key is invalid, because a misspelt `excludeTextFile` used to be accepted and ignored. An
+   `exclude` entry is a path, written with or without `./` or a trailing `/`, and one that
+   matches no tracked path is reported as an advisory `file-lines-warn` on the manifest (not
+   in a changed-files run, which sees only part of the tree). The hook stops reading `.review`
+   and `.max`, uses the same exemptions as `check`, and crosses a tier by exceeding it, as
+   `check` does. This changes a verdict: a manifest with a misspelt nested key becomes
+   invalid, one with a partial block becomes valid, and a file of exactly the trigger's length
+   is no longer nagged by the hook.
 
 7. **A graph check says what it could not see.** When any graph policy is on, each tracked
    source language with no import extractor is reported as an advisory `graph-coverage-warn`.
@@ -84,6 +90,9 @@ although ADR-300 says a tier the manifest has not named falls back to the defaul
   `docs/`, now has a `file-lines` finding it did not have.
 - `limits.fileLines.exclude` entries are directory or file paths, matched by prefix. A glob
   entry exempts nothing, as before; it is now reported.
+- ADR-300's consequence that the post-edit hook keeps three tiers no longer holds: the hook
+  has the two tiers `check` has. Its rulings (800, 1000, the exemptions, the repository's own
+  numbers) stand.
 - The projected region is unchanged by this record: no shipped rule text moves.
 
 ## Rejected

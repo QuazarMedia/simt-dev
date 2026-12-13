@@ -489,3 +489,29 @@ test('excludeTextFiles is decided by the extension, so code under docs is counte
   const findings = await runDeclaredChecks(root, lengthRule, { limits: { fileLines: { warn: 400, error: 1000, excludeTextFiles: true } } });
   assert.deepEqual(findings.filter((f) => f.status === 'file-lines').map((f) => f.file).sort(), ['doc/tool.js', 'docs/example.py']);
 });
+
+// Review 0007 CL06: one policy for the check, the hook and the schema.
+test('a partial limits.fileLines block is read with the default for the tier it does not name', async () => {
+  const root = await bare({ 'gen/out.js': longText, 'src/mid.js': 'x\n'.repeat(900), 'src/big.js': longText });
+  const findings = await runDeclaredChecks(root, lengthRule, { limits: { fileLines: { exclude: ['gen'] } } });
+  assert.deepEqual(findings.map((f) => `${f.status}:${f.file}`).sort(), ['file-lines-warn:src/mid.js', 'file-lines:src/big.js']);
+});
+
+test('an exclude entry is a path, however it is written, and an entry that matches nothing is named', async () => {
+  const root = await bare({ 'gen/out.js': longText, 'vendor/v.js': longText, 'one.json': longText, 'src/a.js': 'x\n' });
+  const exclude = ['./gen/', 'vendor', 'one.json', 'gen/**', '/lib', 'missing/'];
+  const findings = await runDeclaredChecks(root, lengthRule, { limits: { fileLines: { exclude } } });
+  assert.deepEqual(findings.filter((f) => f.status === 'file-lines'), []);
+  const advisory = findings.filter((f) => f.status === 'file-lines-warn' && f.file === 'simt.json');
+  assert.deepEqual(advisory.map((f) => f.detail.match(/"([^"]+)"/)[1]).sort(), ['/lib', 'gen/**', 'missing/']);
+  assert.match(advisory[0].remedy, /limits\.fileLines\.exclude/);
+  // A changed-files run sees only part of the tree, so it cannot say that nothing matches.
+  const scoped = await runDeclaredChecks(root, lengthRule, { limits: { fileLines: { exclude } } }, { changed: true });
+  assert.deepEqual(scoped.filter((f) => f.file === 'simt.json'), []);
+});
+
+test('an unused exclude entry is advisory and never fails the gate by itself', async () => {
+  const root = await bare({ 'src/a.js': 'x\n' });
+  const findings = await runDeclaredChecks(root, lengthRule, { limits: { fileLines: { exclude: ['nowhere'] } } });
+  assert.deepEqual(findings.map((f) => f.status), ['file-lines-warn']);
+});

@@ -4,7 +4,7 @@
 // byte-bounded (< 25 ms, <= 512 bytes) post-edit diagnostics for Write/Edit tool calls when
 // `agentHooks.postEdit` is declared in the manifest:
 //   (a) scanContent() secret hit on newly written text
-//   (b) limits.fileLines threshold crossing (800 / 800 / 1000 at the defaults)
+//   (b) limits.fileLines threshold crossing: the review trigger and the ceiling `check` reads
 //   (c) generated-region boundary drift / malformed markers
 //   (d) O(1) read of cached watcher diagnostics (.simt/local/diagnostics.json)
 
@@ -12,6 +12,8 @@ import { realpathSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 
+import { sourceLineFacts } from '../index/source-lines.mjs';
+import { readFileLinesPolicy } from '../limits/file-lines.mjs';
 import { deliverLessonRecall } from '../memory/lessons.mjs';
 import { parse } from '../projection/markers.mjs';
 import { readManifest } from '../projection/manifest.mjs';
@@ -74,22 +76,13 @@ async function readWatcherDiagnostics(root) {
   }
 }
 
-function countLines(text) {
-  if (text === '') return 0;
-  const trimmed = text.endsWith('\n') ? text.slice(0, -1) : text;
-  return trimmed === '' ? 0 : trimmed.split('\n').length;
-}
-
-function fileLinesFinding(relPath, text, limits) {
-  const excluded = Array.isArray(limits?.exclude) && limits.exclude.includes(relPath);
-  if (excluded) return null;
-  const warn = Number.isInteger(limits?.warn) ? limits.warn : 800;
-  const review = Number.isInteger(limits?.review) ? limits.review : 800;
-  const max = Number.isInteger(limits?.max) ? limits.max : 1000;
-  const lines = countLines(text);
-  if (lines > max) return `file-lines: ${relPath} has ${lines} lines (> ${max} ceiling)`;
-  if (lines >= review) return `file-lines: ${relPath} has ${lines} lines (>= ${review} review trigger)`;
-  if (lines >= warn) return `file-lines: ${relPath} has ${lines} lines (>= ${warn} warn threshold)`;
+function fileLinesFinding(relPath, text, manifest) {
+  const policy = readFileLinesPolicy(manifest);
+  const facts = sourceLineFacts(text);
+  if (facts.lines === null || policy.exempt(relPath, facts)) return null;
+  const verdict = policy.verdict(facts.lines);
+  if (verdict === 'error') return `file-lines: ${relPath} has ${facts.lines} lines (> ${policy.error} ceiling)`;
+  if (verdict === 'warn') return `file-lines: ${relPath} has ${facts.lines} lines (> ${policy.warn} review trigger)`;
   return null;
 }
 
@@ -186,7 +179,7 @@ export async function deliverPostToolUse(row, payload, options = {}) {
     // the secret scan has already been paid for - and only starves the findings after a slow
     // scan. The deadline gates starting work on *further* files (above), not these.
     if (cfg.fileLines !== false && diskText !== null) {
-      const lineHit = fileLinesFinding(relPath, diskText, manifest?.limits?.fileLines);
+      const lineHit = fileLinesFinding(relPath, diskText, manifest);
       if (lineHit) findings.push(lineHit);
     }
 

@@ -15,9 +15,11 @@ import { architectureProblem, graphLimitsProblem } from '../manifest/architectur
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { loadLiveGraph, readWorktreeState } from '../index/live.mjs';
 import { gitErrorLine, GitError, probeRepository } from '../sys/git.mjs';
+import { readFileLinesPolicy, unusedExcludes } from '../limits/file-lines.mjs';
 import { fenceStates, opensFence } from '../text/fences.mjs';
+import { isUnder, normalisePath } from '../text/paths.mjs';
 import { ADDED_TEXT_BOUND, readChangeSet } from './change-set.mjs';
-import { changedNeighborhood, readCheckSources } from './check-sources.mjs';
+import { changedNeighborhood, readCheckSources, trackedFiles } from './check-sources.mjs';
 
 export const CHECK_MARKER = 'simt-check';
 
@@ -32,10 +34,6 @@ const HAS_MARKER = /<!--\s*simt-check:/;
 const ITEM_START = /^(\s*)(?:[-*]|\d+\.)\s+/;
 // A wildcard or a brace list. Brackets are left alone: `app/[id]/page.tsx` is a path.
 const PATTERN = /[*?]|\{[^}]*,[^}]*\}/u;
-
-/** ADR-300's two tiers, used when a repository has not named its own. */
-const DEFAULT_WARN = 800;
-const DEFAULT_ERROR = 1000;
 
 /**
  * What is wrong with the markers in a body, or null. The same field as a
@@ -281,47 +279,38 @@ function runOne(check, changes, overflowed) {
   return check.name === 'forbid-regex' ? forbidRegex(check, changes, overflowed) : forbiddenPath(check, changes);
 }
 
-const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.doc', '.docx', '.rst', '.adoc', '.tex']);
-
-function isTextFile(rel) {
-  const dot = rel.lastIndexOf('.');
-  return dot !== -1 && TEXT_EXTENSIONS.has(rel.slice(dot).toLowerCase());
-}
-
 async function fileLines(root, manifest, gitState, scope) {
-  const limits = manifest?.limits?.fileLines ?? {};
-  const exclude = limits.exclude;
-  if (exclude !== undefined && !Array.isArray(exclude)) {
-    return [{
-      file: 'simt.json',
-      status: 'invalid',
-      detail: 'limits.fileLines.exclude must be a list of paths',
-      remedy: 'name each excluded path, or remove the key',
-    }];
-  }
-  const warnAt = Number.isInteger(limits.warn) ? limits.warn : DEFAULT_WARN;
-  const errorAt = Number.isInteger(limits.error) ? limits.error : DEFAULT_ERROR;
   if (!gitState) return [];
+  const policy = readFileLinesPolicy(manifest);
   const findings = [];
-  const prefixes = Array.isArray(exclude) ? exclude.filter((g) => typeof g === 'string' && g !== '') : [];
-  const skipText = limits.excludeTextFiles === true;
-  const sources = await readCheckSources(root, gitState, (path) =>
-    (!scope || scope.has(path)) && !path.split('/').includes('node_modules') && !exempt(path, prefixes) && !(skipText && isTextFile(path)));
+  const sources = await readCheckSources(root, gitState, (path) => (!scope || scope.has(path)) && !policy.exempt(path));
   for (const { file: rel, lines, generated } of sources) {
-    if (lines === null || generated) continue;
-    if (lines > errorAt) {
+    if (lines === null || policy.exempt(rel, { generated })) continue;
+    const verdict = policy.verdict(lines);
+    if (verdict === 'error') {
       findings.push({
         file: rel,
         status: 'file-lines',
-        detail: `${lines} lines, over the ceiling of ${errorAt}`,
+        detail: `${lines} lines, over the ceiling of ${policy.error}`,
         remedy: 'split the file, or name it in limits.fileLines.exclude',
       });
-    } else if (lines > warnAt) {
+    } else if (verdict === 'warn') {
       findings.push({
         file: rel,
         status: 'file-lines-warn',
-        detail: `${lines} lines, over the review trigger of ${warnAt}`,
+        detail: `${lines} lines, over the review trigger of ${policy.warn}`,
         remedy: 'say why the file stays whole, or split it',
+      });
+    }
+  }
+  // A changed-files run sees part of the tree, and an entry it cannot match may match the rest.
+  if (!scope) {
+    for (const entry of unusedExcludes(policy, [...trackedFiles(gitState).keys()])) {
+      findings.push({
+        file: MANIFEST_FILE,
+        status: 'file-lines-warn',
+        detail: `limits.fileLines.exclude names "${entry}", which matches no tracked path`,
+        remedy: `name a tracked file or directory in limits.fileLines.exclude in ${MANIFEST_FILE}, as a path and not a pattern, or remove the entry`,
       });
     }
   }
@@ -383,10 +372,10 @@ async function forbidRegex(check, { files }, overflowed) {
 }
 
 function forbiddenPath(check, { files }) {
-  const hit = files.find((file) => underPath(file.path, check.arg) || (file.oldPath !== null && underPath(file.oldPath, check.arg)));
+  const hit = files.find((file) => isUnder(file.path, check.arg) || (file.oldPath !== null && isUnder(file.oldPath, check.arg)));
   if (!hit) return [];
   const moved = hit.oldPath !== null;
-  const inside = moved && underPath(hit.oldPath, check.arg) ? hit.oldPath : hit.path;
+  const inside = moved && isUnder(hit.oldPath, check.arg) ? hit.oldPath : hit.path;
   return [{
     file: inside,
     status: 'forbidden-path',
@@ -395,10 +384,6 @@ function forbiddenPath(check, { files }) {
       : `${check.arg} is a path a rule says not to edit`,
     remedy: 'edit the source the rule names, and leave this path unchanged',
   }];
-}
-
-function underPath(path, arg) {
-  return path === arg || path.startsWith(`${arg}/`);
 }
 
 function parseCheck(expr) {
@@ -427,7 +412,7 @@ function parseCheck(expr) {
     if (PATTERN.test(arg)) {
       return { error: `${CHECK_MARKER} ${name} takes a path, not a pattern; name the file or directory itself` };
     }
-    const path = arg.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+    const path = normalisePath(arg);
     if (path === '' || path === '.' || path.startsWith('/') || path.split('/').includes('..')) {
       return { error: `${CHECK_MARKER} ${name} needs a path inside the repository` };
     }
@@ -491,8 +476,4 @@ function scan(body) {
   });
   flush();
   return { units: out, unclosed };
-}
-
-function exempt(rel, prefixes) {
-  return prefixes.some((prefix) => rel === prefix || rel.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`));
 }

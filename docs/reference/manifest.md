@@ -12,7 +12,7 @@ check that decides whether a value is valid.
 | `stack` | tool | the profiles selected by detection |
 | `surfaces` | repo | which harnesses get per-rule files (`[]` folds everything into the region) |
 | `projection` | repo | where the region goes (`place: "top"`), and whether the install follows a source checkout (`follows: "source"`) |
-| `limits.fileLines` | repo | the `{warn, error}` pair a rule line enforces |
+| `limits.fileLines` | repo | the review trigger and the ceiling a rule line enforces, and the files exempt from them (see below) |
 | `limits.graph` | repo | optional structural checks (`cycles`, `brokenImports`, `deadExports`, `entrypoints`, `maxFanIn`, `maxFanOut`) |
 | `limits.coverage` | repo | the coverage percentage a rule line enforces, or `null` |
 | `architecture` | repo | optional `layers` and `forbid` import-direction rules enforced by `simt check` |
@@ -40,6 +40,29 @@ A key that this tool does not know is reported, not silently carried: `simt chec
 that starts with `x-` is yours on purpose: it is the extension namespace, it is never reported,
 and it survives every write `init`, `sync` and `upgrade` make. `simt doctor` prints the manifest
 keys this version reads, which is the answer to "why was my setting ignored".
+
+## File length
+
+`limits.fileLines` is read the same way by `simt check` and by the post-edit hook. Every key is
+optional, and a key it does not name is the default:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `warn` | `800` | the review trigger: a file longer than this is reported, and the gate stays green |
+| `error` | `1000` | the ceiling: a file longer than this fails the gate |
+| `exclude` | none | files or directories exempt from both, as paths: `generated/`, `./vendor` and `data.json` are the same kind of entry. A pattern such as `gen/**` matches nothing |
+| `excludeTextFiles` | `false` | exempt `.md`, `.txt`, `.rst`, `.adoc`, `.tex`, `.doc` and `.docx` files, by extension; code under `docs/` is still counted |
+
+A file that carries the generated-region header (`<!-- simt:generated -->`, or `# simt:generated`
+in a hash-comment file) on a line of its own is exempt too; a comment that merely mentions the
+marker is not. A tracked file under `.simt/` is counted like any other, and `node_modules` never
+is.
+
+The two tiers must be in order after the defaults are filled in, so `{ "warn": 1200 }` is
+`manifest-invalid` (the default ceiling of 1000 is below it): name `error` as well. A key that is
+not in the table is `manifest-invalid` and is named, so a misspelt `excludeTextFile` is not
+silently ignored. An `exclude` entry that matches no tracked path is reported by `simt check` as
+an advisory `file-lines-warn` on the manifest, because it exempts nothing.
 
 ## Scoped gate ids
 

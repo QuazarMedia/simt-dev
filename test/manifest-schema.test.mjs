@@ -32,6 +32,16 @@ test('a known key with an impossible value is named in the repository\'s words',
   assert.deepEqual(manifestProblems({ surfaces: { opencode: true } }), ['surfaces must be null or a list of surface ids']);
 });
 
+test('limits.fileLines may name one tier or only its exclusions, and a misspelt nested key is named', () => {
+  assert.deepEqual(manifestProblems({ limits: { fileLines: { exclude: ['gen'] } } }), []);
+  assert.deepEqual(manifestProblems({ limits: { fileLines: { warn: 400 } } }), []);
+  assert.deepEqual(manifestProblems({ limits: { fileLines: { warn: 400, error: 900, excludeTextFiles: true } } }), []);
+  const misspelt = manifestProblems({ limits: { fileLines: { warn: 400, error: 900, excludeTextFile: true } } });
+  assert.equal(misspelt.length, 1);
+  assert.match(misspelt[0], /^limits\.fileLines\.excludeTextFile is not a key/);
+  assert.match(manifestProblems({ limits: { fileLines: { warn: 1200 } } })[0], /above the default ceiling of 1000/);
+});
+
 test('localSkills accepts the ids a repo writes and the records the installer writes', () => {
   // `skills install` records provenance into localSkills; the string-only check
   // predated the record shape and refused the file the installer had just written.

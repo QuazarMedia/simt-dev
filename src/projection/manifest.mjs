@@ -4,7 +4,7 @@
 // allowed to declare, which gates it runs, and which simt-dev produced its rules.
 //
 // This is where two rulings land in code:
-//   ADR-300 file length is two tiers (800 review trigger, 1000 ceiling) - a default,
+//   ADR-300 file length is two tiers, a default held in src/limits/file-lines.mjs and
 //            overridable per repo under limits.fileLines.
 //   ADR-006 evidence discipline is central; the NUMERIC bar is declared per repo.
 //            So limits.coverage defaults to null. A null is a real, valid answer:
@@ -19,6 +19,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { journaledWriteFile } from '../journal.mjs';
+import { FILE_LINES_DEFAULTS } from '../limits/file-lines.mjs';
 // gates.mjs imports nothing, so this direction cannot cycle. It is the gate table
 // this file already selects from; duplicating the runnability rules here would be two
 // answers to "can this repo run that gate", which is precisely the kind of drift this
@@ -197,7 +198,7 @@ function withRepoKeys(existing, owned) {
  * @returns {{file: string, status: string, gate: string, detail: string, remedy: string}[]}
  */
 function defaultLimits() {
-  return { coverage: null, fileLines: { warn: 800, error: 1000 } };
+  return { coverage: null, fileLines: { ...FILE_LINES_DEFAULTS } };
 }
 
 /** ADR-006: coverage stays null. Set it only if the repo has a real numeric gate. */

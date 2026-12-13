@@ -130,7 +130,7 @@ export function receiptArmFeatures(suite) {
  * fusion unit, because the observation keeps contributions and not the fused total; paths past the
  * contribution window have a null score and null channels.
  */
-export function buildReceipt({ suite, tasks, gold, observations, adoption, armFeatures }) {
+export function buildReceipt({ suite, tasks, gold, observations, adoption, armFeatures, packageDecisions }) {
   const arms = {};
   for (const arm of Object.keys(observations).sort()) arms[arm] = { levers: armFeatures(arm) };
   const byTask = {};
@@ -144,7 +144,9 @@ export function buildReceipt({ suite, tasks, gold, observations, adoption, armFe
       base: task.base ?? null, ...(task.sha ? { sha: task.sha } : {}), stratum: task.stratum, arms: perArm,
     };
   }
-  return { version: RECEIPT_VERSION, suite, arms, tasks: byTask, bases: adoption };
+  return {
+    version: RECEIPT_VERSION, suite, arms, tasks: byTask, bases: adoption, ...(packageDecisions ? { packageDecisions } : {}),
+  };
 }
 
 /** Writes the receipt beside quality.json and returns the entry quality.json records. */

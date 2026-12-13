@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { loadDecisionAuthority } from './authority.mjs';
 import { DECISION_DIR_CANDIDATES } from './config.mjs';
+import { packageDecisionsPath } from './source.mjs';
 import { SPEC_PATHS } from '../commands/spec.mjs';
 import { RULE_DIRS } from '../commands/why.mjs';
 import { registryLocation } from '../graph/load.mjs';
@@ -213,7 +214,7 @@ async function customDecisionStamps(root, manifestStamp) {
 
 async function decisionCacheStamp(root, isSelfPackage) {
   const [pkgDec, manifest, legacy, ...repoDirs] = await Promise.all([
-    isSelfPackage ? dirTreeStamp(join(PACKAGE_ROOT, 'docs', 'decisions')) : statStamp(join(PACKAGE_ROOT, 'docs', 'decisions')),
+    isSelfPackage ? dirTreeStamp(packageDecisionsPath()) : statStamp(packageDecisionsPath()),
     statStamp(join(root, MANIFEST_FILE)),
     statStamp(join(root, MANIFEST_LEGACY)),
     ...DECISION_DIR_CANDIDATES.map((rel) => dirTreeStamp(join(root, rel))),

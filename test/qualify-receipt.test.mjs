@@ -113,3 +113,15 @@ describe('qualification receipt', () => {
     assert.equal(v4.ranker.decision, 'absent');
   });
 });
+
+describe('qualification receipt package decisions', () => {
+  it('records the package decisions the run indexed with, and omits the field when none is given', async () => {
+    const packageDecisions = { commit: null, digest: 'd'.repeat(64) };
+    const recorded = buildReceipt({ ...syntheticRun(), packageDecisions });
+    assert.deepEqual(recorded.packageDecisions, packageDecisions);
+    const directory = await tempDir('receipt-pd-');
+    await writeReceipt(directory, recorded);
+    assert.deepEqual((await readReceipt(join(directory, 'receipt.json.gz'))).packageDecisions, packageDecisions);
+    assert.equal('packageDecisions' in buildReceipt(syntheticRun()), false);
+  });
+});

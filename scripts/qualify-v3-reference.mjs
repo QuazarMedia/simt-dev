@@ -72,10 +72,26 @@ export function compareV3Reference(current, reference, arm = V3_ARM) {
  * Held apart from `evaluateRetrievalGates`, whose `cleared` is the paired v4/v5 verdict: drift in the
  * v3 reference says the yardstick moved, not that the candidate regressed, so it must not flip that verdict.
  */
-export function v3ReferenceGate(drift) {
+export function v3ReferenceGate(drift, packageDecisions = { status: 'unrecorded' }) {
+  const mismatch = packageDecisions.status === 'mismatch';
   return {
-    arm: drift.arm, gate: V3_REFERENCE_GATE, value: drift.tasksMoved, verdict: drift.tasksMoved === 0 ? 'pass' : 'fail', moved: drift.moved,
+    arm: drift.arm,
+    gate: V3_REFERENCE_GATE,
+    value: drift.tasksMoved,
+    verdict: drift.tasksMoved === 0 && !mismatch ? 'pass' : 'fail',
+    moved: drift.moved,
+    ...(mismatch ? {
+      reason: `the package decisions differ from the reference's (reference ${packageDecisions.reference.digest}, run ${packageDecisions.current?.digest ?? 'unrecorded'}); the yardstick is not the one the reference measured`,
+    } : {}),
   };
+}
+
+/** Whether the run indexed the package decisions the reference was measured with. */
+export function comparePackageDecisions(current, reference) {
+  const recorded = reference.packageDecisions ?? null;
+  const now = current.packageDecisions ?? null;
+  if (!recorded) return { status: 'unrecorded', reference: null, current: now };
+  return { status: now?.digest === recorded.digest ? 'match' : 'mismatch', reference: recorded, current: now };
 }
 
 /** Read before the panel runs, so a wrong path or a receipt without v3 fails in seconds, not after the run. */
@@ -87,5 +103,9 @@ export async function readV3Reference(referencePath) {
 
 export function applyV3Reference(gates, current, { path, receipt }) {
   const drift = compareV3Reference(current, receipt);
-  return { v3Reference: { reference: path, ...drift }, gates: { ...gates, gates: [...gates.gates, v3ReferenceGate(drift)] } };
+  const packageDecisions = comparePackageDecisions(current, receipt);
+  return {
+    v3Reference: { reference: path, packageDecisions, ...drift },
+    gates: { ...gates, gates: [...gates.gates, v3ReferenceGate(drift, packageDecisions)] },
+  };
 }

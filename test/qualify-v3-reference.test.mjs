@@ -109,6 +109,13 @@ test('the quality-mode parser accepts --v3-reference and rejects it outside a v4
   assert.match(wrongSuite.stderr, /--v3-reference requires quality mode and a v4 or v5 suite/);
 });
 
+test('the quality-mode parser rejects --package-decisions outside a v4 or v5 quality run', () => {
+  const script = join(import.meta.dirname, '..', 'scripts', 'qualify-retrieval.mjs');
+  const run = (...args) => spawnSync(process.execPath, [script, 'base', 'out', ...args], { encoding: 'utf8' });
+  assert.match(run('scale', '--suite', 'v5', '--package-decisions', 'HEAD').stderr, /--package-decisions requires quality mode and a v4 or v5 suite/);
+  assert.match(run('quality', '--suite=v3', '--package-decisions=HEAD').stderr, /--package-decisions requires quality mode and a v4 or v5 suite/);
+});
+
 test('a reference without a v3 arm is refused when it is read, before any panel work', async () => {
   const reference = await written(buildReceipt({
     suite: 'v5', tasks, gold, observations: { 'full-v5': { a1: { ranking: ['x.mjs'] } } }, adoption: {}, armFeatures: () => [],
@@ -131,4 +138,35 @@ test('the pinned internal v3 reference is the one dev:ADR-305 names', async () =
   assert.equal(Object.keys(receipt.tasks).length, 876);
   const self = compareV3Reference(receipt, receipt);
   assert.deepEqual([self.tasksCompared, self.tasksMoved], [780, 0]);
+});
+
+const decisionsAt = (digest, commit = 'c'.repeat(40)) => ({ commit, digest });
+const receiptWith = (packageDecisions) => ({ ...receiptFor(observationsFor()), ...(packageDecisions ? { packageDecisions } : {}) });
+
+test('a differing package-decisions digest fails the gate with a reason even when no ranking moved', async () => {
+  const reference = await written(receiptWith(decisionsAt('a'.repeat(64))));
+  const current = receiptWith(decisionsAt('b'.repeat(64), null));
+  const { v3Reference, gates } = applyV3Reference({ cleared: true, gates: [] }, current, await readV3Reference(reference.path));
+  assert.equal(v3Reference.tasksMoved, 0);
+  assert.equal(v3Reference.packageDecisions.status, 'mismatch');
+  assert.equal(gates.gates[0].verdict, 'fail');
+  assert.match(gates.gates[0].reason, new RegExp(`reference ${'a'.repeat(64)}, run ${'b'.repeat(64)}`));
+  assert.equal(gates.cleared, true);
+});
+
+test('a matching package-decisions digest passes', async () => {
+  const reference = await written(receiptWith(decisionsAt('a'.repeat(64))));
+  const current = receiptWith(decisionsAt('a'.repeat(64)));
+  const { v3Reference, gates } = applyV3Reference({ cleared: true, gates: [] }, current, await readV3Reference(reference.path));
+  assert.equal(v3Reference.packageDecisions.status, 'match');
+  assert.equal(gates.gates[0].verdict, 'pass');
+  assert.equal(gates.gates[0].reason, undefined);
+});
+
+test('a reference that records no package decisions compares rankings only and says so', async () => {
+  const reference = await written(receiptWith(null));
+  const current = receiptWith(decisionsAt('b'.repeat(64)));
+  const { v3Reference, gates } = applyV3Reference({ cleared: true, gates: [] }, current, await readV3Reference(reference.path));
+  assert.deepEqual(v3Reference.packageDecisions, { status: 'unrecorded', reference: null, current: decisionsAt('b'.repeat(64)) });
+  assert.equal(gates.gates[0].verdict, 'pass');
 });

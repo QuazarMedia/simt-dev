@@ -15,6 +15,7 @@ import { architectureProblem, graphLimitsProblem } from '../manifest/architectur
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { loadLiveGraph, readWorktreeState } from '../index/live.mjs';
 import { gitErrorLine, GitError, probeRepository } from '../sys/git.mjs';
+import { fenceStates, opensFence } from '../text/fences.mjs';
 import { ADDED_TEXT_BOUND, readChangeSet } from './change-set.mjs';
 import { changedNeighborhood, readCheckSources } from './check-sources.mjs';
 
@@ -31,7 +32,6 @@ const HAS_MARKER = /<!--\s*simt-check:/;
 const ITEM_START = /^(\s*)(?:[-*]|\d+\.)\s+/;
 // A wildcard or a brace list. Brackets are left alone: `app/[id]/page.tsx` is a path.
 const PATTERN = /[*?]|\{[^}]*,[^}]*\}/u;
-const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
 
 /** ADR-300's two tiers, used when a repository has not named its own. */
 const DEFAULT_WARN = 800;
@@ -284,8 +284,6 @@ function runOne(check, changes, overflowed) {
 const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.doc', '.docx', '.rst', '.adoc', '.tex']);
 
 function isTextFile(rel) {
-  const segments = rel.split('/');
-  if (segments.includes('doc') || segments.includes('docs')) return true;
   const dot = rel.lastIndexOf('.');
   return dot !== -1 && TEXT_EXTENSIONS.has(rel.slice(dot).toLowerCase());
 }
@@ -442,13 +440,6 @@ function fenced(unit) {
   return opensFence(unit.split('\n', 1)[0]) !== null;
 }
 
-/** A fence-opening line's character and length; a backtick fence's info string has no backtick. */
-function opensFence(line) {
-  const open = FENCE_LINE.exec(line);
-  if (!open || (open[1][0] === '`' && open[2].includes('`'))) return null;
-  return { char: open[1][0], length: open[1].length };
-}
-
 /** Marker text left over once every complete marker and every code span is taken out. */
 function mentionsMarker(unit) {
   return unit.replace(MARKER, '').replace(/`[^`\n]*`/g, '').includes(CHECK_MARKER);
@@ -472,35 +463,22 @@ function units(body) {
   return scan(body).units;
 }
 
-/**
- * The units of a body, and the line of a fence that is never closed. A fence is closed by a
- * line of the same character at least as long as the one that opened it, so a longer fence
- * can carry a shorter one as its sample.
- */
+/** The units of a body, and the line of a fence that is never closed. */
 function scan(body) {
   const lines = String(body ?? '').split('\n');
+  const { states, unclosed } = fenceStates(lines);
   const out = [];
-  let open = null;
   let current = [];
   const flush = () => {
     if (current.length > 0) out.push(current.join('\n'));
     current = [];
   };
   lines.forEach((line, index) => {
-    if (open !== null) {
+    const state = states[index];
+    if (state === 'open') flush();
+    if (state !== null) {
       current.push(line);
-      const close = FENCE_LINE.exec(line);
-      if (close && close[1][0] === open.char && close[1].length >= open.length && close[2].trim() === '') {
-        open = null;
-        flush();
-      }
-      return;
-    }
-    const fence = opensFence(line);
-    if (fence !== null) {
-      flush();
-      current.push(line);
-      open = { ...fence, line: index + 1 };
+      if (state === 'close') flush();
       return;
     }
     if (line.trim() === '') {
@@ -512,7 +490,7 @@ function scan(body) {
     current.push(line);
   });
   flush();
-  return { units: out, unclosed: open?.line ?? null };
+  return { units: out, unclosed };
 }
 
 function exempt(rel, prefixes) {

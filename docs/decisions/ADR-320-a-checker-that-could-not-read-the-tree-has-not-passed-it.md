@@ -54,7 +54,10 @@ although ADR-300 says a tier the manifest has not named falls back to the defaul
    exempt, when it carries the generated-region header on a line of its own, outside a code
    fence; a comment that mentions the marker exempts nothing (ADR-088 ruling 2).
    `limits.fileLines.excludeTextFiles` applies by extension only, so a `.py` under `docs/` is
-   counted.
+   counted. Paths are named from the directory `check` runs in, so `--root` below the
+   repository top level and a standalone copy of that directory agree. An index may hold a
+   `generated` flag written under an older, looser reading; the flag is a hint, and a file
+   it claims is read again before it is exempted.
 
 6. **File length has one policy.** `src/limits/file-lines.mjs` holds the defaults from ADR-300
    (800 and 1000), reads `limits.fileLines` and answers `{warn, error, exempt(path, facts)}`.

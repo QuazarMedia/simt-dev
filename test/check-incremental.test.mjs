@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import { diagnose, serialisedFindings } from '../src/commands/doctor.mjs';
 import { checkRepo } from '../src/commands/sync.mjs';
 import { readSourceLineFacts } from '../src/index/graph-read.mjs';
-import { reindex } from '../src/index/store.mjs';
+import { reindex, SQLITE_FILE } from '../src/index/store.mjs';
 import { runDeclaredChecks } from '../src/kernel/checks.mjs';
 import { git } from './fixture.mjs';
 
@@ -54,6 +55,21 @@ test('a warm length check uses staged facts and overlays dirty files', async () 
   await writeFile(join(root, 'new.mjs'), 'short\n');
   await writeFile(join(root, 'draft.mjs'), long);
   assert.deepEqual(files(await runDeclaredChecks(root, [length], max)), ['draft.mjs', 'old.mjs']);
+});
+
+test('an index that over-claims generated does not exempt a file from the length check', async () => {
+  const root = await repo({
+    'mention.py': '# not the simt:generated header\nx = 1\ny = 2\n',
+    'rendered.md': '<!-- simt:generated -->\nA\nB\n',
+  });
+  await reindex(root);
+  // An index written before the exemption was the header line carries `generated` for any
+  // file that names the marker; the stored flag is a hint, and the file is read again.
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  db.exec(`update sources set props = json_set(props, '$.generated', 1) where path = 'mention.py'`);
+  db.close();
+  assert.equal((await readSourceLineFacts(root)).get('mention.py').generated, 1);
+  assert.deepEqual(files(await runDeclaredChecks(root, [length], max)), ['mention.py']);
 });
 
 test('changed checks include staged and unstaged paths, prior neighbors and deleted targets', async () => {

@@ -141,7 +141,7 @@ test('the ceiling fails, the trigger warns, and a named generator is exempt', as
   assert.ok(!marked.some((f) => f.file === 'region.md'));
 });
 
-test('excludeTextFiles skips text files by extension and directory', async () => {
+test('excludeTextFiles skips text files by extension', async () => {
   const root = await repo();
   const rules = (await loadRules(root)).filter((r) => r.error === null && (r.id === 'core' || r.id === 'house-checks'));
   const big = `${'x\n'.repeat(1001)}`;
@@ -150,16 +150,16 @@ test('excludeTextFiles skips text files by extension and directory', async () =>
   await writeFile(join(root, 'README.md'), big);
   await writeFile(join(root, 'notes.txt'), big);
   await mkdir(join(root, 'docs'), { recursive: true });
-  await writeFile(join(root, 'docs', 'guide.pdf'), big);
+  await writeFile(join(root, 'docs', 'guide.rst'), big);
   await mkdir(join(root, 'src'), { recursive: true });
   await writeFile(join(root, 'src', 'app.js'), big);
-  for (const f of ['README.md', 'notes.txt', 'docs/guide.pdf', 'src/app.js']) {
+  for (const f of ['README.md', 'notes.txt', 'docs/guide.rst', 'src/app.js']) {
     await git(['-C', root, 'add', f]);
   }
 
   // Without excludeTextFiles: all four are flagged.
   const all = await runDeclaredChecks(root, rules, { limits: { fileLines: { warn: 400, error: 1000 } } });
-  for (const f of ['README.md', 'notes.txt', 'docs/guide.pdf', 'src/app.js']) {
+  for (const f of ['README.md', 'notes.txt', 'docs/guide.rst', 'src/app.js']) {
     assert.ok(all.some((x) => x.file === f && x.status === 'file-lines'), `${f} should be flagged`);
   }
 
@@ -167,7 +167,7 @@ test('excludeTextFiles skips text files by extension and directory', async () =>
   const skipped = await runDeclaredChecks(root, rules, { limits: { fileLines: { warn: 400, error: 1000, excludeTextFiles: true } } });
   assert.ok(!skipped.some((f) => f.file === 'README.md'), '.md is excluded');
   assert.ok(!skipped.some((f) => f.file === 'notes.txt'), '.txt is excluded');
-  assert.ok(!skipped.some((f) => f.file === 'docs/guide.pdf'), 'docs/ directory is excluded');
+  assert.ok(!skipped.some((f) => f.file === 'docs/guide.rst'), '.rst under docs/ is excluded by its extension');
   assert.ok(skipped.some((f) => f.file === 'src/app.js' && f.status === 'file-lines'), '.js is still checked');
 });
 
@@ -428,4 +428,64 @@ test('a path argument that names the repository itself is a defect', () => {
   for (const arg of ['.', './', '/', '../x', '/etc']) {
     assert.match(checkDefect(`- x <!-- simt-check: forbidden-path-edit ${arg} -->\n`), /path inside the repository/, arg);
   }
+});
+
+// Review 0007 CL05: the line counter counts every tracked file its own exemptions do not
+// name; the secret scan's deny list does not decide what is long.
+const lengthRule = [{ id: 'length', source: 'house.md', body: '- File length. <!-- simt-check: max-file-lines -->' }];
+const policy = { limits: { fileLines: { warn: 400, error: 1000 } } };
+const longText = 'x\n'.repeat(1500);
+
+async function bare(files) {
+  const root = await mkdtemp(join(tmpdir(), 'simt-lines-'));
+  await git(['init', '-q', root]);
+  for (const [path, body] of Object.entries(files)) {
+    await mkdir(join(root, path, '..'), { recursive: true });
+    await writeFile(join(root, path), body);
+  }
+  await git(['-C', root, 'add', '-A']);
+  await git(['-C', root, 'commit', '-qm', 'base', '--allow-empty']);
+  return root;
+}
+
+test('a tracked file under .simt counts like any other', async () => {
+  const root = await bare({
+    '.simt/docs/plans/0001-big.md': longText,
+    'docs-big.md': longText,
+    'node_modules/dep/index.js': longText,
+  });
+  const findings = await runDeclaredChecks(root, lengthRule, policy);
+  assert.deepEqual(findings.filter((f) => f.status === 'file-lines').map((f) => f.file).sort(), ['.simt/docs/plans/0001-big.md', 'docs-big.md']);
+});
+
+test('a comment that mentions the generated marker does not exempt the file', async () => {
+  const region = ['<!-- simt:begin -->', '<!-- simt:generated -->', '<!-- simt:sha=abcdef0 -->', ...Array(1100).fill('line'), '<!-- simt:end -->', ''].join('\n');
+  const root = await bare({
+    'mention.py': `# keeps the simt:generated marker out of this file\n${'x = 1\n'.repeat(1100)}`,
+    'generated.md': region,
+    'fenced.md': `\`\`\`\n<!-- simt:begin -->\n<!-- simt:generated -->\n<!-- simt:end -->\n\`\`\`\n${'prose\n'.repeat(1100)}`,
+  });
+  const findings = await runDeclaredChecks(root, lengthRule, policy);
+  assert.deepEqual(findings.filter((f) => f.status === 'file-lines').map((f) => f.file).sort(), ['fenced.md', 'mention.py']);
+});
+
+test('check --root below the repository root agrees with a standalone copy', async () => {
+  const files = { 'src/app.js': 'x\n', 'tracked-long.js': longText, 'docs/readme.md': 'ok\n' };
+  const nested = await bare(Object.fromEntries(Object.entries(files).map(([path, body]) => [`pkg/${path}`, body])));
+  await writeFile(join(nested, 'pkg', 'untracked-long.js'), longText);
+  await writeFile(join(nested, 'pkg', 'src', 'app.js'), longText);
+  await writeFile(join(nested, 'outside.js'), longText);
+  const standalone = await bare(files);
+  await writeFile(join(standalone, 'untracked-long.js'), longText);
+  await writeFile(join(standalone, 'src', 'app.js'), longText);
+  const summary = (findings) => findings.filter((f) => f.status === 'file-lines').map((f) => f.file).sort();
+  const inner = summary(await runDeclaredChecks(join(nested, 'pkg'), lengthRule, policy));
+  assert.deepEqual(inner, ['src/app.js', 'tracked-long.js', 'untracked-long.js']);
+  assert.deepEqual(summary(await runDeclaredChecks(standalone, lengthRule, policy)), inner);
+});
+
+test('excludeTextFiles is decided by the extension, so code under docs is counted', async () => {
+  const root = await bare({ 'docs/example.py': longText, 'docs/guide.md': longText, 'notes.txt': longText, 'doc/tool.js': longText });
+  const findings = await runDeclaredChecks(root, lengthRule, { limits: { fileLines: { warn: 400, error: 1000, excludeTextFiles: true } } });
+  assert.deepEqual(findings.filter((f) => f.status === 'file-lines').map((f) => f.file).sort(), ['doc/tool.js', 'docs/example.py']);
 });

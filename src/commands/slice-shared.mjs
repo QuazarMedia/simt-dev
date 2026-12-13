@@ -418,9 +418,14 @@ export async function checkStartEligibility(main, slice, { reopen = false, force
     };
   }
   if (!full.depsComplete && !force) {
+    // A resolved dependency is a reference (id, path, key), not the row: its state lives on the
+    // target slice, and depsComplete is judged on that same state.
     const unmet = [
       ...full.unknownDeps.map((dep) => `${dep} (unknown)`),
-      ...full.resolvedDeps.filter((dep) => !format.satisfies.has(dep.state)).map((dep) => `${dep.id} (${dep.state})`),
+      ...full.resolvedDeps
+        .map((dep) => ({ dep, target: slices.find((s) => s.key === dep.key) }))
+        .filter(({ target }) => !format.satisfies.has(target?.state))
+        .map(({ dep, target }) => `${dep.id} (${target?.stateRaw ?? target?.state})`),
     ];
     return {
       error: `${full.id} has unmet dependencies: ${unmet.join(', ')}`,

@@ -526,6 +526,19 @@ test('PS08: slice start rejects unsafe slugs, path traversal, and prompt collisi
   assert.match(collided.stderr, /collides with tracked slice A26/);
 });
 
+test('slice start names only the unsatisfied dependencies, each with its real state', async () => {
+  const { root, tracker } = await startableRepo();
+  const raw = await readFile(tracker, 'utf8');
+  // A25 is Complete and A27 is Queued: only the second one blocks A55.
+  await writeFile(tracker, raw.replace(/(\|\s*A55\s*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|)\s*A27\s*\|/, '$1 A25,A27 |'), 'utf8');
+
+  const blocked = await capture(() => sliceCommand('start', ['A55'], { root, yes: true, reopen: true, session: 's1' }));
+  assert.equal(blocked.code, EXIT.USAGE);
+  assert.match(blocked.stderr, /unmet dependencies: A27 \(Queued\)/);
+  assert.doesNotMatch(blocked.stderr, /A25 \(/);
+  assert.doesNotMatch(blocked.stderr, /undefined/);
+});
+
 test('PS08: slice start enforces state, dependency, lease (even without --session), --base, --ttl and --doc', async () => {
   const { root, tracker } = await startableRepo();
 

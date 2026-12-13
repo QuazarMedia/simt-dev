@@ -73,7 +73,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
 | RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Complete | 4a299f0e5db16348050953cc4fb3138679074ddd |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Complete | ceb2828c9621a6728ddee2c20a0a9aea5e5190a3 |
-| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40,RV41,RV42 | Queued | — |
+| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40,RV41,RV42,RV43,RV44 | Queued | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Complete | ab7f49038e6dc4757ccfea500163be5e24bc0f28 |
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/map-v2.mjs` | RV27 | Complete | 76412223fd349d719f7626b9553f3b8067637e93 |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Complete | fcd3988cd676668556cca61df10e043801029c14 |
@@ -90,6 +90,8 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training.mjs` | RV10 | Complete | 51f9e54a3bba50d0b1a83d135cc593a9513dfcaf |
 | RV41 | Adopt learned state only for a gain worth serving | P1 | learning | M | `src/index/adoption-guard.mjs` | RV40 | Accepted | no change: dev:ADR-308's rule stands; see Outcome |
 | RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Complete | 6aeea55e54dc3c4cbc3adf90e175e9d606e6eb7a |
+| RV43 | Freeze the package decisions a qualification run indexes | P1 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs`, `scripts/qualify-v3-reference.mjs`, `src/decisions/source.mjs` | RV03 | Queued | — |
+| RV44 | Repin the v3 reference over frozen package decisions | P1 | qualification | S | `docs/research/evidence/v3-reference-internal.json.gz`, `test/qualify-v3-reference.test.mjs`, `docs/dev-decisions/` | RV43 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -1440,3 +1442,36 @@ So RV40's reading, that gains this small move panel tasks at random, is not born
 - **Version.** `LEARNING_VERSION` is now 6.
 
 Fitting the v4 ranker over the calibrated fusion was rejected: it needs a second training path for a combination no panel base reaches. On the internal panel, v4 adopts calibration on 2 bases and refuses the ranker on both. A cold rebuild is byte-identical to `main` in all three arms, with adoption unchanged.
+
+### RV43 — Freeze the package decisions a qualification run indexes
+
+**Observed.** RV35's panel moved `full-v3`, and a bisect of `main` from the pin commit `8429bb82` found why. Every index reads the tool's own `docs/decisions/` as its `simt` source, whatever repository it indexes: `src/decisions/source.mjs` resolves it from the module's location. Each package decision filed in this repository therefore adds decision records, governance edges and concept-map rows to every panel base, and v3's concept-map channel reads them:
+
+- **One record moved a ranking.** A panel base rebuilt at `399a19a4` matches the pinned top-20 of `heldout-1a5a4365`; rebuilt at `077e36c7`, which filed ADR-318, it moves. The two indexes differ by `simt:ADR-318`, 5 governance edges and 7 concept-map rows.
+- **The pin decays with every decision.** Against dev:ADR-305's reference, `full-v3` moved 7 of 780 rankings at `9ca2c314` and 18 at `2b47eeff`, which added 4 package decisions. Nine more have landed since.
+- **The cache cannot see it.** `INDEX_INPUTS` in `scripts/qualify-cache-key.mjs` omits `docs/decisions/`, so a cached base can carry a different decision set from the tree under test.
+
+**Change.**
+
+- A qualification run indexes every base with the package decisions frozen at a named commit, `--package-decisions <commit>`. With `--v3-reference`, it defaults to the commit the reference records.
+- The frozen set reaches index building through a seam only the harness uses: no environment variable and no consumer flag, and consumers' indexes are unchanged.
+- The cache key includes a digest of the package decisions the index reads.
+- The receipt records that commit and digest. The v3 reference gate fails, naming the reason, when a run's package decisions differ from the reference's.
+
+**Accept.** Tests show that the same base indexed with the frozen set is identical whatever the evaluator's `docs/decisions/` holds, that the cache key changes with the package decisions, that the receipt records them, and that the gate fails on a mismatch. Shard workers index with the same frozen set.
+
+**Files.** `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-receipt.mjs`, `scripts/qualify-v3-reference.mjs`, `src/decisions/source.mjs`.
+
+**Verify.** `node --test test/qualify-v3-reference.test.mjs test/qualify-cache-key.test.mjs test/qualify-receipt.test.mjs`.
+
+### RV44 — Repin the v3 reference over frozen package decisions
+
+**Observed.** dev:ADR-305's reference was built at `8429bb82` with whatever package decisions that tree held, and no v3 code has moved it since (RV43). Once RV43 freezes the package decisions, a run can only match a reference built over the same set.
+
+**Change.** Rebuild the `full-v3` arm of the internal panel at RV26's evaluator commit, with the package decisions frozen at that commit, and pin it in a record that supersedes dev:ADR-305 ruling 2.
+
+**Accept.** A run with `--v3-reference` pointed at the new file compares 780 rankings and moves none. The test pins the file to the digest the new record names. The record states that v3 for consumers still moves with each release's package decisions.
+
+**Files.** `docs/research/evidence/v3-reference-internal.json.gz`, `test/qualify-v3-reference.test.mjs`, `docs/dev-decisions/`.
+
+**Verify.** `node --test test/qualify-v3-reference.test.mjs`.

@@ -22,6 +22,7 @@ const V4_META_INDICES = BM25F_FIELDS
   .map((f, i) => (f !== 'body' && f !== 'invocations' && f !== 'string_literals' ? i : -1))
   .filter((i) => i >= 0);
 const BODY_INDICES = [FIELD_INDEX.get('body')];
+const HISTORY_FIELD = FIELD_INDEX.get('history_terms');
 
 export function computeCentrality(files, edges) {
   const inbound = new Map();
@@ -46,8 +47,7 @@ export function computeCentrality(files, edges) {
   }).sort(byScore);
 }
 
-function buildConceptualIndex(ftsRows) {
-  const fileTerms = collectFileTerms(ftsRows);
+function buildConceptualIndex(fileTerms) {
   const frequencies = new Map();
   for (const terms of fileTerms.values()) {
     for (const term of terms.keys()) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
@@ -67,7 +67,7 @@ function buildConceptualIndex(ftsRows) {
       arr.push(path);
     }
   }
-  return { signatures, termToPaths, partnerCache: new Map() };
+  return { signatures, termToPaths, partnerCache: new Map(), fileTerms, df: frequencies };
 }
 
 export function fastConceptualPartners(conceptIdx, sources, allowedSet) {
@@ -151,6 +151,7 @@ export function buildStaticTrainingContext({
   const termRowIds = new Map();
   const docTokensByPath = new Map();
   const ftsRowByPath = new Map();
+  const firstRowByPath = new Map();
   const pathStemVocab = new Set();
   const dirCountsByTerm = new Map();
 
@@ -160,7 +161,10 @@ export function buildStaticTrainingContext({
     paths.add(path);
     rowPaths[r] = path;
     rowKinds[r] = row.kind ?? 'code';
-    if (!ftsRowByPath.has(path)) ftsRowByPath.set(path, row);
+    if (!ftsRowByPath.has(path)) {
+      ftsRowByPath.set(path, row);
+      firstRowByPath.set(path, r);
+    }
 
     let tokSet = docTokensByPath.get(path);
     if (!tokSet) { tokSet = new Set(); docTokensByPath.set(path, tokSet); }
@@ -305,7 +309,7 @@ export function buildStaticTrainingContext({
     symbolGraph: { edges: effectiveSymbolEdges },
   });
   const cochangeEdges = (edges ?? []).filter((e) => e?.kind === 'cochange');
-  const conceptIdx = buildConceptualIndex(normalizedRows);
+  const conceptIdx = buildConceptualIndex(collectFileTerms(normalizedRows));
   const symbolPathSet = new Map();
   for (const sym of symbols ?? []) {
     if (!sym?.path || !sym?.name) continue;
@@ -314,7 +318,18 @@ export function buildStaticTrainingContext({
     set.add(entityKey(sym.name));
   }
 
-  function scoreFieldSubset(tokenRoles, activeIndices, { allowedSet = null, termWeights = null, limit = 200 } = {}) {
+  const termRowsOf = (term, overlay) => {
+    const base = termRowIds.get(term);
+    const extra = overlay?.rowIdsDelta.get(term);
+    if (!extra) return base;
+    return base ? [...base, ...extra] : extra;
+  };
+
+  // `overlay` is one checkpoint's `history_terms`, which the rows were stripped of: the field's
+  // postings, lengths and average length, and the document and collection frequencies it adds.
+  function scoreFieldSubset(tokenRoles, activeIndices, {
+    allowedSet = null, termWeights = null, limit = 200, overlay = null,
+  } = {}) {
     if (!tokenRoles.length || !numRows) return [];
     const T = tokenRoles.length;
     const k1 = 1.2;
@@ -323,27 +338,30 @@ export function buildStaticTrainingContext({
     for (let ti = 0; ti < T; ti += 1) {
       const { token, role } = tokenRoles[ti];
       const byField = fieldIndex.get(token);
-      if (!byField) continue;
+      const histPostings = overlay?.postings.get(token);
+      if (!byField && !histPostings) continue;
       const mult = termWeights
         ? (termWeights.pruned?.has(token) ? 0 : (termWeights.get(token) ?? 1))
         : 1;
       if (!(mult > 0)) continue;
-      const df = termDf.get(token) ?? 0;
+      const df = (termDf.get(token) ?? 0) + (overlay?.dfDelta.get(token) ?? 0);
       const idf = Math.log(1 + (numRows - df + 0.5) / (df + 0.5));
       if (!(idf > 0)) continue;
       const roleMult = role === 'exact' ? 1.4 : 1.0;
 
       const rowTfNorm = new Map();
       for (const fi of activeIndices) {
-        const postings = byField[fi];
+        const onHistory = overlay !== null && fi === HISTORY_FIELD;
+        const postings = onHistory ? histPostings : byField?.[fi];
         if (!postings?.length) continue;
         const w = BM25F_WEIGHTS[fi];
         const b = bVals[fi];
-        const avg = avgdl[fi];
+        const avg = onHistory ? overlay.avgdl : avgdl[fi];
         for (let pi = 0; pi < postings.length; pi += 1) {
           const { r, tf } = postings[pi];
           if (allowedSet && !allowedSet.has(rowPaths[r])) continue;
-          const denom = (1 - b) + b * (rowFieldLens[r][fi] / avg);
+          const len = onHistory ? overlay.rowLens.get(r) : rowFieldLens[r][fi];
+          const denom = (1 - b) + b * (len / avg);
           rowTfNorm.set(r, (rowTfNorm.get(r) ?? 0) + w * roleMult * (tf / denom));
         }
       }
@@ -361,7 +379,7 @@ export function buildStaticTrainingContext({
   }
 
   const proximityCache = new Map();
-  function resolveEntities(query, allowedSet) {
+  function resolveEntities(query, allowedSet, overlay = null) {
     const pairs = queryPairs(query);
     const terms = queryEntities(query);
     const tokenRoles = fieldQueryTokenRoles(query);
@@ -382,15 +400,15 @@ export function buildStaticTrainingContext({
       }
     }
     const anchors = resolveAnchors(query, { paths: dirPaths, names: dirNames }, '', terms);
-    const metadata = scoreFieldSubset(tokenRoles, V4_META_INDICES, { allowedSet, limit: 200 });
-    const body = scoreFieldSubset(tokenRoles, BODY_INDICES, { allowedSet, limit: 200 });
+    const metadata = scoreFieldSubset(tokenRoles, V4_META_INDICES, { allowedSet, limit: 200, overlay });
+    const body = scoreFieldSubset(tokenRoles, BODY_INDICES, { allowedSet, limit: 200, overlay });
 
     let proximityHits = new Map();
     if (pairs.length) {
       const pairRows = new Set();
       for (const [left, right] of pairs) {
-        const lRows = termRowIds.get(left);
-        const rRows = termRowIds.get(right);
+        const lRows = termRowsOf(left, overlay);
+        const rRows = termRowsOf(right, overlay);
         if (!lRows?.length || !rRows?.length) continue;
         const rSet = new Set(rRows);
         for (const r of lRows) {
@@ -398,12 +416,84 @@ export function buildStaticTrainingContext({
         }
       }
       if (pairRows.size) {
-        proximityHits = fieldProximity([...pairRows].map((r) => normalizedRows[r]), pairs, { fields: BM25F_FIELDS, cache: proximityCache });
+        proximityHits = fieldProximity(
+          [...pairRows].map((r) => (overlay ? overlay.rowWithHistory(r) : normalizedRows[r])),
+          pairs,
+          { fields: BM25F_FIELDS, cache: overlay ? overlay.proximityCache : proximityCache },
+        );
       }
     }
     return {
       anchors,
       candidates: fuseEntitySignals(anchors, metadata, body, proximityHits, pairs),
+    };
+  }
+
+  const baseRowTokens = new Map();
+  const rowTokensOf = (r) => {
+    let set = baseRowTokens.get(r);
+    if (!set) {
+      set = new Set();
+      for (const field of BM25F_FIELDS) {
+        if (field === 'history_terms') continue;
+        for (const w of String(normalizedRows[r][field] ?? '').split(' ')) if (w) set.add(w);
+      }
+      baseRowTokens.set(r, set);
+    }
+    return set;
+  };
+
+  /**
+   * The statistics a `history_terms` column adds to the rows built without it, so a view ranks
+   * as an index built at that checkpoint would. Serving writes the column on a file's first row.
+   */
+  function historyOverlay(historyByPath) {
+    const postings = new Map();
+    const rowLens = new Map();
+    const textByRow = new Map();
+    const dfDelta = new Map();
+    const cfDelta = new Map();
+    const rowIdsDelta = new Map();
+    const tokensByPath = new Map();
+    const rowObjects = new Map();
+    let total = 0;
+    for (const [path, text] of historyByPath ?? []) {
+      const r = firstRowByPath.get(path);
+      if (r === undefined || !text) continue;
+      const counts = new Map();
+      for (const w of text.split(' ')) if (w) counts.set(w, (counts.get(w) ?? 0) + 1);
+      if (!counts.size) continue;
+      const base = rowTokensOf(r);
+      let len = 0;
+      for (const [term, tf] of counts) {
+        len += tf;
+        let list = postings.get(term);
+        if (!list) { list = []; postings.set(term, list); }
+        list.push({ r, tf });
+        cfDelta.set(term, (cfDelta.get(term) ?? 0) + tf);
+        if (!base.has(term)) {
+          dfDelta.set(term, (dfDelta.get(term) ?? 0) + 1);
+          let rows = rowIdsDelta.get(term);
+          if (!rows) { rows = []; rowIdsDelta.set(term, rows); }
+          rows.push(r);
+        }
+      }
+      rowLens.set(r, len);
+      textByRow.set(r, text);
+      tokensByPath.set(path, new Set(counts.keys()));
+      total += len;
+    }
+    return {
+      postings, rowLens, dfDelta, cfDelta, rowIdsDelta, tokensByPath,
+      avgdl: (total / numRows) || 1,
+      proximityCache: new Map(),
+      rowWithHistory(r) {
+        const text = textByRow.get(r);
+        if (text === undefined) return normalizedRows[r];
+        let row = rowObjects.get(r);
+        if (!row) { row = { ...normalizedRows[r], history_terms: text }; rowObjects.set(r, row); }
+        return row;
+      },
     };
   }
 
@@ -442,6 +532,7 @@ export function buildStaticTrainingContext({
     fullTransStats,
     scoreFieldSubset,
     resolveEntities,
+    historyOverlay,
     ALL_FIELD_INDICES,
   };
 }

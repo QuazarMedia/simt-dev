@@ -34,6 +34,7 @@ import {
   servedFamilyWeights,
   tuneFamilyWeights,
 } from './ranker-guard.mjs';
+import { readConceptInputs } from './concept-map.mjs';
 import {
   LEARNING_VERSION, REFIT_MIN_COMMITS, buildTrainingSet, readLearningState, shouldRefitModels, writeLearningState,
 } from './training.mjs';
@@ -695,6 +696,8 @@ export function fitAndPersistLearning(db, {
   hitsMap = null,
   minNewCommits = REFIT_MIN_COMMITS,
   force = false,
+  conceptInputs = null,
+  embedding = null,
 } = {}) {
   const lastMeta = readLearningState(db, 'training_meta');
   const gate = shouldRefitModels(lastMeta, commitRecords, {
@@ -730,6 +733,8 @@ export function fitAndPersistLearning(db, {
     minNewCommits,
     force: true,
     mode: 'both',
+    conceptInputs,
+    embedding,
   });
 
   const v4 = fitModeLearning(built.examplesV4, { mode: 'v4' });
@@ -865,10 +870,10 @@ export function applyGamRanker(candidates, {
 }
 
 /**
- * Load training inputs from `db` and run `fitAndPersistLearning` only when
- * `>= 25` new commits have landed (or `force` is set) and `commitRecords.length >= 8`.
+ * Load training inputs from `db` unless `< 25` new commits have landed (and `force` is unset) or
+ * `commitRecords.length < 8`: then `result` is the stored adoption, or null, and `inputs` is null.
  */
-export function syncLearningFromDb(db, {
+export function prepareLearningFromDb(db, {
   root = null,
   commitRecords = null,
   minNewCommits = REFIT_MIN_COMMITS,
@@ -883,7 +888,7 @@ export function syncLearningFromDb(db, {
       records = [];
     }
   }
-  if (!Array.isArray(records) || records.length < 8) return null;
+  if (!Array.isArray(records) || records.length < 8) return { result: null, inputs: null };
 
   const lastMeta = readLearningState(db, 'training_meta');
   const gate = shouldRefitModels(lastMeta, records, {
@@ -891,7 +896,7 @@ export function syncLearningFromDb(db, {
   });
   if (!gate.refit) {
     const prevAdopt = readLearningState(db, RANKER_V5_ADOPTION_KEY) ?? readLearningState(db, RANKER_ADOPTION_KEY);
-    return prevAdopt ? { reused: true, reason: gate.reason, ...prevAdopt } : null;
+    return { result: prevAdopt ? { reused: true, reason: gate.reason, ...prevAdopt } : null, inputs: null };
   }
 
   let ftsRows = [];
@@ -909,7 +914,7 @@ export function syncLearningFromDb(db, {
          order by f.kind, ref, f.rowid`,
       ).all();
     } catch {
-      return null;
+      return { result: null, inputs: null };
     }
   }
   const files = db.prepare(
@@ -940,18 +945,28 @@ export function syncLearningFromDb(db, {
     }
   } catch { /* hits optional */ }
 
-  return fitAndPersistLearning(db, {
-    root,
-    commitRecords: records,
-    ftsRows,
-    files,
-    symbols,
-    edges,
-    symbolEdges,
-    hitsMap,
-    minNewCommits,
-    force: true,
-  });
+  return {
+    result: null,
+    inputs: {
+      root,
+      commitRecords: records,
+      ftsRows,
+      files,
+      symbols,
+      edges,
+      symbolEdges,
+      hitsMap,
+      conceptInputs: readConceptInputs(db),
+      minNewCommits,
+      force: true,
+    },
+  };
+}
+
+/** Load the inputs and fit in one step; the encoder is not run, so the embedding channel stays untrained. */
+export function syncLearningFromDb(db, options = {}) {
+  const { result, inputs } = prepareLearningFromDb(db, options);
+  return inputs ? fitAndPersistLearning(db, inputs) : result;
 }
 
 export { fuseCalibratedChannels };

@@ -4,7 +4,9 @@ import {
   fieldQueryTokenRoles, fieldQueryTerms,
 } from './bm25f.mjs';
 import { computeTop1Margin } from './ccae.mjs';
-import { guardHistoricalHits } from './channels.mjs';
+import {
+  DENSE_BASE_WEIGHT, DENSE_FUSED_LIMIT, DENSE_LEXICAL_BACKOFF, denseConfidence, guardDenseTop1, guardHistoricalHits,
+} from './channels.mjs';
 import { buildCodeLsa, prepareCodeLsaBase, queryCodeLsa } from './code-lsa.mjs';
 import { buildCommitFtsRows, COMMIT_FTS_LIMIT, isUntangledCommit, scoreCommitMatches } from './commit-ir.mjs';
 import { buildCommitCsr, buildCommitGraphRows, runCommitWalk } from './commit-walk.mjs';
@@ -19,15 +21,18 @@ import {
 } from './map-v2.mjs';
 import { fusePhaseChannels } from './phase-fusion.mjs';
 import {
-  EXPANSION_WEIGHT, FEEDBACK_MARGIN, feedbackSources, interpolate, scoreTerms,
+  EXPANSION_WEIGHT, FEEDBACK_MARGIN, capConceptTerms, feedbackSources, interpolate, scoreTerms,
 } from './prf.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { computeQueryTermWeights } from './query-terms.mjs';
 import { rerankWithSdm } from './sdm.mjs';
+import { conceptTermsFor, createCausalConceptMaps } from './training-concepts.mjs';
 import {
   ALL_FIELD_INDICES, V3_FIELD_INDICES, buildStaticTrainingContext,
   computeCentrality, fastConceptualPartners,
 } from './training-context.mjs';
+import { createCausalHistoryTerms } from './training-history.mjs';
+import { rankByCosine } from './vectors.mjs';
 import {
   TRANSLATION_SELF_P,
   buildTranslationObservations,
@@ -47,6 +52,7 @@ const STAGE1_CAPS = Object.freeze({
   pagerank: 80,
   directional: 80,
   coupling: 80,
+  embedding: 80,
 });
 
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
@@ -208,7 +214,7 @@ function computeCausalHistoryMeta(commitRecords, commitHelper, minAge, query, al
  * strictly from `commitRecords.slice(commit.historyIndex + 1)`.
  */
 export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligible, futureAddedByHistoryIdx, {
-  mode = 'v5',
+  mode = 'v5', conceptInputs = null, embedding = null,
 } = {}) {
   const needV4 = mode === 'v4' || mode === 'both';
   const needV5 = mode === 'v5' || mode === 'both';
@@ -246,6 +252,8 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
   const precomputedCodeLsaBase = needV5
     ? prepareCodeLsaBase(staticCtx.normalizedRows.map((r) => ({ ...r, path: r.ref ?? r.path })))
     : null;
+  const historyTermsFor = createCausalHistoryTerms(staticCtx);
+  const conceptMapFor = conceptInputs ? createCausalConceptMaps({ ...conceptInputs, root: staticCtx.root }) : null;
   const checkpointCache = new Map();
   function getCausalCheckpoint(olderCount, isHeadCommit) {
     const total = commitRecords.length;
@@ -278,7 +286,17 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     const commitCsr = needV4
       ? buildCommitCsr(buildCommitGraphRows(slice, { root: staticCtx.root, eligible: baseEligible }))
       : null;
-    entry = { translationModel, transByProse, transScoredByProse, codeLsa, commitCsr };
+    // A checkpoint is the index built when `slice` was the whole history. `history_terms`, the
+    // concept map and the files that existed all follow it, not the head the rows were read at.
+    const overlay = staticCtx.historyOverlay(historyTermsFor(slice));
+    const view = {
+      termDf: { get: (term) => (staticCtx.termDf.get(term) ?? 0) + (overlay.dfDelta.get(term) ?? 0) },
+      scoreFieldSubset: (tokenRoles, indices, options) => staticCtx.scoreFieldSubset(tokenRoles, indices, { ...options, overlay }),
+      resolveEntities: (query, allowedSet) => staticCtx.resolveEntities(query, allowedSet, overlay),
+      historyTokens: overlay.tokensByPath,
+    };
+    const conceptByProse = conceptMapFor ? conceptMapFor(slice, futureAddedByHistoryIdx.get(startIdx - 1)) : null;
+    entry = { translationModel, transByProse, transScoredByProse, codeLsa, commitCsr, view, conceptByProse };
     checkpointCache.set(cutoffCount, entry);
     return entry;
   }
@@ -324,7 +342,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     const qTerms = tokenRoles.map(({ token }) => token);
     const qStats = {
       N: staticCtx.docCount,
-      df: qTerms.map((t) => staticCtx.termDf.get(t) ?? 0),
+      df: qTerms.map((t) => checkpoint.view.termDf.get(t)),
     };
     const queryWeightInfo = computeQueryTermWeights(query, {
       stats: qStats,
@@ -334,7 +352,8 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       translationRows: checkpoint.translationModel,
     });
     let termWeights = queryWeightInfo?.weights?.size ? queryWeightInfo.weights : null;
-    const entities = staticCtx.resolveEntities(query, allowedSet);
+    const view = checkpoint.view;
+    const entities = view.resolveEntities(query, allowedSet);
     const isTest = (p) => staticCtx.testPaths.has(p);
     const explicitTestAnchor = entities.candidates.some(({ tier, path }) => tier === 1 && isTest(path));
     const intent = inferRetrievalIntent(query, { includeTests: explicitTestAnchor });
@@ -342,7 +361,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     const allowPath = allowTests
       ? (p) => allowedSet.has(p)
       : (p) => allowedSet.has(p) && !isTest(p);
-    const unweightedHits = staticCtx.scoreFieldSubset(tokenRoles, staticCtx.ALL_FIELD_INDICES, {
+    const unweightedHits = view.scoreFieldSubset(tokenRoles, staticCtx.ALL_FIELD_INDICES, {
       allowedSet,
       limit: 200,
     });
@@ -361,7 +380,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
     // Serving hands the ranker no weights when reweighting is gated off, so coverage is unweighted.
     const coverageWeights = termWeights ? queryWeightInfo : { weights: new Map() };
     const rawBm25Hits = termWeights
-      ? staticCtx.scoreFieldSubset(tokenRoles, staticCtx.ALL_FIELD_INDICES, { allowedSet, termWeights, limit: 200 })
+      ? view.scoreFieldSubset(tokenRoles, staticCtx.ALL_FIELD_INDICES, { allowedSet, termWeights, limit: 200 })
       : unweightedHits;
     const pathsProxy = { has: allowPath, size: allowedSet.size };
     const isMeta = (p) => staticCtx.decisions.has(p) || isMetaDocPath(p);
@@ -441,7 +460,9 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       || fileGraph.resolver.slice(0, 5).some(({ path }) => topLexPaths.has(path))
     ));
     const bareSymbol = entities.anchors.size > 0 && fieldQueryTerms(query).length <= 1;
-    const expandPrimary = (prfWeight, fieldIndices) => {
+    // Serving chains the two expansions on the unfiltered ranking and drops disallowed paths once,
+    // after both, so a path only the first one added still sets the second one's normaliser.
+    const expandRaw = (prfWeight, fieldIndices) => {
       if (exactAnchor || !(prfWeight > 0) || feedbackInput.length < 2 || !(feedbackInput[0].score > 0) || bareSymbol) return null;
       const sources = feedbackSources(feedbackInput, allowedEdges, allowedSet.size);
       if (!sources.length) return null;
@@ -454,10 +475,37 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       }
       const expansion = scoreTerms(query, sources, { documents: allowedSet.size, files: filesMap, terms: termsMap }, 'bo1', prfWeight);
       if (!expansion.length) return null;
-      const expChannels = expansion.map(({ term }) => staticCtx.scoreFieldSubset(
+      const expChannels = expansion.map(({ term }) => view.scoreFieldSubset(
         fieldQueryTokenRoles(term), fieldIndices, { allowedSet, limit: 200 },
       ));
-      return interpolate(primary, expansion, expChannels).filter(({ path }) => allowPath(path));
+      return interpolate(primary, expansion, expChannels);
+    };
+    const expandConcepts = (ranking, cap) => {
+      if (!checkpoint.conceptByProse || exactAnchor || bareSymbol) return null;
+      const { terms } = conceptTermsFor(checkpoint.conceptByProse, query);
+      if (!terms.length) return null;
+      const channels = terms.map(({ term }) => view.scoreFieldSubset(
+        fieldQueryTokenRoles(term), ALL_FIELD_INDICES, { allowedSet, limit: 200 },
+      ));
+      return interpolate(ranking, capConceptTerms(terms, cap), channels);
+    };
+    const keepAllowed = (rows) => (rows ? rows.filter(({ path }) => allowPath(path)) : null);
+
+    const queryVector = embedding?.vectors.get(query) ?? null;
+    const embeddingHits = queryVector && embedding.rows.length
+      ? rankByCosine(embedding.rows, queryVector, { limit: STAGE1_CAPS.embedding, accept: allowPath })
+      : [];
+    const embeddingConfidence = denseConfidence(embeddingHits);
+    const denseWeight = embeddingConfidence * DENSE_BASE_WEIGHT
+      * (exactAnchor || leadMargin >= 0.30 ? DENSE_LEXICAL_BACKOFF : 1);
+    // The registry's embedding channel: weighed by the gap in its own cosines, and only its head fused.
+    const embeddingLists = embeddingHits.length && denseWeight > 0
+      ? [{ id: 'embedding', weight: denseWeight, maxPhi: 1.0, minPhi: 0, items: embeddingHits.slice(0, DENSE_FUSED_LIMIT) }]
+      : [];
+    const guardDense = (ranked, lists, fuse) => {
+      if (!embeddingLists.length) return ranked;
+      const withoutDense = lists.filter(({ id }) => id !== 'embedding');
+      return withoutDense.length ? guardDenseTop1(ranked, fuse(withoutDense).ranked, embeddingConfidence) : ranked;
     };
 
     const { hits: commitHits, seeds: commitSeeds } = scoreCommitIrCausal(
@@ -530,7 +578,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       minAge,
       query,
       allowedSet,
-      staticCtx,
+      { termDf: view.termDf, docCount: staticCtx.docCount },
       commitHits.slice(0, 3).map((h) => h.path),
     );
 
@@ -559,9 +607,14 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       const v5Margin = feedbackInput.length >= 2 && feedbackInput[0].score > 0
         ? (feedbackInput[0].score - feedbackInput[1].score) / feedbackInput[0].score
         : 1;
-      const v5Expanded = !directLexMatch && v5Margin < FEEDBACK_MARGIN
-        ? expandPrimary(EXPANSION_WEIGHT, V3_FIELD_INDICES)
+      const v5Prf = !directLexMatch && v5Margin < FEEDBACK_MARGIN
+        ? expandRaw(EXPANSION_WEIGHT, V3_FIELD_INDICES)
         : null;
+      // Without the selective schedule the concept map runs only on a query lexical search leaves open.
+      const v5Concepts = !hasScope && !directLexMatch && (!feedbackInput.length || lexicalNqc(feedbackInput) < 0.75)
+        ? expandConcepts(v5Prf ?? primary, 0.35)
+        : null;
+      const v5Expanded = keepAllowed(v5Concepts ?? v5Prf);
       const v5Lexical = v5Expanded ? buildEffectiveLexical(v5Expanded, walkIntent, cohesionDirsBase, tier1Paths) : effectiveLexical;
       const v5Structural = v5Expanded ? buildCouplingAndDirectional(v5Lexical) : sharedStructural;
       const codeLsaHits = queryCodeLsa(checkpoint.codeLsa, query, {
@@ -613,13 +666,14 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         ...(v5History.translationHits.length && transWeight > 0 ? [{ id: 'translation', weight: transWeight, maxPhi: 0.90, items: v5History.translationHits }] : []),
         ...(codeLsaHits.length ? [{ id: 'code_lsa', weight: codeLsaWeight, maxPhi: 1.25, items: codeLsaHits }] : []),
         ...(v5Structural.couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: v5Structural.couplingList }] : []),
+        ...embeddingLists,
       ];
       if (lists.every((c) => c.items.length === 0)) {
         const cent = computeCentrality(allowTests ? allowedSet : new Set([...allowedSet].filter(allowPath)), allowedEdges);
         if (cent.length) lists.push({ id: 'centrality', weight: 1, items: cent });
       }
       const phaseFused = fusePhaseChannels(lists);
-      const stage1Sorted = phaseFused.ranked
+      const stage1Sorted = guardDense(phaseFused.ranked, lists, fusePhaseChannels)
         .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
         .sort(tierFirst((row) => tierMap.get(row.path) === 1));
       v5Result = {
@@ -631,6 +685,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         lists,
         stage1Sorted,
         phaseContribs: phaseFused.phaseContribs ?? new Map(),
+        historyTokens: view.historyTokens,
         tierMap,
         tier1Paths,
         entities,
@@ -646,7 +701,11 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         hasScope,
         directLexMatch,
       });
-      const v4Expanded = expandPrimary(expansionSchedule.prfWeight, ALL_FIELD_INDICES);
+      const v4Prf = expandRaw(expansionSchedule.prfWeight, ALL_FIELD_INDICES);
+      const v4Concepts = expansionSchedule.conceptWeight > 0
+        ? expandConcepts(v4Prf ?? primary, expansionSchedule.conceptWeight)
+        : null;
+      const v4Expanded = keepAllowed(v4Concepts ?? v4Prf);
       const v4EffectiveLexical = v4Expanded
         ? buildEffectiveLexical(v4Expanded, walkIntent, cohesionDirsBase, tier1Paths)
         : effectiveLexical;
@@ -672,6 +731,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         ...(v4CommitWalkHits.length ? [{ id: 'commit_walk', weight: v4CommitWalkWeight, maxPhi: 1.25, items: v4CommitWalkHits }] : []),
         ...(v4History.translationHits.length && v4TransWeight > 0 ? [{ id: 'translation', weight: v4TransWeight, maxPhi: 0.90, items: v4History.translationHits }] : []),
         ...(v4Structural.couplingList.length ? [{ id: 'coupling', weight: 0.15, maxPhi: 1.0, items: v4Structural.couplingList }] : []),
+        ...embeddingLists,
       ];
       if (v4Lists.every((c) => c.items.length === 0)) {
         const cent = computeCentrality(allowTests ? allowedSet : new Set([...allowedSet].filter(allowPath)), allowedEdges);
@@ -679,7 +739,11 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
       }
       const v4PoolsHistory = poolsHistoryFamilies(exactAnchor, leadMargin);
       const v4QppFused = fuseQppChannels(v4Lists, v4PoolsHistory ? { families: CHANNEL_FAMILIES } : {});
-      const v4Stage1Sorted = v4QppFused.ranked
+      const v4Stage1Sorted = guardDense(
+        v4QppFused.ranked,
+        v4Lists,
+        (fused) => fuseQppChannels(fused, v4PoolsHistory ? { families: CHANNEL_FAMILIES } : {}),
+      )
         .map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
         .sort(tierFirst((row) => tierMap.get(row.path) === 1));
       v4Result = {
@@ -692,6 +756,7 @@ export function createCausalServeEvaluator(staticCtx, commitRecords, baseEligibl
         poolsHistory: v4PoolsHistory,
         stage1Sorted: v4Stage1Sorted,
         phaseContribs: new Map(),
+        historyTokens: view.historyTokens,
         tierMap,
         tier1Paths,
         entities,

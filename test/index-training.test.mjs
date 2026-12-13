@@ -7,6 +7,7 @@ import { test } from 'node:test';
 
 import { buildCodeLsa, encodeCodeLsaBuffer, writeCodeLsa } from '../src/index/code-lsa.mjs';
 import { buildCommitFtsRows, writeCommitFts } from '../src/index/commit-ir.mjs';
+import { readConceptInputs } from '../src/index/concept-map.mjs';
 import { buildHyperGraph, encodeHyperCsrBuffer, writeHyperCsr } from '../src/index/hyper-csr.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
@@ -24,6 +25,7 @@ import {
 } from '../src/index/training.mjs';
 import { writeTranslationModel } from '../src/index/translation.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
+import { writeHistoryDerivedTables } from './training-serving-fixture.mjs';
 
 test('assignRollingOriginFolds is a pure function of commit order with 70/30 oldest-train split', () => {
   const commits = Array.from({ length: 10 }, (_, i) => ({ sha: `sha-${i}` }));
@@ -198,6 +200,7 @@ test('train/serve parity: newest holdout commit agrees with live rankMapV2 withi
   let symbols;
   let edges;
   let symbolEdges;
+  let conceptInputs;
   try {
     ftsRows = db.prepare(
       `select f.kind, substr(n.key, 6) as ref, f.path_tokens, f.symbol_names, f.qual_names,
@@ -210,6 +213,8 @@ test('train/serve parity: newest holdout commit agrees with live rankMapV2 withi
     edges = db.prepare("select substr(ns.key, 6) as src, e.dst_key as dst, e.kind, e.weight from edges e join nodes ns on ns.id = e.src_id where coalesce(e.props, '') = '' order by src, dst, e.kind").all();
     symbolEdges = db.prepare("select src.key as src, e.kind, e.dst_key as dst, s.path from edges e join nodes src on src.id = e.src_id join sources s on s.id = e.owner_source_id where e.props is not null and e.props != '' order by src, dst, e.kind").all();
 
+    await writeHistoryDerivedTables(db, root, parentCommits);
+    conceptInputs = readConceptInputs(db);
     writeCommitFts(db, buildCommitFtsRows(parentCommits, { root }));
     writeTranslationModel(db, parentCommits, { root });
     const lsa = buildCodeLsa({ files: ftsRows.map((r) => ({ ...r, path: r.ref })), commitRecords: parentCommits, root });
@@ -220,7 +225,7 @@ test('train/serve parity: newest holdout commit agrees with live rankMapV2 withi
     db.close();
   }
 
-  const built = buildTrainingSet({ commitRecords: allCommits, ftsRows, files, symbols, edges, symbolEdges, root, force: true });
+  const built = buildTrainingSet({ commitRecords: allCommits, ftsRows, files, symbols, edges, symbolEdges, root, force: true, conceptInputs });
   const headEx = built.examples.find((e) => e.sha === 'head-0' && e.view === 'subject');
   assert.ok(headEx);
 

@@ -116,16 +116,24 @@ async function indexIdentity(root) {
  * contiguous Float32Array that is validated and measured in the same pass. `fresh` skips the
  * cache for a writer deciding what to re-embed.
  */
+const STORED_EMBEDDINGS_SQL = `select substr(n.key, 6) as path, s.revision as blob, v.model, v.dims, v.vec, v.encoder, v.encoder_key as encoderKey
+      from vectors v join nodes n on n.id = v.node_id and n.kind = 'file'
+      join sources s on s.id = n.source_id and s.kind = 'blob'`;
+
+/** The stored vectors of an index still being written, which no other connection can see yet. */
+export function readEmbeddingsFromDb(db) {
+  try {
+    return decodeStoredRows(db.prepare(STORED_EMBEDDINGS_SQL).all());
+  } catch {
+    return [];
+  }
+}
+
 export async function readEmbeddings(root, { fresh = false } = {}) {
   const identity = fresh ? null : await indexIdentity(root);
   const hit = identity && readCache.get(root);
   if (hit?.identity === identity) return hit.rows;
-  const { rows, error } = await readSqliteRows(
-    root,
-    `select substr(n.key, 6) as path, s.revision as blob, v.model, v.dims, v.vec, v.encoder, v.encoder_key as encoderKey
-      from vectors v join nodes n on n.id = v.node_id and n.kind = 'file'
-      join sources s on s.id = n.source_id and s.kind = 'blob'`,
-  );
+  const { rows, error } = await readSqliteRows(root, STORED_EMBEDDINGS_SQL);
   if (error && /no such column: v\.encoder/.test(error.message)) return [];
   if (error) return withReadError([], error);
   const decoded = decodeStoredRows(rows);

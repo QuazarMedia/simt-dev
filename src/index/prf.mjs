@@ -249,6 +249,13 @@ export async function searchWithFeedback(root, task, {
   return { ranking: interpolate(original, expansion, results), expansion, reason: null, error: null };
 }
 
+export function capConceptTerms(terms, cap) {
+  const totalWeight = terms.reduce((sum, { weight }) => sum + weight, 0);
+  return totalWeight > cap
+    ? terms.map((row) => ({ ...row, weight: round((row.weight * cap) / totalWeight) }))
+    : terms;
+}
+
 export async function searchWithConceptMap(root, task, {
   ranking = [], fts, conceptRows = null, expansionWeight = null, fields = V3_BM25F_FIELDS,
   scorer = 'fts', expectedBuild = null, expectedTree = null,
@@ -268,12 +275,8 @@ export async function searchWithConceptMap(root, task, {
     results = terms.map(({ term }) => scoreFtsBm25F(fts, term, { fields }));
   }
   if (!results || error) return { ranking, conceptExpansions: [], reason: 'index-unavailable', error };
-  const totalWeight = terms.reduce((sum, { weight }) => sum + weight, 0);
-  const cappedTerms = totalWeight > cap
-    ? terms.map((row) => ({ ...row, weight: round((row.weight * cap) / totalWeight) }))
-    : terms;
   return {
-    ranking: interpolate(ranking, cappedTerms, results),
+    ranking: interpolate(ranking, capConceptTerms(terms, cap), results),
     conceptExpansions: expansions,
     reason: null,
     error: null,

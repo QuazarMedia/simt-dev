@@ -62,6 +62,11 @@ export function extractMarkdownLinks(filePath, text) {
   return links;
 }
 
+export function commitSubjectTokens(record) {
+  return fieldQueryTerms(record?.subject ?? '')
+    .filter((t) => t.length >= 2 && !STOPWORDS.has(t) && !COMMIT_NOISE.has(t) && !/^\d+$/.test(t));
+}
+
 /**
  * Doc2Query-- style usefulness filter over untangled commit subjects:
  * keeps subject tokens from the last 20 untangled commits per file only when
@@ -75,6 +80,7 @@ export function computeHistoryTerms(commitRecords, {
   docCount = 0,
   baseScoresForCommit = null,
   ownIdentTokensByPath = null,
+  tokensOf = commitSubjectTokens,
 } = {}) {
   const untangled = [];
   const commitTokenFileCounts = new Map();
@@ -88,8 +94,7 @@ export function computeHistoryTerms(commitRecords, {
     if (!isUntangledCommit(unique, root)) continue;
     const live = eligible ? unique.filter((p) => eligible.has(p)) : unique;
     if (!live.length) continue;
-    const tokens = fieldQueryTerms(record?.subject ?? '')
-      .filter((t) => t.length >= 2 && !STOPWORDS.has(t) && !COMMIT_NOISE.has(t) && !/^\d+$/.test(t));
+    const tokens = tokensOf(record);
     if (!tokens.length) continue;
     untangled.push({ paths: live, tokens, subject: record?.subject ?? '' });
     for (const tok of new Set(tokens)) {

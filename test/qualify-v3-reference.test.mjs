@@ -124,17 +124,19 @@ test('a reference without a v3 arm is refused when it is read, before any panel 
   await assert.rejects(readV3Reference(join(reference.dir, 'missing.json.gz')), /ENOENT/);
 });
 
-// Replacing the reference changes what v3 is, so it needs a record that supersedes dev:ADR-305's
-// ruling 2; this pin is what makes a silent replacement fail.
-test('the pinned internal v3 reference is the one dev:ADR-305 names', async () => {
+// Replacing the reference changes what v3 is, so it needs a record that supersedes dev:ADR-316's
+// ruling 1; this pin is what makes a silent replacement fail.
+test('the pinned internal v3 reference is the one dev:ADR-316 names', async () => {
   const path = join(import.meta.dirname, '..', 'docs', 'research', 'evidence', 'v3-reference-internal.json.gz');
   const digest = createHash('sha256').update(await readFile(path)).digest('hex');
-  assert.equal(digest, 'f4456838cfc24542c26739abb28caf2f3d6d7ceb83016e0a835ac6c8d66c6a16');
+  assert.equal(digest, 'a1b8e63af7d7d501c9cf3c7e581c687c500d1688f2b1c099d3ead305800fbf2c');
   const record = await readFile(join(import.meta.dirname, '..', 'docs', 'dev-decisions',
-    'ADR-305-v3-retrieval-keeps-the-research-chore-and-writing-task-kinds.md'), 'utf8');
+    'ADR-316-the-v3-reference-is-measured-over-package-decisions-frozen-at-its-commit.md'), 'utf8');
   assert.ok(record.includes(digest));
   const { receipt } = await readV3Reference(path);
   assert.deepEqual(Object.keys(receipt.arms), ['full-v3']);
+  assert.ok(record.includes(receipt.packageDecisions.commit));
+  assert.ok(record.includes(receipt.packageDecisions.digest));
   assert.equal(Object.keys(receipt.tasks).length, 876);
   const self = compareV3Reference(receipt, receipt);
   assert.deepEqual([self.tasksCompared, self.tasksMoved], [780, 0]);

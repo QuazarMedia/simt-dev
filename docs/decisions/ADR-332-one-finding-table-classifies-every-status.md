@@ -39,11 +39,11 @@ invented for them.
 ## Rulings
 
 1. **A status `check` can emit, and an id `doctor` can report, is one row of the finding table.**
-   The rows are data modules under `src/kernel/finding-rows/`, grouped by who emits them
-   (checkers and graph limits, the projection phase, the installation, the decision sources,
-   `doctor` alone). `src/kernel/finding-rows.mjs` merges them and refuses a status that has two
-   rows; `src/kernel/finding-registry.mjs` is the one module consumers ask. The table is code in
-   a data shape, not a JSON file, because a row carries a remedy function.
+   The rows are data modules in a directory of their own beside the registry, grouped by who
+   emits them (checkers and graph limits, the projection phase, the installation, the decision
+   sources, `doctor` alone). One module merges them and refuses a status that has two rows; the
+   registry module is the one consumers ask. The table is code in a data shape, not a JSON file,
+   because a row carries a remedy function.
 2. **A row has up to five columns.** `weight` (`blocking`, `advisory` or `pass`), `severity`
    (`error` or `warning`, for an id only `doctor` reports), `slot` (`rules` or `gates`, the part
    of the `status --line` record the status feeds), `remedy(params)` and `explain` (`what`,

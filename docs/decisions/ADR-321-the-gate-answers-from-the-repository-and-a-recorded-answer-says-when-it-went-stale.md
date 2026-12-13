@@ -1,5 +1,5 @@
 ---
-simt-affects: ["src/projection/markers.mjs", "src/projection/project.mjs", "src/projection/rules.mjs", "src/gates/index.mjs", "src/ci/workflow.mjs", "src/commands/sync.mjs", "src/explain.mjs", "src/status.mjs", "src/status-snapshot.mjs", "src/commands/status.mjs", "src/prbody.mjs", "src/agenthooks/prompt.mjs", "src/mcp/tools-facts.mjs", "src/mcp/schemas.mjs", "test/markers.test.mjs", "test/project.test.mjs", "test/init.test.mjs", "test/genericity.test.mjs", "test/ci.test.mjs", "test/status.test.mjs", "test/prbody.test.mjs", "test/mcp.test.mjs", "test/agenthooks-delivery.test.mjs"]
+simt-affects: ["src/projection/markers.mjs", "src/projection/project.mjs", "src/projection/rules.mjs", "src/gates/index.mjs", "src/ci/workflow.mjs", "src/commands/sync.mjs", "src/explain.mjs", "src/status.mjs", "src/status-snapshot.mjs", "src/commands/status.mjs", "src/prbody.mjs", "src/agenthooks/prompt.mjs", "src/mcp/tools-facts.mjs", "src/mcp/schemas.mjs", "test/markers.test.mjs", "test/project.test.mjs", "test/gate-remedy.test.mjs", "test/genericity.test.mjs", "test/workflow-resolvable.test.mjs", "test/status.test.mjs", "test/prbody.test.mjs", "test/mcp.test.mjs", "test/agenthooks-delivery.test.mjs"]
 simt-supersedes: []
 ---
 

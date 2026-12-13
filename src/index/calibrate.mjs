@@ -418,7 +418,7 @@ export function scoreExampleCandidates(ex, pav = null) {
 
 /**
  * Fit PAV channel curves + 5-fold chronological OOF ZAEC/Platt-Margin top-1 calibrator
- * with recency weighting (`w_i = 2^(-age_i / 120)`), post-OOF recent-block recalibration,
+ * with recency weighting (`w_i = 2^(-age_i / 160)`), post-OOF recent-block recalibration,
  * and CORD prediction preservation (`TPCR === 0`).
  */
 export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS, rolling = null, causal = null } = {}) {

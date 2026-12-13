@@ -15,6 +15,7 @@ import { rollingOriginSplits } from './adoption-guard.mjs';
 import { causalPooledViews } from './causal-pool.mjs';
 import { evaluateCalibrationAdoption } from './calibration-adoption.mjs';
 import { assessConfidence } from './confidence-evidence.mjs';
+import { servedModels, servedRefitPlan } from './served-refit.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
 import {
   commitViewWeights, groupCommitViews, reachabilitySummary, reachableCandidates,
@@ -663,7 +664,17 @@ export function fitModeLearning(examples, { mode = 'v4' } = {}) {
     conformalCalibrationCommits: conformal.sampleCount,
     conformalPooledCommits: stats.commits,
   };
-  return { calibration, calAdoption, ranker, conformal, summary, familyTune };
+  const causal = { calibration, ranker };
+  const plan = servedRefitPlan({
+    rankerAdopted: adoption.adopted,
+    calibrationAdopted: calAdoption.adopted,
+    confidenceServed: summary.conformalActive,
+  });
+  const served = servedModels(examples, causal, plan, {
+    fitCalibration: (joined) => fitChannelCalibration(joined),
+    fitRanker: (joined) => fitMonotoneGam(joined),
+  });
+  return { ...served, calAdoption, conformal, summary, familyTune, causal };
 }
 
 /**

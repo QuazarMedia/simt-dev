@@ -392,3 +392,24 @@ test('a claim records the harness that took it, and the list shows it (Q20)', as
   assert.equal((await readClaims(root)).leases[0].harness, 'claude');
   assert.match(cli(['lease', '--root', root]).stdout, /alpha\/claude/);
 });
+// Review 0007 CL14: a remedy that moves a lease file aside has to name the file that failed.
+// The current and the legacy file are both read, and `path` is always the current one, so a
+// damaged legacy file used to send the reader to repair a file that read fine.
+test('a lease read that fails names the file that failed, current or legacy', async () => {
+  const { readLeases } = await import('../src/lease.mjs');
+
+  const current = await repo({ [LEASE_FILE]: '{ nope' });
+  const currentRead = await readLeases(current);
+  assert.equal(currentRead.file, LEASE_FILE);
+  assert.match(currentRead.error, new RegExp(`^${LEASE_FILE.replace(/\./g, '\\.')} is not valid JSON`));
+
+  const legacy = await repo({ '.simt/leases.json': '[]' });
+  const legacyRead = await readLeases(legacy);
+  assert.equal(legacyRead.file, '.simt/leases.json');
+  assert.equal(legacyRead.path.endsWith(LEASE_FILE), true, 'path stays the current file');
+  assert.match(legacyRead.error, /^\.simt\/leases\.json is not a lease document/);
+
+  const clean = await readLeases(await repo());
+  assert.equal(clean.error, null);
+  assert.equal('file' in clean, false);
+});

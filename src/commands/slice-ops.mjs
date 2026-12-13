@@ -98,6 +98,20 @@ async function briefTelemetry(main, slug, now) {
   }
 }
 
+/**
+ * What to run for a lease file that cannot be read.
+ *
+ * Moved aside rather than removed: the claims in it are other sessions' state, and a reader
+ * who finds the damage was a stray character can put the file back. Nothing else needs
+ * repairing, because `lease` and `slice start` write a fresh file on the next claim.
+ */
+export const leaseFileRemedy = (file) => `run: mv ${file} ${file}.bad`;
+
+/**
+ * Every active slice with its worktree, leases and anomalies. A lease file that cannot be
+ * read comes back as `leaseError`, because reading it as empty makes the leases it holds
+ * disappear from the report, and a slice that is leased then reads as unleased.
+ */
 export async function collectSliceStatus(root, id = null, { doc = null } = {}) {
   const main = await mainCheckout(root);
   const sliceConfig = await loadSliceConfig(main);
@@ -199,13 +213,18 @@ export async function collectSliceStatus(root, id = null, { doc = null } = {}) {
   if (filterSlug && items.length === 0) {
     return { error: `no active slice, worktree, lease or brief for ${id}`, code: EXIT.USAGE, remedy: `run: ${CLI} slice status` };
   }
-  return { root, slices: items, anomalies };
+  return {
+    root,
+    slices: items,
+    anomalies,
+    ...(leaseRead.error ? { leaseError: { file: leaseRead.file, detail: leaseRead.error } } : {}),
+  };
 }
 
 export async function statusSlices(root, id, flags) {
   const result = await collectSliceStatus(root, id, { doc: flags.doc ?? null });
   if (result.error) return fail(result.error, result.code, result.remedy);
-  const { slices: items, anomalies } = result;
+  const { slices: items, anomalies, leaseError } = result;
 
   if (isJson(flags)) {
     emitJson({
@@ -214,15 +233,18 @@ export async function statusSlices(root, id, flags) {
       root,
       slices: items,
       anomalies,
+      ...(leaseError ? { leaseError, remedy: leaseFileRemedy(leaseError.file) } : {}),
     });
     return EXIT.OK;
   }
 
+  const lines = [`repo     ${root}`];
+  if (leaseError) lines.push(`leases   ${leaseError.detail}; ${leaseFileRemedy(leaseError.file)}`);
   if (items.length === 0) {
-    emit(`repo     ${root}\nslices   (none active)`);
+    lines.push(leaseError ? 'slices   (none found; the claims in the lease file above could not be read)' : 'slices   (none active)');
+    emit(lines.join('\n'));
     return EXIT.OK;
   }
-  const lines = [`repo     ${root}`];
   for (const item of items) {
     const wtPart = item.worktree
       ? `${item.worktree.branch} (+${item.worktree.ahead}/-${item.worktree.behind}, dirty ${item.worktree.dirtyCount}, untracked ${item.worktree.untrackedCount})`

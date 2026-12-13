@@ -1,12 +1,15 @@
-// `simt doctor [--fix] [--yes] [--json]`
+// `simt doctor [--fix] [--yes] [--diff] [--json]`
 //
-// Step 3 of the implementation sequence: classify a repo from marker files alone.
-// Deliberately shipped early — it needs no registry, no rules and no projection,
-// and it makes the tool useful before any content exists.
+// Classifies a repository from marker files, then reports what is wrong with how it is set
+// up. A finding comes from what `check` reads - the manifest, the installation findings in
+// `kernel/installation-findings.mjs`, the generated region, the knowledge inputs and the lock
+// - or from what only this command looks at: the hooks git routes, the journal's ignore entry,
+// the shared copy, the workspace file, decision authority, and the slice and lease state. A
+// finding is an `error` exactly when `check` fails on the same condition, and the exit code is
+// the configuration code when any error is left unrepaired (ADR-330).
 //
-// adds the findings table and `--fix`. Every finding carries its
-// remedy and whether that remedy is flagged safe, and `--fix` applies only the
-// safe ones while listing the rest with the reason each needs a human:
+// Every finding carries its remedy and whether that remedy is flagged safe, and `--fix`
+// applies only the safe ones while listing the rest with the reason each needs a human:
 //
 //   - safe means local, idempotent and journaled (the journal is the undo).
 //     `sync`'s manifest repair, a hooks install over routing this tool already
@@ -42,7 +45,7 @@ import { commandRoot } from '../repo-root.mjs';
 import { git } from '../sys/git.mjs';
 import { activeLeases, readLeases, withLeaseLock, writeLeases } from '../lease.mjs';
 import { loadFormat } from '../plan/template.mjs';
-import { collectSliceStatus } from './slice-ops.mjs';
+import { collectSliceStatus, leaseFileRemedy } from './slice-ops.mjs';
 import { briefPlace, mainCheckout, recordPath, removeIfPresent } from './slice-shared.mjs';
 import { decisionDiagnosis } from './doctor-decisions.mjs';
 
@@ -302,8 +305,35 @@ async function sliceDiagnosis(root, checkPlanConfig) {
     }
   }
 
-  const sliceStatus = await collectSliceStatus(root).catch(() => null);
-  if (!sliceStatus || sliceStatus.error) return findings;
+  // A failure here used to read as "no slices", which is also what a repository that never
+  // used slices says, so a status that could not be read looked like a clean one.
+  let sliceStatus;
+  try {
+    sliceStatus = await collectSliceStatus(root);
+  } catch (error) {
+    sliceStatus = { error: error instanceof Error ? error.message : String(error) };
+  }
+  if (sliceStatus.error) {
+    findings.push({
+      id: 'slice-status-unreadable',
+      severity: 'warning',
+      detail: `the slice status could not be collected: ${sliceStatus.error}`,
+      remedy: `run: ${CLI} slice status`,
+      why: 'no slice, worktree or lease anomaly can be reported until the status reads; the command prints the failure itself',
+      safe: false,
+    });
+    return findings;
+  }
+  if (sliceStatus.leaseError) {
+    findings.push({
+      id: 'slice-lease-unreadable',
+      severity: 'warning',
+      detail: sliceStatus.leaseError.detail,
+      remedy: leaseFileRemedy(sliceStatus.leaseError.file),
+      why: 'the claims in the file are other sessions\u2019 state; doctor does not discard them',
+      safe: false,
+    });
+  }
 
   let expiredLeases = 0;
   for (const item of sliceStatus.slices) {

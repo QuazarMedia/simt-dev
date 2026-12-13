@@ -846,6 +846,18 @@ export const EXPLAIN_CODES = {
     fix: `Run: ${CLI} slice gc --yes (or ${CLI} doctor --fix --yes).`,
     example: 'A session that ended without releasing its slice: SLICE-LEASE-EXPIRED counts the expired leases.',
   },
+  'slice-lease-unreadable': {
+    what: 'The lease store, .simt/local/leases.json (or the legacy .simt/leases.json), is not valid JSON, cannot be opened, or holds no leases array. Every command that reads claims reads none from it, so `slice status` and the hooks cannot tell which slices are leased.',
+    why: 'The file is local coordination state: the claims in it belong to other sessions, so doctor reports it and never deletes or rewrites it, and `--fix` leaves it. Moving it aside discards nothing a reader can still use, because a file that cannot be read already enforces nothing.',
+    fix: `Run: mv .simt/local/leases.json .simt/local/leases.json.bad from the repository's main checkout (the detail names the file that failed). The next claim from ${CLI} lease or ${CLI} slice start writes a fresh file.`,
+    example: 'A hand edit that left a trailing comma in leases.json: SLICE-LEASE-UNREADABLE carries the parser message and its position.',
+  },
+  'slice-status-unreadable': {
+    what: 'The slice status, the collection of worktrees, prompt records, briefs and leases that `slice status` prints, failed with an error. doctor reports the failure instead of a list of slices it could not read.',
+    why: 'An empty report is also what a repository that never used slices says, so a failure read as "no slices" looks like a clean installation. This is a warning: nothing `check` gates on is affected.',
+    fix: `Run: ${CLI} slice status, which prints the same failure. A path under .simt/local/worktrees that is a file rather than a directory, or a worktree git cannot run in, is the usual cause.`,
+    example: 'A stray file named after a slice at .simt/local/worktrees/<slice>: the status stops with spawn ENOTDIR.',
+  },
   'decision-index-stale': {
     what: 'The generated repository decision index, the file configured under decisions in the manifest, no longer matches the records it lists.',
     why: 'ADR-317 and ADR-318: the index is generated, and the writers that change records and sync regenerate it through one function; doctor --fix applies through the same function, so the three cannot disagree about what is stale.',

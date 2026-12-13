@@ -10,7 +10,7 @@
 // `apply` closures only `--fix` can use.
 
 import assert from 'node:assert/strict';
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -237,4 +237,65 @@ test('a repository that was never adopted is described, not failed, and reports 
   assert.ok(diagnosis.findings.some((f) => f.id === 'manifest-absent' && f.severity === 'warning'));
   assert.equal(diagnosis.findings.some((f) => f.id === 'unmanaged'), false);
   assert.equal(diagnosis.code, EXIT.OK);
+});
+
+// Review 0007 CL14. A lease file that is not JSON read as "no leases" in `collectSliceStatus`, and a
+// status that threw was swallowed as "no slices". Neither reached the report.
+
+test('a lease file that is not JSON is a finding that names it, and its remedy repairs it', async () => {
+  const root = await adopted();
+  await mkdir(join(root, '.simt', 'local'), { recursive: true });
+  await writeFile(join(root, '.simt', 'local', 'leases.json'), '{ not json');
+
+  const diagnosis = await diagnose(root, {});
+  const found = diagnosis.findings.find((f) => f.id === 'slice-lease-unreadable');
+  assert.ok(found, JSON.stringify(diagnosis.findings.map((f) => f.id)));
+  assert.equal(found.severity, 'warning');
+  assert.equal(found.safe, false);
+  assert.match(found.detail, /^\.simt\/local\/leases\.json is not valid JSON/);
+  assert.equal(found.remedy, 'run: mv .simt/local/leases.json .simt/local/leases.json.bad');
+  assert.equal(diagnosis.code, EXIT.OK, 'a coordination file is reported, and check does not gate on it');
+  assert.ok('slice-lease-unreadable' in EXPLAIN_CODES);
+
+  // The remedy is the command, run as printed from the repository, and it clears the finding.
+  const [, command, from, to] = found.remedy.match(/^run: (mv) (\S+) (\S+)$/);
+  assert.equal(command, 'mv');
+  await rename(join(root, from), join(root, to));
+  const after = await diagnose(root, {});
+  assert.equal(after.findings.some((f) => f.id === 'slice-lease-unreadable'), false);
+});
+
+test('a damaged legacy lease file is named as itself, not as the current one', async () => {
+  const root = await adopted();
+  await writeFile(join(root, '.simt', 'leases.json'), '{ not json');
+
+  const found = (await diagnose(root, {})).findings.find((f) => f.id === 'slice-lease-unreadable');
+  assert.ok(found);
+  assert.equal(found.remedy, 'run: mv .simt/leases.json .simt/leases.json.bad');
+});
+
+test('a repository with no lease file reports no lease finding', async () => {
+  const root = await adopted();
+  const ids = (await diagnose(root, {})).findings.map((f) => f.id);
+  assert.equal(ids.includes('slice-lease-unreadable'), false);
+  assert.equal(ids.includes('slice-status-unreadable'), false);
+});
+
+test('a slice status that cannot be collected is a warning, not an empty report', async () => {
+  const root = await adopted();
+  // A slice named by a brief whose worktree path is a regular file: git cannot run in it, and
+  // the status stops with ENOTDIR where it used to be dropped.
+  await mkdir(join(root, '.simt', 'local', 'worktrees'), { recursive: true });
+  await mkdir(join(root, '.simt', 'local', 'briefs'), { recursive: true });
+  await writeFile(join(root, '.simt', 'local', 'worktrees', 'x'), 'not a directory');
+  await writeFile(join(root, '.simt', 'local', 'briefs', 'x.md'), '# brief\n');
+
+  const diagnosis = await diagnose(root, {});
+  const found = diagnosis.findings.find((f) => f.id === 'slice-status-unreadable');
+  assert.ok(found, JSON.stringify(diagnosis.findings.map((f) => f.id)));
+  assert.equal(found.severity, 'warning');
+  assert.match(found.detail, /ENOTDIR/);
+  assert.equal(found.remedy, 'run: simt slice status');
+  assert.equal(diagnosis.code, EXIT.OK);
+  assert.ok('slice-status-unreadable' in EXPLAIN_CODES);
 });

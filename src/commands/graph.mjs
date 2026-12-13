@@ -79,7 +79,11 @@ export async function lintCommand(positional, flags) {
     // The default remedy for this exit code is `run: simt graph lint`, which from
     // inside `graph lint` is circular: the reader just ran it and got this. Name the
     // argument the command takes, because an explicit path is the way out (ADR-061).
-    return fail(errors[0] ?? `${path}: unreadable`, EXIT.REGISTRY, `run: ${CLI} graph lint <path-to-registry>`);
+    return fail(
+      errors.length > 0 ? errors.join('\n') : `${path}: unreadable`,
+      EXIT.REGISTRY,
+      `run: ${CLI} graph lint <path-to-registry>`,
+    );
   }
 
   const lines = [

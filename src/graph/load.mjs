@@ -24,6 +24,7 @@ import { matchesGlob, syntheticPathFor } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
 import { PACKAGE_ROOT, resolveWorkspace, WORKSPACE_REMEDY } from '../workspace.mjs';
 import { implicitRoot } from '../repo-root.mjs';
+import { registryShapeErrors, versionError } from './shape.mjs';
 
 /**
  * The registry is workspace data (ADR-061): it describes which skill bodies a particular
@@ -284,6 +285,21 @@ export async function loadRegistry(path = null, flags = {}) {
     };
   }
 
+  // Before anything reads a field: a registry that is not shaped like one has no skills
+  // to count, so the loader returns none, and the caller's report has nothing to dereference.
+  const shape = registryShapeErrors(registry);
+  if (shape.length > 0) {
+    return {
+      ok: false,
+      registry: null,
+      path: where,
+      errors: shape.map((message) => `${where}: ${message}`),
+      warnings: [],
+      verified: false,
+      workspace: { root: null, source: 'none', detail: 'not resolved' },
+    };
+  }
+
   const errors = [];
   const warnings = [];
   const root = flags?.root ? resolve(process.cwd(), String(flags.root)) : implicitRoot();
@@ -393,10 +409,9 @@ export function lintRegistry(registry, vocabulary = KNOWN_TAGS) {
   const err = (message) => errors.push(message);
   const warn = (message) => warnings.push(message);
 
-  // A future shape with these same arrays would otherwise pass every check below by
-  // coincidence. Version 1 is the only shape this lint knows how to read (A30).
-  if (registry?.version !== 1) {
-    err(`version: ${registry?.version ?? '<missing>'} is not the supported version 1`);
+  const unsupported = versionError(registry);
+  if (unsupported !== null) {
+    err(unsupported);
     return { sync: errors, warnings, index: new Map() };
   }
 

@@ -26,9 +26,6 @@ import { changedNeighborhood, readCheckSources, trackedFiles } from './check-sou
 
 export const CHECK_MARKER = 'simt-check';
 
-/** Checkers this tool can run. `import-direction` is recognised and waits on a named direction. */
-const RUNNABLE = new Set(['max-file-lines', 'forbid-regex', 'forbidden-path-edit', 'required-file']);
-
 // The argument runs to the first `-->` and may hold any other character: a pattern like
 // `Array<any>` is the reason for the marker. `.` stops at a newline, so one marker is one line.
 const MARKER = /<!--\s*simt-check:\s*(.*?)\s*-->/g;
@@ -39,10 +36,131 @@ const ITEM_START = /^(\s*)(?:[-*]|\d+\.)\s+/;
 const PATTERN = /[*?]|\{[^}]*,[^}]*\}/u;
 
 /**
+ * Every checker is one row, and everything this module says or does with a checker name
+ * derives from it: the marker parser, the projected sentence, the runner, and which of the
+ * statuses it emits block. A new checker is a row and a test.
+ *
+ *   arg         what follows the name in a marker: `none`, a repository `path`, or a `regex`
+ *   noArgument  how the defect for an argument given to an `arg: none` row ends; default
+ *               "takes no argument"
+ *   summary     what the line enforces, for the projected region; its reader has no manifest
+ *               and no registry, so the checker's id would mean nothing there. A row without
+ *               one is recognised and its marker is dropped, and the line keeps its prose
+ *   needs       what `run` reads, read once per run however many rows ask: `none`, `diff`
+ *               (the uncommitted changes), `worktree` (the tracked tree) or `graph`
+ *   marker      false for a row no marker names, which the manifest switches on instead
+ *   enabled     whether the manifest gives the row something to run; default true
+ *   inert       the finding for a marked row that is not enabled, or null
+ *   bindings    whether the row also needs the symbol graph (`graph` rows only)
+ *   run         (check, {root, manifest, data, scope, seen}) => findings, where `data` is
+ *               what `needs` names and `seen` is shared by one run
+ *   statuses    every status the row can emit, and whether it `blocking` or is `advisory`
+ */
+export const CHECKERS = Object.freeze({
+  'max-file-lines': {
+    arg: 'none',
+    noArgument: "takes the repository's limits.fileLines, not an argument",
+    summary: () => `by \`${CLI} check\`: a file longer than \`limits.fileLines.warn\` lines warns and one longer than \`limits.fileLines.error\` fails (both are set in \`${MANIFEST_FILE}\`)`,
+    needs: 'worktree',
+    run: (check, { root, manifest, data, scope }) => fileLines(root, manifest, data, scope),
+    statuses: { 'file-lines': 'blocking', 'file-lines-warn': 'advisory' },
+  },
+  'forbid-regex': {
+    arg: 'regex',
+    summary: (arg) => `added lines matching \`${arg}\` are rejected`,
+    needs: 'diff',
+    run: forbidRegex,
+    statuses: { 'forbid-regex': 'blocking', 'diff-overflow': 'blocking' },
+  },
+  'forbidden-path-edit': {
+    arg: 'path',
+    summary: (arg) => `\`${arg}\` is not to be edited`,
+    needs: 'diff',
+    run: forbiddenPath,
+    statuses: { 'forbidden-path': 'blocking' },
+  },
+  'required-file': {
+    arg: 'path',
+    summary: (arg) => `\`${arg}\` must exist`,
+    needs: 'none',
+    run: requiredFile,
+    statuses: { 'required-file': 'blocking' },
+  },
+  'import-direction': {
+    arg: 'none',
+    needs: 'graph',
+    enabled: (manifest) => manifest?.architecture !== undefined && architectureProblem(manifest.architecture) === null,
+    inert: (manifest, check) => (manifest?.architecture !== undefined ? null : {
+      file: check.source,
+      status: 'check-unbuilt',
+      detail: 'import-direction has no direction to enforce; the index records imports and no rule names which way they may point',
+      remedy: `declare architecture.layers or architecture.forbid in ${MANIFEST_FILE}, or remove the marker from the rule if no direction is wanted`,
+    }),
+    run: async (check, { manifest, data }) => {
+      const { architectureFindings } = await import('./graph-checks.mjs');
+      return architectureFindings(data, manifest.architecture);
+    },
+    statuses: { 'import-direction-violation': 'blocking', 'check-unbuilt': 'advisory' },
+  },
+  'limits.graph': {
+    marker: false,
+    needs: 'graph',
+    enabled: (manifest) => {
+      const limits = manifest?.limits?.graph;
+      return limits !== undefined && graphLimitsProblem(limits) === null
+        && Boolean(limits.cycles || limits.brokenImports || limits.deadExports
+          || limits.maxFanIn !== undefined || limits.maxFanOut !== undefined);
+    },
+    bindings: (manifest) => manifest.limits.graph.deadExports === true,
+    run: async (check, { manifest, data }) => {
+      const { graphInvariantFindings } = await import('./graph-invariants.mjs');
+      return graphInvariantFindings(data, manifest.limits.graph);
+    },
+    statuses: {
+      'import-cycle': 'blocking',
+      'broken-relative-import': 'blocking',
+      'dead-export': 'advisory',
+      'graph-coverage-warn': 'advisory',
+      'hub-fanin-warn': 'advisory',
+      'hub-fanout-warn': 'advisory',
+    },
+  },
+});
+
+/** The statuses the runner emits for every row: a tree it could not read, or one it was not given. */
+const RUNNER_STATUSES = { 'check-unbuilt': 'advisory', 'git-unreadable': 'blocking', invalid: 'blocking' };
+
+/**
+ * Each status a registry can emit, and whether it blocks. A status two rows classify
+ * differently has no answer, so that is an error here and not a coin toss at the exit code.
+ *
+ * @returns {Map<string, 'blocking'|'advisory'>}
+ */
+export function checkStatuses(registry = CHECKERS) {
+  const all = new Map();
+  const declarers = [['the runner', RUNNER_STATUSES], ...Object.entries(registry).map(([name, row]) => [name, row.statuses ?? {}])];
+  for (const [name, statuses] of declarers) {
+    for (const [status, weight] of Object.entries(statuses)) {
+      if (weight !== 'blocking' && weight !== 'advisory') throw new Error(`${name} declares ${status} as "${weight}", not blocking or advisory`);
+      if (all.has(status) && all.get(status) !== weight) throw new Error(`${name} declares ${status} ${weight}, and another row declares it ${all.get(status)}`);
+      all.set(status, weight);
+    }
+  }
+  return all;
+}
+
+/** The statuses `check` reports and does not fail on, among those the checkers emit. */
+export function checkNonBlocking(registry = CHECKERS) {
+  return new Set([...checkStatuses(registry)].filter(([, weight]) => weight === 'advisory').map(([status]) => status));
+}
+
+export const CHECKER_NON_BLOCKING = checkNonBlocking();
+
+/**
  * What is wrong with the markers in a body, or null. The same field as a
  * frontmatter defect, so `check` needs no second way to see a broken rule.
  */
-export function checkDefect(body) {
+export function checkDefect(body, registry = CHECKERS) {
   const { units: parts, unclosed } = scan(body);
   if (unclosed !== null) {
     return `has a code fence opened at line ${unclosed} that is never closed, so every ${CHECK_MARKER} marker after it is unread`;
@@ -60,31 +178,10 @@ export function checkDefect(body) {
     if (!ITEM_START.test(unit)) {
       return `carries a ${CHECK_MARKER} marker outside a list item, where it replaces its whole block; put it on the rule's own list item: ${excerpt(unit)}`;
     }
-    const parsed = parseCheck(found[0]);
+    const parsed = parseCheck(found[0], registry);
     if (parsed.error) return parsed.error;
   }
   return null;
-}
-
-/**
- * What a runnable check enforces, in the reader's terms. The bare checker id is
- * vocabulary for the manifest author; the projected region is read by a repository
- * that has no manifest and no checker registry.
- */
-function checkSummary(check) {
-  const arg = check.arg;
-  switch (check.name) {
-    case 'max-file-lines':
-      return `by \`${CLI} check\`: a file longer than \`limits.fileLines.warn\` lines warns and one longer than \`limits.fileLines.error\` fails (both are set in \`${MANIFEST_FILE}\`)`;
-    case 'forbid-regex':
-      return `added lines matching \`${arg}\` are rejected`;
-    case 'forbidden-path-edit':
-      return `\`${arg}\` is not to be edited`;
-    case 'required-file':
-      return `\`${arg}\` must exist`;
-    default:
-      return check.name;
-  }
 }
 
 /**
@@ -93,8 +190,8 @@ function checkSummary(check) {
  *
  * @returns {{body: string, enforced: {name: string, summary: string}[], changed: boolean}}
  */
-export function foldChecks(body) {
-  if (checkDefect(body) !== null || !HAS_MARKER.test(body)) {
+export function foldChecks(body, registry = CHECKERS) {
+  if (checkDefect(body, registry) !== null || !HAS_MARKER.test(body)) {
     return { body, enforced: [], changed: false };
   }
   const enforced = [];
@@ -105,12 +202,12 @@ export function foldChecks(body) {
       kept.push(unit);
       continue;
     }
-    const parsed = parseCheck(found[0]);
+    const parsed = parseCheck(found[0], registry);
     if (!parsed.runnable) {
       kept.push(stripMarkers(unit));
       continue;
     }
-    const summary = checkSummary(parsed);
+    const summary = registry[parsed.name].summary(parsed.arg);
     kept.push(`${ITEM_START.exec(unit)[1]}- Enforced: ${summary}`);
     enforced.push({ name: parsed.name, summary });
   }
@@ -119,7 +216,7 @@ export function foldChecks(body) {
 }
 
 /**
- * Run the checkers the selected rules declare.
+ * Run the checkers the selected rules declare, and the ones the manifest switches on.
  *
  * Three states of the tree are kept apart, because only one of them is an answer. A directory
  * that is not a git repository has no tracked tree and no diff, so the checkers that need one
@@ -128,43 +225,31 @@ export function foldChecks(body) {
  * (ADR-320). Graph and non-graph runs share this rule, because one of them used to throw out
  * of `check` for the very index the other reported green.
  *
+ * Findings come in this order: the tree could not be read, the graph rows, then each declared
+ * checker where its line was declared. The graph goes first because it also yields the scope
+ * a `--changed` run narrows the others to.
+ *
  * @param {string} root
  * @param {{id: string, source: string, body: string}[]} rules
  * @param {object|null} manifest
+ * @param {{changed?: boolean, registry?: object}} [options] `registry` is the seam a test
+ *   gives a row the shipped table does not have
  */
-export async function runDeclaredChecks(root, rules, manifest, { changed = false } = {}) {
-  const declared = [];
-  const seen = new Set();
-  for (const rule of rules) {
-    if (checkDefect(rule.body) !== null) continue;
-    for (const unit of units(rule.body)) {
-      if (fenced(unit)) continue;
-      for (const expr of markersIn(unit)) {
-        const parsed = parseCheck(expr);
-        if (parsed.error) continue;
-        const key = `${parsed.name}\0${parsed.arg}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        declared.push({ ...parsed, source: rule.source });
-      }
-    }
-  }
-  const findings = [];
-  const architecture = manifest?.architecture;
-  const graphLimits = manifest?.limits?.graph;
-  const hasArchitecture = architecture !== undefined && architectureProblem(architecture) === null
-    && declared.some(({ name }) => name === 'import-direction');
-  const hasLimits = graphLimits !== undefined && graphLimitsProblem(graphLimits) === null
-    && (graphLimits.cycles || graphLimits.brokenImports || graphLimits.deadExports
-      || graphLimits.maxFanIn !== undefined || graphLimits.maxFanOut !== undefined);
-  const needsGraph = hasArchitecture || hasLimits || changed;
-  const needsLines = declared.some(({ name }) => name === 'max-file-lines');
+export async function runDeclaredChecks(root, rules, manifest, { changed = false, registry = CHECKERS } = {}) {
+  const declared = declaredChecks(rules, registry);
+  const switched = Object.entries(registry).filter(([, row]) => row.marker === false)
+    .map(([name]) => ({ name, arg: '', source: MANIFEST_FILE }));
+  const enabled = (check) => registry[check.name].enabled?.(manifest) ?? true;
+  const active = [...declared, ...switched].filter(enabled);
+  const needs = (check) => registry[check.name].needs;
+  const graphChecks = active.filter((check) => needs(check) === 'graph');
   const gitBacked = [...new Set([
-    ...declared.map(({ name }) => name).filter((name) => name === 'max-file-lines' || DIFF_CHECKERS.has(name)),
-    ...(hasArchitecture ? ['import-direction'] : []),
-    ...(hasLimits ? ['limits.graph'] : []),
-  ])];
-  const reading = gitBacked.length > 0 ? await readTree(root, needsGraph || needsLines) : null;
+    ...active.filter((check) => needs(check) === 'diff' || needs(check) === 'worktree'),
+    ...graphChecks,
+  ].map(({ name }) => name))];
+  const wantsState = changed || active.some((check) => needs(check) === 'worktree' || needs(check) === 'graph');
+  const findings = [];
+  const reading = gitBacked.length > 0 ? await readTree(root, wantsState) : null;
   if (reading?.absent) findings.push(checkSkipped(gitBacked));
   if (reading?.failure) findings.push(gitUnreadable(reading.failure, gitBacked));
   const gitState = reading?.gitState ?? null;
@@ -179,54 +264,67 @@ export async function runDeclaredChecks(root, rules, manifest, { changed = false
       return [gitUnreadable({ kind: 'failed', message: gitErrorLine(error) }, gitBacked)];
     }
   };
-  let changeSet;
-  const overflowed = new Set();
   let scope;
-  if (needsGraph && gitState) {
+  const shared = { root, manifest, seen: new Set() };
+  if ((graphChecks.length > 0 || changed) && gitState) {
     findings.push(...await attempt(async () => {
       const graphFindings = [];
       const live = await loadLiveGraph(root, {
-        binding: hasLimits && graphLimits.deadExports === true, gitState, checkScope: changed,
+        binding: graphChecks.some((check) => registry[check.name].bindings?.(manifest)), gitState, checkScope: changed,
       });
-      if (live.broken && (hasArchitecture || hasLimits)) graphFindings.push(unreadableGraph(live.indexError));
+      if (live.broken && graphChecks.length > 0) graphFindings.push(unreadableGraph(live.indexError));
       if (changed) scope = changedNeighborhood(gitState[1], live);
-      if (!live.broken && (hasArchitecture || hasLimits)) {
+      if (!live.broken && graphChecks.length > 0) {
         const files = new Map(live.files.map(({ path, lang }) => [path, lang]));
         const allEdges = live.edges.filter(({ kind }) => kind === 'import');
         const edges = allEdges.filter(({ dst }) => files.has(dst));
         const graph = { ...live, root: await realpath(root), files, allEdges, edges, scope };
         graphFindings.push(...blindLanguages(live.files, scope));
-        if (hasArchitecture) {
-          const { architectureFindings } = await import('./graph-checks.mjs');
-          graphFindings.push(...await architectureFindings(graph, architecture));
-        }
-        if (hasLimits) {
-          const { graphInvariantFindings } = await import('./graph-invariants.mjs');
-          graphFindings.push(...await graphInvariantFindings(graph, graphLimits));
+        for (const check of graphChecks) {
+          graphFindings.push(...await registry[check.name].run(check, { ...shared, data: graph, scope }));
         }
       }
       return graphFindings;
     }));
   }
-  for (const check of declared) {
-    if (check.name === 'max-file-lines') findings.push(...await fileLines(root, manifest, gitState, scope));
-    else if (check.name === 'required-file') findings.push(...await requiredFile(root, check));
-    else if (check.name !== 'import-direction') {
-      findings.push(...await attempt(async () => {
-        changeSet ??= readChangeSet(root);
-        return runOne(check, await changeSet, overflowed);
-      }));
-    }
-    else if (architecture === undefined) {
-      findings.push({
-        file: check.source,
-        status: 'check-unbuilt',
-        detail: 'import-direction has no direction to enforce; the index records imports and no rule names which way they may point',
-        remedy: `declare architecture.layers or architecture.forbid in ${MANIFEST_FILE}, or remove the marker from the rule if no direction is wanted`,
-      });
+  let changes;
+  const read = {
+    none: () => null,
+    worktree: () => gitState,
+    diff: () => (changes ??= readChangeSet(root)),
+  };
+  for (const check of [...declared, ...switched]) {
+    const row = registry[check.name];
+    if (!enabled(check)) {
+      const inert = row.marker === false ? null : row.inert?.(manifest, check);
+      if (inert) findings.push(inert);
+    } else if (row.needs !== 'graph') {
+      const run = async () => row.run(check, { ...shared, data: await read[row.needs](), scope });
+      findings.push(...(row.needs === 'diff' ? await attempt(run) : await run()));
     }
   }
   return findings;
+}
+
+/** The checks the selected rules declare, each once, in the order the rules declare them. */
+function declaredChecks(rules, registry) {
+  const declared = [];
+  const seen = new Set();
+  for (const rule of rules) {
+    if (checkDefect(rule.body, registry) !== null) continue;
+    for (const unit of units(rule.body)) {
+      if (fenced(unit)) continue;
+      for (const expr of markersIn(unit)) {
+        const parsed = parseCheck(expr, registry);
+        if (parsed.error) continue;
+        const key = `${parsed.name}\0${parsed.arg}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        declared.push({ ...parsed, source: rule.source });
+      }
+    }
+  }
+  return declared;
 }
 
 /**
@@ -266,8 +364,6 @@ function blindLanguages(files, scope) {
     };
   });
 }
-
-const DIFF_CHECKERS = new Set(['forbid-regex', 'forbidden-path-edit']);
 
 /**
  * The tracked tree and its uncommitted changes, or the reason there are none.
@@ -314,10 +410,6 @@ function gitUnreadable({ kind, message }, names) {
   };
 }
 
-function runOne(check, changes, overflowed) {
-  return check.name === 'forbid-regex' ? forbidRegex(check, changes, overflowed) : forbiddenPath(check, changes);
-}
-
 async function fileLines(root, manifest, gitState, scope) {
   if (!gitState) return [];
   const policy = readFileLinesPolicy(manifest);
@@ -356,7 +448,7 @@ async function fileLines(root, manifest, gitState, scope) {
   return findings;
 }
 
-async function requiredFile(root, check) {
+async function requiredFile(check, { root }) {
   const full = resolve(root, check.arg);
   const rel = relative(root, full);
   if (rel.startsWith('..') || rel.includes(`..${sep}`)) {
@@ -377,7 +469,7 @@ async function requiredFile(root, check) {
   }];
 }
 
-async function forbidRegex(check, { files }, overflowed) {
+async function forbidRegex(check, { data: { files }, seen }) {
   let pattern;
   try {
     pattern = new RegExp(check.arg);
@@ -390,8 +482,8 @@ async function forbidRegex(check, { files }, overflowed) {
     const { lines, overflow } = await file.addedLines();
     if (overflow) {
       // A file's overflow is one fact however many patterns could not read it.
-      if (overflowed.has(file.path)) continue;
-      overflowed.add(file.path);
+      if (seen.has(file.path)) continue;
+      seen.add(file.path);
       findings.push({
         file: file.path,
         status: 'diff-overflow',
@@ -410,7 +502,7 @@ async function forbidRegex(check, { files }, overflowed) {
   return findings;
 }
 
-function forbiddenPath(check, { files }) {
+function forbiddenPath(check, { data: { files } }) {
   const hit = files.find((file) => isUnder(file.path, check.arg) || (file.oldPath !== null && isUnder(file.oldPath, check.arg)));
   if (!hit) return [];
   const moved = hit.oldPath !== null;
@@ -425,39 +517,39 @@ function forbiddenPath(check, { files }) {
   }];
 }
 
-function parseCheck(expr) {
-  const [, name = '', arg = ''] = /^(\S*)\s*([\s\S]*)$/u.exec(String(expr).trim());
-  if (name === 'import-direction') {
-    if (arg !== '') return { error: `${CHECK_MARKER} import-direction takes no argument` };
-    return { name, arg: '', runnable: false };
-  }
-  if (!RUNNABLE.has(name)) {
-    return { error: `${CHECK_MARKER} names "${name}", which is not a checker; the checkers are ${[...RUNNABLE, 'import-direction'].sort().join(', ')}` };
-  }
-  if (name !== 'max-file-lines' && arg === '') {
-    return { error: `${CHECK_MARKER} ${name} needs its argument` };
-  }
-  if (name === 'max-file-lines' && arg !== '') {
-    return { error: `${CHECK_MARKER} max-file-lines takes the repository's limits.fileLines, not an argument` };
-  }
-  if (name === 'forbid-regex') {
+/** Read one argument by its kind: the argument, or what is wrong with it. */
+const ARGUMENTS = {
+  none: (name, arg, row) => (arg === '' ? { arg } : { error: `${name} ${row.noArgument ?? 'takes no argument'}` }),
+  regex: (name, arg) => {
+    if (arg === '') return { error: `${name} needs its argument` };
     try {
       RegExp(arg);
     } catch (error) {
-      return { error: `${CHECK_MARKER} forbid-regex is not a regular expression (${error.message})` };
+      return { error: `${name} is not a regular expression (${error.message})` };
     }
-  }
-  if (name === 'forbidden-path-edit' || name === 'required-file') {
-    if (PATTERN.test(arg)) {
-      return { error: `${CHECK_MARKER} ${name} takes a path, not a pattern; name the file or directory itself` };
-    }
+    return { arg };
+  },
+  path: (name, arg) => {
+    if (arg === '') return { error: `${name} needs its argument` };
+    if (PATTERN.test(arg)) return { error: `${name} takes a path, not a pattern; name the file or directory itself` };
     const path = normalisePath(arg);
     if (path === '' || path === '.' || path.startsWith('/') || path.split('/').includes('..')) {
-      return { error: `${CHECK_MARKER} ${name} needs a path inside the repository` };
+      return { error: `${name} needs a path inside the repository` };
     }
-    return { name, arg: path, runnable: true };
+    return { arg: path };
+  },
+};
+
+function parseCheck(expr, registry) {
+  const [, name = '', arg = ''] = /^(\S*)\s*([\s\S]*)$/u.exec(String(expr).trim());
+  const row = Object.hasOwn(registry, name) ? registry[name] : null;
+  if (!row || row.marker === false) {
+    const names = Object.keys(registry).filter((key) => registry[key].marker !== false).sort();
+    return { error: `${CHECK_MARKER} names "${name}", which is not a checker; the checkers are ${names.join(', ')}` };
   }
-  return { name, arg, runnable: true };
+  const read = ARGUMENTS[row.arg](name, arg, row);
+  if (read.error) return { error: `${CHECK_MARKER} ${read.error}` };
+  return { name, arg: read.arg, runnable: typeof row.summary === 'function' };
 }
 
 function fenced(unit) {

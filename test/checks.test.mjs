@@ -5,13 +5,15 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { cmd, git } from './fixture.mjs';
 import { EXPLAIN_CODES } from '../src/explain.mjs';
-import { checkDefect, foldChecks, runDeclaredChecks } from '../src/kernel/checks.mjs';
+import {
+  CHECKER_NON_BLOCKING, CHECKERS, checkDefect, checkNonBlocking, checkStatuses, foldChecks, runDeclaredChecks,
+} from '../src/kernel/checks.mjs';
 import { desiredRegion, loadRules } from '../src/projection/rules.mjs';
 import { buildManifest } from '../src/projection/manifest.mjs';
 import { packageVersion } from '../src/package-version.mjs';
@@ -536,4 +538,115 @@ test('the remedies of the checks that need a direction or a path agree with expl
   assert.match(hit.remedy, /^revert the change to vendor\/v\.txt, move the work to a path the rule allows, or amend the rule that forbids vendor$/);
   assert.match(EXPLAIN_CODES['forbidden-path'].fix, /Revert the touch, move the work to an allowed path, or amend the rule/);
   for (const row of rows) assert.doesNotMatch(row.remedy ?? '', /leave the instruction|edit the source the rule names/);
+});
+
+// Review 0007 CL21: a checker is one registry row, and the parser, the projected sentence, the
+// runner and the blocking classification all read it.
+test('a checker is one registry row: parsed, summarised, run and classified from it', async () => {
+  const diffs = [];
+  const registry = {
+    ...CHECKERS,
+    'no-wip-file': {
+      arg: 'path',
+      summary: (arg) => `\`${arg}\` is never committed`,
+      needs: 'diff',
+      run: (check, { data }) => {
+        diffs.push(data);
+        return data.files.filter(({ path }) => path === check.arg)
+          .map(({ path }) => ({ file: path, status: 'wip-file', detail: 'a work-in-progress file', remedy: 'delete it' }));
+      },
+      statuses: { 'wip-file': 'advisory' },
+    },
+  };
+  const line = (arg) => `- No WIP file. <!-- simt-check: no-wip-file ${arg} -->`;
+
+  assert.equal(checkDefect(line('./WIP.md'), registry), null);
+  assert.match(checkDefect(line('./WIP.md')), /names "no-wip-file", which is not a checker/, 'the shipped table is untouched');
+  assert.match(checkDefect(line('src/*'), registry), /no-wip-file takes a path, not a pattern/);
+  assert.match(checkDefect(line(''), registry), /no-wip-file needs its argument/);
+  assert.match(checkDefect(line('../x'), registry), /no-wip-file needs a path inside the repository/);
+  assert.match(checkDefect('- x <!-- simt-check: nope -->', registry), /the checkers are .*no-wip-file/);
+
+  assert.equal(foldChecks(line('./WIP.md'), registry).body, '- Enforced: `WIP.md` is never committed');
+  assert.match(foldChecks(line('./WIP.md')).body, /no-wip-file/, 'without the row the line is left as written');
+
+  const root = await bare({ 'a.txt': 'a\n' });
+  await writeFile(join(root, 'WIP.md'), 'draft\n');
+  await writeFile(join(root, 'NOTES.md'), 'draft\n');
+  const rules = [{ id: 'wip', source: 'house.md', body: `${line('WIP.md')}\n${line('NOTES.md')}\n${line('ABSENT.md')}\n` }];
+  const rows = await runDeclaredChecks(root, rules, null, { registry });
+  assert.deepEqual(rows.map(({ file, status }) => [file, status]), [['WIP.md', 'wip-file'], ['NOTES.md', 'wip-file']]);
+  assert.equal(diffs.length, 3, 'one call per declared argument');
+  assert.ok(diffs.every((diff) => diff === diffs[0]), 'the diff is read once for every call');
+
+  assert.equal(checkNonBlocking(registry).has('wip-file'), true);
+  assert.equal(checkNonBlocking().has('wip-file'), false);
+  assert.deepEqual(await runDeclaredChecks(root, rules, null), [], 'the shipped runner does not know the row');
+});
+
+test('a graph row reads the graph once and a manifest switches it on', async () => {
+  const graphs = [];
+  const row = (name) => ({
+    marker: false,
+    needs: 'graph',
+    enabled: (manifest) => manifest?.[name] === true,
+    run: (check, { data }) => {
+      graphs.push(data);
+      return [{ file: check.source, status: name, detail: `${data.files.size} files`, remedy: 'none' }];
+    },
+    statuses: { [name]: 'blocking' },
+  });
+  const registry = {
+    ...CHECKERS,
+    'first-policy': row('first-policy'),
+    'second-policy': row('second-policy'),
+    'plain-policy': {
+      marker: false,
+      needs: 'none',
+      enabled: (manifest) => manifest?.['plain-policy'] === true,
+      run: (check) => [{ file: check.source, status: 'plain-policy', detail: 'ran', remedy: 'none' }],
+      statuses: { 'plain-policy': 'advisory' },
+    },
+  };
+  const root = await bare({ 'a.mjs': 'import "./b.mjs";\n', 'b.mjs': 'export const b = 1;\n' });
+  assert.deepEqual(await runDeclaredChecks(root, [], {}, { registry }), []);
+  const rows = await runDeclaredChecks(root, [], { 'first-policy': true, 'second-policy': true, 'plain-policy': true }, { registry });
+  assert.deepEqual(rows.map(({ status, detail }) => [status, detail]),
+    [['first-policy', '2 files'], ['second-policy', '2 files'], ['plain-policy', 'ran']]);
+  assert.equal(graphs.length, 2);
+  assert.equal(graphs[0], graphs[1]);
+});
+
+test('a status the checkers emit is classified once, and sync classifies it the same way', async () => {
+  const { CHECK_NON_BLOCKING } = await import('../src/commands/sync.mjs');
+  for (const [status, weight] of checkStatuses()) {
+    assert.equal(CHECK_NON_BLOCKING.has(status), weight === 'advisory', `${status} is ${weight} here and the other way in sync.mjs`);
+    assert.ok(status in EXPLAIN_CODES, `${status} has no explain entry`);
+  }
+  for (const status of CHECKER_NON_BLOCKING) assert.ok(CHECK_NON_BLOCKING.has(status), status);
+  assert.deepEqual([...CHECKER_NON_BLOCKING].sort(), [...checkNonBlocking()].sort());
+  assert.throws(() => checkStatuses({ a: { statuses: { x: 'blocking' } }, b: { statuses: { x: 'advisory' } } }), /b declares x advisory, and another row declares it blocking/);
+  assert.throws(() => checkStatuses({ a: { statuses: { x: 'maybe' } } }), /a declares x as "maybe"/);
+  assert.throws(() => checkStatuses({ a: { statuses: { 'git-unreadable': 'advisory' } } }), /git-unreadable/);
+});
+
+test('every status a checks module emits is declared by a row', async () => {
+  const declared = new Set(checkStatuses().keys());
+  for (const file of ['checks', 'graph-checks', 'graph-invariants']) {
+    const text = await readFile(new URL(`../src/kernel/${file}.mjs`, import.meta.url), 'utf8');
+    const emitted = [...text.replace(/\s+/g, ' ').matchAll(/\bstatus:\s*'([a-z-]+)'/g)].map((match) => match[1]);
+    assert.ok(emitted.length > 0, file);
+    for (const status of emitted) assert.ok(declared.has(status), `${file} emits ${status}, which no CHECKERS row declares`);
+  }
+});
+
+test('every shipped row says how it is parsed, what it reads and what it can emit', () => {
+  for (const [name, row] of Object.entries(CHECKERS)) {
+    assert.ok(['none', 'diff', 'worktree', 'graph'].includes(row.needs), `${name} needs`);
+    assert.equal(typeof row.run, 'function', `${name} run`);
+    assert.ok(Object.keys(row.statuses).length > 0, `${name} statuses`);
+    if (row.marker !== false) assert.ok(['none', 'path', 'regex'].includes(row.arg), `${name} arg`);
+  }
+  assert.match(checkDefect('- x <!-- simt-check: limits.graph -->'), /not a checker/, 'a manifest row is not a marker');
+  assert.match(checkDefect('- x <!-- simt-check: constructor -->'), /not a checker/);
 });

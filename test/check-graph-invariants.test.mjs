@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
-import { CHECK_NON_BLOCKING } from '../src/commands/sync.mjs';
 import { EXPLAIN_CODES } from '../src/explain.mjs';
+import { isAdvisory } from '../src/kernel/finding-registry.mjs';
 import { languageExts } from '../src/ecosystem/records.mjs';
 import { DECLARED_LANGUAGES, IMPORT_LANGUAGES, importsOf } from '../src/index/extract.mjs';
 import { reindex, SQLITE_FILE } from '../src/index/store.mjs';
@@ -71,7 +71,7 @@ test('a worktree deletion breaks a relative import, including before a commit', 
   const [hit, ...other] = await check(root, { brokenImports: true });
   assert.deepEqual(other, []);
   assert.deepEqual([hit.file, hit.status, hit.line, hit.specifier], ['a.mjs', 'broken-relative-import', 2, './b.mjs']);
-  assert.equal(CHECK_NON_BLOCKING.has(hit.status), false);
+  assert.equal(isAdvisory(hit.status), false);
 });
 
 test('dead exports require entrypoints and sufficient language binding coverage', async () => {
@@ -87,7 +87,7 @@ test('dead exports require entrypoints and sufficient language binding coverage'
     [['simt.json', 'graph-coverage-warn'], ['library.mjs', 'dead-export']]);
   assert.match(rows[0].detail, /python.*below 0.9/);
   assert.match(rows[1].detail, /unused at line 2/);
-  assert.ok(rows.every(({ status }) => CHECK_NON_BLOCKING.has(status)));
+  assert.ok(rows.every(({ status }) => isAdvisory(status)));
   await unlink(join(root, 'package.json'));
   const unconfigured = await check(root, { deadExports: true });
   assert.match(unconfigured[0].detail, /requires explicit entrypoints/);
@@ -119,7 +119,7 @@ test('a language with no import extractor is named when a graph policy is on', a
   assert.match(found[0].detail, /2 tracked c files \(a\.c, b\.h\)/);
   assert.match(found[0].detail, /javascript, typescript/);
   assert.equal(found[0].file, 'simt.json');
-  assert.ok(found.every(({ status }) => CHECK_NON_BLOCKING.has(status)));
+  assert.ok(found.every(({ status }) => isAdvisory(status)));
   assert.ok(found.every((row) => row.remedy.length > 0));
   assert.deepEqual(rows.filter(({ status }) => status === 'import-cycle'), [], 'the cycle itself is still invisible, which is the point');
   assert.deepEqual(advisories(await runDeclaredChecks(root, [], { limits: { graph: { maxFanIn: 1 } } })).length, 2);
@@ -241,13 +241,12 @@ test('a graph limit is one row: validated, enabled, dispatched and classified fr
   assert.throws(() => graphStatuses({ a: { statuses: { x: 'blocking' } }, b: { statuses: { x: 'advisory' } } }), /b declares x advisory, and another row declares it blocking/);
 });
 
-test('the advisory graph statuses are the table, and sync agrees with it', async () => {
-  const { CHECK_NON_BLOCKING } = await import('../src/commands/sync.mjs');
+test('the advisory graph statuses are the table, and the finding registry agrees with it', async () => {
   const classes = graphStatuses();
   assert.deepEqual(Object.entries(classes).filter(([, weight]) => weight === 'advisory').map(([status]) => status).sort(),
     ['dead-export', 'graph-coverage-warn', 'hub-fanin-warn', 'hub-fanout-warn']);
   for (const [status, weight] of Object.entries(classes)) {
-    assert.equal(CHECK_NON_BLOCKING.has(status), weight === 'advisory', status);
+    assert.equal(isAdvisory(status), weight === 'advisory', status);
     assert.ok(status in EXPLAIN_CODES, `${status} has no explain entry`);
   }
   assert.deepEqual(Object.keys(classes).sort(),

@@ -32,6 +32,7 @@ import { applyPlan, change } from '../write/plan.mjs';
 import { hooksSummary, invalidateCheckCache, isPlainRun, keepsState, recordCheck } from '../status.mjs';
 import { computeLock, readLock } from '../projection/lock.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
+import { DECISION_ADVISORY, decisionStatus, isAdvisory, isBlocking } from '../kernel/finding-registry.mjs';
 import { runDeclaredChecks } from '../kernel/checks.mjs';
 import { installationFindings } from '../kernel/installation-findings.mjs';
 import { lintDecisionCorpus } from '../memory/decide.mjs';
@@ -41,71 +42,6 @@ import { knowledgeInputFindings } from '../knowledge/inputs.mjs';
 import { planLint } from '../plan/lint.mjs';
 import { loadFormat } from '../plan/template.mjs';
 import { commandRoot } from '../repo-root.mjs';
-
-const GRAPH_ADVISORIES = ['dead-export', 'graph-coverage-warn', 'hub-fanin-warn', 'hub-fanout-warn'];
-const DECISION_ADVISORY = 'decision-authority-warning';
-
-/**
- * Findings `check` reports and does not fail on.
- *
- * `pointer-unread` is absent on purpose, and the absence is the whole of ADR-051. A
- * `CLAUDE.md` that points at `README.md` leaves a reader reading nothing, and `check` is
- * the gate CI runs and a repository acts on. `sync` reports the same finding as a note
- * and carries on, because its remedy is the command being run (ADR-025 ruling 6). One
- * set serving both commands is how that defect shipped: the rule written to keep `sync`
- * quiet quietly quieted `check`'s exit code.
- *
- * `orphaned` is here because nothing can satisfy it. A generated rule file whose
- * surface now folds the rule into `AGENTS.md` is not written again by `sync`, and
- * ADR-021 ruling 6 forbids deleting it, so blocking on it would put every commit behind
- * a file only a human may remove. It is reported, with the delete command in the
- * remedy, and it does not fail.
- *
- * `pack-unpinned` is here and `pack-digest-mismatch` is not, which is the whole
- * judgement. An unpinned pack still renders its rules correctly; what is missing
- * is the record of which bytes were declared, and failing a gate over a field the
- * tool does not require would fail every repository that vendored a pack and
- * pinned it later. A pack whose bytes do not match its pin renders a region
- * nobody can account for, so that one blocks.
- *
- * `budget` is here for the opposite reason, and it is a ruling rather than a patch
- * (ADR-072). An over-budget finding says the projection is bigger than this repository
- * said it would be, and the remedy is a decision about which rules to narrow — not a
- * missing file. Nothing is cut: the projection is still in full mode, so a gate that
- * failed here would be failing a repository for exceeding a ceiling it set itself,
- * with no way to fix it except lowering the number it wrote down.
- * `budget-cut` is here for the same reason and is the second half of the same ruling
- * (ADR-083). It says the projection was cut to fit a ceiling this repository set, so the
- * remedy is a decision about the number — and a cut the repository asked for by declaring
- * a budget is the tool working, not a repository in need of a file.
- *
- * `inert` and `inconsistent` are here because the base file is repo-owned, so the gate
- * reports the state of the repo's own compiler policy without failing it. A fresh
- * TypeScript adoption has neither file in a state the tool can repair, and a gate that
- * reddens on a policy decision is one the repo satisfies by choosing, not by running a
- * command.
- *
- * `optional` is here because the two `.github` files (`simt-dev-check.yml`,
- * `dependabot.yml`) are written once by `init` at adoption and are the repository's
- * to decline. A repo without them gets the finding with its remedy, and the decision
- * does not fail the gate.
- */
-export const CHECK_NON_BLOCKING = new Set([
-  ...GRAPH_ADVISORIES,
-  DECISION_ADVISORY,
-  // An unknown manifest key is named, not failed: the repository owns the file, and a
-  // key this build does not read is a fact about the version, not a broken gate.
-  'manifest-unknown-key',
-  'orphaned',
-  'pack-unpinned',
-  'budget',
-  'budget-cut',
-  'file-lines-warn',
-  'check-unbuilt',
-  'inert',
-  'inconsistent',
-  'optional',
-]);
 
 export async function syncCommand(positional, flags) {
   const root = commandRoot(flags, positional);
@@ -557,7 +493,7 @@ export async function checkRepo(root, opts = {}) {
   // The rules slot of the `--line` cache, captured before anything else pushes:
   // regions and rule sources are the projection, and a new blocking status
   // that arrives here defaults to red rather than needing a second edit.
-  const rulesOk = !findings.some((f) => f.status !== 'current' && !CHECK_NON_BLOCKING.has(f.status));
+  const rulesOk = !findings.some((f) => isBlocking(f.status));
 
   // A declared gate this repo cannot run fails closed on every commit once hooks are
   // installed. Reported here rather than left to `hooks status`, so the repo is red
@@ -614,9 +550,7 @@ export async function checkRepo(root, opts = {}) {
   findings.push(
     ...decisionLint.findings.map((finding) => ({
       file: finding.file ?? finding.path ?? MANIFEST_FILE,
-      status: finding.blocking
-        ? finding.code === 'decision-config-invalid' ? 'manifest-invalid' : finding.status
-        : DECISION_ADVISORY,
+      status: decisionStatus(finding),
       detail: finding.code === 'decision-config-invalid'
         ? `invalid decision configuration: ${finding.detail}`
         : finding.detail,
@@ -666,10 +600,10 @@ export async function checkRepo(root, opts = {}) {
     }
   }
 
-  // `CHECK_NON_BLOCKING`, not the union. This is the gate whose exit code a repository
-  // acts on, so a finding it reports and does not fail on is a decision recorded in a
-  // set — not one inherited from the writer that shares this file (ADR-051).
-  const bad = findings.filter((f) => f.status !== 'current' && !CHECK_NON_BLOCKING.has(f.status));
+  // The finding table, not a set kept here. This is the gate whose exit code a repository
+  // acts on, so a finding it reports and does not fail on is a decision recorded in a row
+  // — not one inherited from the writer that shares this file (ADR-051).
+  const bad = findings.filter((f) => isBlocking(f.status));
   // The `--line` record is local state, not a write: counts and booleans under
   // `.simt/`, never repo content, the same standing as the ledger and the
   // index. It is written only by the CLI path that owns it (`opts.writeCache`):
@@ -685,7 +619,7 @@ export async function checkRepo(root, opts = {}) {
       gatesRun,
       gatesTotal,
       blocking: bad.length,
-      warnings: findings.filter((f) => CHECK_NON_BLOCKING.has(f.status)).length,
+      warnings: findings.filter((f) => isAdvisory(f.status)).length,
     });
     if (unrecorded !== null) note(`note     ${unrecorded}`);
   }

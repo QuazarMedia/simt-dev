@@ -628,7 +628,7 @@ test('the gate does not tolerate a misaimed pointer or a pack whose bytes disagr
   // its remedy is the command being run (ADR-025 ruling 6); the gate is where it blocks,
   // and the text output is identical either way, so the set itself is asserted
   // (ADR-035's sentence about promises about a *set* of commands, applied to statuses).
-  const { CHECK_NON_BLOCKING } = await import('../src/commands/sync.mjs');
+  const { advisoryStatuses, isBlocking } = await import('../src/kernel/finding-registry.mjs');
   // `pack-unpinned` joined for ADR-065: the rules it carries render, and what is missing
   // is the record of which bytes they were declared at. A pack whose bytes disagree with
   // its pin is NOT in the set - that one blocks.
@@ -650,15 +650,15 @@ test('the gate does not tolerate a misaimed pointer or a pack whose bytes disagr
   // `manifest-unknown-key` joined with review 0005 PR02: the manifest is the repository's
   // file, and a key this build does not read is a fact about the version, not a broken gate.
   assert.deepEqual(
-    [...CHECK_NON_BLOCKING].sort(),
+    [...advisoryStatuses()].sort(),
     ['budget', 'budget-cut', 'check-unbuilt', 'dead-export', 'decision-authority-warning', 'file-lines-warn', 'graph-coverage-warn', 'hub-fanin-warn', 'hub-fanout-warn', 'inconsistent', 'inert', 'manifest-unknown-key', 'optional', 'orphaned', 'pack-unpinned'],
   );
   for (const status of ['pack-digest-mismatch', 'pack-missing']) {
-    assert.ok(!CHECK_NON_BLOCKING.has(status), `${status} must fail the gate`);
+    assert.ok(isBlocking(status), `${status} must fail the gate`);
   }
   // And the specific claim this record exists for.
   assert.ok(
-    !CHECK_NON_BLOCKING.has('pointer-unread'),
+    isBlocking('pointer-unread'),
     'a reader pointed at the wrong file must fail the gate, or ADR-051 did not land',
   );
 });

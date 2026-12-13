@@ -32,13 +32,14 @@ import { resolveWorkspace } from '../workspace.mjs';
 import { sharedWarning } from './shared.mjs';
 import { diffField, emitDiffs, readBefore } from '../diff.mjs';
 import { manifestPath, unknownKeys, writeManifest } from '../projection/manifest.mjs';
-import { CHECK_NON_BLOCKING, frozenFindings, planManifestRepair } from './sync.mjs';
+import { frozenFindings, planManifestRepair } from './sync.mjs';
 import { checkTargets } from '../projection/project.mjs';
 import { readLock } from '../projection/lock.mjs';
 import { applyHooksInstall, plannedDiffs, planHooksInstall } from './hooks.mjs';
 import { fileFor } from '../hooks/shim.mjs';
 import { commitJournal, ignoreJournal, journalHygiene, journalIgnoreNext } from '../journal.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
+import { severityOf } from '../kernel/finding-registry.mjs';
 import { installationFindings } from '../kernel/installation-findings.mjs';
 import { knowledgeInputFindings } from '../knowledge/inputs.mjs';
 import { commandRoot } from '../repo-root.mjs';
@@ -60,15 +61,15 @@ const COMMAND_CLAUSE = /;\s*(run: .+)$/;
 
 /**
  * A finding `check` produced, in doctor's shape. It is an error exactly when `check` fails on
- * it, so the exit code and the gate agree about one repository (ADR-330). None of them is
- * applied by `--fix`: what repairs it is the repository's own file or a command a human runs.
+ * it (its severity is the one the finding table gives its status), so the exit code and the gate
+ * agree about one repository (ADR-330). None of them is applied by `--fix`: what repairs it is
+ * the repository's own file or a command a human runs.
  */
 function asDoctorFinding({ file, line, status, detail, remedy, gate, cause }) {
   const clause = !remedy && detail ? COMMAND_CLAUSE.exec(detail) : null;
   const at = Number.isInteger(line) ? `${file}:${line}` : file;
   return {
     id: status,
-    severity: CHECK_NON_BLOCKING.has(status) ? 'warning' : 'error',
     detail: !detail ? at : detail.includes(file) ? detail : `${at}: ${detail}`,
     remedy: clause ? clause[1] : (remedy ?? null),
     why: status === 'unrunnable' ? 'the repository owns the gate and runner' : 'a person repairs this; --fix never rewrites it',
@@ -102,7 +103,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     // it would be a guess. The run fails upstream; this entry is for the JSON.
     findings.push({
       id: 'fingerprint',
-      severity: 'error',
       detail: result.error,
       remedy: UNREADABLE_ROOT_REMEDY,
       why: null,
@@ -125,7 +125,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     // would destroy whatever the other tool was saying.
     findings.push({
       id: 'manifest-unreadable',
-      severity: 'warning',
       detail: `${MANIFEST_FILE}: ${manifestError}`,
       remedy: `fix ${MANIFEST_FILE} by hand, or restore it from version control`,
       why: 'only a human knows which bytes were intended',
@@ -136,7 +135,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     // header: `init` qualifies mechanically and is still listed, not applied.
     findings.push({
       id: 'manifest-absent',
-      severity: 'warning',
       detail: `no ${MANIFEST_FILE}; this repository was never adopted`,
       remedy: `run: ${CLI} init --root ${root} --yes`,
       why: 'adoption chooses the rules; a fix only restores them',
@@ -150,7 +148,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     for (const problem of manifestState.problems) {
       findings.push({
         id: 'manifest-invalid',
-        severity: 'error',
         detail: `${MANIFEST_FILE}: ${problem}`,
         remedy: `fix ${MANIFEST_FILE} by hand`,
         why: 'only a human knows which value was intended',
@@ -160,7 +157,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     for (const key of unknownKeys(manifestState.manifest)) {
       findings.push({
         id: 'manifest-unknown-key',
-        severity: 'warning',
         detail: `${MANIFEST_FILE}: unknown key \`${key}\` is not read by this version`,
         remedy: `rename it to \`x-${key}\` to keep it as an extension key, or remove it`,
         why: null,
@@ -177,7 +173,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
       const staleBefore = withDiffs ? await readBefore(await manifestPath(root)) : null;
       findings.push({
         id: 'manifest-stale',
-        severity: 'error',
         detail: `generated field(s) ${repair.stale.join(', ')} do not match what this tool writes`,
         remedy: `run: ${CLI} sync --root ${root} --yes`,
         why: null,
@@ -197,7 +192,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
         .join('; ');
       findings.push({
         id: 'hooks-takeover',
-        severity: 'warning',
         detail:
           foreign !== ''
             ? `git runs hooks this tool did not write: ${foreign}`
@@ -218,7 +212,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
         const hooksPairs = withDiffs ? await plannedDiffs(root, planned) : [];
         findings.push({
           id: 'hooks-incomplete',
-          severity: 'warning',
           detail: bits.join('; '),
           remedy: `run: ${CLI} hooks install --root ${root} --yes`,
           why: null,
@@ -237,7 +230,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
       const ignoreAfter = withDiffs ? journalIgnoreNext(ignoreBefore ?? '') : null;
       findings.push({
         id: 'journal-unignored',
-        severity: 'warning',
         detail: `${hygiene.sets.length} journal set(s) on disk, but .gitignore does not ignore them; the next commit would share local undo state`,
         remedy: 'ignore the journal directory (what --fix applies)',
         why: null,
@@ -261,7 +253,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     // repo root, so a fix with no undo path is listed, never applied.
     findings.push({
       id: 'shared-copy',
-      severity: 'warning',
       detail: shared.detail,
       remedy: shared.state === 'absent' || shared.state === 'stale' ? `run: ${CLI} shared install --yes` : null,
       why: 'the copy lives outside this repository, past what undo can restore',
@@ -272,7 +263,6 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
   if (ws.error) {
     findings.push({
       id: 'workspace-config',
-      severity: 'error',
       detail: `workspace config ${ws.detail}: ${ws.error}`,
       remedy: 'fix the JSON, or remove the file',
       why: 'only a human knows which workspace was intended',
@@ -296,7 +286,6 @@ async function sliceDiagnosis(root, checkPlanConfig) {
     if (planFormat.error) {
       findings.push({
         id: 'plan-config-invalid',
-        severity: 'error',
         detail: planFormat.error,
         remedy: planFormat.remedy ?? `fix \`plans\` in ${MANIFEST_FILE} by hand`,
         why: 'only a human knows the intended tracker template or directory layout',
@@ -316,7 +305,6 @@ async function sliceDiagnosis(root, checkPlanConfig) {
   if (sliceStatus.error) {
     findings.push({
       id: 'slice-status-unreadable',
-      severity: 'warning',
       detail: `the slice status could not be collected: ${sliceStatus.error}`,
       remedy: `run: ${CLI} slice status`,
       why: 'no slice, worktree or lease anomaly can be reported until the status reads; the command prints the failure itself',
@@ -327,7 +315,6 @@ async function sliceDiagnosis(root, checkPlanConfig) {
   if (sliceStatus.leaseError) {
     findings.push({
       id: 'slice-lease-unreadable',
-      severity: 'warning',
       detail: sliceStatus.leaseError.detail,
       remedy: leaseFileRemedy(sliceStatus.leaseError.file),
       why: 'the claims in the file are other sessions\u2019 state; doctor does not discard them',
@@ -345,7 +332,6 @@ async function sliceDiagnosis(root, checkPlanConfig) {
         const clean = wt.dirtyCount === 0 && wt.untrackedCount === 0 && wt.ahead === 0;
         findings.push({
           id: 'slice-orphaned-worktree',
-          severity: 'warning',
           detail: `${wt.path} is orphaned (${wt.ahead} unmerged, ${wt.dirtyCount} dirty, ${wt.untrackedCount} untracked)`,
           remedy: clean
             ? `run: ${CLI} slice gc --yes (or ${CLI} doctor --fix --yes)`
@@ -370,7 +356,6 @@ async function sliceDiagnosis(root, checkPlanConfig) {
       } else if (anomaly.kind === 'state-mismatch' || anomaly.kind === 'missing-worktree') {
         findings.push({
           id: 'slice-state-drift',
-          severity: 'warning',
           detail: anomaly.detail,
           remedy: `run: ${CLI} slice status (then reopen with ${CLI} slice start ${item.id} --reopen --yes or abandon with ${CLI} slice abandon ${item.id} --yes)`,
           why: 'tracker state and local worktree state disagree and need a human decision',
@@ -382,7 +367,6 @@ async function sliceDiagnosis(root, checkPlanConfig) {
   if (expiredLeases > 0) {
     findings.push({
       id: 'slice-lease-expired',
-      severity: 'warning',
       detail: `${expiredLeases} expired slice lease(s) remain in leases.json`,
       remedy: `run: ${CLI} slice gc --yes (or ${CLI} doctor --fix --yes)`,
       why: null,
@@ -459,6 +443,7 @@ export async function diagnose(root, args = {}) {
 
   const withDiffs = args.fix === true && args.diff === true;
   const { findings, decisions } = await collectFindings(root, { result, ws, shared, withDiffs, ctx });
+  for (const finding of findings) finding.severity ??= severityOf(finding.id);
   // Under `--json` the document is the whole report, so it has to carry both
   // failures the text path reports AND the workspace answer the text prints.
   const failure = result.error

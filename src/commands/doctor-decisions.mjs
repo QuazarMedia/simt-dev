@@ -1,6 +1,7 @@
 // The decision half of `doctor`: what the configured decision sources and their authority say
 // is wrong, as findings, and the one-line summary the report prints.
 
+import { decisionSeverity } from '../kernel/finding-registry.mjs';
 import { CLI } from '../name.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { refreshRepositoryIndex, repositoryIndexState } from '../decisions/index-doc.mjs';
@@ -47,7 +48,7 @@ export async function decisionDiagnosis(root, withDiffs, manifestError = null, s
       if (manifestError && finding.code === 'decision-config-invalid') continue;
       findings.push({
         id: finding.code,
-        severity: finding.blocking ? 'error' : 'warning',
+        severity: decisionSeverity(finding),
         detail: finding.detail,
         remedy: finding.remedy ?? `run: ${CLI} decide lint`,
         why: 'decision authority and configuration belong to a human; doctor never guesses a conflict winner or edits an ADR',
@@ -58,7 +59,6 @@ export async function decisionDiagnosis(root, withDiffs, manifestError = null, s
     for (const problem of resolved.problems) {
       findings.push({
         id: 'decision-config-invalid',
-        severity: 'error',
         detail: problem,
         remedy: `run: ${CLI} conf lint`,
         why: 'authority configuration fails closed until repaired by a human',
@@ -70,7 +70,6 @@ export async function decisionDiagnosis(root, withDiffs, manifestError = null, s
     const before = withDiffs ? (indexState.before ?? '') : null;
     findings.push({
       id: 'decision-index-stale',
-      severity: 'warning',
       detail: `repository decision index is stale: ${indexState.relPath}`,
       remedy: `run: ${CLI} rules decisions --yes`,
       why: null,

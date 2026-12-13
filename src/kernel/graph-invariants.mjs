@@ -146,12 +146,13 @@ function hubWarnings({ edges, scope }, policy) {
     count(dst, 'in');
   }
   return [...counts.keys()].filter((path) => !scope || scope.has(path)).sort().flatMap((file) => ['in', 'out'].flatMap((side) => {
-    const maximum = side === 'in' ? policy.maxFanIn : policy.maxFanOut;
+    const fanIn = side === 'in';
+    const maximum = fanIn ? policy.maxFanIn : policy.maxFanOut;
     const actual = counts.get(file)[side];
     if (maximum === undefined || actual <= maximum) return [];
-    const key = side === 'in' ? 'limits.graph.maxFanIn' : 'limits.graph.maxFanOut';
-    const narrow = side === 'in' ? 'narrow what imports this module' : 'narrow what this module imports';
-    return [{ file, status: `hub-fan${side}-warn`, detail: `fan-${side} ${actual} exceeds ${maximum}`,
+    const key = fanIn ? 'limits.graph.maxFanIn' : 'limits.graph.maxFanOut';
+    const narrow = fanIn ? 'narrow what imports this module' : 'narrow what this module imports';
+    return [{ file, status: fanIn ? 'hub-fanin-warn' : 'hub-fanout-warn', detail: `fan-${side} ${actual} exceeds ${maximum}`,
       remedy: `${narrow}, or raise ${key} (now ${maximum}) in ${MANIFEST_FILE} if the coupling is intentional` }];
   }));
 }

@@ -12,6 +12,7 @@
 import { ecosystemFindings } from '../ecosystem/records.mjs';
 import { readCapability } from '../hooks/capability.mjs';
 import { resolveGateCwd } from '../hooks/cwd.mjs';
+import { slotOf } from './finding-rows.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { assertVersionPin } from '../package-version.mjs';
 import { resolvePacks } from '../packs.mjs';
@@ -54,11 +55,11 @@ async function gateCwdFindings(root, manifest) {
  * would run a different gate than CI does, so the mismatch fails the gate rather than
  * warning.
  *
- * `gatesNotRun` counts a gate once per reason it will not run: an unrunnable declaration
- * or a cwd that does not resolve. An `unknown-gate-cwd` names no declared gate, so it
- * does not count. `drift` is the manifest-drift finding, which is also the last of
- * `findings`, handed back so a caller that reports the same defect with a repair attached can
- * leave this one out.
+ * `gatesNotRun` counts a gate once per reason it will not run: the findings whose row is
+ * in the `gates` slot, an unrunnable declaration or a cwd that does not resolve. An
+ * `unknown-gate-cwd` names no declared gate, so it has no slot and does not count. `drift` is
+ * the manifest-drift finding, which is also the last of `findings`, handed back so a caller that
+ * reports the same defect with a repair attached can leave this one out.
  *
  * @param {string} root
  * @param {{manifest: object, ctx: object}} read the parsed manifest and the run's context
@@ -100,6 +101,6 @@ export async function installationFindings(root, { manifest, ctx }) {
     findings,
     drift: drift ?? null,
     gatesTotal: gateList(manifest, 'preCommit').length + gateList(manifest, 'prePush').length,
-    gatesNotRun: unrunnable.filter((f) => f.status === 'unrunnable').length + cwdFindings.length,
+    gatesNotRun: [...unrunnable, ...cwdFindings].filter((f) => slotOf(f.status) === 'gates').length,
   };
 }

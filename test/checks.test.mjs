@@ -617,13 +617,13 @@ test('a graph row reads the graph once and a manifest switches it on', async () 
   assert.equal(graphs[0].files, graphs[1].files, 'each row is handed a view of one graph, not a second read');
 });
 
-test('a status the checkers emit is classified once, and sync classifies it the same way', async () => {
-  const { CHECK_NON_BLOCKING } = await import('../src/commands/sync.mjs');
+test('a status the checkers emit is classified once, and the finding registry classifies it the same way', async () => {
+  const { isAdvisory } = await import('../src/kernel/finding-registry.mjs');
   for (const [status, weight] of checkStatuses()) {
-    assert.equal(CHECK_NON_BLOCKING.has(status), weight === 'advisory', `${status} is ${weight} here and the other way in sync.mjs`);
+    assert.equal(isAdvisory(status), weight === 'advisory', `${status} is ${weight} here and the other way in the finding registry`);
     assert.ok(status in EXPLAIN_CODES, `${status} has no explain entry`);
   }
-  for (const status of CHECKER_NON_BLOCKING) assert.ok(CHECK_NON_BLOCKING.has(status), status);
+  for (const status of CHECKER_NON_BLOCKING) assert.ok(isAdvisory(status), status);
   assert.deepEqual([...CHECKER_NON_BLOCKING].sort(), [...checkNonBlocking()].sort());
   assert.throws(() => checkStatuses({ a: { statuses: { x: 'blocking' } }, b: { statuses: { x: 'advisory' } } }), /b declares x advisory, and another row declares it blocking/);
   assert.throws(() => checkStatuses({ a: { statuses: { x: 'maybe' } } }), /a declares x as "maybe"/);

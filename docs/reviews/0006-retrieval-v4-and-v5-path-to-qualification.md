@@ -77,7 +77,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Complete | ab7f49038e6dc4757ccfea500163be5e24bc0f28 |
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/map-v2.mjs` | RV27 | Complete | 76412223fd349d719f7626b9553f3b8067637e93 |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Complete | fcd3988cd676668556cca61df10e043801029c14 |
-| RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
+| RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Accepted | Measured, not landed: walk features adopted fewer rankers, added v4 severe losses and loosened the guard on noise |
 | RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Complete | b6afbcf989164f944b87812bc00427bd32d3569b |
 | RV32 | Rule on the classifier kinds that moved v3 | P1 | qualification | S | `docs/dev-decisions/`, `src/brief/kind.mjs` | RV03 | Complete | 90be43f2e488def0b524104ea30d1264d0ee0998 |
 | RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Complete | 14a7f8fab8bc4ae2376ede4b85d23e5638df8a8b |
@@ -1059,6 +1059,35 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 **Files.** `src/index/ranker.mjs`, `src/index/training-channels.mjs`.
 
 **Verify.** `node --test test/index-ranker.test.mjs test/index-training.test.mjs test/retrieval-v4-regressions.test.mjs`.
+
+**Outcome.** Closed without a change: the measured slice failed its acceptance and weakened the adoption guard.
+
+**The baseline on `main`** (`9ca2c314`, after RV14 and RV29) measured the ranker on and off on the internal panel, on real tasks only. It removed most of RV30's premise.
+
+- **Adopted rankers barely act.** On v4 bases with an adopted ranker (71 tasks), the ranker moves 3 tasks, and severe losses are 0 with or without it. In v5 it moves 5 of 70.
+- **The losses are elsewhere.** All 18 of v4's real severe losses sit on bases where the guard refused the ranker as `no-significant-gain`.
+- **Commit-walk no longer leads them.** It displaced gold in 4 of the 18. The others came from `bm25f` (5), `translation` (2), `resolver` (2), single cases in other channels, and 2 composites with no displacing channel recorded. RV01's 11 of 20 predates RV15, RV16 and RV17.
+
+**The measured change** added two GAM features:
+
+- `walkConcentration`: the strongest commit's share of a file's walk mass.
+- `walkAgreement`: walk evidence alone, or with a lexical top-5 hit, `commit_ir`, or both.
+
+Both had a zero-pinned neutral bin. Against the baseline:
+
+| Measure | `main` | With the features |
+| --- | --- | --- |
+| Bases adopting the ranker, v4 / v5 | 29 / 78 | 16 / 70 |
+| v4 severe-loss units | 15 | 16: 2 new, none fixed |
+| v4 on adopted bases, severe losses on / off | 0 / 0 | 1 / 1 |
+| v5 real tasks moved | — | 15: 6 up, 9 down, net −0.72 |
+| Gates | v4 16/19, v5 19/19 | unchanged |
+
+**It also loosened the guard.** On `makeHeadroomNoise` the gold file is random, so no reordering can gain, and the guard should adopt at most 2.5% of series. Over 1,500 fresh seeds per mode, `main` adopted a noise ranker in 37 (2.47%). With the features it adopted 50 (3.33%, z = 2.07 above the nominal level).
+
+The likely cause: `selectArm` splits the level evenly over five strongly correlated η arms. That split is conservative, and the slack covers a percentile bootstrap bound that under-covers at the 0.5% tail. A feature that adds reordering capacity spends that slack.
+
+The measured slice relaxed the RV10 noise test's bar to fit. That bar is what catches this, so it stays. Any later feature that adds ranker capacity should be measured against the same 1,500-seed rate before it lands.
 
 ### RV31 — Finish train and serve parity for the learned channels
 

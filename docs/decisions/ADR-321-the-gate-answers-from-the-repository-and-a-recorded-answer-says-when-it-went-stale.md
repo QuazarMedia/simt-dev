@@ -1,5 +1,5 @@
 ---
-simt-affects: ["src/projection/markers.mjs", "src/projection/project.mjs", "src/commands/sync.mjs", "test/markers.test.mjs", "test/project.test.mjs"]
+simt-affects: ["src/projection/markers.mjs", "src/projection/project.mjs", "src/projection/rules.mjs", "src/gates/index.mjs", "src/ci/workflow.mjs", "src/commands/sync.mjs", "src/explain.mjs", "test/markers.test.mjs", "test/project.test.mjs", "test/init.test.mjs", "test/genericity.test.mjs", "test/ci.test.mjs"]
 simt-supersedes: []
 ---
 
@@ -24,8 +24,8 @@ than the repository, or recorded an answer and forgot to say what it was an answ
 - `check` records its verdict for `status --line`, `pr-body` and the agent prompt, and
   nothing recorded which tree the verdict was about.
 
-This record settles the first group at the layer that owns it. The others are added to it by
-the commits that fix them, so each commit is read against the ruling it implements.
+This record settles each group at the layer that owns it. The rulings are added by the commits
+that fix them, so each commit is read against the ruling it implements.
 
 ## Rulings
 
@@ -47,6 +47,23 @@ the commits that fix them, so each commit is read against the ruling it implemen
 4. **Two regions are reported as two regions.** The nested-marker checks ran first and
    called a begin, end, begin, end sequence a nested end marker; the check that names it
    correctly was unreachable and now runs first.
+5. **A declared gate that is no gate is reported under the name the manifest spells.** The
+   finding and its remedy name the gate, name the list or lists that declare it
+   (`gates.preCommit`, `gates.prePush`), and offer the nearest name defined by this tool or
+   by `gates.commands`. A name nothing resembles lists the gates that are defined. The
+   remedy never stands a literal in for the name.
+6. **Every key of a profile has a type, and a value of another type is a blocking
+   `invalid`.** `simt-applies` is the word `always` or a list of tags, `simt-scope` is a list,
+   `simt-fallback` is `true` or `false`, and `simt-id` and `simt-title` are non-empty text.
+   The priority and scope are checked whatever `simt-applies` holds, where `always` used to
+   end the check. The unknown-key message lists every key the loader reads, from the table
+   the loader reads them with.
+7. **The workflow verdict is a function of the repository.** A `simt` on the PATH of the
+   machine running `check` is not evidence that the workflow can start: the runner has no
+   such PATH. The evidence is a pinned dependency, a release binary kept in the repository,
+   and, for a repository with no `package.json`, the install step its own workflow carries.
+   The remedy for the last case is the command that writes the binary and the path it lands
+   at.
 
 ## Consequences
 
@@ -57,6 +74,12 @@ the commits that fix them, so each commit is read against the ruling it implemen
   Both fail the gate; only the second says why `sync --yes` will not help.
 - `check --json` findings of status `malformed` and `unreadable` gain `remedy`, and
   `malformed` carries `line` as it already did in the writer's output.
+- A node repository that pins nothing and passed `check` only because a `simt` was installed
+  globally is `UNRESOLVABLE`, which blocks, on every machine. The remedy is the add-dev
+  command for its package manager.
+- A profile that loaded and silently applied to nothing is `invalid` and fails `check`. Such a
+  profile was already not doing what its author believed, so the failure reports a state that
+  existed; it does not create one.
 - A file with mixed line endings is read correctly. When its region changes the whole file is
   written in the ending most of its lines use, so a stray line of the other kind is
   normalised then and not before; a file whose region is current is never rewritten.
@@ -68,5 +91,10 @@ the commits that fix them, so each commit is read against the ruling it implemen
 - **Treat an unclosed fence as closed at the end of the file.** The document would then mean
   something different from what its author wrote, and a region would land inside a code
   example for every renderer that is not this parser.
+- **Coerce a scalar `simt-applies` to a one-item list.** The profile would then apply, which
+  is not what any value the author wrote could be taken to mean for `alway`, and it would make
+  a typo in a tag a profile that loads against the wrong repositories.
+- **Keep the PATH test and add the workflow test beside it.** The two disagree exactly when the
+  finding matters, and a verdict that depends on which machine asked is the defect.
 - **Make the parser strip every carriage return.** The text it returns is the text a
   formatter reads back; a region comparison is the only place the ending is irrelevant.

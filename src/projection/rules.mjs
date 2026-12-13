@@ -196,11 +196,15 @@ function describeDefect(meta, vocabulary) {
     const prefixed = `simt-${unknown.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
     return PROFILE_KEYS.has(prefixed)
       ? `key "${unknown}" is this tool's own, not the editor's; it is spelled "${prefixed}"`
-      : `unrecognised frontmatter key "${unknown}"; simt-dev's own keys are simt-id, simt-title, simt-applies, simt-fallback, simt-scope`;
+      : `unrecognised frontmatter key "${unknown}"; simt-dev's own keys are ${[...PROFILE_KEYS].join(', ')}`;
   }
+  const mistyped = keyTypeDefect(meta);
+  if (mistyped !== null) return mistyped;
   const applies = meta['simt-applies'];
-  if (!Array.isArray(applies)) return null;
-  const undeclared = applies.find((tag) => !vocabulary.has(tag));
+  // `always` is a word and not a list of tags, so there is nothing for the vocabulary to
+  // check - but it is no reason to stop here: the priority and the scope are read from
+  // the same file whatever `simt-applies` holds.
+  const undeclared = Array.isArray(applies) ? applies.find((tag) => !vocabulary.has(tag)) : undefined;
   if (undeclared !== undefined) {
     return `simt-applies names "${undeclared}", which fingerprint() never emits, so this profile could never be selected`;
   }
@@ -223,6 +227,36 @@ function describeDefect(meta, vocabulary) {
     return `simt-scope needs at least one pattern that narrows; "${bad}" matches every file, so the profile would load exactly as eagerly as one with no simt-scope`;
   }
   return null;
+}
+
+/**
+ * The first profile key whose value is not the kind of value the loader reads, or null.
+ *
+ * `parseRuleMeta` hands back whatever the line holds: a word, a boolean or a bracketed
+ * list. The loader then reads each key with a test written for one of those and treats
+ * every other as absent, so `simt-applies: alway` was a profile that applied to nothing,
+ * a scalar `simt-scope` was a profile that loaded on every file, and `simt-fallback: yes`
+ * was not a fallback - with `check` reporting nothing in any of the three. Each message
+ * names the value the file holds and the shape it should have.
+ */
+function keyTypeDefect(meta) {
+  const word = (key) => {
+    const value = meta[key];
+    return value === undefined || (typeof value === 'string' && value !== '') ? null : `${key} is ${JSON.stringify(value)}; it is a name, written as plain text`;
+  };
+  const applies = meta['simt-applies'];
+  if (applies !== undefined && applies !== 'always' && !Array.isArray(applies)) {
+    return `simt-applies is ${JSON.stringify(applies)}; write the word always, or a list of tags such as [node, typescript]`;
+  }
+  const fallback = meta['simt-fallback'];
+  if (fallback !== undefined && typeof fallback !== 'boolean') {
+    return `simt-fallback is ${JSON.stringify(fallback)}; write true or false`;
+  }
+  const scope = meta['simt-scope'];
+  if (scope !== undefined && !Array.isArray(scope)) {
+    return `simt-scope is ${JSON.stringify(scope)}, which is not a list; write the patterns in brackets, such as [src/**/*.ts]`;
+  }
+  return word('simt-id') ?? word('simt-title');
 }
 
 /**

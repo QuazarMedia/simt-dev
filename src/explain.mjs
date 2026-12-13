@@ -473,8 +473,8 @@ export const EXPLAIN_CODES = {
     example: 'AGENTS.md unreadable (EACCES): UNREADABLE with the errno, not ABSENT.',
   },
   unresolvable: {
-    what: 'The checked-in gate workflow cannot resolve simt-dev by any path its locator tries: no pinned devDependency, no release binary, no simt on PATH.',
-    why: 'Review 0003 Q31: a green tick from a check that never ran is the one outcome worse than a red one. The workflow installs whatever the repo pins, so a repo that pins nothing gates nothing — reported here instead of failing open in CI.',
+    what: 'The checked-in gate workflow cannot resolve simt-dev from anything the repository declares: no pinned devDependency, no release binary kept in the repository, and, with no package.json, no install step for it in the workflow.',
+    why: 'Review 0003 Q31: a green tick from a check that never ran is the one outcome worse than a red one. The workflow installs whatever the repo pins, so a repo that pins nothing gates nothing — reported here instead of failing open in CI. A simt installed on the machine running check is not counted: the workflow runs on a machine that does not have it.',
     fix: 'Run the install the finding names (the repo manager\u2019s add-dev command) so CI restores the pinned dependency.',
     example: 'A pnpm repo whose workflow says npm ci with no simt-dev dependency: UNRESOLVABLE names pnpm add -D.',
   },

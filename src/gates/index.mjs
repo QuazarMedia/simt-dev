@@ -1,9 +1,10 @@
-import { gateCommandSpec, getGate } from '../hooks/gates.mjs';
+import { GATES, gateCommandSpec, getGate } from '../hooks/gates.mjs';
 import { runScript } from '../ecosystem/node-runner.mjs';
 import { ecosystemGateRows } from '../ecosystem/records.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
 import { gateList } from '../manifest/schema.mjs';
 import { CLI } from '../name.mjs';
+import { nearMatches } from '../resolve/near.mjs';
 
 // The gates a repository declares: what each one runs, and whether it can run at all.
 //
@@ -161,9 +162,12 @@ export function gateRunnable(gate, capability = {}) {
  * The two npm-shaped remedies only apply where npm is the runner. In a Gradle, Python or
  * Rust repo the honest undo is the `command` gate: the repo names its own program, which
  * is the same escape hatch ConnectIQ memory budgets already use.
+ *
+ * `name` is the gate as the manifest spells it, passed in and not read off `gate`: a name
+ * this tool does not know has no gate to read it from, and the remedy for exactly that
+ * case once printed `remove "the gate"`, naming nothing the reader had written.
  */
-function gateRemedy(gate, { existing = false, runner = null } = {}) {
-  const name = gate?.name ?? 'the gate';
+function gateRemedy(gate, { name, existing = false, runner = null } = {}) {
   const npmShaped = gate?.kind === 'staged' || gate?.kind === 'script';
   const foreign = isForeignRunner(runner);
   // a missing tool in a Node repo names the repo's own installer —
@@ -179,9 +183,7 @@ function gateRemedy(gate, { existing = false, runner = null } = {}) {
           : `install ${gate.tools.join(', ')} as a dev dependency`
         : gate?.kind === 'script'
           ? `add a "${gate.script ?? name}" script to package.json`
-          : gate?.kind === 'command'
-            ? `declare the program under "gates.commands" in ${MANIFEST_FILE}`
-            : `remove "${name}" from the gates list in ${MANIFEST_FILE}`;
+          : `declare the program under "gates.commands" in ${MANIFEST_FILE}`;
   // A re-init never re-adds a gate to a manifest that already has one, so "install the
   // tool and re-run init" would send the reader round the loop and back to where they
   // started. On an existing manifest the declaration is the second half of the fix.
@@ -260,7 +262,7 @@ export function planGates(stack = [], capability = null, facts = [], root = null
       const gate = getGate(name, effective.commands);
       const verdict = gateRunnable(gate, effective);
       if (!verdict.runnable) {
-        dropped.push({ gate: name, why: verdict.why, remedy: gateRemedy(gate, { runner: capability.runner }) });
+        dropped.push({ gate: name, why: verdict.why, remedy: gateRemedy(gate, { name, runner: capability.runner }) });
       }
       return verdict.runnable;
     });
@@ -347,6 +349,10 @@ export function unrunnableGates(manifest, capability) {
     if (seen.has(name)) continue;
     seen.add(name);
     const gate = getGate(name, capability.commands);
+    if (gate === null) {
+      findings.push(unknownGateFinding(manifest, name, capability.commands));
+      continue;
+    }
     const verdict = gateRunnable(gate, capability);
     if (verdict.runnable) continue;
     findings.push({
@@ -354,11 +360,39 @@ export function unrunnableGates(manifest, capability) {
       status: 'unrunnable',
       gate: name,
       detail: `declares gate "${name}", which this repo cannot run: ${verdict.why}`,
-      remedy: gateRemedy(gate, { existing: true, runner: capability.runner }),
+      remedy: gateRemedy(gate, { name, existing: true, runner: capability.runner }),
       ...(verdict.cause ? { cause: verdict.cause } : {}),
     });
   }
   return findings;
+}
+
+/**
+ * The finding for a declared name that is no gate: a typo, or a gate this tool does not ship.
+ *
+ * Separate from the unrunnable path because every remedy there is about a gate that exists
+ * and lacks something, and this one has nothing to install. The reader's likeliest mistake
+ * is a misspelling, so the nearest defined name is offered first; the declared commands are
+ * candidates alongside the shipped table because `gates.commands` is where a repository
+ * defines gates of its own (see `getGate`), and a typo of one of them is the same typo.
+ */
+function unknownGateFinding(manifest, name, commands) {
+  const defined = [...new Set([...Object.keys(GATES), ...Object.keys(commands ?? {})])].sort();
+  const [nearest] = nearMatches(name, defined, { limit: 1 });
+  const lists = ['preCommit', 'prePush']
+    .filter((key) => gateList(manifest, key).includes(name))
+    .map((key) => `gates.${key}`)
+    .join(' and ');
+  const choice = nearest === undefined
+    ? `name one of the gates defined here (${Object.keys(GATES).sort().join(', ')})`
+    : `replace "${name}" with "${nearest}"`;
+  return {
+    file: MANIFEST_FILE,
+    status: 'unrunnable',
+    gate: name,
+    detail: `declares gate "${name}", which is not one this tool ships (${Object.keys(GATES).sort().join(', ')}) and has no command under gates.commands`,
+    remedy: `in ${lists} in ${MANIFEST_FILE}, ${choice}, or declare a command for "${name}" under "gates.commands", or remove it`,
+  };
 }
 
 function defaultGates(stack, facts = [], root = null) {

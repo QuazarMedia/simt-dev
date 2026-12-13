@@ -62,6 +62,16 @@ export const WORKFLOWS_DIR = '.github/workflows';
 export const WORKFLOW_FILE = `${WORKFLOWS_DIR}/${WORKFLOW_FILE_NAME}`;
 
 /**
+ * The name of the step that downloads the release binary into the repository.
+ *
+ * Exported because a repository with no `package.json` has nothing to pin the gate in, and
+ * this step is the only place its workflow declares where the gate comes from: `check`
+ * reads it to know the workflow can start, instead of asking what is installed on the
+ * machine running `check`.
+ */
+export const BINARY_INSTALL_STEP = 'install the pinned gate binary';
+
+/**
  * Whether this repo is the one this code is running from.
  *
  * `resolve` and not `realpath`, deliberately: a repo reached through a symlinked
@@ -441,7 +451,7 @@ export function renderWorkflow({ own = false, npm = true, manager = null, versio
         ),
       ]
     : [
-        '      - name: install the pinned gate binary',
+        `      - name: ${BINARY_INSTALL_STEP}`,
         '        # No node_modules to pin in, so the release binary into the repository:',
         '        # the same bytes the machine remedy names, checked against the',
         '        # checksum published beside it before anything runs them.',

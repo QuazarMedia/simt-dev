@@ -131,7 +131,7 @@ function renderFindingsPage() {
   return [
     '# Finding codes',
     '',
-    'Rendered from `src/explain.mjs` by `node scripts/docs-commands.mjs --yes`; do not edit by hand.',
+    'Rendered from the finding table behind `simt explain` (`src/kernel/finding-rows/`, `src/explain.mjs`) by `node scripts/docs-commands.mjs --yes`; do not edit by hand.',
     '`simt explain <CODE>` prints the full record for each: the defect, the ruling behind it,',
     'the command that fixes it, and what a reader sees.',
     '',

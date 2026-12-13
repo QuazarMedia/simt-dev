@@ -66,6 +66,12 @@ export const EXPLAIN_CODES = {
     fix: 'Remove the export if it is unused or declare the public path in limits.graph.entrypoints in simt.json.',
     example: 'An internal module still exports a helper after its last caller was removed.',
   },
+  'diff-overflow': {
+    what: 'A file adds more text than check reads for one file, so a forbid-regex marker could not be checked against it.',
+    why: 'ADR-320: a change that cannot be read in full has not passed the pattern it was meant to be checked against. An empty answer for it was the defect: a large append to one file removed the findings for every other file with it.',
+    fix: `Commit this file's change on its own: \`${CLI} check\` reads only uncommitted changes, so a committed file leaves the diff. Then re-run \`${CLI} check\`.`,
+    example: 'A generated 10 MB data file appended to in the working tree: DIFF-OVERFLOW names the file, and the other files are still checked.',
+  },
   drift: {
     what: 'The file on disk differs from what the tool would write: someone edited the generated region, or the rules changed underneath it.',
     why: 'ADR-036: a bare sync is a check that prints the plan, and a check that finds drift exits non-zero. The region is generated text; hand edits to it are overwritten by the next sync, so the gate fails rather than silently blessing them.',

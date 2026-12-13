@@ -8,13 +8,14 @@
 // An import-direction marker only activates a policy declared in the manifest.
 // Projection without that context keeps the instruction.
 
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { relative, resolve, sep } from 'node:path';
 
 import { architectureProblem, graphLimitsProblem } from '../manifest/architecture.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { loadLiveGraph, readWorktreeState } from '../index/live.mjs';
-import { git, gitErrorLine, GitError, gitPaths, probeRepository } from '../sys/git.mjs';
+import { gitErrorLine, GitError, probeRepository } from '../sys/git.mjs';
+import { ADDED_TEXT_BOUND, readChangeSet } from './change-set.mjs';
 import { changedNeighborhood, readCheckSources } from './check-sources.mjs';
 
 export const CHECK_MARKER = 'simt-check';
@@ -164,6 +165,8 @@ export async function runDeclaredChecks(root, rules, manifest, { changed = false
       return [gitUnreadable({ kind: 'failed', message: gitErrorLine(error) }, gitBacked)];
     }
   };
+  let changeSet;
+  const overflowed = new Set();
   let scope;
   if (needsGraph && gitState) {
     findings.push(...await attempt(async () => {
@@ -196,7 +199,12 @@ export async function runDeclaredChecks(root, rules, manifest, { changed = false
   for (const check of declared) {
     if (check.name === 'max-file-lines') findings.push(...await fileLines(root, manifest, gitState, scope));
     else if (check.name === 'required-file') findings.push(...await requiredFile(root, check));
-    else if (check.name !== 'import-direction') findings.push(...await attempt(() => runOne(root, check)));
+    else if (check.name !== 'import-direction') {
+      findings.push(...await attempt(async () => {
+        changeSet ??= readChangeSet(root);
+        return runOne(check, await changeSet, overflowed);
+      }));
+    }
     else if (architecture === undefined) {
       findings.push({
         file: check.source,
@@ -256,10 +264,8 @@ function gitUnreadable({ kind, message }, names) {
   };
 }
 
-async function runOne(root, check) {
-  const diff = await workDiff(root);
-  if (check.name === 'forbid-regex') return forbidRegex(check, diff);
-  return forbiddenPath(check, diff);
+function runOne(check, changes, overflowed) {
+  return check.name === 'forbid-regex' ? forbidRegex(check, changes, overflowed) : forbiddenPath(check, changes);
 }
 
 const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.doc', '.docx', '.rst', '.adoc', '.tex']);
@@ -332,7 +338,7 @@ async function requiredFile(root, check) {
   }];
 }
 
-function forbidRegex(check, diff) {
+async function forbidRegex(check, { files }, overflowed) {
   let pattern;
   try {
     pattern = new RegExp(check.arg);
@@ -340,8 +346,20 @@ function forbidRegex(check, diff) {
     return [];
   }
   const findings = [];
-  for (const file of diff.files) {
-    if (file.added.some((line) => pattern.test(line))) {
+  for (const file of files) {
+    if (file.status === 'deleted') continue;
+    const { lines, overflow } = await file.addedLines();
+    if (overflow) {
+      // A file's overflow is one fact however many patterns could not read it.
+      if (overflowed.has(file.path)) continue;
+      overflowed.add(file.path);
+      findings.push({
+        file: file.path,
+        status: 'diff-overflow',
+        detail: `the change adds more than ${ADDED_TEXT_BOUND} bytes of text, over the bound \`${CLI} check\` reads, so forbid-regex did not read this file`,
+        remedy: `commit this file's change on its own: \`${CLI} check\` reads only uncommitted changes, so a committed file leaves the diff`,
+      });
+    } else if (lines.some((line) => pattern.test(line))) {
       findings.push({
         file: file.path,
         status: 'forbid-regex',
@@ -353,15 +371,23 @@ function forbidRegex(check, diff) {
   return findings;
 }
 
-function forbiddenPath(check, diff) {
-  const hit = diff.files.find((file) => file.path === check.arg || file.path.startsWith(`${check.arg}/`));
+function forbiddenPath(check, { files }) {
+  const hit = files.find((file) => underPath(file.path, check.arg) || (file.oldPath !== null && underPath(file.oldPath, check.arg)));
   if (!hit) return [];
+  const moved = hit.oldPath !== null;
+  const inside = moved && underPath(hit.oldPath, check.arg) ? hit.oldPath : hit.path;
   return [{
-    file: hit.path,
+    file: inside,
     status: 'forbidden-path',
-    detail: `${check.arg} is a path a rule says not to edit`,
+    detail: moved
+      ? `${check.arg} is a path a rule says not to edit; ${hit.oldPath} was renamed to ${hit.path}`
+      : `${check.arg} is a path a rule says not to edit`,
     remedy: 'edit the source the rule names, and leave this path unchanged',
   }];
+}
+
+function underPath(path, arg) {
+  return path === arg || path.startsWith(`${arg}/`);
 }
 
 function parseCheck(expr) {
@@ -442,40 +468,4 @@ function units(body) {
 
 function exempt(rel, prefixes) {
   return prefixes.some((prefix) => rel === prefix || rel.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`));
-}
-
-async function workDiff(root) {
-  // A repository with no commits has no HEAD to diff against, so its tracked changes read
-  // as empty here and its untracked files below are the whole diff.
-  const hasHead = await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { allowFailure: true }) !== null;
-  const text = hasHead
-    ? await git(root, ['diff', '--no-ext-diff', '--unified=0', 'HEAD'], { maxBuffer: 8 * 1024 * 1024 })
-    : '';
-  const files = parseDiff(text);
-  for (const path of await gitPaths(root, ['ls-files', '--others', '--exclude-standard'])) {
-    let raw;
-    try {
-      raw = await readFile(resolve(root, path));
-    } catch {
-      continue;
-    }
-    if (raw.includes(0)) continue;
-    files.push({ path, added: raw.toString('utf8').split('\n') });
-  }
-  return { files };
-}
-
-function parseDiff(text) {
-  const files = [];
-  let current = null;
-  for (const line of text.split('\n')) {
-    const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-    if (header) {
-      current = { path: header[2], added: [] };
-      files.push(current);
-      continue;
-    }
-    if (current && line.startsWith('+') && !line.startsWith('+++')) current.added.push(line.slice(1));
-  }
-  return files;
 }

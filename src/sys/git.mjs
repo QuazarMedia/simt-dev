@@ -57,7 +57,7 @@ export function git(
       (error, stdout, stderr) => {
         if (error) {
           if (allowFailure) resolve(null);
-          else reject(new GitError(args, Object.assign(error, { stderr })));
+          else reject(new GitError(args, Object.assign(error, { stderr, stdout })));
           return;
         }
         resolve(stdout);
@@ -119,6 +119,7 @@ export async function probeRepository(root) {
 /** The line of a failed call a reader acts on: git's last stderr line, without its `fatal:`. */
 export function gitErrorLine(error) {
   const lines = String(error?.stderr ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'its output is larger than the read buffer';
   const last = lines.at(-1) ?? error?.message ?? 'git failed';
   return last.replace(/^(?:fatal|error):\s*/u, '');
 }

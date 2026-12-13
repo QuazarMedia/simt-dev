@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -8,15 +9,22 @@ import { buildCodeLsa, encodeCodeLsaBuffer, writeCodeLsa } from '../src/index/co
 import { buildV4ChannelRegistry } from '../src/index/channels.mjs';
 import { buildCommitCsr, buildCommitGraphRows, encodeCommitCsrBuffer, writeCommitCsr } from '../src/index/commit-walk.mjs';
 import { buildCommitFtsRows, writeCommitFts } from '../src/index/commit-ir.mjs';
+import { readConceptInputs } from '../src/index/concept-map.mjs';
 import { buildHyperGraph, encodeHyperCsrBuffer, writeHyperCsr } from '../src/index/hyper-csr.mjs';
+import { readEmbeddingsFromDb } from '../src/index/embed-build.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { SQLITE_FILE } from '../src/index/persist.mjs';
 import { reindex } from '../src/index/store.mjs';
 import { buildTrainingSet } from '../src/index/training.mjs';
 import { buildStaticTrainingContext, createCausalServeEvaluator } from '../src/index/training-channels.mjs';
+import { createCausalConceptMaps } from '../src/index/training-concepts.mjs';
+import { encodeTrainingQueries } from '../src/index/training-embedding.mjs';
+import { createCausalHistoryTerms } from '../src/index/training-history.mjs';
+import { embedTaskQuery } from '../src/index/vectors.mjs';
 import { writeTranslationModel } from '../src/index/translation.mjs';
 import { ensureGit, tempDir } from './fixture.mjs';
+import { writeHistoryDerivedTables } from './training-serving-fixture.mjs';
 
 const FILES = [
   ['src/auth/token.mjs', 'export function verifyToken(jwt) { return checkSignature(jwt); }\n'],
@@ -81,14 +89,33 @@ function diffLists(train, served) {
   return out;
 }
 
-async function stage({ extraFiles = [], extraParents = [] } = {}) {
+// Everything serving derives from the history is rewritten from `records`, so the index reads
+// as one built when `records` was the whole history.
+async function writeServingHistory(env, records) {
+  const db = new DatabaseSync(join(env.root, SQLITE_FILE));
+  try {
+    await writeHistoryDerivedTables(db, env.root, records);
+    writeCommitFts(db, buildCommitFtsRows(records, { root: env.root }));
+    writeTranslationModel(db, records, { root: env.root });
+    const lsa = buildCodeLsa({ files: env.ftsRows.map((r) => ({ ...r, path: r.ref })), commitRecords: records, root: env.root });
+    await writeCodeLsa(env.root, encodeCodeLsaBuffer(lsa));
+    const csr = buildCommitCsr(buildCommitGraphRows(records, { root: env.root }));
+    await writeCommitCsr(env.root, encodeCommitCsrBuffer(csr));
+    const hcg = buildHyperGraph({ filePaths: env.files.map((f) => f.path), commitRecords: records, symbols: env.symbols, edges: env.edges, root: env.root });
+    await writeHyperCsr(env.root, encodeHyperCsrBuffer(hcg));
+  } finally {
+    db.close();
+  }
+}
+
+async function stage({ extraFiles = [], extraParents = [], configure = null } = {}) {
   const root = await tempDir('rv12-parity-');
   for (const [rel, body] of [...FILES, ...extraFiles]) {
     await mkdir(join(root, rel.split('/').slice(0, -1).join('/')), { recursive: true });
     await writeFile(join(root, rel), body, 'utf8');
   }
   await ensureGit(root);
-  await reindex(root);
+  const indexed = configure ? await configure(root) : await reindex(root);
   const headCommit = {
     sha: 'head-0',
     paths: ['src/auth/token.mjs', 'src/auth/session.mjs'],
@@ -111,39 +138,36 @@ async function stage({ extraFiles = [], extraParents = [] } = {}) {
     const symbols = db.prepare("select s.path, n.name, n.line, json_extract(n.props, '$.exported') as exported from nodes n join sources s on s.id = n.source_id where s.kind = 'blob' and n.kind = 'symbol' order by s.path, n.line, n.name").all();
     const edges = db.prepare("select substr(ns.key, 6) as src, e.dst_key as dst, e.kind, e.weight from edges e join nodes ns on ns.id = e.src_id where coalesce(e.props, '') = '' order by src, dst, e.kind").all();
     const symbolEdges = db.prepare("select src.key as src, e.kind, e.dst_key as dst, s.path from edges e join nodes src on src.id = e.src_id join sources s on s.id = e.owner_source_id where e.props is not null and e.props != '' order by src, dst, e.kind").all();
-    tables = { ftsRows, files, symbols, edges, symbolEdges };
-    writeCommitFts(db, buildCommitFtsRows(parents, { root }));
-    writeTranslationModel(db, parents, { root });
-    const lsa = buildCodeLsa({ files: ftsRows.map((r) => ({ ...r, path: r.ref })), commitRecords: parents, root });
-    await writeCodeLsa(root, encodeCodeLsaBuffer(lsa));
-    const csr = buildCommitCsr(buildCommitGraphRows(parents, { root }));
-    await writeCommitCsr(root, encodeCommitCsrBuffer(csr));
-    const hcg = buildHyperGraph({ filePaths: files.map((f) => f.path), commitRecords: PARENTS, symbols, edges, root });
-    await writeHyperCsr(root, encodeHyperCsrBuffer(hcg));
+    tables = { ftsRows, files, symbols, edges, symbolEdges, conceptInputs: readConceptInputs(db) };
   } finally {
     db.close();
   }
-  return { root, headCommit, commitRecords, ...tables };
+  const env = { root, headCommit, commitRecords, parents, indexed, ...tables };
+  await writeServingHistory(env, parents);
+  return env;
 }
 
 // The commit is scored at the live tree's own history position, with the serving
 // options, so any difference left is the training path's and not the inputs'.
-async function trainAndServe(env, query, mode) {
+async function trainAndServe(env, query, mode, { historyIndex = 0, embedding = null, embed = false, queryVector = null } = {}) {
   const staticCtx = buildStaticTrainingContext({
     root: env.root, ftsRows: env.ftsRows, files: env.files, symbols: env.symbols,
     edges: env.edges, symbolEdges: env.symbolEdges,
   });
   const evaluate = createCausalServeEvaluator(
-    staticCtx, env.commitRecords, staticCtx.paths, new Map(env.commitRecords.map((_, i) => [i, new Set()])), { mode },
+    staticCtx, env.commitRecords, staticCtx.paths, new Map(env.commitRecords.map((_, i) => [i, new Set()])),
+    { mode, conceptInputs: env.conceptInputs, embedding },
   );
-  const train = evaluate({ historyIndex: 0 }, query);
+  const train = evaluate({ historyIndex }, query);
 
   const registry = buildV4ChannelRegistry();
   let servedCtx = null;
   let servedLists = null;
-  const liveGraph = await loadLiveGraph(env.root, { nativeLexical: true, binding: true });
+  const liveGraph = await loadLiveGraph(env.root, { nativeLexical: true, binding: true, ...(embed ? { embed: true } : {}) });
   const live = await rankMapV2(env.root, liveGraph, query, {
     retrieval: mode,
+    embed,
+    ...(queryVector ? { queryVector } : {}),
     commitIr: true,
     conceptMap: true,
     qppFusion: true,
@@ -253,4 +277,196 @@ test('RV33 serving carries the anchor and bm25f score CORD reads on v4 and v5 ro
     }
     assert.ok(live.ranked.some((row) => row.bm25fScore > 0), `${mode}: some row has a bm25f score`);
   }
+});
+
+// A history long enough for the corpus-wide and spread filters of `history_terms` to bite (31
+// files, 30 older commits), with one pair of prose terms repeated over one file's commits alone,
+// so the history column keeps it and the concept map learns it.
+const COLORS = ['amber', 'basalt', 'cobalt', 'dune', 'ember', 'fjord', 'garnet', 'harbor', 'indigo', 'juniper', 'kelp', 'lagoon',
+  'marble', 'nectar', 'onyx', 'pewter', 'quartz', 'russet', 'saffron', 'tundra', 'umber', 'velvet', 'willow'];
+const HISTORY_FILES = Array.from({ length: 20 }, (_, i) => [`src/mod/m${i}.mjs`, `export const m${i} = ${i};\n`]);
+const HISTORY_PARENTS = Array.from({ length: 24 }, (_, i) => ({
+  sha: `h-${i}`,
+  paths: i < 3 ? ['src/net/pool.mjs'] : [`src/mod/m${i % 20}.mjs`],
+  subject: i < 3 ? 'throttle backlog' : `retune ${COLORS[i - 3]} gauge`,
+  body: '',
+  hunks: [{ path: i < 3 ? 'src/net/pool.mjs' : `src/mod/m${i % 20}.mjs`, line: 1, text: i < 3 ? 'leaseSocket' : `m${i % 20}` }],
+}));
+const HISTORY_QUERIES = {
+  hist: 'throttle backlog',
+  concept: 'throttle',
+  direct: QUERIES.direct,
+  prf: QUERIES.prf,
+};
+
+function historyProbe(env) {
+  const db = new DatabaseSync(join(env.root, SQLITE_FILE));
+  try {
+    const history = new Map(db.prepare("select s.path, f.history_terms as terms from fts f join nodes n on n.id = f.node_id join sources s on s.id = n.source_id where f.history_terms != ''").all().map((r) => [r.path, r.terms]));
+    const df = new Map();
+    for (const terms of history.values()) {
+      for (const term of terms.split(' ')) df.set(term, db.prepare('select count(*) as n from fts where fts match ?').get(`"${term}"`).n);
+    }
+    return {
+      history,
+      df,
+      stats: JSON.parse(db.prepare("select value from meta where key = 'fts_field_stats'").get().value),
+      concept: db.prepare('select prose_term, code_term, ppmi, support from concept_map order by prose_term, code_term').all(),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+test('RV35 parity: history_terms, their BM25F statistics and the concept map follow the checkpoint', async () => {
+  const env = await stage({ extraFiles: HISTORY_FILES, extraParents: HISTORY_PARENTS });
+  const staticCtx = buildStaticTrainingContext({
+    root: env.root, ftsRows: env.ftsRows, files: env.files, symbols: env.symbols, edges: env.edges, symbolEdges: env.symbolEdges,
+  });
+  const historyFor = createCausalHistoryTerms(staticCtx);
+  const conceptFor = createCausalConceptMaps({ ...env.conceptInputs, root: env.root });
+  const diffs = [];
+  let sawHistory = 0;
+  let sawConcept = 0;
+  const concepts = { v4: 0, v5: 0 };
+  for (const historyIndex of [0, 8, 20]) {
+    const slice = env.commitRecords.slice(historyIndex + 1);
+    await writeServingHistory(env, slice);
+    const served = historyProbe(env);
+
+    // The column itself: the strings an index built at this checkpoint holds.
+    const trained = historyFor(slice);
+    sawHistory += trained.size;
+    assert.deepEqual([...trained].sort(), [...served.history].sort(), `history_terms at ${historyIndex}`);
+    // The statistics it adds to the rows built without it.
+    const overlay = staticCtx.historyOverlay(trained);
+    assert.equal(round(overlay.avgdl), round(served.stats.avgdl.history_terms), `avgdl at ${historyIndex}`);
+    for (const [term, delta] of overlay.dfDelta) {
+      assert.equal((staticCtx.termDf.get(term) ?? 0) + delta, served.df.get(term), `df of ${term} at ${historyIndex}`);
+    }
+    // The map: every row's PPMI and support.
+    const rows = [...conceptFor(slice, undefined).values()].flat()
+      .map((r) => [r.proseTerm, r.codeTerm, round(r.ppmi), r.support]).sort();
+    sawConcept += rows.length;
+    assert.deepEqual(rows, served.concept.map((r) => [r.prose_term, r.code_term, round(r.ppmi), r.support]).sort(), `concept map at ${historyIndex}`);
+
+    for (const mode of ['v4', 'v5']) {
+      for (const [name, query] of Object.entries(HISTORY_QUERIES)) {
+        const { train, live, servedCtx, servedLists } = await trainAndServe(env, query, mode, { historyIndex });
+        const label = `${mode}/${name}@${historyIndex}`;
+        if (train.directLexMatch !== servedCtx.directLexMatch) diffs.push(`${label}: directLexMatch`);
+        for (const d of diffLists(train.lists, servedLists)) diffs.push(`${label}: ${d}`);
+        const liveScore = new Map(live.ranked.map((r) => [r.path, r.rank]));
+        for (const row of train.stage1Sorted) {
+          if (Math.abs(row.rank - (liveScore.get(row.path) ?? 0)) > 1e-5) diffs.push(`${label}: baseScore ${row.path} train=${row.rank} serve=${liveScore.get(row.path) ?? 0}`);
+        }
+        if (live.feedback.conceptExpansions?.length) concepts[mode] += 1;
+        if (name === 'hist' && historyIndex === 0) {
+          assert.ok(servedLists.find((l) => l.id === 'bm25f')?.items.some((i) => i.path === 'src/net/pool.mjs'), `${label}: the history column reaches the lexical list`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(diffs, []);
+  assert.ok(sawHistory > 0 && sawConcept > 0, 'probe must reach history_terms and the concept map');
+  assert.ok(concepts.v4 > 0 && concepts.v5 > 0, `concept expansion must fire in both modes: ${JSON.stringify(concepts)}`);
+});
+
+// An encoder whose vectors are a pure function of the text: letter trigrams hashed into 32 bins,
+// so a file and a query that share spelling are near each other and the ranking is not flat.
+function trigramVector(text) {
+  const vec = new Array(32).fill(0);
+  const t = String(text).toLowerCase().replace(/[^a-z]+/g, ' ');
+  for (let i = 0; i + 3 <= t.length; i += 1) {
+    let h = 0;
+    for (const ch of t.slice(i, i + 3)) h = (h * 31 + ch.charCodeAt(0)) % 32;
+    vec[h] += 1;
+  }
+  return vec;
+}
+
+async function encoderServer() {
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const input = [].concat(JSON.parse(body).input);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ model: 'test-embed', data: input.map((text, index) => ({ index, embedding: trigramVector(text) })) }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, url: `http://127.0.0.1:${server.address().port}/v1` };
+}
+
+test('RV35 parity: an installed encoder trains the embedding channel as serving ranks it; without one it is flagged untrained', async () => {
+  const { server, url } = await encoderServer();
+  try {
+    const env = await stage({
+      configure: async (root) => {
+        await writeFile(join(root, 'simt.json'), JSON.stringify({ local: { embed: { url, model: 'test-embed' } } }));
+        return reindex(root, { embed: true });
+      },
+    });
+    const db = new DatabaseSync(join(env.root, SQLITE_FILE));
+    let encoded;
+    try {
+      encoded = await encodeTrainingQueries(db, env.root, env);
+    } finally {
+      db.close();
+    }
+    assert.equal(encoded.state.trained, true);
+    assert.ok(encoded.rows.length > 0);
+
+    // Training scores the vector the encoder gives a query; the probes are not commit queries.
+    const embedding = { ...encoded, vectors: new Map() };
+    for (const query of Object.values(QUERIES)) embedding.vectors.set(query, await embedTaskQuery(env.root, query, { embed: true }));
+    // The manifest is an untracked file of the work tree, which serving counts among its paths and
+    // training does not; the query vectors are already in hand.
+    await rm(join(env.root, 'simt.json'));
+    const diffs = [];
+    let dense = 0;
+    for (const mode of ['v4', 'v5']) {
+      for (const [name, query] of Object.entries(QUERIES)) {
+        const { train, servedLists } = await trainAndServe(env, query, mode, { embedding, embed: true, queryVector: embedding.vectors.get(query) });
+        for (const d of diffLists(train.lists, servedLists)) diffs.push(`${mode}/${name}: ${d}`);
+        if (servedLists.some((l) => l.id === 'embedding')) {
+          dense += 1;
+          assert.ok(train.lists.some((l) => l.id === 'embedding'), `${mode}/${name}: training ranks the embedding channel`);
+        }
+      }
+    }
+    assert.deepEqual(diffs, []);
+    assert.ok(dense > 0, 'probe must reach the embedding channel');
+
+    // The encoder gone, the vectors are still stored: the channel cannot be trained, and says so.
+    await writeFile(join(env.root, 'simt.json'), JSON.stringify({}));
+    const gone = new DatabaseSync(join(env.root, SQLITE_FILE));
+    try {
+      assert.deepEqual((await encodeTrainingQueries(gone, env.root, env)).state, { trained: false, reason: 'no-encoder' });
+      assert.ok(readEmbeddingsFromDb(gone).length > 0);
+    } finally {
+      gone.close();
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('RV35: an index with no vectors leaves the embedding channel untrained and records why', async () => {
+  const env = await stage();
+  const db = new DatabaseSync(join(env.root, SQLITE_FILE));
+  let encoded;
+  try {
+    encoded = await encodeTrainingQueries(db, env.root, env);
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(encoded.state, { trained: false, reason: 'no-vectors' });
+  const built = buildTrainingSet({
+    root: env.root, commitRecords: [env.headCommit, ...PARENTS], ftsRows: env.ftsRows, files: env.files,
+    symbols: env.symbols, edges: env.edges, symbolEdges: env.symbolEdges, force: true, embedding: encoded,
+  });
+  assert.deepEqual(built.state.embedding, { trained: false, reason: 'no-vectors' });
+  assert.ok(built.examples.every((ex) => ex.candidates.every((c) => !c.channels.embedding)));
 });

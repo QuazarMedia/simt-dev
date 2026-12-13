@@ -35,7 +35,8 @@ import {
 } from './code-lsa.mjs';
 import { foldInCodeLsa } from './code-lsa-patch.mjs';
 import { DOC_EXPANSION_STATE_DDL, syncDocExpansionInDb } from './doc-expansion.mjs';
-import { syncLearningFromDb } from './ranker.mjs';
+import { fitAndPersistLearning, prepareLearningFromDb } from './ranker.mjs';
+import { encodeTrainingQueries } from './training-embedding.mjs';
 import { REFIT_MIN_COMMITS, shouldRefitModels } from './training.mjs';
 import { TRANSLATION_MODEL_DDL } from './translation.mjs';
 import {
@@ -816,10 +817,13 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   let bmwPlan = null;
   try {
     if (meta.fielded && meta.trainLearning !== false) {
-      learning = syncLearningFromDb(db, {
+      const prepared = prepareLearningFromDb(db, {
         root,
         commitRecords: meta.cochange?.commitRecords ?? null,
       });
+      learning = prepared.inputs
+        ? fitAndPersistLearning(db, { ...prepared.inputs, embedding: await encodeTrainingQueries(db, root, prepared.inputs) })
+        : prepared.result;
     }
     const changedPaths = next.map((r) => r.path);
     csrBuffer = patchOrBuildCsrFromDb(db, root, {

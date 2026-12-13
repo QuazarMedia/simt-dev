@@ -94,6 +94,19 @@ export function extractConceptFileTerms(filePath, text, lang, symbols = []) {
   return { proseTerms, codeTerms };
 }
 
+/** One commit's prose terms paired with the code terms of the files it touched, or null. */
+export function commitConceptObservation(record, fileCodeTerms, root = null) {
+  const paths = [...new Set(record?.paths ?? [])];
+  if (!isUntangledCommit(paths, root)) return null;
+  const prose = normalizeTerms(`${record.subject ?? ''}\n${record.body ?? ''}`, { noise: CODE_NOISE, cap: PROSE_CAP });
+  if (!prose.length) return null;
+  const codeSet = new Set();
+  for (const path of paths) {
+    for (const term of fileCodeTerms(path) ?? extractCodeTerms(path, [])) codeSet.add(term);
+  }
+  return codeSet.size ? { proseTerms: prose, codeTerms: [...codeSet].sort(cmp) } : null;
+}
+
 export function buildConceptObservations({
   fileEntries = [],
   commitRecords = [],
@@ -132,15 +145,8 @@ export function buildConceptObservations({
   }
 
   for (const record of commitRecords ?? []) {
-    const paths = [...new Set(record?.paths ?? [])];
-    if (!isUntangledCommit(paths, root)) continue;
-    const prose = normalizeTerms(`${record.subject ?? ''}\n${record.body ?? ''}`, { noise: CODE_NOISE, cap: PROSE_CAP });
-    if (!prose.length) continue;
-    const codeSet = new Set();
-    for (const path of paths) {
-      for (const term of codeByPath.get(path) ?? extractCodeTerms(path, [])) codeSet.add(term);
-    }
-    if (codeSet.size) observations.push({ proseTerms: prose, codeTerms: [...codeSet].sort(cmp) });
+    const observation = commitConceptObservation(record, (path) => codeByPath.get(path), root);
+    if (observation) observations.push(observation);
   }
 
   for (const { docPath, proseText, targetPath } of governancePairs ?? []) {
@@ -297,6 +303,41 @@ export function writeConceptSources(db, rows, ids) {
   }
 }
 
+/** The governance edges that pair a decision, rule or lesson's prose with the path it governs. */
+export function readGovernancePairs(db) {
+  const pairs = [];
+  const extraPaths = new Set();
+  const hasGov = db.prepare("select 1 from sqlite_master where type = 'table' and name = 'governance_edges'").get();
+  if (!hasGov) return { pairs, extraPaths };
+  const edges = db.prepare(`select n.kind, n.id, n.detail, e.dst as targetPath
+      from governance_nodes n cross join governance_edges e on e.src = n.key
+      where n.kind in ('decision', 'rule', 'lesson') and e.kind = 'governs_path'`).all();
+  if (edges.length === 0) return { pairs, extraPaths };
+  const docCandidates = db.prepare(
+    "select path from sources where kind = 'blob' and (path like '%.md' or path like '%.mdc') order by path",
+  ).all().map((r) => r.path);
+  for (const { kind, id, detail, targetPath } of edges) {
+    if (targetPath) extraPaths.add(targetPath);
+    const docPath = kind === 'decision'
+      ? docCandidates.find((path) => path.includes(`/${id}-`) || path.startsWith(`${id}-`))
+      : docCandidates.find((path) => path.endsWith(`/${id}.md`) || path.endsWith(`/${id}.mdc`));
+    if (docPath) extraPaths.add(docPath);
+    pairs.push({ docPath, proseText: detail, targetPath });
+  }
+  return { pairs, extraPaths };
+}
+
+/** Every file's concept terms and the governance pairs, for a build that remakes the map per checkpoint. */
+export function readConceptInputs(db) {
+  try {
+    const sources = db.prepare(`select s.path, cs.prose_terms as proseTerms, cs.code_terms as codeTerms
+      from concept_sources cs join sources s on s.id = cs.source_id and s.kind = 'blob' order by s.path`).all();
+    return { sources, governancePairs: readGovernancePairs(db).pairs };
+  } catch {
+    return null;
+  }
+}
+
 export function rebuildConceptMapTable(db) {
   db.exec(CONCEPT_MAP_DDL);
   db.exec(CONCEPT_SOURCES_DDL);
@@ -316,26 +357,9 @@ export function rebuildConceptMapTable(db) {
     if (!isUntangledCommit(paths)) continue;
     for (const p of paths) extraPaths.add(p);
   }
-  let governancePairs = [];
-  const hasGov = db.prepare("select 1 from sqlite_master where type = 'table' and name = 'governance_edges'").get();
-  if (hasGov) {
-    const edges = db.prepare(`select n.kind, n.id, n.detail, e.dst as targetPath
-      from governance_nodes n cross join governance_edges e on e.src = n.key
-      where n.kind in ('decision', 'rule', 'lesson') and e.kind = 'governs_path'`).all();
-    if (edges.length > 0) {
-      const docCandidates = db.prepare(
-        "select path from sources where kind = 'blob' and (path like '%.md' or path like '%.mdc') order by path",
-      ).all().map((r) => r.path);
-      governancePairs = edges.map(({ kind, id, detail, targetPath }) => {
-        if (targetPath) extraPaths.add(targetPath);
-        const docPath = kind === 'decision'
-          ? docCandidates.find((path) => path.includes(`/${id}-`) || path.startsWith(`${id}-`))
-          : docCandidates.find((path) => path.endsWith(`/${id}.md`) || path.endsWith(`/${id}.mdc`));
-        if (docPath) extraPaths.add(docPath);
-        return { docPath, proseText: detail, targetPath };
-      });
-    }
-  }
+  const governance = readGovernancePairs(db);
+  for (const p of governance.extraPaths) extraPaths.add(p);
+  const governancePairs = governance.pairs;
   const byPath = new Map();
   for (const row of db.prepare(`select s.path, cs.prose_terms as proseTerms, cs.code_terms as codeTerms
     from concept_sources cs join sources s on s.id = cs.source_id and s.kind = 'blob'

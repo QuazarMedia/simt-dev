@@ -18,7 +18,7 @@ export const LEARNING_STATE_DDL = `create table if not exists learning_state(
 export const MAX_TRAINING_COMMITS = 300;
 export const TRAIN_FRACTION = 0.7;
 export const REFIT_MIN_COMMITS = 25;
-export const LEARNING_VERSION = 6;
+export const LEARNING_VERSION = 7;
 export const TRAINING_POOL_LIMIT = 120;
 export const OOF_FOLD_COUNT = 5;
 
@@ -148,7 +148,7 @@ function stripGitTrailers(text) {
     .trim();
 }
 
-function queryViewsForCommit(commit) {
+export function queryViewsForCommit(commit) {
   const views = [{ view: 'subject', query: commit.subject }];
   const cleanedBody = stripGitTrailers(commit.body);
   if (cleanedBody && cleanedBody !== commit.subject && fieldQueryTerms(cleanedBody).length >= 3) {
@@ -189,14 +189,15 @@ function buildExampleFromEval(commit, view, query, ev, staticCtx, root, poolLimi
       if (hit) channels[id] = hit;
     }
     const docToks = staticCtx.docTokensByPath.get(path);
+    const histToks = ev.historyTokens?.get(path);
     let keyConceptCov = 0;
-    if (docToks && ev.qTerms.length) {
+    if ((docToks || histToks) && ev.qTerms.length) {
       let wSum = 0;
       let hitW = 0;
       for (const t of ev.qTerms) {
         const w = ev.qTermInfo.weights.get(t) ?? 1;
         wSum += w;
-        if (docToks.has(t)) hitW += w;
+        if (docToks?.has(t) || histToks?.has(t)) hitW += w;
       }
       keyConceptCov = wSum > 0 ? round6(hitW / wSum) : 0;
     }
@@ -256,6 +257,18 @@ function buildExampleFromEval(commit, view, query, ev, staticCtx, root, poolLimi
   };
 }
 
+/** Every query `buildTrainingSet` will rank, so an encoder can be run over them before it starts. */
+export function trainingQueries(commitRecords, { root = null, files = [], ftsRows = [], maxCommits = MAX_TRAINING_COMMITS } = {}) {
+  const eligible = new Set();
+  for (const f of files) if (f?.path) eligible.add(f.path);
+  for (const r of ftsRows) if (r?.ref ?? r?.path) eligible.add(r.ref ?? r.path);
+  const queries = new Set();
+  for (const commit of selectTrainingCommits(commitRecords, { root, eligible, limit: maxCommits })) {
+    for (const { query } of queryViewsForCommit(commit)) queries.add(query);
+  }
+  return [...queries];
+}
+
 /**
  * Build leakage-safe, serve-parity training and holdout examples from commit history.
  * Supports `mode: 'v4' | 'v5' | 'both'` over the same causal static context and checkpoints.
@@ -276,6 +289,8 @@ export function buildTrainingSet({
   force = false,
   poolLimit = TRAINING_POOL_LIMIT,
   mode = 'v5',
+  conceptInputs = null,
+  embedding = null,
 } = {}) {
   const refitCheck = shouldRefitModels(lastState, commitRecords, { minNewCommits, force });
   if (!refitCheck.refit) {
@@ -319,7 +334,7 @@ export function buildTrainingSet({
     commitRecords,
     baseEligible,
     futureAddedByHistoryIdx,
-    { mode },
+    { mode, conceptInputs, embedding: embedding?.state.trained ? embedding : null },
   );
 
   const examples = [];
@@ -350,6 +365,7 @@ export function buildTrainingSet({
     exampleCount: examples.length,
     trainingViews: examples.filter((example) => example.fold === 'train').length,
     holdoutViews: examples.filter((example) => example.fold === 'holdout').length,
+    embedding: embedding?.state ?? { trained: false, reason: 'not-offered' },
   };
   return {
     reused: false,

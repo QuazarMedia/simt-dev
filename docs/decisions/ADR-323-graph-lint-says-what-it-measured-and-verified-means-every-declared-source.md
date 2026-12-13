@@ -1,5 +1,5 @@
 ---
-simt-affects: ["src/graph/load.mjs", "src/graph/shape.mjs", "src/graph/sources.mjs", "src/graph/speccheck.mjs", "src/commands/graph.mjs", "src/commands/spec.mjs", "src/commands/help.mjs", "src/text/frontmatter.mjs", "src/graph/spec.mjs", "src/projection/disclosure.mjs", "test/graph-shape.test.mjs", "test/graph-verified.test.mjs", "test/frontmatter-yaml.test.mjs"]
+simt-affects: ["src/graph/load.mjs", "src/graph/shape.mjs", "src/graph/sources.mjs", "src/graph/speccheck.mjs", "src/commands/graph.mjs", "src/commands/spec.mjs", "src/commands/help.mjs", "src/text/frontmatter.mjs", "src/graph/spec.mjs", "src/projection/disclosure.mjs", "test/graph-shape.test.mjs", "test/graph-verified.test.mjs", "test/frontmatter-yaml.test.mjs", "test/graph-lint-wiring.test.mjs", "scripts/unused-imports.mjs", "src/ci/workflow.mjs"]
 simt-supersedes: []
 ---
 
@@ -22,6 +22,13 @@ registry. Three of its answers were not supported by the repository's state.
   machine and the report still ended in `OK`.
 - The workspace a manifest declares was read from the working directory, so the same
   repository answered differently from a subdirectory.
+- The help and the remedies named things that did not work: `--registry` was documented for
+  `graph lint` and refused, `help graph lint` omitted the registry argument its own exit-4
+  remedy needs, the workspace remedy offered an environment variable that does nothing until
+  the manifest declares a workspace, the `no sha256` warning named no command that prints a
+  digest, and `graph lint <directory>` answered "EISDIR ... invalid JSON". The `lint` script
+  and the pre-commit gate check the registry and nothing else, while `lint:imports` was
+  `eslint --fix`: the name that promised a check rewrote files.
 - A skill's frontmatter was read one line at a time. A description written over two lines
   was its first line, a quoted `#` cut the value short, a folded scalar stopped at its first
   blank line and `>2` was the value `>2`. The lint passed or failed on text a client would
@@ -74,6 +81,18 @@ that stays. What the lint must not do is claim a count was checked when nobody c
    the newline a block scalar ends in; `name`, `description` and `compatibility` that YAML
    reads as a number or a boolean are errors; a `metadata` value that is not a string, or
    `metadata` that is not a map, is a warning.
+9. **A flag or argument the help documents is accepted, and a remedy names only what works.**
+   `graph lint [<registry>]` takes the registry as an argument or as `--registry`; the
+   `--registry` help says which commands read it. A directory named as the registry is
+   reported as a directory. The workspace remedy offers `--workspace`, a `workspace` entry in
+   the manifest, or a `workspace` entry in the user config file, each of which was exercised
+   by a test, and not the environment variable. The `no sha256` warning names
+   `graph lint --json` and the `sources.measured` digests it prints.
+10. **A script named `lint` writes no file, and the lint says what it reads.** `lint:imports`
+    runs `eslint` without `--fix` and `fix:imports` repairs; the unused-imports guard names
+    the second. The help for `graph lint` says it reads the skill files and the registry, not
+    source code, because a repository that declares it as its `lint` gate has no code lint
+    unless it adds one. The generated workflow no longer says its lint step runs eslint.
 
 ## Consequences
 
@@ -91,6 +110,8 @@ that stays. What the lint must not do is claim a count was checked when nobody c
   can change. The correction is the change; no skill shipped by this package changes.
 - A document whose body held a line beginning `---` directly after an empty frontmatter
   block now keeps its body. A closing line with trailing spaces still closes.
+- `npm run lint:imports` stops fixing: a caller that used it to repair imports runs
+  `npm run fix:imports`. Earlier changelog entries still name the old behaviour.
 - Repositories that kept `lint` green with unmeasured sources keep it green; they gain
   `simt graph lint --strict` as the gate that fails when the measurement did not happen.
 

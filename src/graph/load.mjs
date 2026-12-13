@@ -16,11 +16,11 @@ import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { MANIFEST_FILE } from '../name.mjs';
+import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { KNOWN_TAGS, knownTags } from '../resolve/fingerprint.mjs';
 import { matchesGlob, syntheticPathFor } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
-import { PACKAGE_ROOT, resolveWorkspace, WORKSPACE_REMEDY } from '../workspace.mjs';
+import { configPaths, PACKAGE_ROOT, resolveWorkspace } from '../workspace.mjs';
 import { implicitRoot } from '../repo-root.mjs';
 import { registryShapeErrors, versionError } from './shape.mjs';
 import { lintSourcesOnDisk } from './sources.mjs';
@@ -285,7 +285,11 @@ export async function loadRegistry(path = null, flags = {}) {
     const message =
       explicit === null && error.code === 'ENOENT'
         ? `no skill registry at ${where}; create one there, or name it explicitly`
-        : `${where}: unreadable or invalid JSON (${error.message})`;
+        : error.code === 'EISDIR'
+          ? `${where} is a directory; name the registry, a JSON file, not a directory of skills`
+          : error instanceof SyntaxError
+            ? `${where}: invalid JSON (${error.message})`
+            : `${where}: unreadable (${error.code ?? error.message})`;
     return {
       ok: false,
       registry: null,
@@ -329,7 +333,8 @@ export async function loadRegistry(path = null, flags = {}) {
   const byteOnly = declared.filter((source) => source.sha256 === undefined).length;
   if (byteOnly > 0) {
     warnings.push(
-      `${byteOnly} of ${declared.length} declared sources carry no sha256; their identity is a byte count, so a same-size body can satisfy them`,
+      `${byteOnly} of ${declared.length} declared sources carry no sha256; their identity is a byte count, so a same-size body can satisfy them; ` +
+        `${CLI} graph lint --json lists the digest of each source it measured under sources.measured, to add to the registry as "sha256"`,
     );
   }
 
@@ -343,7 +348,7 @@ export async function loadRegistry(path = null, flags = {}) {
     warnings.push(
       `skill sources are not available: no workspace configured, so workspace-member byte counts were not verified`,
     );
-    warnings.push(WORKSPACE_REMEDY);
+    warnings.push(workspaceRemedy());
   } else if (!existsSync(ws.root)) {
     // A workspace that was CONFIGURED but is not there is a different fact from one
     // that was never configured: the reader named a directory that has moved. Naming
@@ -393,6 +398,15 @@ export async function loadRegistry(path = null, flags = {}) {
     sources,
     workspace: { root: ws.root, source: ws.source, detail: ws.detail },
   };
+}
+
+/**
+ * The ways to name a workspace that this command honours. `SIMT_DEV_WORKSPACE` is not one:
+ * it only chooses among workspaces a manifest already declares, so offering it as a remedy
+ * sent the reader to set a variable that changed nothing.
+ */
+function workspaceRemedy() {
+  return `to measure the rest, name the workspace with --workspace <path>, a "workspace" entry in ${MANIFEST_FILE}, or a "workspace" entry in ${configPaths()[0]}`;
 }
 
 /** The sources of a registry that was never read: none declared, none measured. */

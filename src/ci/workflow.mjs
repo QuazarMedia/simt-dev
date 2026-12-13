@@ -116,8 +116,8 @@ function header(own) {
 # Every step runs from this checkout. The package ships zero runtime dependencies,
 # but this repository carries devDependencies, so the gate installs them with a frozen
 # \`npm ci\` before the suite runs: the embed tests load onnxruntime-node out of the
-# embed workspace and the lint step runs eslint. Nothing here can pass by skipping - a
-# step that cannot run fails the job.
+# embed workspace. Nothing here can pass by skipping - a step that cannot run fails
+# the job.
 `;
   }
   return `# Written by simt-dev when this repo was adopted. Yours from here: ${CLI}
@@ -364,8 +364,8 @@ export function renderWorkflow({ own = false, npm = true, manager = null, versio
         // The repository is not the package. The package ships zero runtime
         // dependencies, but this checkout carries devDependencies, and the suite
         // loads them: the embed test imports onnxruntime-node out of the embed
-        // workspace, and the lint step runs eslint. A runner that never installed
-        // them fails the gate with ERR_MODULE_NOT_FOUND before an assertion runs -
+        // workspace. A runner that never installed them fails the gate with
+        // ERR_MODULE_NOT_FOUND before an assertion runs -
         // that is how `main` stayed red on every gate run from at least
         // 2026-12-04 while every local run passed against a node_modules nobody
         // had committed. The command is the

@@ -3,7 +3,7 @@
 // test/deadcode.test.mjs (which guards exports). It walks the same trees the
 // package ships and names any imported binding that nothing in its own file
 // reads. It is a guard, not a fixer: it reports and exits non-zero so a test can
-// hold the line, and the precise repair is `npm run lint:imports` (ESLint, a
+// hold the line, and the precise repair is `npm run fix:imports` (ESLint, a
 // devDependency that runs in a checkout and never in the shipped bytes, so
 // ADR-012's zero-runtime-dependency rule is untouched).
 //
@@ -234,7 +234,7 @@ async function main() {
 
   if (unused.length > 0) {
     for (const line of unused) console.log(line);
-    console.log(`${unused.length} unused import${unused.length === 1 ? '' : 's'}. Repair with: npm run lint:imports`);
+    console.log(`${unused.length} unused import${unused.length === 1 ? '' : 's'}. Repair with: npm run fix:imports`);
     process.exitCode = 1;
   } else {
     console.log(`clean: ${files.length} file${files.length === 1 ? '' : 's'}, no unused imports`);

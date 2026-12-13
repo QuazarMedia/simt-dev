@@ -30,9 +30,8 @@ export async function lintCommand(positional, flags) {
 
   // The conformance pass is separate from the registry pass on purpose. The registry
   // answers "does the bookkeeping match the files"; the specification answers "would a
-  // client accept these files", and the second question needs no registry at all. A
-  // reader with no registry can still lint a skill directory, so the two are additive
-  // rather than one gating the other.
+  // client accept these files". It takes the skills' locations from the registry, so one
+  // that did not load leaves it nothing to read, and it says so once.
   //
   // The pass runs only when asked for (`--spec`): without it the default lint reported 37
   // warnings for a pass the payload claimed never ran (`spec: null`), and `ok` stayed true

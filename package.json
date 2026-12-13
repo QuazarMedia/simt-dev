@@ -56,7 +56,8 @@
     "qualify:artifacts": "node scripts/qualify.mjs artifacts",
     "qualify:index": "node scripts/bench-index.mjs",
     "lint": "node bin/simt.mjs graph lint",
-    "lint:imports": "eslint --fix src packages bin test scripts",
+    "lint:imports": "eslint src packages bin test scripts",
+    "fix:imports": "eslint --fix src packages bin test scripts",
     "verify:shipped": "node --test test/shipped.test.mjs",
     "build:sea": "node scripts/build-sea.mjs",
     "verify:wheel": "node scripts/verify-wheel.mjs"

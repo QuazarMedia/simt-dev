@@ -4,6 +4,7 @@ import { basename, dirname, join, normalize } from 'node:path';
 import { symbolKey, symbolNodePaths } from '../index/bind.mjs';
 import { withImportDatabase } from '../index/import-database.mjs';
 import { readWorktreeFile } from '../index/overlay.mjs';
+import { MANIFEST_FILE } from '../name.mjs';
 import { matchesGlob } from '../resolve/resolve.mjs';
 import { cmp } from '../util/sort.mjs';
 import { cyclicComponents } from '../util/components.mjs';
@@ -18,7 +19,7 @@ function cycles({ edges, scope }, policy) {
     const file = component[0];
     const witness = shortestPath(internal, file, file);
     return { file, status: 'import-cycle', detail: witness.join(' -> '), witness,
-      remedy: 'remove an import in this cycle or list a legacy path under limits.graph.cycles.exclude in simt.json' };
+      remedy: `remove an import in this cycle, or list a legacy path under limits.graph.cycles.exclude in ${MANIFEST_FILE}` };
   });
 }
 
@@ -70,9 +71,9 @@ const minCoverage = 0.90;
 
 async function deadExports(graph, declared) {
   const globs = await entrypoints(graph, declared);
-  const remedy = 'declare public entrypoints under limits.graph.entrypoints in simt.json';
+  const remedy = `declare public entrypoints under limits.graph.entrypoints in ${MANIFEST_FILE}`;
   if (!globs.length) {
-    return [{ file: 'simt.json', status: 'graph-coverage-warn', detail: 'dead-export analysis requires explicit entrypoints', remedy }];
+    return [{ file: MANIFEST_FILE, status: 'graph-coverage-warn', detail: 'dead-export analysis requires explicit entrypoints', remedy }];
   }
   const { files, symbols, symbolGraph, scope } = graph;
   const edges = symbolGraph?.edges ?? [];
@@ -88,9 +89,9 @@ async function deadExports(graph, declared) {
     if ((coverage[lang]?.ratio ?? 0) >= minCoverage && owners.has(key)) candidates.push({ key, path, name, line });
   }
   const findings = [...languages].filter((lang) => (coverage[lang]?.ratio ?? 0) < minCoverage).sort().map((lang) => ({
-    file: 'simt.json', status: 'graph-coverage-warn',
+    file: MANIFEST_FILE, status: 'graph-coverage-warn',
     detail: `dead-export analysis skipped for ${lang}: binding coverage ${coverage[lang]?.ratio ?? 'unavailable'} is below ${minCoverage}`,
-    remedy: 'resolve unsupported or unresolved imports before relying on export coverage',
+    remedy: `resolve the unsupported or unresolved imports in ${lang} files before relying on export coverage, or drop limits.graph.deadExports from ${MANIFEST_FILE}`,
   }));
   if (!candidates.length) return findings;
   const used = new Set(edges.filter(({ kind, src, dst }) => bindings.has(kind) && owners.get(src) !== owners.get(dst))
@@ -122,8 +123,10 @@ function hubWarnings({ edges, scope }, policy) {
     const maximum = side === 'in' ? policy.maxFanIn : policy.maxFanOut;
     const actual = counts.get(file)[side];
     if (maximum === undefined || actual <= maximum) return [];
+    const key = side === 'in' ? 'limits.graph.maxFanIn' : 'limits.graph.maxFanOut';
+    const narrow = side === 'in' ? 'narrow what imports this module' : 'narrow what this module imports';
     return [{ file, status: `hub-fan${side}-warn`, detail: `fan-${side} ${actual} exceeds ${maximum}`,
-      remedy: 'narrow the module dependencies or adjust the hub budget in simt.json' }];
+      remedy: `${narrow}, or raise ${key} (now ${maximum}) in ${MANIFEST_FILE} if the coupling is intentional` }];
   }));
 }
 

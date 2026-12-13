@@ -527,3 +527,6 @@ const BY_LANG = {
   ruby,
   csharp,
 };
+
+/** The languages whose imports this tool reads: a file in any other is invisible to the graph. */
+export const IMPORT_LANGUAGES = Object.freeze(Object.keys(BY_LANG));

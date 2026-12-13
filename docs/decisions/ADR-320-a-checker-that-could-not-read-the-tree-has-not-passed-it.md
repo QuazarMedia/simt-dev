@@ -1,5 +1,5 @@
 ---
-simt-affects: ["src/kernel/checks.mjs", "src/kernel/change-set.mjs", "src/kernel/check-sources.mjs", "src/kernel/graph-invariants.mjs", "src/kernel/graph-checks.mjs", "src/limits/file-lines.mjs", "src/index/live.mjs", "src/index/source-lines.mjs", "src/sys/git.mjs", "src/agenthooks/post.mjs", "src/projection/manifest.mjs", "src/commands/init-render.mjs", "src/manifest/schema.mjs", "src/text/fences.mjs", "src/text/paths.mjs", "src/explain.mjs", "docs/reference/manifest.md", "test/checks.test.mjs", "test/check-incremental.test.mjs", "test/manifest-schema.test.mjs", "test/agenthooks-delivery.test.mjs", "test/check-change-set.test.mjs", "test/file-lines-policy.test.mjs"]
+simt-affects: ["src/kernel/checks.mjs", "src/kernel/change-set.mjs", "src/kernel/check-sources.mjs", "src/kernel/graph-invariants.mjs", "src/kernel/graph-checks.mjs", "src/index/extract.mjs", "src/limits/file-lines.mjs", "src/index/live.mjs", "src/index/source-lines.mjs", "src/sys/git.mjs", "src/agenthooks/post.mjs", "src/projection/manifest.mjs", "src/commands/init-render.mjs", "src/manifest/schema.mjs", "src/text/fences.mjs", "src/text/paths.mjs", "src/explain.mjs", "docs/reference/manifest.md", "test/checks.test.mjs", "test/check-incremental.test.mjs", "test/manifest-schema.test.mjs", "test/agenthooks-delivery.test.mjs", "test/check-change-set.test.mjs", "test/file-lines-policy.test.mjs"]
 simt-supersedes: []
 ---
 
@@ -76,9 +76,15 @@ although ADR-300 says a tier the manifest has not named falls back to the defaul
    is no longer nagged by the hook.
 
 7. **A graph check says what it could not see.** When any graph policy is on, each tracked
-   source language with no import extractor is reported as an advisory `graph-coverage-warn`.
-   A graph that cannot be read reports the error and the file to delete, and each graph
-   remedy names the key it edits.
+   source language with no import extractor (`IMPORT_LANGUAGES` in `src/index/extract.mjs` is
+   the set it has) is reported as an advisory `graph-coverage-warn` naming the language, its
+   files and the languages that are read; a changed-files run names only the languages it
+   touched. A graph that cannot be read carries the index error in the finding and names the
+   index file: for a corrupt one the remedy is to delete that cache file and run
+   `index`, because `index` alone does not replace it. One import is one finding however many
+   layer rules, forbid rules and transitive witnesses it breaks: the finding keeps the
+   shortest witness and lists every reason. Each graph remedy names the manifest key it edits
+   and the manifest file, and `explain` carries the same keys.
 
 ## Consequences
 

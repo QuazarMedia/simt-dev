@@ -13,11 +13,14 @@ import { relative, resolve, sep } from 'node:path';
 
 import { architectureProblem, graphLimitsProblem } from '../manifest/architecture.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
+import { IMPORT_LANGUAGES } from '../index/extract.mjs';
 import { loadLiveGraph, readWorktreeState } from '../index/live.mjs';
+import { SQLITE_FILE } from '../index/persist.mjs';
 import { gitErrorLine, GitError, probeRepository } from '../sys/git.mjs';
 import { readFileLinesPolicy, unusedExcludes } from '../limits/file-lines.mjs';
 import { fenceStates, opensFence } from '../text/fences.mjs';
 import { isUnder, normalisePath } from '../text/paths.mjs';
+import { cmp } from '../util/sort.mjs';
 import { ADDED_TEXT_BOUND, readChangeSet } from './change-set.mjs';
 import { changedNeighborhood, readCheckSources, trackedFiles } from './check-sources.mjs';
 
@@ -185,16 +188,14 @@ export async function runDeclaredChecks(root, rules, manifest, { changed = false
       const live = await loadLiveGraph(root, {
         binding: hasLimits && graphLimits.deadExports === true, gitState, checkScope: changed,
       });
-      if (live.broken && (hasArchitecture || hasLimits)) {
-        graphFindings.push({ file: 'simt.json', status: 'invalid', detail: 'cannot read the import graph',
-          remedy: 'run `simt index` to rebuild the local index' });
-      }
+      if (live.broken && (hasArchitecture || hasLimits)) graphFindings.push(unreadableGraph(live.indexError));
       if (changed) scope = changedNeighborhood(gitState[1], live);
       if (!live.broken && (hasArchitecture || hasLimits)) {
         const files = new Map(live.files.map(({ path, lang }) => [path, lang]));
         const allEdges = live.edges.filter(({ kind }) => kind === 'import');
         const edges = allEdges.filter(({ dst }) => files.has(dst));
         const graph = { ...live, root: await realpath(root), files, allEdges, edges, scope };
+        graphFindings.push(...blindLanguages(live.files, scope));
         if (hasArchitecture) {
           const { architectureFindings } = await import('./graph-checks.mjs');
           graphFindings.push(...await architectureFindings(graph, architecture));
@@ -221,11 +222,49 @@ export async function runDeclaredChecks(root, rules, manifest, { changed = false
         file: check.source,
         status: 'check-unbuilt',
         detail: 'import-direction has no direction to enforce; the index records imports and no rule names which way they may point',
-        remedy: 'leave the instruction in the rule until a direction is named',
+        remedy: `declare architecture.layers or architecture.forbid in ${MANIFEST_FILE}, or remove the marker from the rule if no direction is wanted`,
       });
     }
   }
   return findings;
+}
+
+/**
+ * The graph could not be read. The index error is the finding's reason and the remedy is the
+ * one that works: `index` does not replace a corrupt file, so the file is named for deletion
+ * (it is a cache, rebuilt from the repository).
+ */
+function unreadableGraph(error) {
+  const reason = error?.message ?? 'the index cannot be read';
+  const remedy = error?.code === 'INDEX_BUSY'
+    ? `wait for the other index run to finish, then run \`${CLI} check\` again`
+    : error?.code === 'INDEX_CORRUPT'
+      ? `delete ${SQLITE_FILE}, which is a cache, then run \`${CLI} index\``
+      : `run \`${CLI} index\`; if that fails too, delete ${SQLITE_FILE}, which is a cache, and run it again`;
+  return { file: SQLITE_FILE, status: 'invalid', detail: `cannot read the import graph: ${reason}`, remedy };
+}
+
+/**
+ * A graph policy is on and some tracked files are in a language this tool reads no imports
+ * for, so a cycle, a broken import or a forbidden direction among them is not reported. The
+ * silence is the defect (ADR-320), so each such language is named, advisory.
+ */
+function blindLanguages(files, scope) {
+  const blind = new Map();
+  for (const { path, lang } of files) {
+    if (lang === '' || IMPORT_LANGUAGES.includes(lang) || (scope && !scope.has(path))) continue;
+    if (!blind.has(lang)) blind.set(lang, []);
+    blind.get(lang).push(path);
+  }
+  return [...blind].sort(([a], [b]) => cmp(a, b)).map(([lang, paths]) => {
+    const named = paths.sort(cmp).slice(0, 3).join(', ');
+    return {
+      file: MANIFEST_FILE,
+      status: 'graph-coverage-warn',
+      detail: `${paths.length} tracked ${lang} file${paths.length === 1 ? '' : 's'} (${named}${paths.length > 3 ? ', ...' : ''}): this check reads imports for ${IMPORT_LANGUAGES.join(', ')} only, so an import cycle, a broken import or a forbidden direction among ${lang} files is not reported`,
+      remedy: `check ${lang} imports with that language's own tooling; ${CLI} check cannot read them, and no key in ${MANIFEST_FILE} adds a reader`,
+    };
+  });
 }
 
 const DIFF_CHECKERS = new Set(['forbid-regex', 'forbidden-path-edit']);
@@ -382,7 +421,7 @@ function forbiddenPath(check, { files }) {
     detail: moved
       ? `${check.arg} is a path a rule says not to edit; ${hit.oldPath} was renamed to ${hit.path}`
       : `${check.arg} is a path a rule says not to edit`,
-    remedy: 'edit the source the rule names, and leave this path unchanged',
+    remedy: `revert the change to ${inside}, move the work to a path the rule allows, or amend the rule that forbids ${check.arg}`,
   }];
 }
 

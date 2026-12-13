@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { cmd, git } from './fixture.mjs';
+import { EXPLAIN_CODES } from '../src/explain.mjs';
 import { checkDefect, foldChecks, runDeclaredChecks } from '../src/kernel/checks.mjs';
 import { desiredRegion, loadRules } from '../src/projection/rules.mjs';
 import { buildManifest } from '../src/projection/manifest.mjs';
@@ -514,4 +515,25 @@ test('an unused exclude entry is advisory and never fails the gate by itself', a
   const root = await bare({ 'src/a.js': 'x\n' });
   const findings = await runDeclaredChecks(root, lengthRule, { limits: { fileLines: { exclude: ['nowhere'] } } });
   assert.deepEqual(findings.map((f) => f.status), ['file-lines-warn']);
+});
+
+// Review 0007 CL07: a remedy names what to do, and explain says the same.
+test('the remedies of the checks that need a direction or a path agree with explain', async () => {
+  const root = await repo();
+  await mkdir(join(root, 'vendor'), { recursive: true });
+  await writeFile(join(root, 'vendor', 'v.txt'), 'a\n');
+  await git(['-C', root, 'add', 'vendor/v.txt']);
+  await git(['-C', root, 'commit', '-qm', 'vendor']);
+  await writeFile(join(root, 'vendor', 'v.txt'), 'b\n');
+  const rules = [
+    { id: 'paths', source: 'house.md', body: '- Hands off. <!-- simt-check: forbidden-path-edit vendor -->\n- Layers. <!-- simt-check: import-direction -->\n' },
+  ];
+  const rows = await runDeclaredChecks(root, rules, null);
+  const unbuilt = rows.find((row) => row.status === 'check-unbuilt');
+  assert.match(unbuilt.remedy, /architecture\.layers or architecture\.forbid in simt\.json/);
+  assert.ok(EXPLAIN_CODES['check-unbuilt'].fix.includes('architecture.layers or architecture.forbid'));
+  const hit = rows.find((row) => row.status === 'forbidden-path');
+  assert.match(hit.remedy, /^revert the change to vendor\/v\.txt, move the work to a path the rule allows, or amend the rule that forbids vendor$/);
+  assert.match(EXPLAIN_CODES['forbidden-path'].fix, /Revert the touch, move the work to an allowed path, or amend the rule/);
+  for (const row of rows) assert.doesNotMatch(row.remedy ?? '', /leave the instruction|edit the source the rule names/);
 });

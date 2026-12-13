@@ -10,7 +10,7 @@
 // Keys are the canonical lowercase codes. `check` prints them uppercased; the
 // command folds case before lookup, so DRIFT and drift are the same question.
 
-import { CLI } from './name.mjs';
+import { CLI, MANIFEST_FILE } from './name.mjs';
 
 /**
  * @typedef {{what: string, why: string, fix: string, example: string}} CodeRow
@@ -127,10 +127,10 @@ export const EXPLAIN_CODES = {
     example: 'git absent from PATH in a minimal CI image, or a .git/index overwritten by a crashed editor: GIT-UNREADABLE with the checkers that did not run.',
   },
   'graph-coverage-warn': {
-    what: 'The dead-export review skipped a language or lacked a declared public entrypoint.',
+    what: 'A graph check could not see part of the repository: the dead-export review skipped a language or lacked a declared public entrypoint, or tracked files are in a language whose imports this tool does not read.',
     why: 'ADR-250 requires evidence about both the public surface and language binding coverage.',
-    fix: 'Follow the finding detail. Declare public paths in limits.graph.entrypoints or resolve unsupported and unresolved imports before relying on export coverage.',
-    example: 'A language has only 70 percent binding coverage, so the tool skips its dead-export review.',
+    fix: `Follow the finding detail. Declare public paths in limits.graph.entrypoints in ${MANIFEST_FILE} or resolve unsupported and unresolved imports before relying on export coverage. For a language with no import reader, check its imports with that language's own tooling.`,
+    example: 'A language has only 70 percent binding coverage, so the tool skips its dead-export review; a C include cycle is invisible to limits.graph.cycles, and the finding says so.',
   },
   'hub-fanin-warn': {
     what: 'The module has more internal importers than limits.graph.maxFanIn allows.',
@@ -153,7 +153,7 @@ export const EXPLAIN_CODES = {
   'import-direction-violation': {
     what: 'An import or import chain violates the architecture policy in simt.json.',
     why: 'ADR-249 uses the selected import-direction marker and the repository declaration to check observed dependencies.',
-    fix: 'Remove the dependency in the displayed witness or update the architecture policy if that direction is intentional.',
+    fix: `Remove the import in the displayed witness, or change architecture.layers or architecture.forbid in ${MANIFEST_FILE} if that direction is intentional.`,
     example: 'A library imports its application entry module against a declared layer direction.',
   },
   'hooks-disable': {
@@ -177,7 +177,7 @@ export const EXPLAIN_CODES = {
   invalid: {
     what: 'A file the tool reads declares something it cannot use: a rule with unparseable frontmatter, a manifest surface no editor documents, or a checker error the compiler reports.',
     why: 'The tool reads strictly and fails loudly (ADR-088 for rules and checkers, ADR-020 for surfaces): a profile that silently skipped the broken half would project a region nobody can account for, and `rules why` could not resolve it.',
-    fix: 'Read the detail: it names the file and the reason. Repair the frontmatter key, the surface id, or the checker declaration it cites.',
+    fix: `Read the detail: it names the file and the reason. Repair the frontmatter key, the surface id, or the checker declaration it cites. When the import graph cannot be read, the detail carries the index error: delete the index file the remedy names, which is a cache, and run \`${CLI} index\`.`,
     example: 'A rule whose frontmatter has `simt-applies: [node` — the detail names the line.',
   },
   'invalid-decision-frontmatter': {

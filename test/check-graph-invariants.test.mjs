@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { CHECK_NON_BLOCKING } from '../src/commands/sync.mjs';
+import { EXPLAIN_CODES } from '../src/explain.mjs';
+import { reindex, SQLITE_FILE } from '../src/index/store.mjs';
 import { runDeclaredChecks } from '../src/kernel/checks.mjs';
 import { manifestProblems } from '../src/manifest/schema.mjs';
 import { cyclicComponents } from '../src/util/components.mjs';
@@ -91,5 +93,81 @@ test('graph limit settings validate before reaching the checkers', () => {
   assert.deepEqual(manifestProblems({ limits: { graph: { maxFanOut: 0, cycles: { exclude: ['legacy/**'] } } } }), []);
   for (const graph of [[], { cycles: { exclude: ['../x'] } }, { brokenImports: 'true' }, { maxFanIn: -1 }]) {
     assert.match(manifestProblems({ limits: { graph } })[0], /^limits.graph/);
+  }
+});
+
+// Review 0007 CL07: a graph check says what it cannot see, and its remedies resolve.
+const advisories = (rows) => rows.filter(({ status }) => status === 'graph-coverage-warn');
+
+test('a language with no import extractor is named when a graph policy is on', async () => {
+  const root = await repo({
+    'a.c': '#include "b.h"\n',
+    'b.h': '#include "a.c"\n',
+    'one.php': '<?php\nrequire_once "two.php";\n',
+    'two.php': '<?php\nrequire_once "one.php";\n',
+    'ok.mjs': 'export const ok = 1;\n',
+  });
+  assert.deepEqual(advisories(await check(root)), [], 'no policy, no advisory');
+  const rows = await check(root, { cycles: true, brokenImports: true });
+  const found = advisories(rows);
+  assert.deepEqual(found.map(({ detail }) => detail.match(/tracked (\w+) file/)[1]), ['c', 'php']);
+  assert.match(found[0].detail, /2 tracked c files \(a\.c, b\.h\)/);
+  assert.match(found[0].detail, /javascript, typescript/);
+  assert.equal(found[0].file, 'simt.json');
+  assert.ok(found.every(({ status }) => CHECK_NON_BLOCKING.has(status)));
+  assert.ok(found.every((row) => row.remedy.length > 0));
+  assert.deepEqual(rows.filter(({ status }) => status === 'import-cycle'), [], 'the cycle itself is still invisible, which is the point');
+  assert.deepEqual(advisories(await runDeclaredChecks(root, [], { limits: { graph: { maxFanIn: 1 } } })).length, 2);
+});
+
+test('a changed-files run names only the blind languages it touched', async () => {
+  const root = await repo({ 'a.c': 'int a;\n', 'one.php': '<?php\n', 'ok.mjs': 'export const ok = 1;\n' });
+  await git(['-C', root, 'add', '.']);
+  await git(['-C', root, 'commit', '-qm', 'fixture']);
+  await writeFile(join(root, 'a.c'), 'int b;\n');
+  const rows = await runDeclaredChecks(root, [], { limits: { graph: { cycles: true } } }, { changed: true });
+  assert.deepEqual(advisories(rows).map(({ detail }) => detail.match(/tracked (\w+) file/)[1]), ['c']);
+});
+
+test('an unreadable index reports its own error and the file to delete', async () => {
+  const root = await repo({ 'a.mjs': importing('b.mjs'), 'b.mjs': 'export const b = 1;\n' });
+  await git(['-C', root, 'add', '.']);
+  await git(['-C', root, 'commit', '-qm', 'fixture']);
+  await reindex(root);
+  await writeFile(join(root, SQLITE_FILE), Buffer.alloc(4096, 7));
+  const [hit, ...others] = await check(root, { cycles: true });
+  assert.deepEqual(others, []);
+  assert.equal(hit.status, 'invalid');
+  assert.equal(hit.file, SQLITE_FILE);
+  assert.match(hit.detail, /cannot read the import graph: the index file is corrupt/);
+  assert.match(hit.remedy, new RegExp(`delete ${SQLITE_FILE.replaceAll('.', '\\.')}`));
+  assert.match(hit.remedy, /simt index/);
+  await unlink(join(root, SQLITE_FILE));
+  assert.deepEqual(await check(root, { cycles: true }), []);
+});
+
+test('each graph remedy names the key it edits, and explain says the same thing', async () => {
+  const root = await repo({
+    'a.mjs': importing('b.mjs') + importing('c.mjs'),
+    'b.mjs': importing('a.mjs'),
+    'c.mjs': 'export const c = 1;\n',
+    'lib/x.mjs': 'export const unused = 1;\n',
+    'lib/y.mjs': 'export const y = 1;\n',
+  });
+  const rows = await check(root, { cycles: true, maxFanIn: 0, maxFanOut: 1, deadExports: true });
+  const expected = {
+    'import-cycle': ['limits.graph.cycles.exclude'],
+    'hub-fanin-warn': ['limits.graph.maxFanIn'],
+    'hub-fanout-warn': ['limits.graph.maxFanOut'],
+    'graph-coverage-warn': ['limits.graph.entrypoints'],
+  };
+  for (const [status, keys] of Object.entries(expected)) {
+    const row = rows.find((candidate) => candidate.status === status && candidate.remedy);
+    assert.ok(row, `${status} was not emitted`);
+    for (const key of keys) {
+      assert.ok(row.remedy.includes(key), `${status} remedy names ${key}: ${row.remedy}`);
+      assert.ok(EXPLAIN_CODES[status].fix.includes(key), `explain ${status} names ${key}`);
+    }
+    assert.ok(row.remedy.includes('simt.json'), `${status} remedy names the file it edits`);
   }
 });

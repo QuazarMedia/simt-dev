@@ -100,6 +100,13 @@ Two corollaries that are easy to get wrong:
   `review` the staged diff against the estate rules. None of them replaces running the test.
 - **Commit locally and report the SHA. Push only on explicit approval** (ADR-001). Never
   push on a user's behalf unless asked for it, and never reach for `--no-verify`.
+- **Delete what you create once the task ends** (dev:ADR-313). This covers scratch clones,
+  indexes built for a check, panel caches and output, benchmark results and copied databases.
+  Keep only what an open task still reads. Run the panel at its default `--cache-keep 2`. Before
+  a job that writes gigabytes, check `df -h` and keep twice its size free: about 50 GB for a cold
+  panel rebuild. Delete only your own artefacts: report anyone else's with its path and size. A
+  `--cache-keep 20` once filled the disk with 171 GB of stale panel builds, and a rebuild died
+  mid-index.
 - **Do not refactor outside the blast radius** (ADR-002). A second real use inside the change
   extracts, and the extraction is finished; a third copy of the same logic is a defect, and so
   is an abstraction invented for a single caller.

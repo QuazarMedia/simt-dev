@@ -52,6 +52,10 @@ import { collectSliceStatus } from './slice-ops.mjs';
 import { briefPlace, mainCheckout, recordPath, removeIfPresent } from './slice-shared.mjs';
 import { SPEC_PATHS } from './spec.mjs';
 
+// `init` is no remedy for a path that is not a readable directory: it adopts a repository
+// that exists, and this root does not.
+const UNREADABLE_ROOT_REMEDY = `run: ${CLI} doctor (from inside the repository, or with --root set to a directory that exists)`;
+
 /**
  * One config-health finding: what is wrong, how to fix it, and whether
  * `doctor --fix` may apply that fix on its own.
@@ -73,11 +77,14 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
       id: 'fingerprint',
       severity: 'error',
       detail: result.error,
-      remedy: null,
+      remedy: UNREADABLE_ROOT_REMEDY,
       why: null,
       safe: false,
     });
-    return findings;
+    // The caller destructures `{ findings, decisions }`: returning the bare array left
+    // `findings` undefined there and the command crashed on the one input this entry
+    // was written for.
+    return { findings, decisions: null };
   }
 
   // One read answers both "is there a manifest" and "what is wrong with it": the loader
@@ -477,7 +484,7 @@ export async function diagnose(root, args = {}) {
   // Under `--json` the document is the whole report, so it has to carry both
   // failures the text path reports AND the workspace answer the text prints.
   const failure = result.error
-    ? { error: `${root}: ${result.error}`, remedy: null }
+    ? { error: `${root}: ${result.error}`, remedy: UNREADABLE_ROOT_REMEDY }
     : ws.error
       ? {
           error: `workspace config ${ws.detail}: ${ws.error}`,
@@ -555,7 +562,7 @@ export async function runDoctor(positional, flags) {
     return code;
   }
   if (result.error) {
-    return fail(`${root}: ${result.error}`, EXIT.CONFIG);
+    return fail(failure.error, EXIT.CONFIG, failure.remedy);
   }
   emit(
     [

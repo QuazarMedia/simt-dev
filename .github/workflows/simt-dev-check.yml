@@ -17,8 +17,8 @@
 # Every step runs from this checkout. The package ships zero runtime dependencies,
 # but this repository carries devDependencies, so the gate installs them with a frozen
 # `npm ci` before the suite runs: the embed tests load onnxruntime-node out of the
-# embed workspace and the lint step runs eslint. Nothing here can pass by skipping - a
-# step that cannot run fails the job.
+# embed workspace. Nothing here can pass by skipping - a step that cannot run fails
+# the job.
 name: simt-dev own gate
 
 # Pull requests ask whether a change may merge; a push to `main` asks whether

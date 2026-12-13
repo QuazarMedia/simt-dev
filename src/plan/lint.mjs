@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { ALIASES, GROUP_DEFAULTS, SPEC_PATHS } from '../commands/spec.mjs';
 import { CLI } from '../name.mjs';
+import { verdict, widen } from '../report.mjs';
 import { LOCAL_DIR } from '../state.mjs';
 import { buildPlanGraph, extractSliceFiles, pathsOverlap } from './graph.mjs';
 import { cleanToken, hitsFor, matchesDoc, sectionFor, sliceKey } from './parser.mjs';
@@ -352,9 +353,15 @@ export async function planLint(
     }
   }
 
-  const errors = findings.filter((f) => f.severity === 'error').length;
-  const warnings = findings.filter((f) => f.severity === 'warning').length;
-  const ok = errors === 0 && (!strict || warnings === 0);
+  // `message` and `path` stay as they were; `detail` and `subject` are the same two facts in
+  // the shape every lint's findings are read in (`src/report.mjs`).
+  const shared = findings.map((entry) =>
+    widen(entry, {
+      subject: entry.path ? `${entry.path}${entry.line ? `:${entry.line}` : ''}` : (entry.doc ?? null),
+      detail: entry.message,
+    }),
+  );
+  const { ok, errors, warnings } = verdict({ command: 'plan lint', findings: shared, strict });
 
   return {
     root,
@@ -362,7 +369,7 @@ export async function planLint(
     includeArchived: Boolean(includeArchived),
     strict: Boolean(strict),
     ok,
-    summary: { errors, warnings, total: findings.length },
-    findings,
+    summary: { errors, warnings, total: shared.length },
+    findings: shared,
   };
 }

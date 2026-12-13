@@ -326,3 +326,105 @@ test('GH09: gates.filters skips gates when no matching paths or extensions are t
   assert.equal(srcTouched.failed, true);
   assert.equal(srcTouched.gates.find((g) => g.name === 'lint').status, 'failed');
 });
+
+// Review 0007 CL20 (ADR-324). The sequence that landed a failing registry: a fix left unstaged
+// earns a pass, and reverting the fix reproduces the staged tree exactly - so an index-only
+// match skipped the gate on a working tree that fails.
+async function registryRepo() {
+  const root = await fixture({
+    scripts: { lint: 'node check.mjs' },
+    files: {
+      'check.mjs': "import { readFileSync } from 'node:fs';\nconst ok = readFileSync('registry.txt', 'utf8').trim() === 'good';\nprocess.exit(ok ? 0 : 1);\n",
+      'registry.txt': 'bad\n',
+      'skill.md': 'one\n',
+    },
+  });
+  await git(['add', '-A'], { cwd: root });
+  await git(['commit', '-qm', 'base'], { cwd: root });
+  return root;
+}
+
+test('CL20: a lint pass earned with an unstaged fix does not excuse the run once the fix is reverted', async () => {
+  const root = await registryRepo();
+  const manifest = { gates: { preCommit: ['lint'], prePush: [] } };
+  await writeFile(join(root, 'skill.md'), 'two\n');
+  await git(['add', 'skill.md'], { cwd: root });
+
+  await writeFile(join(root, 'registry.txt'), 'good\n');
+  const fixed = await runGates('pre-commit', { root, manifest });
+  assert.equal(fixed.gates[0].status, 'passed', JSON.stringify(fixed.gates));
+
+  await writeFile(join(root, 'registry.txt'), 'bad\n');
+  const reverted = await runGates('pre-commit', { root, manifest });
+  assert.equal(reverted.gates[0].status, 'failed', JSON.stringify(reverted.gates));
+  assert.equal(reverted.failed, true);
+});
+
+test('CL20: the same staged and working tree still skip, with or without unstaged edits beside them', async () => {
+  const root = await registryRepo();
+  const manifest = { gates: { preCommit: ['lint'], prePush: [] } };
+  await writeFile(join(root, 'registry.txt'), 'good\n');
+  await git(['add', 'registry.txt'], { cwd: root });
+
+  const first = await runGates('pre-commit', { root, manifest });
+  assert.equal(first.gates[0].status, 'passed', JSON.stringify(first.gates));
+  const clean = await runGates('pre-commit', { root, manifest });
+  assert.equal(clean.gates[0].status, 'skipped', JSON.stringify(clean.gates));
+  assert.match(clean.gates[0].detail, /already passed on staged tree/);
+  assert.equal(clean.gates[0].adr, 'ADR-281');
+
+  // An unstaged edit changes the working tree, so the next run is owed; the run after it
+  // is on the same pair of trees and skips again.
+  await writeFile(join(root, 'skill.md'), 'unstaged\n');
+  const dirty = await runGates('pre-commit', { root, manifest });
+  assert.equal(dirty.gates[0].status, 'passed', JSON.stringify(dirty.gates));
+  const dirtyAgain = await runGates('pre-commit', { root, manifest });
+  assert.equal(dirtyAgain.gates[0].status, 'skipped', JSON.stringify(dirtyAgain.gates));
+});
+
+test('CL20: a gate that reads only the staged bytes keeps the index match', async () => {
+  const root = await fixture({ files: { 'a.js': 'export const a = 1;\n' } });
+  await git(['add', '-A'], { cwd: root });
+  const manifest = {
+    gates: {
+      preCommit: ['secret-scan', 'fmt'],
+      prePush: [],
+      commands: { fmt: { cmd: 'node -e "process.exit(0)" {files}', staged: true } },
+    },
+  };
+  const first = await runGates('pre-commit', { root, manifest });
+  assert.deepEqual(first.gates.map((g) => g.status), ['passed', 'passed'], JSON.stringify(first.gates));
+
+  // The working tree moves; the staged bytes they read do not.
+  await writeFile(join(root, 'scratch.txt'), 'untracked\n');
+  const second = await runGates('pre-commit', { root, manifest });
+  assert.deepEqual(second.gates.map((g) => g.status), ['skipped', 'skipped'], JSON.stringify(second.gates));
+});
+
+test('CL20: slice finish and the hook decide the skip alike (splitPreCommitGates)', async () => {
+  const { splitPreCommitGates } = await import('../src/hooks/precommit-skip.mjs');
+  const root = await registryRepo();
+  const manifest = { gates: { preCommit: ['lint'], prePush: [] } };
+  await writeFile(join(root, 'skill.md'), 'two\n');
+  await git(['add', 'skill.md'], { cwd: root });
+  await writeFile(join(root, 'registry.txt'), 'good\n');
+  await runGates('pre-commit', { root, manifest });
+
+  assert.deepEqual((await splitPreCommitGates(root, ['lint'], manifest)).skipped.map((s) => s.name), ['lint']);
+  await writeFile(join(root, 'registry.txt'), 'bad\n');
+  const split = await splitPreCommitGates(root, ['lint'], manifest);
+  assert.deepEqual(split.fresh, ['lint']);
+  assert.deepEqual(split.skipped, []);
+});
+
+test('CL20: a gate that leaves an unignored file behind ran in a working tree that no longer exists, so it runs again', async () => {
+  const root = await fixture({
+    scripts: { lint: 'node count.mjs' },
+    files: { 'count.mjs': "import { appendFileSync } from 'node:fs';\nappendFileSync('lint-runs.txt', '1\\n');\n" },
+  });
+  await git(['add', '-A'], { cwd: root });
+  const manifest = { gates: { preCommit: ['lint'], prePush: [] } };
+  assert.equal((await runGates('pre-commit', { root, manifest })).gates[0].status, 'passed');
+  const again = await runGates('pre-commit', { root, manifest });
+  assert.equal(again.gates[0].status, 'passed', JSON.stringify(again.gates));
+});

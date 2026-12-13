@@ -25,7 +25,7 @@ const EXTS = languageExts();
  * @returns {{symbols: object[], imports: string[], namedImports: object[], reexports: object[]}}
  */
 export function extract(filePath, text, lang, { references = false } = {}) {
-  const fn = BY_LANG[lang];
+  const fn = LANGUAGES[lang]?.extract;
   if (!fn || text.includes('\0')) return { symbols: [], imports: [], namedImports: [], reexports: [] };
   const found = fn(text);
   const symbols = [];
@@ -514,16 +514,42 @@ function csharp(text) {
   });
 }
 
-const BY_LANG = {
-  javascript: script,
-  typescript: script,
-  kotlin,
-  java,
-  python,
-  go,
-  rust,
-  swift,
-  dart,
-  ruby,
-  csharp,
+/**
+ * One row per language this tool states a position on: the extractor that reads it, and
+ * whether its import lines become graph edges, `resolved`, or are not read at all, `none`.
+ * A language no row names has no extractor and reads as `none`. The `none` rows are the
+ * languages the shipped ecosystem records name without an extractor, so that leaving one out
+ * is a decision the suite asks for and not a gap nobody saw.
+ *
+ * @type {Record<string, {extract?: (text: string) => object, imports: 'resolved'|'none'}>}
+ */
+const LANGUAGES = {
+  javascript: { extract: script, imports: 'resolved' },
+  typescript: { extract: script, imports: 'resolved' },
+  kotlin: { extract: kotlin, imports: 'resolved' },
+  java: { extract: java, imports: 'resolved' },
+  python: { extract: python, imports: 'resolved' },
+  go: { extract: go, imports: 'resolved' },
+  rust: { extract: rust, imports: 'resolved' },
+  swift: { extract: swift, imports: 'resolved' },
+  dart: { extract: dart, imports: 'resolved' },
+  ruby: { extract: ruby, imports: 'resolved' },
+  csharp: { extract: csharp, imports: 'resolved' },
+  c: { imports: 'none' },
+  cpp: { imports: 'none' },
+  erlang: { imports: 'none' },
+  fsharp: { imports: 'none' },
+  hcl: { imports: 'none' },
+  php: { imports: 'none' },
 };
+
+/** Whether the graph carries a language's imports: a file in any other is invisible to it. */
+export function importsOf(lang) {
+  return Object.hasOwn(LANGUAGES, lang) ? LANGUAGES[lang].imports : 'none';
+}
+
+/** The languages whose imports this tool reads, in declaration order. */
+export const IMPORT_LANGUAGES = Object.freeze(Object.keys(LANGUAGES).filter((lang) => LANGUAGES[lang].imports === 'resolved'));
+
+/** The languages a row declares, so a test can hold them against the ecosystem records. */
+export const DECLARED_LANGUAGES = Object.freeze(Object.keys(LANGUAGES));

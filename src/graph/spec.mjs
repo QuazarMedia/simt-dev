@@ -9,7 +9,12 @@
 // error the reader cannot act on is a papercut that trains people to skip the gate, so
 // every message names the rule it broke and the fix.
 
-import { parseFrontmatter } from '../text/frontmatter.mjs';
+import { detailsOf, runRules } from '../report.mjs';
+import { readFrontmatter } from '../text/frontmatter.mjs';
+
+// The reader lives with the other frontmatter functions, so the projection can use it
+// without importing the lint; the name stays exported here for the callers that had it.
+export { readFrontmatter };
 
 /** The one specification this knows, and the name `--spec` accepts. */
 export const SPEC = 'agentskills';
@@ -25,6 +30,9 @@ export const BODY_TOKEN_BUDGET = 5000;
 export const BODY_LINE_BUDGET = 500;
 export const BYTES_PER_TOKEN = 4;
 export const BODY_BYTE_BUDGET = BODY_TOKEN_BUDGET * BYTES_PER_TOKEN;
+
+/** What a reader is told a value is, for the kinds `readFrontmatter` reports. */
+const KIND_NAMES = { string: 'a string', number: 'a number', boolean: 'a boolean', null: 'null', mapping: 'a map', collection: 'a list' };
 
 /** The `name` rules, as one predicate with the rule it enforces. */
 const NAME_RULES = {
@@ -59,6 +67,165 @@ export function nameProblems(name) {
   return null;
 }
 
+// --- the rules ----------------------------------------------------------------
+
+/**
+ * What every rule reads about one skill file, computed once.
+ *
+ * A field the specification types as a string is read by a client's YAML parser as whatever
+ * the text spells: `name: 123` is an integer and `description: true` a boolean, and neither
+ * is the string the specification asks for.
+ */
+function skillContext({ directoryName, fileName = 'SKILL.md', text, at }) {
+  const { meta, body, present, kinds, metadataKinds } = readFrontmatter(text);
+  const retyped = (field) => kinds[field] !== undefined && kinds[field] !== 'string' && kinds[field] !== 'null';
+  const notString = (field) => `${field} is ${KIND_NAMES[kinds[field]]}, not a string; write it as a quoted string`;
+  // Counted in code points, and without the newline a block scalar's layout ends in: the
+  // specification counts characters of text, not the units a string is stored in or the
+  // line break the file's formatting added.
+  const description = (meta.description ?? '').trim();
+  return {
+    directoryName,
+    fileName,
+    at,
+    meta,
+    body,
+    present,
+    kinds,
+    metadataKinds,
+    retyped,
+    notString,
+    descriptionLength: [...description].length,
+    compatibilityLength: [...(meta.compatibility ?? '').trim()].length,
+  };
+}
+
+const SCOPES = { skill: { each: (context) => [[context, context.at]] } };
+
+/**
+ * One row per rule the specification states, in the order a reader fixes them. A "must" is
+ * `spec-frontmatter` and an error; a recommendation is `spec-recommendation` and a warning.
+ * A second specification is a second table passed to `checkSkillFindings`.
+ */
+export const SPEC_RULES = [
+  {
+    // The layout is part of the specification, not a naming preference: a client looks
+    // for that file by name. ADR-009's flat `skills/<name>.md` form is the case here,
+    // and it is reported rather than accepted.
+    code: 'spec-frontmatter',
+    severity: 'error',
+    subject: 'skill',
+    check: ({ at, fileName }) =>
+      fileName === 'SKILL.md'
+        ? []
+        : [`${at}: the specification requires the file to be named SKILL.md; this skill is a single ${fileName}`],
+  },
+  {
+    code: 'spec-frontmatter',
+    severity: 'error',
+    subject: 'skill',
+    check: ({ at, meta, directoryName, retyped, notString }) => {
+      const name = meta.name ?? '';
+      if (retyped('name')) return [`${at}: ${notString('name')}`];
+      if (name.length === 0) return [`${at}: frontmatter has no \`name\`, which the specification requires`];
+      const problems = [];
+      const broken = nameProblems(name);
+      if (broken !== null) problems.push(`${at}: name "${name}" ${broken}`);
+      // The rule the review did not list and the one that breaks installs: a directory
+      // and a name that disagree cannot both be addressed, and the client that resolves
+      // by name never finds the directory it was given.
+      if (directoryName !== undefined && name !== directoryName) {
+        problems.push(`${at}: name "${name}" does not match its directory "${directoryName}"; the specification requires them to be equal`);
+      }
+      return problems;
+    },
+  },
+  {
+    code: 'spec-frontmatter',
+    severity: 'error',
+    subject: 'skill',
+    check: ({ at, retyped, notString, descriptionLength }) => {
+      if (retyped('description')) return [`${at}: ${notString('description')}`];
+      if (descriptionLength === 0) return [`${at}: frontmatter has no \`description\`, which the specification requires`];
+      if (descriptionLength > 1024) return [`${at}: description is ${descriptionLength} characters; the specification allows at most 1024`];
+      return [];
+    },
+  },
+  {
+    // A recommendation, not a rule: the specification asks for what the skill does and
+    // when to use it, and a client matching on keywords finds nothing in three words.
+    code: 'spec-recommendation',
+    severity: 'warning',
+    subject: 'skill',
+    check: ({ at, retyped, descriptionLength }) =>
+      !retyped('description') && descriptionLength > 0 && descriptionLength < 30
+        ? [`${at}: description is ${descriptionLength} characters; it should say what the skill does AND when to use it`]
+        : [],
+  },
+  {
+    code: 'spec-frontmatter',
+    severity: 'error',
+    subject: 'skill',
+    check: ({ at, present, retyped, notString, compatibilityLength }) => {
+      if (retyped('compatibility')) return [`${at}: ${notString('compatibility')}`];
+      if (present.includes('compatibility') && compatibilityLength === 0) {
+        return [`${at}: compatibility is empty; the specification requires 1 to 500 characters when the field is present, so write it or remove it`];
+      }
+      if (compatibilityLength > 500) return [`${at}: compatibility is ${compatibilityLength} characters; the specification allows at most 500`];
+      return [];
+    },
+  },
+  {
+    // Stated as a map from string keys to string values, but not as a hard requirement,
+    // so a value of another type is a warning. A client that reads it strictly will drop
+    // the field, and the reader deserves to know before a client does.
+    code: 'spec-recommendation',
+    severity: 'warning',
+    subject: 'skill',
+    check: ({ at, kinds, metadataKinds }) => [
+      ...(kinds.metadata !== undefined && kinds.metadata !== 'mapping' && kinds.metadata !== 'null'
+        ? [`${at}: metadata is ${KIND_NAMES[kinds.metadata]}, not a map of string keys to string values`]
+        : []),
+      ...Object.entries(metadataKinds)
+        .filter(([, kind]) => kind !== 'string')
+        .map(([key, kind]) => `${at}: metadata.${key} is ${KIND_NAMES[kind]}, not a string; the specification describes a map of string keys to string values`),
+    ],
+  },
+  {
+    code: 'spec-recommendation',
+    severity: 'warning',
+    subject: 'skill',
+    check: ({ at, present }) =>
+      present.filter((key) => !SPEC_FIELDS.includes(key)).map((key) => `${at}: frontmatter carries "${key}", which the specification does not define`),
+  },
+  {
+    // The body alone: the specification budgets what loads when the skill activates, and the
+    // frontmatter is what loads before it does.
+    code: 'spec-recommendation',
+    severity: 'warning',
+    subject: 'skill',
+    check: ({ at, body }) => {
+      const bytes = Buffer.byteLength(body);
+      const tokens = Math.ceil(bytes / BYTES_PER_TOKEN);
+      const lines = body.split('\n').length;
+      const problems = [];
+      if (tokens > BODY_TOKEN_BUDGET) {
+        problems.push(`${at}: body is ~${tokens} tokens (${bytes} bytes); the specification recommends under ${BODY_TOKEN_BUDGET}, with detail in reference files`);
+      }
+      if (lines > BODY_LINE_BUDGET) {
+        problems.push(`${at}: body is ${lines} lines; the specification recommends keeping SKILL.md under ${BODY_LINE_BUDGET}`);
+      }
+      // The three progressive-disclosure numbers, reported as one line so a reader sees
+      // the cost before the fix rather than one warning at a time.
+      if (tokens > BODY_TOKEN_BUDGET) {
+        const perHundred = Math.round(tokens / (lines / 100));
+        problems.push(`${at}: ~${perHundred} tokens per 100 lines: the agent loads all of this once the skill activates, and reference files load only when asked`);
+      }
+      return problems;
+    },
+  },
+];
+
 /**
  * Check one skill against the specification.
  *
@@ -67,163 +234,19 @@ export function nameProblems(name) {
  * @param {string} [input.fileName] the file the frontmatter came from
  * @param {string} input.text the whole SKILL.md
  * @param {string} input.at how the reader names this skill in a finding
- * @returns {{errors: string[], warnings: string[]}}
+ * @param {{rules?: object[]}} [options] the table to run; the Agent Skills one by default
+ * @returns {{code: string, severity: string, subject: string, detail: string, remedy: string|null}[]}
  */
-export function checkSkill({ directoryName, fileName = 'SKILL.md', text, at }) {
-  const errors = [];
-  const warnings = [];
-  const fail = (detail) => errors.push(`${at}: ${detail}`);
-  const warn = (detail) => warnings.push(`${at}: ${detail}`);
-
-  if (fileName !== 'SKILL.md') {
-    // The layout is part of the specification, not a naming preference: a client looks
-    // for that file by name. ADR-009's flat `skills/<name>.md` form is the case here,
-    // and it is reported rather than accepted.
-    fail(`the specification requires the file to be named SKILL.md; this skill is a single ${fileName}`);
-  }
-
-  const { meta, body, present } = readFrontmatter(text);
-
-  // --- name -------------------------------------------------------------------
-  const name = meta.name ?? '';
-  if (name.length === 0) {
-    fail('frontmatter has no `name`, which the specification requires');
-  } else {
-    const broken = nameProblems(name);
-    if (broken !== null) fail(`name "${name}" ${broken}`);
-    // The rule the review did not list and the one that breaks installs: a directory
-    // and a name that disagree cannot both be addressed, and the client that resolves
-    // by name never finds the directory it was given.
-    if (directoryName !== undefined && name !== directoryName) {
-      fail(`name "${name}" does not match its directory "${directoryName}"; the specification requires them to be equal`);
-    }
-  }
-
-  // --- description ------------------------------------------------------------
-  const description = meta.description ?? '';
-  if (description.length === 0) {
-    fail('frontmatter has no `description`, which the specification requires');
-  } else if (description.length > 1024) {
-    fail(`description is ${description.length} characters; the specification allows at most 1024`);
-  } else if (description.length < 30) {
-    // A recommendation, not a rule: the specification asks for what the skill does and
-    // when to use it, and a client matching on keywords finds nothing in three words.
-    warn(`description is ${description.length} characters; it should say what the skill does AND when to use it`);
-  }
-
-  // --- compatibility ----------------------------------------------------------
-  const compatibility = meta.compatibility;
-  if (compatibility !== undefined && String(compatibility).length > 500) {
-    fail(`compatibility is ${String(compatibility).length} characters; the specification allows at most 500`);
-  }
-
-  // --- metadata ---------------------------------------------------------------
-  // Stated as a map from string keys to string values, but not as a hard requirement,
-  // so a value of another type is a warning. A client that reads it strictly will drop
-  // the field, and the reader deserves to know before a client does.
-  for (const [key, value] of Object.entries(meta.metadata ?? {})) {
-    if (typeof value !== 'string') {
-      warn(`metadata.${key} is ${typeof value}, not a string; the specification describes a map of string keys to string values`);
-    }
-  }
-
-  // --- unknown fields ---------------------------------------------------------
-  for (const key of present) {
-    if (!SPEC_FIELDS.includes(key)) {
-      warn(`frontmatter carries "${key}", which the specification does not define`);
-    }
-  }
-
-  // --- body -------------------------------------------------------------------
-  const bytes = Buffer.byteLength(text);
-  const tokens = Math.ceil(bytes / BYTES_PER_TOKEN);
-  if (tokens > BODY_TOKEN_BUDGET) {
-    warn(`body is ~${tokens} tokens (${bytes} bytes); the specification recommends under ${BODY_TOKEN_BUDGET}, with detail in reference files`);
-  }
-  const lines = body.split('\n').length;
-  if (lines > BODY_LINE_BUDGET) {
-    warn(`body is ${lines} lines; the specification recommends keeping SKILL.md under ${BODY_LINE_BUDGET}`);
-  }
-  // The three progressive-disclosure numbers, reported as one line so a reader sees
-  // the cost before the fix rather than one warning at a time.
-  if (tokens > BODY_TOKEN_BUDGET) {
-    const perHundred = Math.round(tokens / (lines / 100));
-    warn(`~${perHundred} tokens per 100 lines: the agent loads all of this once the skill activates, and reference files load only when asked`);
-  }
-
-  return { errors, warnings };
+export function checkSkillFindings(input, { rules = SPEC_RULES } = {}) {
+  return runRules(rules, skillContext(input), SCOPES);
 }
 
 /**
- * Frontmatter as flat scalars, folded block scalars, plus a nested `metadata` map.
+ * The same check as sentences: `errors` stop the exit code, `warnings` do not.
  *
- * Deliberately its own reader rather than the two that live in the projection: those
- * strip the block and keep the values this file never looks at, and one of them would
- * have to grow a block-scalar branch for a second caller.
- *
- * The block scalar is here because it is not optional: `description: >-` followed by
- * indented lines is the spelling most real skills use for a long description, and a
- * reader that took `>-` as the value reported a 200-character description as two
- * characters. That is the whole failure this file exists to prevent, one level down - a
- * lint that is confidently wrong about a conforming file.
+ * @returns {{errors: string[], warnings: string[]}}
  */
-export function readFrontmatter(text) {
-  const meta = {};
-  const present = [];
-  const { front, body } = parseFrontmatter(text.replace(/^﻿/, ''));
-  if (front === null) return { meta, present, body };
-  const lines = front.split(/\r?\n/);
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (/^\s/.test(line)) continue; // Consumed by the block it belongs to, or metadata.
-    const field = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
-    if (!field) continue;
-    const [, key, raw] = field;
-    present.push(key);
-
-    const block = /^([|>])([-+]?)\s*$/.exec(raw.trim());
-    if (block !== null) {
-      const folded = block[1] === '>';
-      const collected = [];
-      while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || lines[i + 1].trim() === '')) {
-        const next = lines[i + 1];
-        if (next.trim() === '' && !/^\s/.test(next)) break;
-        collected.push(next.trim());
-        i += 1;
-        if (i + 1 >= lines.length) break;
-        if (!/^\s/.test(lines[i + 1]) && lines[i + 1].trim() !== '') break;
-      }
-      // A folded scalar joins its lines with spaces; a literal one keeps the newlines.
-      // Either way the blank lines a paragraph break introduced become a single space,
-      // because the count that matters here is characters, not layout.
-      meta[key] = collected.join(folded ? ' ' : '\n').replace(/\s+/g, folded ? ' ' : '\n').trim();
-      if (key === 'metadata') meta.metadata = {};
-      continue;
-    }
-
-    if (raw.trim() === '') {
-      meta[key] = '';
-      if (key === 'metadata') {
-        meta.metadata = {};
-        // An indented `key: value` block belongs to it.
-        while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) {
-          const nested = /^\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(lines[i + 1]);
-          if (nested && key === 'metadata') meta.metadata[nested[1]] = scalar(nested[2]);
-          i += 1;
-        }
-      }
-      continue;
-    }
-    meta[key] = scalar(raw);
-  }
-  return { meta, present, body };
-}
-
-/** Strip the quoting and the trailing comment a scalar may carry. */
-function scalar(raw) {
-  const value = raw.trim().replace(/\s+#.*$/, '').trim();
-  if (value.startsWith('"') && value.endsWith('"')) return value.slice(1, -1);
-  if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1);
-  return value;
+export function checkSkill(input, options) {
+  const findings = checkSkillFindings(input, options);
+  return { errors: detailsOf(findings, 'error'), warnings: detailsOf(findings, 'warning') };
 }

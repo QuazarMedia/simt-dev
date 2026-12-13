@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { lintRegistry, loadRegistry, workspace } from '../src/graph/load.mjs';
 import { SPEC, SPEC_SOURCE } from '../src/graph/spec.mjs';
+import { PACKAGE_NAME } from '../src/name.mjs';
 import { KNOWN_TAGS } from '../src/resolve/fingerprint.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -440,11 +441,19 @@ test('CLI: errors found after the load still fail the JSON contract (Q35)', asyn
   }
 });
 
-test('CLI: --spec without a verified registry skips loudly instead of warning 37 times (Q35)', async () => {
+test('CLI: --spec checks the bodies this machine holds and names the rest in one warning (Q35)', async () => {
+  // The pass used to be skipped whole unless every body verified, because the alternative
+  // was 37 warnings, one per skill it could not read. It reads what is here and says once
+  // what it did not, so the count is the same whatever the workspace is.
   const { stdout } = await runCli(['graph', 'lint', '--json', '--spec', SPEC]);
   const payload = JSON.parse(stdout);
-  assert.deepEqual(payload.spec, { name: SPEC, source: SPEC_SOURCE, checked: 0 });
-  assert.ok(payload.warnings.some((w) => w.includes('spec pass skipped')));
+  const packaged = real.skills
+    .filter((s) => s.vendored)
+    .flatMap((s) => s.sources)
+    .filter((source) => source.repo === PACKAGE_NAME).length;
+  assert.deepEqual(payload.spec, { name: SPEC, source: SPEC_SOURCE, checked: packaged });
+  assert.equal(payload.warnings.filter((w) => w.includes('not checked against the specification')).length, 1);
+  assert.ok(!payload.warnings.some((w) => w.includes('spec pass skipped')));
 });
 
 const BIN = resolve(ROOT, 'bin', 'simt.mjs');

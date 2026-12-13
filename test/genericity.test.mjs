@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 import { fingerprint, STACK_TAGS, FACT_TAGS, KNOWN_TAGS, __internals } from '../src/resolve/fingerprint.mjs';
 import { plan, loadRules, select, checkTarget, LOCAL_PROFILE_DIR } from '../src/projection/project.mjs';
+import { PROFILE_KEYS } from '../src/projection/rules.mjs';
+import { checkRepo } from '../src/commands/sync.mjs';
 import { simt as simtCli } from './fixture.mjs';
 
 const exec = promisify(execFile);
@@ -579,6 +581,66 @@ test('a local profile naming a tag the detector never emits is reported', async 
     local[0].error,
     'simt-applies names "pyton", which fingerprint() never emits, so this profile could never be selected',
   );
+});
+
+// Review 0007 CL10. `describeDefect` checked only an array-valued `simt-applies`, so a
+// scalar loaded, matched nothing, and `check` said CURRENT: a profile the repository
+// believed it had, silently unapplied.
+test('CL10: a profile key of the wrong type is a defect, not an inert profile', async () => {
+  const cases = [
+    ['alway', 'simt-id: a\nsimt-applies: alway\n', /simt-applies is "alway".*always.*list of tags/],
+    ['scalar-tag', 'simt-id: b\nsimt-applies: has-readme\n', /simt-applies is "has-readme"/],
+    ['empty-applies', 'simt-id: c\nsimt-applies:\n', /simt-applies is ""/],
+    ['bool-applies', 'simt-id: d\nsimt-applies: true\n', /simt-applies is true/],
+    ['scope-scalar', 'simt-id: e\nsimt-applies: [node]\nsimt-scope: src/**\n', /simt-scope is "src\/\*\*".*list/],
+    ['fallback', 'simt-id: f\nsimt-applies: [node]\nsimt-fallback: yes\n', /simt-fallback is "yes".*true or false/],
+    ['id-bool', 'simt-id: true\nsimt-applies: [node]\n', /simt-id is true/],
+    ['title-empty', 'simt-id: g\nsimt-title:\nsimt-applies: [node]\n', /simt-title is ""/],
+  ];
+  const root = await fixture({
+    'package.json': '{"name":"x"}\n',
+    ...Object.fromEntries(cases.map(([name, fm]) => [`${LOCAL_PROFILE_DIR}/${name}.md`, `---\n${fm}---\n\nBody.\n`])),
+  });
+  const byFile = new Map((await loadRules(root)).filter((r) => r.origin === 'local').map((r) => [r.file, r.error]));
+  for (const [name, , pattern] of cases) {
+    assert.match(byFile.get(`${name}.md`) ?? '', pattern, `${name}.md`);
+  }
+});
+
+test('CL10: the always scalar and a list of tags are still valid, and still checked for the rest', async () => {
+  const root = await fixture({
+    'package.json': '{"name":"x"}\n',
+    [`${LOCAL_PROFILE_DIR}/ok.md`]: '---\nsimt-id: ok\nsimt-applies: always\nsimt-priority: hard\nsimt-fallback: false\n---\n\nBody.\n',
+    // `always` returned from the check before the priority was read, so a bad class on a
+    // rule that applies everywhere was the one a gate could not see.
+    [`${LOCAL_PROFILE_DIR}/bad-priority.md`]: '---\nsimt-id: p\nsimt-applies: always\nsimt-priority: urgent\n---\n\nBody.\n',
+    [`${LOCAL_PROFILE_DIR}/scoped.md`]: '---\nsimt-id: s\nsimt-applies: [node]\nsimt-scope: [src/**/*.ts]\n---\n\nBody.\n',
+  });
+  const byFile = new Map((await loadRules(root)).filter((r) => r.origin === 'local').map((r) => [r.file, r.error]));
+  assert.equal(byFile.get('ok.md'), null);
+  assert.equal(byFile.get('scoped.md'), null);
+  assert.match(byFile.get('bad-priority.md'), /simt-priority is "urgent"/);
+});
+
+test('CL10: the unknown-key message lists every key the tool reads, from the table that decides', async () => {
+  const root = await fixture({
+    'package.json': '{"name":"x"}\n',
+    [`${LOCAL_PROFILE_DIR}/typo.md`]: '---\nsimt-id: t\nsimt-applies: [node]\nsimt-idd: x\n---\n\nBody.\n',
+  });
+  const [rule] = (await loadRules(root)).filter((r) => r.origin === 'local');
+  for (const key of PROFILE_KEYS) assert.ok(rule.error.includes(key), `${key} is named in: ${rule.error}`);
+});
+
+test('CL10: a profile of the wrong type blocks `check`, with the file it came from', async () => {
+  const root = await fixture({
+    'package.json': '{"name":"x"}\n',
+    [`${LOCAL_PROFILE_DIR}/alway.md`]: '---\nsimt-id: a\nsimt-applies: alway\n---\n\nBody.\n',
+  });
+  const { ok, findings } = await checkRepo(root);
+  const invalid = findings.filter((f) => f.status === 'invalid');
+  assert.equal(invalid.length, 1);
+  assert.equal(invalid[0].file, `${LOCAL_PROFILE_DIR}/alway.md`);
+  assert.equal(ok, false);
 });
 
 // --- repo-local profiles ----------------------------------------------------

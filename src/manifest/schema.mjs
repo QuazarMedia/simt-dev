@@ -26,10 +26,12 @@ import { join } from 'node:path';
 import { MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
 import { decisionConfigProblems } from '../decisions/config.mjs';
 import { MODEL_NAME_PATTERN } from '../finetune/name.mjs';
+import { fileLinesProblem } from '../limits/file-lines.mjs';
 import { planConfigProblems } from '../plan/config.mjs';
 import { SUPPORTED_WORK_VERSIONS, WORK_VERSION, validateWork } from '../work/config.mjs';
 import { runnerSpecProblem } from '../testing/contract.mjs';
-import { architectureProblem, graphLimitsProblem } from './architecture.mjs';
+import { graphLimitsProblem } from '../kernel/graph-invariants.mjs';
+import { architectureProblem } from './architecture.mjs';
 import {
   agentHookPoliciesProblem,
   agentHooksPostEditProblem,
@@ -153,8 +155,9 @@ export const KEYS = [
   { key: 'architecture', owner: 'repo', since: '0.13.0', check: architectureProblem },
   { key: 'limits', owner: 'repo', since: '0.7.0', check: (v) => (isObject(v) ? null : 'limits must be an object') },
   // {warn, error, excludeTextFiles, exclude} - ADR-300's two tiers plus the paths a
-  // repository opts out of, all of which the repository owns and `init` keeps.
-  { key: 'limits.fileLines', owner: 'repo', since: '0.7.0', check: (v) => (isObject(v) && isPositiveInt(v.warn) && isPositiveInt(v.error) && v.error >= v.warn ? null : 'limits.fileLines must be {warn, error} with error >= warn') },
+  // repository opts out of, all of which the repository owns and `init` keeps. Any of them
+  // may be absent (ADR-320), so the rule lives with the policy that reads them.
+  { key: 'limits.fileLines', owner: 'repo', since: '0.7.0', check: fileLinesProblem },
   { key: 'limits.graph', owner: 'repo', since: '0.13.0', check: graphLimitsProblem },
   { key: 'limits.coverage', owner: 'repo', since: '0.7.0', check: (v) => (v === null || (typeof v === 'number' && v >= 0 && v <= 100) ? null : 'limits.coverage must be null or a percentage') },
   { key: 'gates', owner: 'repo', since: '0.7.0', check: (v) => (isObject(v) ? null : 'gates must be an object of gate name to command') },

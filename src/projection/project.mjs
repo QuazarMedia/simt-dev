@@ -16,12 +16,11 @@
 // same matcher, so supporting an ecosystem nobody here has heard of requires no
 // code change and no release.
 
-import { constants as fsConstants } from 'node:fs';
-import { access, readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { baselineTargets, misplaced } from './baselines.mjs';
-import { planWorkflow } from '../ci/workflow.mjs';
+import { BINARY_INSTALL_STEP, planWorkflow } from '../ci/workflow.mjs';
 import { planDependabot } from '../ci/dependabot.mjs';
 import { checkTsconfig } from '../tsconfig.mjs';
 import { checkToolchain } from '../toolchain.mjs';
@@ -36,18 +35,24 @@ import { pointerState, pointerTargets, scopedTargets } from './targets.mjs';
 import { CLI, LOCK_FILE, PACKAGE_NAME } from '../name.mjs';
 import { MANIFEST_FILE, WORKFLOW_FILE_NAME } from '../name.mjs';
 import { resolveNodeRunner } from '../ecosystem/node-runner.mjs';
-import { LOCAL_BIN } from '../distribute/release.mjs';
+import { LOCAL_BIN, localInstall } from '../distribute/release.mjs';
+import { packageVersion } from '../package-version.mjs';
 
 /**
  * A checked-in gate workflow the locator cannot resolve.
  *
- * Returns a finding, or null when some resolution path can still succeed. Only
- * committed evidence counts: the pinned devDependency, the release binary, and
- * `simt` on this machine's PATH (a global install CI may share — its presence
- * here is a reason to stay silent, its absence is not proof CI lacks it, so the
- * finding also requires the first two to be missing).
+ * Returns a finding, or null when the repository declares a way for the gate to start.
+ * Three things count, and every one is committed state: the pinned devDependency, the
+ * release binary kept in the repository, and - for a repository with no `package.json`,
+ * which has nothing to pin - the install step its own workflow carries. A `simt` on the
+ * PATH of the machine running this check is deliberately not one of them. The workflow
+ * runs on a runner that does not share that PATH, so counting it made the same tree green
+ * on a laptop and unresolvable in CI (ADR-321).
+ *
+ * @param {string} root
+ * @param {string|null} workflowText the checked-in workflow, read only for the install step
  */
-async function workflowResolvable(root) {
+async function workflowResolvable(root, workflowText) {
   let pkg = null;
   try {
     pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
@@ -64,13 +69,10 @@ async function workflowResolvable(root) {
   } catch {
     // No release binary: keep checking the last path.
   }
-  for (const dir of (process.env.PATH ?? '').split(':').filter(Boolean)) {
-    try {
-      await access(join(dir, 'simt'), fsConstants.X_OK);
-      return null;
-    } catch {
-      // Not here; keep looking.
-    }
+  // The step is looked for by name and not by shape: a workflow the repository rewrote is
+  // not parsed, and one that dropped the step has dropped the declaration with it.
+  if (pkg === null && typeof workflowText === 'string' && workflowText.includes(`name: ${BINARY_INSTALL_STEP}`)) {
+    return null;
   }
   const file = `.github/workflows/${WORKFLOW_FILE_NAME}`;
   if (pkg !== null) {
@@ -90,15 +92,15 @@ async function workflowResolvable(root) {
     return {
       file,
       status: 'unresolvable',
-      detail: `the checked-in gate workflow looks for ${PACKAGE_NAME} in node_modules, but nothing it tries can succeed: no pinned devDependency, no ${LOCAL_BIN}, no simt on PATH`,
+      detail: `the checked-in gate workflow looks for ${PACKAGE_NAME} in node_modules, but nothing it tries can succeed: no pinned devDependency and no ${LOCAL_BIN}`,
       remedy: `run: ${runner.addDev} ${PACKAGE_NAME}   (the gate runs from the pinned dependency)`,
     };
   }
   return {
     file,
     status: 'unresolvable',
-    detail: `the checked-in gate workflow cannot resolve ${PACKAGE_NAME}: no package.json to pin it in, no ${LOCAL_BIN}, no simt on PATH`,
-    remedy: `install the pinned gate binary into the repository, then re-run: simt init --yes`,
+    detail: `the checked-in gate workflow cannot resolve ${PACKAGE_NAME}: no package.json to pin it in, no ${LOCAL_BIN}, and the workflow has no "${BINARY_INSTALL_STEP}" step`,
+    remedy: `from the repository root run: ${localInstall(packageVersion())}   (writes the pinned gate binary to ${LOCAL_BIN}; commit it), then: ${CLI} check`,
   };
 }
 import { computeLock } from './lock.mjs';
@@ -229,6 +231,19 @@ async function targetFor(root, dir, body, meta, label = PRIMARY_TARGET) {
   };
 }
 
+/** A region the writer refuses, with the command that retries once the reader has fixed it. */
+function malformedFinding(file, extra, reason, line) {
+  const at = line === undefined ? file : `${file}:${line}`;
+  return {
+    file,
+    ...extra,
+    status: 'malformed',
+    detail: reason,
+    line,
+    remedy: `fix the markers at ${at}, then: ${CLI} sync --yes`,
+  };
+}
+
 /**
  * The findings one write target produces, read off the target itself.
  *
@@ -254,7 +269,7 @@ function targetFindings(target) {
 
   if (target.kind === 'baseline') {
     if (target.action === 'malformed') {
-      return [{ file: target.file, status: 'malformed', detail: target.reason, line: target.line }];
+      return [malformedFinding(target.file, {}, target.reason, target.line)];
     }
     if (!target.exists) {
       return [
@@ -288,7 +303,14 @@ function targetFindings(target) {
 
   if (!target.exists) {
     if (target.readError !== null && target.readError !== undefined && target.readError !== 'ENOENT') {
-      return [{ file: target.file, status: 'unreadable', detail: target.readError }];
+      return [
+        {
+          file: target.file,
+          status: 'unreadable',
+          detail: target.readError,
+          remedy: `make ${target.file} readable by the user running ${CLI} (${target.readError}), then: ${CLI} check`,
+        },
+      ];
     }
     return [
       target.surface
@@ -304,7 +326,13 @@ function targetFindings(target) {
 
   const state = parse(target.previous, target.style);
   if (state.status === 'malformed') {
-    return [{ file: target.file, ...surface, status: 'malformed', detail: state.reason, line: state.line }];
+    return [malformedFinding(target.file, surface, state.reason, state.line)];
+  }
+  // `absent` and refused: the document has no region and cannot take one, which is an
+  // unclosed code fence. UNMANAGED would send the reader to `sync --yes`, which refuses
+  // for the same reason the writer just did.
+  if (state.status === 'absent' && target.action === 'malformed') {
+    return [malformedFinding(target.file, surface, target.reason, target.line)];
   }
   if (state.status === 'absent') {
     return [
@@ -329,8 +357,8 @@ export async function checkTargets(root, flags = {}) {
   const desired = await desiredRegion(root, flags);
   // A frozen check compares the lock separately. Check findings never use a writer's lock target.
   const [projection, workflowPlan, dependabot, tsconfig, toolchain, all, budgetTotal, declared] = await Promise.all([
-    projectionTargets(root, flags, desired, false), planWorkflow(root), planDependabot(root),
-    checkTsconfig(root), checkToolchain(root), loadMdcRules(), alwaysOnBytes(root), readDeclared(root),
+    projectionTargets(root, flags, desired, false), planWorkflow(root), planDependabot(root, flags.ctx),
+    checkTsconfig(root), checkToolchain(root, flags.ctx), loadMdcRules(), alwaysOnBytes(root), readDeclared(root),
   ]);
   const findings = [];
   // The plan's own targets, in the order a reader meets them: the root region, then the
@@ -362,18 +390,16 @@ export async function checkTargets(root, flags = {}) {
   // dependency-updates config fail for the same reason and are fixed the same way,
   // and listing them separately is how the second copy of this rule gets written.
   // a workflow that exists but cannot resolve simt-dev by any path the
-  // locator tries is a green tick on a gate that never runs. The locator tries
-  // `$SIMT_DEV_BIN`, the pinned devDependency, the release binary and `simt`
-  // on PATH, in that order; only the middle two are committed evidence this
-  // check can see. When the repo pins nothing and carries no binary, the check
-  // can still see `simt` on its own PATH — a global install CI may share — so
-  // it stays silent then rather than crying wolf about a resolution it cannot
-  // disprove. The remedy names the repo's own manager, never a bare npm guess.
+  // locator tries is a green tick on a gate that never runs. The locator also tries
+  // `$SIMT_DEV_BIN` and `simt` on PATH, and neither is evidence here: they describe the
+  // machine running this check, and the workflow runs on one that shares neither
+  // (`workflowResolvable` says which state it does read). The remedy names the repo's
+  // own manager, never a bare npm guess.
   // simt-dev's own copy is exempt: it runs this checkout directly and never asks the
   // locator to find a binary, so a machine without `simt` on PATH is not evidence that
   // the gate cannot start. The consumer copy is not exempt, because its locator does.
   if (!workflowPlan.own && workflowPlan.action !== 'create' && workflowPlan.action !== 'skip') {
-    const unresolvable = await workflowResolvable(root);
+    const unresolvable = await workflowResolvable(root, workflowPlan.source?.text ?? null);
     if (unresolvable) findings.push(unresolvable);
   }
   for (const [plan, what] of [

@@ -20,9 +20,9 @@ import { gitText } from '../sys/git.mjs';
  * The Node manager id for this repository, or null without a package.json.
  * Lockfile first, `packageManager` next — the one resolver.
  */
-async function nodeManagerFor(root) {
+async function nodeManagerFor(root, ctx = null) {
   if (!(await hasNpm(root))) return null;
-  const detected = await fingerprint(root);
+  const detected = await fingerprint(root, { ctx });
   let packageManager = null;
   try {
     const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
@@ -142,7 +142,7 @@ async function readHooksPath(root) {
  * the repository where there is none), so the comparison must render the shim the way THIS repo got it,
  * or a non-npm repository would read as stale the moment this tool ships.
  */
-async function describeShim(path, root) {
+async function describeShim(path, root, ctx = null) {
   let content;
   try {
     content = await readFile(path, 'utf8');
@@ -167,7 +167,7 @@ async function describeShim(path, root) {
       // the comparison renders with the repo's own manager, or a pnpm repo
       // reads as stale the moment this tool ships — the same one-answer rule as
       // the install path above.
-      stale = content !== renderShim(basename(path), { npm: await hasNpm(root), manager: await nodeManagerFor(root), version: packageVersion() });
+      stale = content !== renderShim(basename(path), { npm: await hasNpm(root), manager: await nodeManagerFor(root, ctx), version: packageVersion() });
     }
   } catch {
     stale = true;
@@ -177,8 +177,9 @@ async function describeShim(path, root) {
 
 /**
  * @param {string} root
- * @param {{declaresGate?: (event:string)=>boolean}} [options] a missing shim is
- *   only a problem when the repo has a gate that shim would enforce.
+ * @param {{declaresGate?: (event:string)=>boolean, ctx?: object}} [options] a missing shim
+ *   is only a problem when the repo has a gate that shim would enforce; `ctx` is the run's
+ *   context for `root`, so a command that also fingerprints reads the repository once.
  * @returns {Promise<{current:string|null, routed:boolean, complete:boolean,
  *                    installed:object[], foreign:object[], liveDir:string|null,
  *                    problems:string[]}>}
@@ -188,7 +189,7 @@ export async function readHooksState(root, options = {}) {
   const current = await readHooksPath(root);
   const installed = [];
   for (const event of EVENTS) {
-    installed.push({ event, ...(await describeShim(join(root, fileFor(event)), root)) });
+    installed.push({ event, ...(await describeShim(join(root, fileFor(event)), root, options.ctx)) });
   }
 
   // What git runs right now, which is not the same question as "is a simt-dev
@@ -202,7 +203,7 @@ export async function readHooksState(root, options = {}) {
   const chained = [];
   const staleOurs = [];
   for (const hook of live) {
-    const shim = EVENTS.includes(hook.event) ? await describeShim(hook.path, root) : { stale: true };
+    const shim = EVENTS.includes(hook.event) ? await describeShim(hook.path, root, options.ctx) : { stale: true };
     // A chained shim is ours too, and its name says nothing: `post-commit` is what the
     // repository called its own hook, and the shim exists under that name precisely so
     // git finds it. Reading it as foreign would make every re-install refuse with "this

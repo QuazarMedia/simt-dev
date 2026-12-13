@@ -202,6 +202,42 @@ test('a passing gate entry proves only its own staged tree, until a failure canc
   assert.ok(passEntryForGate([...entries, line('test', 'bbb', 1)], 'test', 'aaa'));
 });
 
+// Review 0007 CL20 (ADR-324). A script gate runs in the working tree, so a pass is a fact about
+// the working tree it ran in. Matching on the staged tree alone let a pass earned with an
+// unstaged fix excuse the run after that fix was reverted.
+test('a pass recorded for a gate that reads the working tree counts only for that working tree (CL20)', async () => {
+  const { passEntryForGate } = await import('../src/ledger/index.mjs');
+  const line = (worktreeTree, indexTree, exit = 0, extra = {}) => ({
+    v: 2, ts: '2026-12-13T00:00:00Z', gate: 'lint', worktreeTree, tree: worktreeTree, indexTree, exit, ...extra,
+  });
+  const entries = [line('w1', 'i1')];
+  assert.ok(passEntryForGate(entries, 'lint', 'i1', { worktreeTree: 'w1' }), 'both trees equal');
+  assert.equal(passEntryForGate(entries, 'lint', 'i1', { worktreeTree: 'w2' }), null, 'same index, another working tree');
+  assert.equal(passEntryForGate(entries, 'lint', 'i2', { worktreeTree: 'w1' }), null, 'same working tree, another index');
+  // Without a working tree to compare, the index match is what it always was.
+  assert.ok(passEntryForGate(entries, 'lint', 'i1'));
+  assert.ok(passEntryForGate(entries, 'lint', 'i1', { worktreeTree: undefined }));
+  // A line that does not say which working tree it ran in cannot be matched to one.
+  assert.equal(passEntryForGate([{ v: 2, gate: 'lint', tree: 'w1', indexTree: 'i1', exit: 0 }], 'lint', 'i1', { worktreeTree: 'w1' }), null);
+});
+
+test('a pass on a working tree identical to the staged tree is the pass for that staged tree (CL20)', async () => {
+  const { passEntryForGate } = await import('../src/ledger/index.mjs');
+  // A watch run before anything was staged: it ran on `t`, and its index was then `old`.
+  const prewarm = { v: 2, gate: 'lint', phase: 'watch', worktreeTree: 't', tree: 't', indexTree: 'old', exit: 0 };
+  assert.ok(passEntryForGate([prewarm], 'lint', 't', { worktreeTree: 't' }), 'staged tree and working tree are now the tree it ran on');
+  assert.equal(passEntryForGate([prewarm], 'lint', 'u', { worktreeTree: 't' }), null, 'the staged tree is some other tree');
+  assert.equal(passEntryForGate([prewarm], 'lint', 't', { worktreeTree: 'u' }), null, 'the working tree has moved on');
+});
+
+test('the latest run on the same working tree and index decides, and a failure elsewhere does not (CL20)', async () => {
+  const { passEntryForGate } = await import('../src/ledger/index.mjs');
+  const line = (worktreeTree, indexTree, exit) => ({ v: 2, gate: 'lint', worktreeTree, tree: worktreeTree, indexTree, exit });
+  const pass = line('w1', 'i1', 0);
+  assert.equal(passEntryForGate([pass, line('w1', 'i1', 1)], 'lint', 'i1', { worktreeTree: 'w1' }), null, 'a later failure here re-opens it');
+  assert.ok(passEntryForGate([pass, line('w2', 'i1', 1)], 'lint', 'i1', { worktreeTree: 'w1' }), 'a failure on another working tree says nothing about this one');
+});
+
 test('a gate the dispatcher runs is recorded against the tree', async () => {
   const root = await repo();
   const manifest = { gates: { preCommit: ['test'], commands: { test: 'echo 1 pass' } } };

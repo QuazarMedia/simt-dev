@@ -438,17 +438,43 @@ function sameToolchain(recorded, current) {
 }
 
 /**
+ * Whether a recorded run is evidence for the trees a gate is about to run on.
+ *
+ * A gate that reads only staged bytes passes `worktreeTree` as undefined, and the staged
+ * tree is the whole identity. A gate that runs in the working tree (a script, a declared
+ * command) passes the working tree it would run in, and a run counts only when it ran in
+ * that same working tree: the staged tree alone is not enough, because reverting an unstaged
+ * fix leaves the staged tree exactly as it was while the gate now fails.
+ *
+ * A run in a working tree that IS the staged tree proves the staged tree whatever the index
+ * held when it ran, which is what a watch run recorded before anything was staged is for.
+ */
+function ranOnTrees(entry, indexTree, worktreeTree) {
+  if (worktreeTree === undefined) {
+    return entry.indexTree === indexTree || (entry.phase === 'watch' && entry.tree === indexTree);
+  }
+  if (typeof worktreeTree !== 'string' || entry.worktreeTree !== worktreeTree) return false;
+  return entry.indexTree === indexTree || worktreeTree === indexTree;
+}
+
+/**
  * The surviving passing entry for one gate on one staged tree, or null.
  *
  * Matches `(gate, indexTree, toolchainIdentity, gateConfigDigest)` and ensures no
  * timeout, cancellation, or later failure for the same gate on the same tree
  * supersedes the pass. Entries without an `indexTree` predate the staged-tree
- * record and never match: a pass on an unknown tree is not evidence for this one.
+ * record and never match: a pass on an unknown tree is not evidence for this one. The one
+ * exception is a run that names the working tree it ran in, when that tree is the staged tree.
+ *
+ * Pass `worktreeTree` for a gate that runs in the working tree; see `ranOnTrees` (ADR-324).
  */
-export function passEntryForGate(entries, gate, tree, { toolchain = null, gateConfigDigest: digest = null } = {}) {
-  const scoped = (entries ?? []).filter(
-    (e) => e?.gate === gate && (e?.indexTree === tree || (e?.phase === 'watch' && e?.tree === tree)),
-  );
+export function passEntryForGate(
+  entries,
+  gate,
+  tree,
+  { toolchain = null, gateConfigDigest: digest = null, worktreeTree = undefined } = {},
+) {
+  const scoped = (entries ?? []).filter((e) => e?.gate === gate && ranOnTrees(e, tree, worktreeTree));
   for (let i = scoped.length - 1; i >= 0; i -= 1) {
     const candidate = scoped[i];
     if (candidate.exit !== 0 || candidate.outcome === 'timeout' || candidate.outcome === 'cancelled') {

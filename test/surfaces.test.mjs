@@ -621,53 +621,40 @@ test('sync refuses the directory instead of crashing halfway through the write',
   assert.equal(checked.code, 1, `${checked.stdout}${checked.stderr}`);
 });
 
-test('the two non-blocking sets are different, and the difference is the fix', async () => {
+test('the gate does not tolerate a misaimed pointer or a pack whose bytes disagree with its pin', async () => {
   // The mutation that passed this file twice. One set served both commands, so the rule
   // written to keep `sync` quiet quietly quieted `check`'s exit code — which is the
-  // defect, unchanged, in a new place. And a `sync` that blocked on it would be a gate
-  // whose remedy is the command being run, ADR-025 ruling 6's hazard.
-  //
-  // Asserted on both sets and on their relationship, because the text output is
-  // identical either way: ADR-035's sentence about promises about a *set* of commands,
-  // applied to a set of statuses.
-  const { SYNC_NON_BLOCKING, CHECK_NON_BLOCKING } = await import('../src/commands/sync.mjs');
-  // `pack-unpinned` joined both sets for ADR-065: the rules it carries render, and
-  // what is missing is the record of which bytes they were declared at. A pack whose
-  // bytes disagree with its pin is NOT in either - that one blocks.
-  assert.deepEqual(
-    [...SYNC_NON_BLOCKING].sort(),
-    ['budget', 'budget-cut', 'check-unbuilt', 'dead-export', 'decision-authority-warning', 'file-lines-warn', 'graph-coverage-warn', 'hub-fanin-warn', 'hub-fanout-warn', 'inconsistent', 'inert', 'manifest-unknown-key', 'optional', 'orphaned', 'pack-unpinned', 'pointer-unread'],
-  );
+  // defect, unchanged, in a new place. `sync` reports the pointer and carries on, because
+  // its remedy is the command being run (ADR-025 ruling 6); the gate is where it blocks,
+  // and the text output is identical either way, so the set itself is asserted
+  // (ADR-035's sentence about promises about a *set* of commands, applied to statuses).
+  const { CHECK_NON_BLOCKING } = await import('../src/commands/sync.mjs');
+  // `pack-unpinned` joined for ADR-065: the rules it carries render, and what is missing
+  // is the record of which bytes they were declared at. A pack whose bytes disagree with
+  // its pin is NOT in the set - that one blocks.
   // `budget` joined for ADR-072: an over-budget finding says the projection is bigger
   // than this repository agreed to, and nothing is cut, so a gate that failed there
   // would fail a repository over a ceiling it wrote down itself. `budget-cut` joined for
   // ADR-083 and is the same argument about the other half: the projection WAS cut, and a
   // repository that declared a budget asked for exactly that, so failing the gate would
   // fail it for the tool doing what it was told.
-  // `file-lines-warn` and `check-unbuilt` are reported and do not fail either command.
+  // `file-lines-warn` and `check-unbuilt` are reported and do not fail the gate.
   // Decision graph warnings are likewise visible without making an unresolved historical
   // conflict a red gate; malformed structured authority still arrives as a blocking code.
   // A warning, and a checker that has no direction to enforce, are not a red gate.
   // `inert` and `inconsistent` joined for review 0003 Q28: the tsconfig base file is
-  // repo-owned, so both commands report its state without failing it — a gate that
-  // reddens on a policy decision is one the repo satisfies by choosing, not by running.
-  // `optional` joined both: the two `.github` files are written once by `init` and
-  // are the repository's to decline. Both commands report the absence with its
-  // remedy; neither fails the gate over a decision the repo made.
-  // `manifest-unknown-key` joined both sets with review 0005 PR02: the manifest is the
-  // repository's file, and a key this build does not read is a fact about the version,
-  // not a gate that is broken. It is named with its remedy and does not fail either
-  // command, so the two sets stay in the relation asserted below.
+  // repo-owned, so the gate reports its state without failing it — a gate that reddens on
+  // a policy decision is one the repo satisfies by choosing, not by running a command.
+  // `optional` joined: the two `.github` files are written once by `init` and are the
+  // repository's to decline. The absence is reported with its remedy and does not fail.
+  // `manifest-unknown-key` joined with review 0005 PR02: the manifest is the repository's
+  // file, and a key this build does not read is a fact about the version, not a broken gate.
   assert.deepEqual(
     [...CHECK_NON_BLOCKING].sort(),
     ['budget', 'budget-cut', 'check-unbuilt', 'dead-export', 'decision-authority-warning', 'file-lines-warn', 'graph-coverage-warn', 'hub-fanin-warn', 'hub-fanout-warn', 'inconsistent', 'inert', 'manifest-unknown-key', 'optional', 'orphaned', 'pack-unpinned'],
   );
   for (const status of ['pack-digest-mismatch', 'pack-missing']) {
     assert.ok(!CHECK_NON_BLOCKING.has(status), `${status} must fail the gate`);
-  }
-  // Everything `check` tolerates, `sync` tolerates: the gate is never the laxer one.
-  for (const status of CHECK_NON_BLOCKING) {
-    assert.ok(SYNC_NON_BLOCKING.has(status), `${status} fails the gate but not the writer`);
   }
   // And the specific claim this record exists for.
   assert.ok(

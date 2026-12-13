@@ -10,37 +10,33 @@ import { commitJournal } from '../journal.mjs';
 import { diffField, emitDiffs } from '../diff.mjs';
 import { parsePathList } from '../argv.mjs';
 import { commandRoot } from '../repo-root.mjs';
+import { emitReport, widen } from '../report.mjs';
 
 export async function decideCommand(args, flags) {
   const root = commandRoot(flags);
 
   if (flags.check === true) {
     const res = await lintDecisionCorpus(root);
+    // `file` is absent for a finding about a key rather than a file, which the text report
+    // has always printed as `null`; `subject` is the one place a reader finds what the
+    // finding is about.
+    const findings = res.findings.map((f) => widen(f, { subject: f.file ?? f.key ?? f.source ?? null, detail: f.detail }));
 
-    if (isJson(flags)) {
-      emitJson({
-        ok: res.ok,
-        command: 'decide lint',
-        root,
-        findings: res.findings,
-      });
-      return res.ok ? EXIT.OK : EXIT.FAIL;
-    }
-
-    if (res.findings.length === 0) {
-      emit('decisions  ok');
-      return EXIT.OK;
-    }
-
-    emit(
-      res.findings
-        .flatMap((f) => [
-          `${f.status.toUpperCase()}  ${f.file}  ${f.detail}`,
-          ...(f.remedy ? [`  remedy: ${f.remedy}`] : []),
-        ])
-        .join('\n'),
-    );
-    return res.ok ? EXIT.OK : EXIT.FAIL;
+    return emitReport({
+      command: 'decide lint',
+      findings,
+      flags,
+      payload: { command: 'decide lint', root },
+      render: () =>
+        findings.length === 0
+          ? 'decisions  ok'
+          : findings
+              .flatMap((f) => [
+                `${f.status.toUpperCase()}  ${f.file}  ${f.detail}`,
+                ...(f.remedy ? [`  remedy: ${f.remedy}`] : []),
+              ])
+              .join('\n'),
+    });
   }
 
   const mode = writeMode(flags);

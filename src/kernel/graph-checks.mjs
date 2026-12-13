@@ -3,6 +3,7 @@ import { withImportDatabase } from '../index/import-database.mjs';
 import { readWorktreeFile } from '../index/overlay.mjs';
 import { BLOB_CAP } from '../index/store.mjs';
 import { scanSource } from '../index/syntax.mjs';
+import { MANIFEST_FILE } from '../name.mjs';
 import { matchesGlob } from '../resolve/resolve.mjs';
 import { cmp } from '../util/sort.mjs';
 
@@ -98,18 +99,31 @@ export async function architectureFindings(graph, architecture) {
     return rows.map(({ src, dst }) => ({ src, reason, witness: recursive ? shortestPath(neighbors, src, dst) : [src, dst] }));
   }));
   if (!violations.length) return [];
+  // One import is one thing to fix, however many layer rules, forbid rules and transitive
+  // witnesses it breaks: the finding is keyed by the import it blames (the first hop of the
+  // witness), keeps the shortest witness, and names every reason.
+  const reported = new Map();
+  for (const { src, reason, witness } of violations) {
+    if (scope && !witness.some((path) => scope.has(path))) continue;
+    const key = `${src}\0${witness[1]}`;
+    const prior = reported.get(key);
+    if (!prior) reported.set(key, { src, witness, reasons: [reason] });
+    else {
+      if (!prior.reasons.includes(reason)) prior.reasons.push(reason);
+      if (witness.length < prior.witness.length) prior.witness = witness;
+    }
+  }
   const resolve = createImportResolver(new Set(files.keys()));
   const notes = new Map();
   const findings = [];
-  for (const { src, reason, witness } of violations) {
-    if (scope && !witness.some((path) => scope.has(path))) continue;
+  for (const { src, witness, reasons } of reported.values()) {
     if (!notes.has(src)) notes.set(src, await sourceImports(root, src, files.get(src)));
     const origin = notes.get(src).find(({ spec }) => resolve(src, spec, files.get(src)) === witness[1]);
     findings.push({
       file: src,
       status: 'import-direction-violation',
-      detail: `${origin?.spec ? `import ${JSON.stringify(origin.spec)}${origin.line ? ` at line ${origin.line}` : ''}: ` : ''}${witness.join(' -> ')} (${reason})`,
-      remedy: 'remove the dependency or update the matching policy in simt.json if the direction is intentional',
+      detail: `${origin?.spec ? `import ${JSON.stringify(origin.spec)}${origin.line ? ` at line ${origin.line}` : ''}: ` : ''}${witness.join(' -> ')} (${reasons.join('; ')})`,
+      remedy: `remove the import, or change architecture.layers or architecture.forbid in ${MANIFEST_FILE} if the direction is intentional`,
       ...(origin?.line ? { line: origin.line } : {}),
       ...(origin?.spec ? { specifier: origin.spec } : {}),
       witness,

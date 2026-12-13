@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { readBefore, renderDiffs } from '../src/diff.mjs';
-import { digestOfFiles } from '../src/graph/load.mjs';
+import { digestOfFiles, entryDigest } from '../src/graph/sources.mjs';
 import { EXIT } from '../src/output/index.mjs';
 import { applyPlan, change, pending } from '../src/write/plan.mjs';
 import { DOCS_DIR, renderCommandPages, renderReferencePages } from './docs/commands.mjs';
@@ -27,6 +27,7 @@ const USAGE = `${SCRIPT} [--check] [--diff] [--json] [--yes] [--dry-run] [--root
 const CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const REGISTRY_PATH = 'graph/skills.graph.json';
+const MANIFEST_PATH = 'simt.json';
 const ADOPTED_SKILL_PATH = '.agents/skills/simt-commands/SKILL.md';
 const OWNER = 'docs-commands';
 
@@ -73,10 +74,36 @@ function syncSkillRegistry(rawRegistry, skillText) {
 }
 
 /**
- * Every file the reference consists of, rendered, plus the two copies that follow the skill.
+ * The manifest with the `localSkills` record of `simt-commands` re-recorded from the skill just
+ * rendered, or null when it keeps no such record.
  *
- * The registry entry and the self-adopted skill are synced only where they already exist,
- * so a run against an empty directory renders the pages and nothing else.
+ * `skills install` writes that record, and `graph lint` measures it against the installed copy,
+ * which this script rewrites. A record this script did not refresh went stale on the first
+ * regeneration, so the digest and size are taken the way `skills install` takes them
+ * (`entryDigest`, and the byte length of the one-file body).
+ */
+function syncLocalPin(rawManifest, skillText) {
+  let manifest;
+  try {
+    manifest = JSON.parse(rawManifest);
+  } catch {
+    return null;
+  }
+  const record = Array.isArray(manifest?.localSkills)
+    ? manifest.localSkills.find((entry) => entry?.name === 'simt-commands' && typeof entry === 'object')
+    : undefined;
+  if (record === undefined) return null;
+  const buf = Buffer.from(skillText, 'utf8');
+  record.bytes = buf.byteLength;
+  record.sha = entryDigest(buf);
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+/**
+ * Every file the reference consists of, rendered, plus the copies that follow the skill.
+ *
+ * The registry entry, the manifest's record and the self-adopted skill are synced only where
+ * they already exist, so a run against an empty directory renders the pages and nothing else.
  */
 async function renderAll(root) {
   const pages = new Map([...renderCommandPages(), ...renderReferencePages()]);
@@ -85,6 +112,11 @@ async function renderAll(root) {
   if (rawRegistry !== null) {
     const synced = syncSkillRegistry(rawRegistry, skillText);
     if (synced !== null) pages.set(REGISTRY_PATH, synced);
+  }
+  const rawManifest = await readBefore(join(root, MANIFEST_PATH));
+  if (rawManifest !== null) {
+    const synced = syncLocalPin(rawManifest, skillText);
+    if (synced !== null) pages.set(MANIFEST_PATH, synced);
   }
   if ((await readBefore(join(root, ADOPTED_SKILL_PATH))) !== null) pages.set(ADOPTED_SKILL_PATH, skillText);
   return pages;

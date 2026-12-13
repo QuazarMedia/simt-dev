@@ -1,7 +1,7 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { gitPaths } from '../sys/git.mjs';
+import { git, gitPaths } from '../sys/git.mjs';
 import { cmp } from '../util/sort.mjs';
 import { bindSymbols, BINDING_VERSION, symbolNodePaths } from './bind.mjs';
 import { createOverlayCsrView } from './csr-overlay.mjs';
@@ -20,19 +20,36 @@ function safePath(path) {
   return path.length > 0 && !path.startsWith('/') && !path.endsWith('/') && !path.includes('//') && !FAST_UNSAFE.test(path);
 }
 
+// `status --porcelain` names a path from the repository's top level whatever the working
+// directory, where `ls-files` names it from the directory. With a root below the top, the
+// two lists then disagree on every path, and a file outside the root appears at all.
 async function worktreeChanges(root) {
-  const records = await gitPaths(root, ['status', '--porcelain=v1', '--untracked-files=all', '--no-renames'], {
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-  });
+  const [prefix, records] = await Promise.all([
+    git(root, ['rev-parse', '--show-prefix']),
+    gitPaths(root, ['status', '--porcelain=v1', '--untracked-files=all', '--no-renames', '--', '.'], {
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    }),
+  ]);
+  const base = prefix.replace(/\n$/u, '');
   const changes = new Map();
   for (const record of records) {
-    const path = record.slice(3);
+    const full = record.slice(3);
+    if (!full.startsWith(base)) continue;
+    const path = full.slice(base.length);
     const status = record.slice(0, 2);
     const deleted = status[1] === 'D' || status === 'D ';
     if (!deleted || !changes.has(path)) changes.set(path, { path, status: deleted ? 'deleted' : 'modified' });
   }
   return [...changes.values()];
+}
 
+/**
+ * What a line count may read. The deny list `candidatePaths` applies is about what the index
+ * may hold, which is not a statement about what is long: `.simt/docs/plans/` is where this
+ * tool tells a repository to keep its trackers, and a tracker is a file like any other.
+ */
+export function countablePaths(changes) {
+  return changes.filter(({ path }) => safePath(path));
 }
 
 export function candidatePaths(changes, policy) {

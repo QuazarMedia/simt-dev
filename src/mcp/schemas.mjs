@@ -95,7 +95,7 @@ export const output = {
         required: ['root', 'source'],
       },
       shared: { type: ['object', 'null'] },
-      decisions: { type: 'object' },
+      decisions: { type: ['object', 'null'] },
       findings: {
         type: 'array',
         items: {
@@ -293,6 +293,8 @@ export const output = {
     properties: {
       root: { type: 'string' },
       ok: { type: 'boolean' },
+      scoped: { type: 'boolean' },
+      changedFiles: { type: 'integer' },
       findings: {
         type: 'array',
         items: {

@@ -3,13 +3,13 @@
 # here means the TEMPLATE changed, not that somebody hand-edited their updates.
 # Anywhere else this file is written once by `simt init` and never touched again.
 #
-# To change which ecosystems are watched, change `src/ci/dependabot.mjs` in the same
-# commit and run `node scripts/ci.mjs --yes`. Editing this file by hand works until the
-# next template change overwrites it.
+# To change which ecosystems are watched, change the `dependabot` entry of the record
+# under `ecosystems/`, or `src/ci/dependabot.mjs` for this header and the entry shape,
+# in the same commit and run `node scripts/ci.mjs --yes`. Editing this file by hand works
+# until the next template change overwrites it.
 #
-# The entries below are the ecosystems this repository has a manifest for. A repo
-# that adds a manifest does not get an entry from this tool: `simt ci` is the
-# only writer here, so an entry is added deliberately rather than as a side effect.
+# The entries below are the ecosystems this repository has a manifest for. Adding a
+# manifest adds an entry the next time `node scripts/ci.mjs --yes` runs.
 version: 2
 updates:
   - package-ecosystem: "github-actions"

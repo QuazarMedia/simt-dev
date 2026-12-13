@@ -102,7 +102,9 @@ const FENCE = /^\s*(`{3,}|~{3,})/;
  * @param {string} text
  * @param {string|object} [style] a key of `STYLES`, or a style row
  * @returns {{status: 'absent'|'ok'|'malformed', before: string, body: string,
- *            after: string, reason?: string, sha?: string}}
+ *            after: string, reason?: string, sha?: string, unclosedFence?: number}}
+ *   `unclosedFence` is the 1-based line of a code fence that never closes, present on an
+ *   `absent` document only: a region written after that line would be read as fenced text.
  */
 export function parse(text, style) {
   const s = styleOf(style);
@@ -111,23 +113,43 @@ export function parse(text, style) {
 
   const markers = [];
   let fence = null;
+  let fenceAt = -1;
+  let hiddenMarker = false;
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
+    // The marker grammar is anchored to the end of the line, and a file checked out with
+    // CRLF endings leaves a `\r` there. Reading it as part of the marker made the region
+    // invisible, so `check` called an adopted file UNMANAGED and `sync` appended a second
+    // region. Only the test strips it: `before`, `body` and `after` below are slices of
+    // the original lines, so every byte outside the region still round-trips.
+    const line = lines[i].endsWith('\r') ? lines[i].slice(0, -1) : lines[i];
     // Markers inside a fenced block are documentation, not control. An AGENTS.md
     // that explains this mechanism with an example must not confuse the engine.
     const fenceMatch = FENCE.exec(line);
     if (fenceMatch) {
       const char = fenceMatch[1][0];
-      if (fence === null) fence = char;
-      else if (fence === char) fence = null;
+      if (fence === null) {
+        fence = char;
+        fenceAt = i;
+      } else if (fence === char) fence = null;
       continue;
     }
-    if (fence !== null) continue;
+    if (fence !== null) {
+      if (s.beginRe.test(line) || s.endRe.test(line)) hiddenMarker = true;
+      continue;
+    }
     if (s.beginRe.test(line)) markers.push({ kind: 'begin', i });
     else if (s.endRe.test(line)) markers.push({ kind: 'end', i });
   }
 
-  if (markers.length === 0) return absent;
+  if (markers.length === 0) {
+    if (fence === null) return absent;
+    // A fence that never closes swallows every marker after it. With none visible and
+    // some hidden, the region is there and unreadable: calling that `absent` is what let
+    // each `sync` add another one. With none hidden either, the document simply has no
+    // region yet, and the fence is reported to whoever is about to write one into it.
+    if (hiddenMarker) return malformed(lines, fenceAt, fenceAt, unclosedFenceReason(fenceAt + 1, true));
+    return { ...absent, unclosedFence: fenceAt + 1 };
+  }
 
   const first = markers[0];
   if (first.kind !== 'begin') {
@@ -138,6 +160,13 @@ export function parse(text, style) {
     return malformed(lines, first.i, first.i, 'begin marker with no matching end marker');
   }
 
+  // Begin, end, begin, end is two regions rather than one broken one, and the nested
+  // checks below would call it "nested end marker" and send the reader to a marker that is
+  // not the problem. This test has to come first: it was written after them and never ran.
+  if (markers.length > 2 && markers.every((m, k) => m.kind === (k % 2 === 0 ? 'begin' : 'end'))) {
+    return malformed(lines, first.i, markers[2].i, 'more than one region');
+  }
+
   const between = markers.slice(1, -1);
   const strayBegin = between.find((m) => m.kind === 'begin');
   if (strayBegin) {
@@ -146,9 +175,6 @@ export function parse(text, style) {
   const strayEnd = between.find((m) => m.kind === 'end');
   if (strayEnd) {
     return malformed(lines, first.i, strayEnd.i, 'nested end marker');
-  }
-  if (markers.length > 2 && markers.slice(1).some((m) => m.kind === 'end' && m.i < last.i)) {
-    return malformed(lines, first.i, last.i, 'more than one region');
   }
 
   const body = lines.slice(first.i + 1, last.i).join('\n');
@@ -212,6 +238,17 @@ function malformed(lines, from, at, reason) {
     line: at + 1,
     fromLine: from + 1,
   };
+}
+
+/**
+ * Why a region cannot live after a fence that never closes, for the two moments it is
+ * noticed: when the markers are already in the file, hidden by it, and when the writer
+ * is about to put them there.
+ */
+function unclosedFenceReason(line, present) {
+  return present
+    ? `the code fence opened at line ${line} is never closed, so the region markers after it are ignored`
+    : `the code fence opened at line ${line} is never closed, so a region added after it would be ignored`;
 }
 
 /** Pull the recorded source SHA out of the region's provenance header. */
@@ -350,6 +387,31 @@ function splice(state, region, where) {
  *   region: 'absent'|'ok'|'malformed', previousBody: string}}
  */
 export function inject(text, body, meta, opts = {}) {
+  if (!usesCrlf(text)) return injectLf(text, body, meta, opts);
+  // The region is composed with `\n`, and the seam and splice rules below are written
+  // against it. A CRLF file is therefore edited in the text those rules understand and
+  // written back in the ending it came with: the alternative, a region that is LF inside
+  // a CRLF file, is a mixed file that a Windows editor reports as modified on open.
+  // `unchanged` and `malformed` hand back the caller's own bytes, which is the whole of
+  // "a CRLF file that is already current is not rewritten". A file that was mostly CRLF
+  // with a stray LF line comes back all CRLF when it is written at all (ADR-321).
+  const result = injectLf(text.replace(/\r\n/g, '\n'), body, meta, opts);
+  const kept = result.action === 'unchanged' || result.action === 'malformed';
+  return { ...result, text: kept ? text : result.text.replace(/\n/g, '\r\n') };
+}
+
+/**
+ * Whether most of a document's line endings are CRLF.
+ *
+ * A majority, not a unanimous vote: one line saved by an LF-only editor must not turn a
+ * CRLF file into an LF one the next time a region changes.
+ */
+function usesCrlf(text) {
+  const crlf = (text.match(/\r\n/g) ?? []).length;
+  return crlf > 0 && crlf * 2 > (text.match(/\n/g) ?? []).length;
+}
+
+function injectLf(text, body, meta, opts) {
   const s = styleOf(opts.style);
   const where = opts.where ?? s.where;
   const state = parse(text, s);
@@ -362,7 +424,7 @@ export function inject(text, body, meta, opts = {}) {
   if (state.status === 'absent') {
     if (where === 'top') {
       const rest = text.replace(/^\n+/, '').replace(/\n+$/, '');
-      return { ...seen, text: rest === '' ? region : `${region}\n${rest}\n`, action: 'added' };
+      return added(text, rest === '' ? region : `${region}\n${rest}\n`, state, s, seen);
     }
     const base = seam(text);
     // No trailing newline here, and that is load-bearing. `compose` already
@@ -377,11 +439,7 @@ export function inject(text, body, meta, opts = {}) {
     // seam defect survived a read of this branch: it looks like the place the blank
     // line is added, and it is — for a document with no region yet. It is not where
     // the defect was, which is in `splice`.
-    return {
-      ...seen,
-      text: `${base}${region}`,
-      action: 'added',
-    };
+    return added(text, `${base}${region}`, state, s, seen);
   }
 
   // Compare ignoring only the trailing newline the region may pick up from the
@@ -408,6 +466,30 @@ export function inject(text, body, meta, opts = {}) {
 }
 
 /**
+ * The `added` result, once what it adds is known to be readable back.
+ *
+ * `parse` is the reader every other command uses, so a region it cannot see is a region
+ * that does not exist: writing one anyway is how each `sync` after an unclosed code fence
+ * appended another copy (16851, 33679, 50507 bytes). Refusing here costs one `parse` of the
+ * text about to be written, and it covers every way a document can hide what is appended to
+ * it rather than only the one that has been seen.
+ */
+function added(original, written, state, style, seen) {
+  if (parse(written, style).status === 'ok') return { ...seen, text: written, action: 'added' };
+  const line = state.unclosedFence;
+  return {
+    ...seen,
+    text: original,
+    action: 'malformed',
+    reason:
+      line === undefined
+        ? 'the region to be added cannot be read back from the document it would be added to'
+        : unclosedFenceReason(line, false),
+    line,
+  };
+}
+
+/**
  * Compare a document against a desired region body without writing.
  * `meta` must be the same provenance the writer would use, so a region produced
  * by an older simt-dev SHA reads as drift rather than as unchanged.
@@ -420,9 +502,10 @@ export function diff(text, body, meta, opts = {}) {
   if (state.status === 'malformed') {
     return { region: 'malformed', previousBody: '', action: 'malformed', reason: state.reason, line: state.line };
   }
-  if (state.status === 'absent') {
-    return { region: 'absent', previousBody: '', action: 'added' };
-  }
+  // Absent goes through `inject` like every other state, so a region that cannot be added
+  // is reported by the gate and not first discovered by the writer.
   const probe = inject(text, body, meta, opts);
-  return { region: probe.region, previousBody: probe.previousBody, action: probe.action };
+  return state.status === 'absent'
+    ? { region: 'absent', previousBody: '', action: probe.action, reason: probe.reason, line: probe.line }
+    : { region: probe.region, previousBody: probe.previousBody, action: probe.action };
 }

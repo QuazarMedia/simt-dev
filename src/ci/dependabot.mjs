@@ -48,6 +48,13 @@ import { dependabotEntries } from '../ecosystem/records.mjs';
 export const DEPENDABOT_FILE = '.github/dependabot.yml';
 
 /**
+ * The ecosystems this tree has a manifest for, in a stable order.
+ *
+ * The order is the table's, not detection's: `fingerprint` returns arrays built
+ * from sets and file listings, and a config whose entry order changed with
+ * readdir order could not be diffed. Determinism is a feature here - a pull
+ * request that adds a manifest must show one added entry, not a reshuffle.
+ *
  * fact/stack -> the `package-ecosystem` value Dependabot documents for it.
  *
  * Read from the ecosystem records (ADR-013: content is data, the engine is code), not
@@ -63,15 +70,6 @@ export const DEPENDABOT_FILE = '.github/dependabot.yml';
  * `stack` tag stands in where no fact exists (`node`, `gradle`). `has-build-system` is
  * deliberately NOT mapped: Makefile, CMakeLists and meson.build are build files, not
  * dependency manifests, and Dependabot has no ecosystem that reads them.
- */
-
-/**
- * The ecosystems this tree has a manifest for, in a stable order.
- *
- * The order is the table's, not detection's: `fingerprint` returns arrays built
- * from sets and file listings, and a config whose entry order changed with
- * readdir order could not be diffed. Determinism is a feature here - a pull
- * request that adds a manifest must show one added entry, not a reshuffle.
  *
  * @param {Iterable<string>} facts emitted `has-*` facts
  * @param {Iterable<string>} [stack] emitted stack tags
@@ -103,13 +101,13 @@ function header(own) {
 # here means the TEMPLATE changed, not that somebody hand-edited their updates.
 # Anywhere else this file is written once by \`${CLI} init\` and never touched again.
 #
-# To change which ecosystems are watched, change \`src/ci/dependabot.mjs\` in the same
-# commit and run \`node scripts/ci.mjs --yes\`. Editing this file by hand works until the
-# next template change overwrites it.
+# To change which ecosystems are watched, change the \`dependabot\` entry of the record
+# under \`ecosystems/\`, or \`src/ci/dependabot.mjs\` for this header and the entry shape,
+# in the same commit and run \`node scripts/ci.mjs --yes\`. Editing this file by hand works
+# until the next template change overwrites it.
 #
-# The entries below are the ecosystems this repository has a manifest for. A repo
-# that adds a manifest does not get an entry from this tool: \`${CLI} ci\` is the
-# only writer here, so an entry is added deliberately rather than as a side effect.
+# The entries below are the ecosystems this repository has a manifest for. Adding a
+# manifest adds an entry the next time \`node scripts/ci.mjs --yes\` runs.
 `;
   }
   return `# Written by simt-dev when this repo was adopted. Yours from here: ${CLI}
@@ -157,15 +155,16 @@ ${entries.join('\n')}
  * What this repo's dependabot file should be, and what should happen to it.
  *
  * Mirrors `planWorkflow` deliberately: two files, one ownership rule, one place
- * that knows it. A reader of `src/commands/ci.mjs` should not have to work out
+ * that knows it. A reader of `scripts/ci.mjs` should not have to work out
  * which of these two files behaves differently.
  *
  * @param {string} root repo root
+ * @param {object|null} [ctx] the run's context, so a command that also fingerprints reads once
  * @returns {Promise<{file:string, path:string, action:'create'|'refresh'|'unchanged'|'skip',
  *                    own:boolean, exists:boolean, bytes:number, current:boolean,
  *                    workflows:boolean, ecosystems:string[], reason:string|null}>}
  */
-export async function planDependabot(root) {
+export async function planDependabot(root, ctx = null) {
   const path = join(root, DEPENDABOT_FILE);
   const own = isOwnRepo(root);
   let text = null;
@@ -190,10 +189,10 @@ export async function planDependabot(root) {
   // the bytes this repo would get today. Skipping it would make `refresh` mean
   // "the file differs" instead of "the file differs from what this repo should get",
   // and those are different questions when a manifest appeared since.
-  const { facts, stack } = await fingerprint(root);
+  const { facts, stack } = await fingerprint(root, { ctx });
   const watched = ecosystems(facts, stack, root).map((e) => e.value);
   // Carried on the plan so the writer renders from the same observation this
-  // comparison used. Re-detecting at write time would make `ci` and `check`
+  // comparison used. Re-detecting at write time would make `scripts/ci.mjs` and `check`
   // disagree whenever a manifest appeared between the two calls, and the file
   // would be written from facts nobody ever saw in the plan. `root` rides along so
   // the writer renders the records a repository's own `.simt/ecosystems/` overrides.

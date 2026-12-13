@@ -206,10 +206,13 @@ const PKG_FACTS = [
 
 /**
  * @param {string} root absolute path to a repository root
+ * @param {{trackedPaths?: string[]|null, ctx?: object|null}} [options] `ctx` is the run's
+ *   context for `root`: its memo answers, so one command reads the repository once
  * @returns {Promise<{stack: string[], facts: string[], factEvidence: Record<string,string>,
  *   evidence: string[], manifest: object|null, error?: string}>}
  */
-export async function fingerprint(root, { trackedPaths = null } = {}) {
+export async function fingerprint(root, { trackedPaths = null, ctx = null } = {}) {
+  if (ctx) return ctx.fingerprint();
   const stack = new Set();
   const facts = new Set();
   const factEvidence = {};

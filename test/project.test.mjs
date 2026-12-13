@@ -8,6 +8,7 @@ import { plan, loadRules, select, render, checkTarget, checkTargets } from '../s
 import { desiredRegion } from '../src/projection/rules.mjs';
 import { BEGIN, END, compose, parse } from '../src/projection/markers.mjs';
 import { MANIFEST_FILE } from '../src/name.mjs';
+import { simt } from './fixture.mjs';
 
 async function fixture(files = {}) {
   const root = await mkdtemp(join(tmpdir(), 'simt-proj-'));
@@ -283,4 +284,63 @@ test('a surface problem is reported in `surfaceProblems`, not in `mdcProblems`',
     [],
     `a surface problem reached mdcProblems, which is reported as "canonical .mdc rule(s) cannot be projected": ${JSON.stringify(p.mdcProblems)}`,
   );
+});
+
+// Review 0007 CL08, through the writer and the gate rather than the primitive: the report
+// was a CRLF file that `check` called UNMANAGED and `sync --yes` then doubled.
+test('CL08: a CRLF AGENTS.md is current after one sync and keeps its endings', async () => {
+  const hand = '# Mine\r\n\r\nHouse rules.\r\n';
+  const root = await fixture({ 'pyproject.toml': '', 'AGENTS.md': hand });
+  const first = await plan(root);
+  assert.equal(first.targets[0].action, 'added');
+  assert.doesNotMatch(first.targets[0].text, /(?<!\r)\n/, 'the region is written in the ending the file uses');
+  await writeFile(first.targets[0].path, first.targets[0].text);
+
+  assert.equal((await checkTarget(root)).status, 'current');
+  const second = await plan(root);
+  assert.equal(second.targets[0].action, 'unchanged');
+  assert.equal((second.targets[0].text.match(/simt:begin/g) ?? []).length, 1);
+});
+
+test('CL08: a repository adopted with LF endings and checked out with CRLF is current', async () => {
+  const root = await fixture({ 'pyproject.toml': '', 'AGENTS.md': '# Mine\n' });
+  const first = await plan(root);
+  const crlf = first.targets[0].text.replace(/\n/g, '\r\n');
+  await writeFile(first.targets[0].path, crlf);
+
+  assert.equal((await checkTarget(root)).status, 'current');
+  const again = await plan(root);
+  assert.equal(again.targets[0].action, 'unchanged', 'sync has nothing to write');
+  assert.equal(again.targets[0].text, crlf);
+});
+
+test('CL08: an unclosed code fence is a malformed finding that names its line and a remedy', async () => {
+  const doc = ['# Notes', '', 'Run it:', '```sh', 'npm test', ''].join('\n');
+  const root = await fixture({ 'pyproject.toml': '', 'AGENTS.md': doc });
+
+  const target = (await plan(root)).targets[0];
+  assert.equal(target.action, 'malformed', 'sync refuses instead of appending a region the reader cannot see');
+  assert.equal(target.text, doc);
+  assert.equal(target.line, 4);
+
+  const finding = await checkTarget(root);
+  assert.equal(finding.status, 'malformed', 'the gate says what sync will say, not UNMANAGED');
+  assert.equal(finding.line, 4);
+  assert.match(finding.detail, /fence/);
+  assert.match(finding.remedy, /AGENTS\.md:4/);
+  assert.match(finding.remedy, /sync --yes/);
+});
+
+test('CL08: `sync --yes` leaves a document with an unclosed fence as it found it, however often it runs', async () => {
+  const doc = ['# Notes', '', '```sh', 'npm test', ''].join('\n');
+  const root = await fixture({ 'pyproject.toml': '', 'AGENTS.md': doc });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const run = await simt(['sync', '--yes', '--root', root], { cwd: root });
+    assert.notEqual(run.code, 0, 'a refused write is not a success');
+    assert.match(run.stderr, /AGENTS\.md:3/);
+    assert.equal(await readFile(join(root, 'AGENTS.md'), 'utf8'), doc);
+  }
+  const checked = await simt(['check', '--root', root], { cwd: root });
+  assert.match(checked.stdout, /^MALFORMED\s+AGENTS\.md:3\s/m, 'the text report prints the line');
+  assert.match(checked.stdout, /remedy: fix the markers at AGENTS\.md:3/);
 });

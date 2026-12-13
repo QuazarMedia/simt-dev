@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises';
 
 import { createImportResolver } from '../index/extract.mjs';
 import { readSourceLineFacts } from '../index/graph-read.mjs';
-import { candidatePaths } from '../index/live.mjs';
+import { countablePaths } from '../index/live.mjs';
 import { readWorktreeFile } from '../index/overlay.mjs';
 import { sourceLineFacts } from '../index/source-lines.mjs';
 import { cmp } from '../util/sort.mjs';
@@ -23,13 +23,19 @@ export function changedNeighborhood(changes, graph) {
   return scope;
 }
 
-export async function readCheckSources(root, [staged, changes], includes) {
-  const files = new Map(candidatePaths(staged).filter(({ mode }) => mode.startsWith('100'))
+/** The regular files a check may read: path to staged blob, or null where the work tree differs. */
+export function trackedFiles([staged, changes]) {
+  const files = new Map(countablePaths(staged).filter(({ mode }) => mode.startsWith('100'))
     .map(({ path, blob }) => [path, blob]));
-  for (const { path, status } of candidatePaths(changes)) {
+  for (const { path, status } of countablePaths(changes)) {
     if (status === 'deleted') files.delete(path);
     else files.set(path, null);
   }
+  return files;
+}
+
+export async function readCheckSources(root, state, includes) {
+  const files = trackedFiles(state);
   const selected = [...files.keys()].filter(includes).sort(cmp);
   if (!selected.length) return [];
   const records = await readSourceLineFacts(root);
@@ -37,8 +43,11 @@ export async function readCheckSources(root, [staged, changes], includes) {
   const facts = [];
   for (const file of selected) {
     const saved = records.get(file);
-    if (saved?.blob === files.get(file)) {
-      facts.push({ file, lines: saved.lines, generated: Boolean(saved.generated) });
+    // An exemption is the one claim that removes a file from the ceiling, and an index built
+    // before the exemption was a header line holds it for any file that names the marker. A
+    // cached claim is read again; a cached "not generated" can only have been right.
+    if (saved?.blob === files.get(file) && !saved.generated) {
+      facts.push({ file, lines: saved.lines, generated: false });
       continue;
     }
     base ??= await realpath(root);

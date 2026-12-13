@@ -3,7 +3,7 @@
 // side. ESLint is a devDependency on purpose - it runs in a checkout, never in
 // the shipped bytes, so ADR-012's zero-runtime-dependency rule is untouched.
 // The zero-install guard is test/unused-imports.test.mjs; this config exists
-// so the bulk fix (`npm run lint:imports`) is precise rather than textual.
+// so the bulk fix (`npm run fix:imports`) is precise rather than textual.
 
 import unusedImports from 'eslint-plugin-unused-imports';
 

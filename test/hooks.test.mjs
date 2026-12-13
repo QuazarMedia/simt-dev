@@ -911,6 +911,9 @@ test('GH05: pre-commit skips non-mutating gates on unchanged staged indexTree an
     files: {
       'count.mjs': "import { appendFileSync } from 'node:fs'; appendFileSync('lint-runs.txt', '1\\n');\n",
       'a.js': 'export const a = 1;\n',
+      // A gate that leaves an unignored file behind changes the working tree it ran in, so no
+      // later run is on that tree (ADR-324); the counter is ignored to leave the tree alone.
+      '.gitignore': 'lint-runs.txt\n',
     },
     manifest,
   });

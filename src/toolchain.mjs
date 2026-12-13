@@ -98,10 +98,10 @@ export function allows(range, version) {
  * @returns {Promise<{manager: string, lockfile: string, declared: string|null,
  *   engines: string|null, nvmrc: string|null}[]>} one entry per lockfile found
  */
-export async function readPins(root) {
+export async function readPins(root, ctx = null) {
   // `fingerprint().manifest` is this tool's own manifest, not package.json, so the node
   // stack tag decides whether there is a package.json to read and the file is read here.
-  const { stack } = await fingerprint(root);
+  const { stack } = await fingerprint(root, { ctx });
   if (!stack.includes('node')) return [];
   const text = await readFile(join(root, PKG_FILE), 'utf8').catch(() => null);
   if (text === null) return [];
@@ -125,8 +125,8 @@ export async function readPins(root) {
 /**
  * @returns {Promise<{file: string, status: string, detail: string, remedy: string}[]>}
  */
-export async function checkToolchain(root) {
-  const pins = await readPins(root);
+export async function checkToolchain(root, ctx = null) {
+  const pins = await readPins(root, ctx);
   const findings = [];
   const report = (file, status, detail, remedy) => findings.push({ file, status, detail, remedy });
 

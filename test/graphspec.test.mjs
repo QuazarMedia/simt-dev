@@ -119,14 +119,26 @@ test('a body past the recommended size is a warning that says what it costs', ()
 
 test('the flat form is reported, because a client looks for SKILL.md by name', async () => {
   const root = await scratch();
-  await writeFile(join(root, 'flat-skill.md'), `---\nname: flat-skill\ndescription: ${'x'.repeat(80)}\n---\nBody\n`);
+  await mkdir(join(root, 'r'), { recursive: true });
+  await writeFile(join(root, 'r', 'flat-skill.md'), `---\nname: flat-skill\ndescription: ${'x'.repeat(80)}\n---\nBody\n`);
   const report = await lintSpec(
     { skills: [{ name: 'flat-skill', sources: [{ repo: 'r', path: 'flat-skill.md', role: 'canonical' }] }] },
     root,
   );
-  // The repo is `r` under the root, so the path join finds nothing there; this fixture
-  // writes the file at the root, which is what the linter is given.
-  assert.ok(report.warnings.some((w) => /could not read it/.test(w)), `${report.warnings}`);
+  assert.equal(report.checked, 1);
+  assert.ok(report.errors.some((e) => /requires the file to be named SKILL\.md/.test(e)), `${report.errors}`);
+});
+
+test('a source whose repository is not in the workspace is not read, and is named once', async () => {
+  const root = await scratch();
+  const report = await lintSpec(
+    { skills: [{ name: 'absent-skill', sources: [{ repo: 'nowhere', path: 'skills/absent-skill', role: 'canonical' }] }] },
+    root,
+  );
+  assert.equal(report.checked, 0);
+  assert.deepEqual(report.errors, []);
+  assert.equal(report.warnings.length, 1);
+  assert.match(report.warnings[0], /not checked against the specification.*absent-skill/);
 });
 
 test('lintSpec checks the canonical source, and names the skill in every finding', async () => {

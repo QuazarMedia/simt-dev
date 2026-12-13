@@ -3,10 +3,12 @@
 // When a non-mutating pre-commit gate (`lint`, `typecheck`, `test`, `secret-scan`, or
 // a custom non-staged command) already passed on the exact staged `indexTree` with the
 // same toolchain and gate configuration, running it again on the untouched index proves
-// nothing new. Default on; opt out with `gates.preCommitCache: false` or `SIMT_NO_CACHE=1`.
+// nothing new. A gate that runs in the working tree must also have run in the working tree
+// it would run in now (ADR-324). Default on; opt out with `gates.preCommitCache: false` or
+// `SIMT_NO_CACHE=1`.
 
 import { getGate } from './gates.mjs';
-import { indexTreeId, passEntryForGate, readLedgerTail } from '../ledger/index.mjs';
+import { indexTreeId, passEntryForGate, readLedgerTail, treeId } from '../ledger/index.mjs';
 import { assertVersionPin } from '../package-version.mjs';
 
 export function isPreCommitCacheEnabled(manifest, env = process.env) {
@@ -25,27 +27,56 @@ export async function readPreCommitEntries(root, { entries = 300, bytes = 256 * 
   return rows;
 }
 
-export function findPreCommitSkip({ entries, gateName, gate, indexTree, toolchain = null, gateConfigDigest = null }) {
+/**
+ * Whether a gate answers about the staged bytes alone. The secret scan reads the staged diff
+ * and a declared `staged` command is handed the staged files and refused when they have
+ * unstaged changes, so what sits unstaged beside them cannot change either answer. Every
+ * other gate runs in the working tree.
+ */
+export function readsOnlyStaged(gate, resolution = null) {
+  return gate.kind === 'staged' || gate.kind === 'builtin' || gate.staged === true || resolution?.staged === true;
+}
+
+export function findPreCommitSkip({
+  entries,
+  gateName,
+  gate,
+  indexTree,
+  worktreeTree = null,
+  resolution = null,
+  toolchain = null,
+  gateConfigDigest = null,
+}) {
   if (!indexTree || !isCacheablePreCommitGate(gate)) return null;
-  const pass = passEntryForGate(entries, gateName, indexTree, { toolchain, gateConfigDigest });
+  const inWorkingTree = !readsOnlyStaged(gate, resolution);
+  // A working tree that could not be named is a working tree no run can be matched to.
+  if (inWorkingTree && !worktreeTree) return null;
+  const pass = passEntryForGate(entries, gateName, indexTree, {
+    toolchain,
+    gateConfigDigest,
+    ...(inWorkingTree ? { worktreeTree } : {}),
+  });
   if (pass === null) return null;
   return {
     name: gateName,
     at: pass.ts,
     tree: indexTree,
-    detail: `already passed on staged tree ${indexTree.slice(0, 12)} at ${pass.ts} (ledger)`,
+    worktreeTree: inWorkingTree ? worktreeTree : null,
+    detail: `already passed on staged tree ${indexTree.slice(0, 12)}${inWorkingTree ? ' and this working tree' : ''} at ${pass.ts} (ledger)`,
     adr: 'ADR-281',
     entry: pass,
   };
 }
 
-export async function maybePreCommitSkip({ canCache, gateName, gate, snapshot, getEntries, toolchain, configDigest }) {
+export async function maybePreCommitSkip({ canCache, gateName, gate, resolution = null, snapshot, getEntries, toolchain, configDigest }) {
   if (!canCache || !snapshot?.indexTree || !isCacheablePreCommitGate(gate)) return null;
   const hit = findPreCommitSkip({
     entries: await getEntries(),
     gateName,
     gate,
+    resolution,
     indexTree: snapshot.indexTree,
+    worktreeTree: snapshot.worktreeTree,
     toolchain,
     gateConfigDigest: configDigest,
   });
@@ -71,15 +102,22 @@ export async function splitPreCommitGates(
   if (stagedTree === null) return { fresh: [...declared], skipped: [], tree: null };
   const entries = await readPreCommitEntries(root);
   const commands = manifestDoc?.gates?.commands;
+  const gates = declared.map((name) => getGate(name, commands));
+  // Named once, and only when a declared gate runs in the working tree: it is a `git add -A`
+  // on a private index.
+  const worktreeTree = gates.some((gate) => gate !== null && isCacheablePreCommitGate(gate) && !readsOnlyStaged(gate))
+    ? await treeId(root).catch(() => null)
+    : null;
   const fresh = [];
   const skipped = [];
-  for (const name of declared) {
-    const gate = getGate(name, commands);
+  for (const [at, name] of declared.entries()) {
+    const gate = gates[at];
     const match = findPreCommitSkip({
       entries,
       gateName: name,
       gate,
       indexTree: stagedTree,
+      worktreeTree,
       toolchain,
       gateConfigDigest: gateDigests instanceof Map ? (gateDigests.get(name) ?? null) : null,
     });

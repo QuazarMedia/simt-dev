@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { access, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { adapter, adapters, hookCommand, hookPath } from '../src/agenthooks/render.mjs';
@@ -541,6 +541,26 @@ test('GH13: includeGateStatus prepends failing gates and backgroundIndex spawns 
   assert.ok(Number.isFinite(lock1.startedAt));
 });
 
+test('CL09: the gate status header says when the record is from an earlier commit and stays silent about a stale pass', async () => {
+  const { mkdir: mk } = await import('node:fs/promises');
+  const root = await served();
+  await mk(join(root, '.simt', 'local'), { recursive: true });
+  const head = (await git(['-C', root, 'rev-parse', 'HEAD'])).stdout.trim();
+  const record = { version: 1, at: Date.now(), rulesOk: true, hooksOk: true, gatesRun: 1, gatesTotal: 1, warnings: 0 };
+  const header = async (extra) => {
+    await writeFile(join(root, '.simt', 'local', 'check.json'), JSON.stringify({ ...record, ...extra }));
+    const out = DELIVER('claude', prompt.claude('fix the keep helper in src/keep.mjs', root));
+    assert.equal(out.code, 0, out.text);
+    const ctx = JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
+    return ctx.split('\n', 1)[0];
+  };
+
+  assert.match(await header({ head, blocking: 2 }), /^GATE STATUS: 2 blocking check finding\(s\) — run `simt check`$/);
+  assert.match(await header({ head: 'a'.repeat(40), blocking: 2 }), /^GATE STATUS: 2 blocking check finding\(s\) as of an earlier commit — run `simt check`$/);
+  assert.match(await header({ head: null, blocking: 2 }), /as of an earlier commit/, 'a record with no head is older than the first commit');
+  assert.doesNotMatch(await header({ head: 'a'.repeat(40), blocking: 0 }), /GATE STATUS/, 'a stale pass makes no claim');
+});
+
 test('GH13: post-tool-use micro-diagnostics detect secrets, fileLines, generated-region drift, and watcher diagnostics within 512B', async () => {
   const { mkdir: mk } = await import('node:fs/promises');
   const root = await repo({
@@ -603,4 +623,62 @@ test('GH13: post-tool-use micro-diagnostics detect secrets, fileLines, generated
   });
   assert.equal(cleanPost.code, 0, cleanPost.text);
   assert.equal(cleanPost.stdout, '');
+});
+
+// Review 0007 CL06: the hook reads the manifest's own keys, with the check's exemptions.
+test('the post-edit hook and check agree on a file for the tiers the manifest declares', async () => {
+  const root = await repo({
+    [MANIFEST_FILE]: `${JSON.stringify({
+      id: 'fixture',
+      surfaces: HARNESSES,
+      limits: { fileLines: { warn: 400, error: 600, exclude: ['src/gen'], excludeTextFiles: true } },
+      agentHooks: { postEdit: { secrets: false, fileLines: true, generatedRegions: false, watcherDiagnostics: false } },
+    }, null, 2)}\n`,
+  });
+  const edit = async (path, body) => {
+    await mkdir(join(root, ...path.split('/').slice(0, -1)), { recursive: true });
+    await writeFile(join(root, path), body);
+    const run = cli(['agent-hook', 'post-tool-use', '--harness', 'claude', '--root', root], {
+      input: JSON.stringify({
+        hook_event_name: 'PostToolUse',
+        tool_name: 'Write',
+        tool_input: { file_path: join(root, path), content: body },
+        cwd: root,
+      }),
+    });
+    assert.equal(run.code, 0, run.text);
+    return run.stdout === '' ? '' : JSON.parse(run.stdout).hookSpecificOutput.additionalContext;
+  };
+  const lines = (n) => `${'x = 1\n'.repeat(n)}`;
+  assert.equal(await edit('src/ok.py', lines(400)), '');
+  assert.match(await edit('src/mid.py', lines(401)), /file-lines: src\/mid\.py has 401 lines \(> 400 review trigger\)/);
+  assert.match(await edit('src/big.py', lines(601)), /file-lines: src\/big\.py has 601 lines \(> 600 ceiling\)/);
+  assert.match(await edit('src/big.py', lines(1001)), /\(> 600 ceiling\)/);
+  assert.equal(await edit('src/gen/out.py', lines(2000)), '', 'an excluded directory is excluded, not only an exact path');
+  assert.equal(await edit('docs/notes.md', lines(2000)), '', 'excludeTextFiles applies');
+  assert.match(await edit('docs/example.py', lines(2000)), /> 600 ceiling/, 'code under docs/ is counted');
+  assert.equal(await edit('src/rendered.py', `# simt:generated\n${lines(2000)}`), '', 'a generated file is exempt');
+  assert.match(await edit('src/mentions.py', `# the simt:generated marker\n${lines(2000)}`), /> 600 ceiling/);
+});
+
+test('the post-edit hook does not read keys the manifest does not define', async () => {
+  const root = await repo({
+    [MANIFEST_FILE]: `${JSON.stringify({
+      id: 'fixture',
+      surfaces: HARNESSES,
+      limits: { fileLines: { warn: 1200, error: 1500, review: 100, max: 200 } },
+      agentHooks: { postEdit: { secrets: false, fileLines: true, generatedRegions: false, watcherDiagnostics: false } },
+    }, null, 2)}\n`,
+  });
+  await writeFile(join(root, 'a.py'), 'x = 1\n'.repeat(900));
+  const run = cli(['agent-hook', 'post-tool-use', '--harness', 'claude', '--root', root], {
+    input: JSON.stringify({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Write',
+      tool_input: { file_path: join(root, 'a.py'), content: 'x = 1\n'.repeat(900) },
+      cwd: root,
+    }),
+  });
+  assert.equal(run.code, 0, run.text);
+  assert.equal(run.stdout, '', 'a repository with warn: 1200 is not nagged from 800');
 });

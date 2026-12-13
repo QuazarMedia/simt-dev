@@ -62,6 +62,16 @@ export const WORKFLOWS_DIR = '.github/workflows';
 export const WORKFLOW_FILE = `${WORKFLOWS_DIR}/${WORKFLOW_FILE_NAME}`;
 
 /**
+ * The name of the step that downloads the release binary into the repository.
+ *
+ * Exported because a repository with no `package.json` has nothing to pin the gate in, and
+ * this step is the only place its workflow declares where the gate comes from: `check`
+ * reads it to know the workflow can start, instead of asking what is installed on the
+ * machine running `check`.
+ */
+export const BINARY_INSTALL_STEP = 'install the pinned gate binary';
+
+/**
  * Whether this repo is the one this code is running from.
  *
  * `resolve` and not `realpath`, deliberately: a repo reached through a symlinked
@@ -106,8 +116,8 @@ function header(own) {
 # Every step runs from this checkout. The package ships zero runtime dependencies,
 # but this repository carries devDependencies, so the gate installs them with a frozen
 # \`npm ci\` before the suite runs: the embed tests load onnxruntime-node out of the
-# embed workspace and the lint step runs eslint. Nothing here can pass by skipping - a
-# step that cannot run fails the job.
+# embed workspace. Nothing here can pass by skipping - a step that cannot run fails
+# the job.
 `;
   }
   return `# Written by simt-dev when this repo was adopted. Yours from here: ${CLI}
@@ -354,8 +364,8 @@ export function renderWorkflow({ own = false, npm = true, manager = null, versio
         // The repository is not the package. The package ships zero runtime
         // dependencies, but this checkout carries devDependencies, and the suite
         // loads them: the embed test imports onnxruntime-node out of the embed
-        // workspace, and the lint step runs eslint. A runner that never installed
-        // them fails the gate with ERR_MODULE_NOT_FOUND before an assertion runs -
+        // workspace. A runner that never installed them fails the gate with
+        // ERR_MODULE_NOT_FOUND before an assertion runs -
         // that is how `main` stayed red on every gate run from at least
         // 2026-12-04 while every local run passed against a node_modules nobody
         // had committed. The command is the
@@ -441,7 +451,7 @@ export function renderWorkflow({ own = false, npm = true, manager = null, versio
         ),
       ]
     : [
-        '      - name: install the pinned gate binary',
+        `      - name: ${BINARY_INSTALL_STEP}`,
         '        # No node_modules to pin in, so the release binary into the repository:',
         '        # the same bytes the machine remedy names, checked against the',
         '        # checksum published beside it before anything runs them.',

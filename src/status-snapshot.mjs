@@ -26,7 +26,7 @@ import { hasPassingTestRun, readLedger } from './ledger/index.mjs';
 import { CLI } from './name.mjs';
 import { planStatus } from './plan/index.mjs';
 import { collectSliceStatus } from './commands/slice-ops.mjs';
-import { readCheckCache, renderStatusLine } from './status.mjs';
+import { readCheckState, renderStatusLine } from './status.mjs';
 import { gitText } from './sys/git.mjs';
 import { watchStatusFacts } from './watch/status.mjs';
 
@@ -50,10 +50,9 @@ async function headAndTree(root) {
 }
 
 async function checkSlot(root, headInfo) {
-  const record = await readCheckCache(root);
-  if (record === null) return null;
   const { head } = await headInfo;
-  const stale = head !== null && record.head !== null && head !== record.head;
+  const { record, stale } = await readCheckState(root, { head });
+  if (record === null) return null;
   return {
     at: record.at,
     head: record.head,

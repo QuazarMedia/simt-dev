@@ -84,3 +84,32 @@ test('forbidden reachability uses a shortest deterministic witness through a cyc
   assert.equal(hit.specifier, '../via/a.mjs');
   assert.match(hit.detail, /keep utilities independent/);
 });
+
+// Review 0007 CL07: one violating import is one finding, whichever rules it breaks.
+test('an import that breaks a layer, a forbid rule and a transitive rule is reported once', async () => {
+  const src = 'src/util/a.mjs';
+  const dst = 'src/commands/b.mjs';
+  const root = await repo({
+    [src]: 'import "../commands/b.mjs";\nimport "../via/z.mjs";\n',
+    'src/via/z.mjs': 'import "../commands/b.mjs";\n',
+    [dst]: 'export const x = 1;\n',
+  });
+  const manifest = { architecture: {
+    layers: [
+      { id: 'util', paths: ['src/util/**'], mayImport: [] },
+      { id: 'commands', paths: ['src/commands/**'], mayImport: ['util'] },
+      { id: 'via', paths: ['src/via/**'], mayImport: ['util', 'commands'] },
+    ],
+    forbid: [forbid, { ...forbid, reason: 'and again, through anything', transitive: true }],
+  } };
+  const rows = (await runDeclaredChecks(root, [marker], manifest)).filter((row) => row.status === 'import-direction-violation');
+  assert.deepEqual(rows.map(({ file, witness }) => [file, witness]), [
+    [src, [src, dst]],
+    [src, [src, 'src/via/z.mjs']],
+  ]);
+  assert.match(rows[0].detail, /layer util does not allow this dependency; keep utilities independent; and again, through anything/);
+  assert.equal(rows[0].line, 1);
+  assert.match(rows[0].remedy, /architecture\.layers/);
+  assert.match(rows[0].remedy, /architecture\.forbid/);
+  assert.match(rows[0].remedy, /simt\.json/);
+});

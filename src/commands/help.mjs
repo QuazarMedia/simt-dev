@@ -150,8 +150,11 @@ export const ENTRIES = {
                             ADR-296, ADR-297)`,
   gate: `${CLI} gate [path...]        the tests a change reaches, and only those
                            (--changed reads the diff instead of the paths)`,
-  'graph lint': `${CLI} graph lint              check the skill registry against the skills on disk
-                           (byte counts, dangling edges, unresolvable variants)`,
+  'graph lint': `${CLI} graph lint [<registry>]  check the skill registry against the skills on disk
+                           (byte counts, dangling edges, unresolvable variants;
+                           a source whose repository is not in the workspace is
+                           reported as not measured, and --strict fails on it;
+                           it reads the skill files and the registry, not source code)`,
   'harness detect': `${CLI} harness detect         which harnesses this repo (and, with --user, you)
                            are set up for, and which have a rule channel here
                            (presence only: a directory or an MCP config file
@@ -434,7 +437,9 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --proof                 brief --json: report whether the packet proves what it kept
 --strict                gate: refuse a change whose tests could not be proven
                         to run (the default answer stays compatible);
-                        plan lint: treat warnings as errors
+                        plan lint: treat warnings as errors;
+                        graph lint: fail when a declared source was not
+                        measured, instead of reporting structural checks only
 --precise              gate and tests --run: use bound symbols from a Git diff when supported
 --conservative         gate and tests --run: use the full file import closure
 --with-knowledge       impact: report declared knowledge dependencies of the target paths
@@ -478,12 +483,14 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --workspace <path>      where the skill sources live; "off" declines it
                         (default: SIMT_DEV_WORKSPACE, then the user config
                         file, then the sibling heuristic if it verifies)
---registry <path>       which registry to read: skills commands and graph lint the
-                        skill one (default: SIMT_REGISTRY, then this repo's
+--registry <path>       graph lint: the registry to read, the same as its
+                        <registry> argument; mcp status / install: the MCP
+                        catalog (default: the one this package ships). The
+                        skills commands take no flag: they and graph lint
+                        read SIMT_REGISTRY, then this repo's
                         .simt/skills.graph.json, then the checkout's own
                         graph/skills.graph.json, then the one member of the
-                        workspace that holds one); mcp status / install the MCP
-                        catalog (default: the one this package ships)
+                        workspace that holds one
 --concurrency <n>       compare: rows built at once (default 4, or
                         SIMT_CONCURRENCY; order-preserving whatever it is)
 --dry-run               report what would change, change nothing

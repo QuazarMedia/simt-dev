@@ -3,7 +3,7 @@ export function isRepositoryGlob(value) {
     part !== '' && part !== '.' && part !== '..' && !/[?{\[\\\0]/u.test(part));
 }
 
-function listOf(value, predicate) {
+export function listOf(value, predicate) {
   return Array.isArray(value) && value.every(predicate);
 }
 
@@ -24,27 +24,6 @@ export function architectureProblem(value) {
     && isRepositoryGlob(rule.to) && (rule.transitive === undefined || typeof rule.transitive === 'boolean')
     && (rule.reason === undefined || typeof rule.reason === 'string'))) {
     return 'architecture.forbid must list {from: repository glob, to: repository glob, reason?, transitive?}';
-  }
-  return null;
-}
-
-export function graphLimitsProblem(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return 'limits.graph must be an object';
-  if (value.cycles !== undefined && value.cycles !== false && value.cycles !== true
-    && (!value.cycles || typeof value.cycles !== 'object' || Array.isArray(value.cycles)
-      || (value.cycles.exclude !== undefined && !listOf(value.cycles.exclude, isRepositoryGlob)))) {
-    return 'limits.graph.cycles must be a boolean or {exclude: repository globs}';
-  }
-  for (const key of ['brokenImports', 'deadExports']) {
-    if (value[key] !== undefined && typeof value[key] !== 'boolean') return `limits.graph.${key} must be a boolean`;
-  }
-  if (value.entrypoints !== undefined && !listOf(value.entrypoints, isRepositoryGlob)) {
-    return 'limits.graph.entrypoints must list repository globs';
-  }
-  for (const key of ['maxFanIn', 'maxFanOut']) {
-    if (value[key] !== undefined && (!Number.isSafeInteger(value[key]) || value[key] < 0)) {
-      return `limits.graph.${key} must be a nonnegative integer`;
-    }
   }
   return null;
 }

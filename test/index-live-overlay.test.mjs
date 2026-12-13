@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -121,4 +121,25 @@ test('a git index written moments ago does not break the stamp-fast snapshot rea
   assert.ok(!graph.broken);
   assert.ok(!graph.indexError);
   assert.deepEqual(graph.files.map(({ path }) => path).sort(), ['a.mjs', 'b.mjs']);
+});
+
+test('worktree changes are named from the root, whatever the repository top level', async () => {
+  const { readWorktreeState } = await import('../src/index/live.mjs');
+  const top = await tempDir('index-live-prefix-');
+  await mkdir(join(top, 'pkg', 'src'), { recursive: true });
+  await writeFile(join(top, 'pkg', 'src', 'tracked.mjs'), 'export const a = 1;\n');
+  await writeFile(join(top, 'pkg', 'gone.mjs'), 'export const b = 1;\n');
+  await writeFile(join(top, 'outside.mjs'), 'export const c = 1;\n');
+  await ensureGit(top);
+  await writeFile(join(top, 'pkg', 'src', 'tracked.mjs'), 'export const a = 2;\n');
+  await writeFile(join(top, 'pkg', 'fresh.mjs'), 'export const d = 1;\n');
+  await writeFile(join(top, 'outside.mjs'), 'export const c = 2;\n');
+  await rm(join(top, 'pkg', 'gone.mjs'));
+  const [listed, changes] = await readWorktreeState(join(top, 'pkg'));
+  assert.deepEqual(listed.map(({ path }) => path).sort(), ['gone.mjs', 'src/tracked.mjs']);
+  assert.deepEqual(changes.sort((a, b) => a.path.localeCompare(b.path)), [
+    { path: 'fresh.mjs', status: 'modified' },
+    { path: 'gone.mjs', status: 'deleted' },
+    { path: 'src/tracked.mjs', status: 'modified' },
+  ]);
 });

@@ -16,7 +16,8 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { readLedger, treeId } from './ledger/index.mjs';
-import { readCheckCache } from './status.mjs';
+import { CLI } from './name.mjs';
+import { readCheckState } from './status.mjs';
 import { readManifest } from './projection/manifest.mjs';
 import { parseFrontmatter } from './text/frontmatter.mjs';
 import { loadDecisionAuthority } from './decisions/authority.mjs';
@@ -219,7 +220,7 @@ export async function buildPrBody(root, { base = null } = {}) {
     ledgerErrors = [String(error.message ?? error)];
   }
 
-  const cache = await readCheckCache(root).catch(() => null);
+  const { record: cache, stale } = await readCheckState(root).catch(() => ({ record: null, stale: false }));
   const { manifest } = await readManifest(root).catch(() => ({ manifest: null }));
   const declared = [
     ...(manifest?.gates?.preCommit ?? []),
@@ -238,6 +239,10 @@ export async function buildPrBody(root, { base = null } = {}) {
   if (tree === null) unreviewed.push(`the tree could not be named (${treeError ?? 'not a git repository'})`);
   else if (passing.length === 0) unreviewed.push('no passing run is recorded for this tree');
   if (cache === null) unreviewed.push('gate state unmeasured (no check has run)');
+  else if (stale) {
+    const measured = cache.head ? `at ${cache.head.slice(0, 12)}` : 'before the first commit';
+    unreviewed.push(`gate state is from an earlier commit (measured ${measured}); run: ${CLI} check`);
+  }
   for (const error of ledgerErrors) unreviewed.push(`ledger unreadable: ${error}`);
 
   // ADR-008's vocabulary, exactly: BLOCK for a known failure, APPROVE WITH
@@ -264,6 +269,7 @@ export async function buildPrBody(root, { base = null } = {}) {
       blocking,
       warnings: cache?.warnings ?? 0,
       cached: cache !== null,
+      stale,
     },
     verdict,
     unreviewed,
@@ -321,6 +327,7 @@ export function renderPrBody(report) {
     lines.push(`- rules: ${g.rulesOk ? 'ok' : 'failing'}, hooks: ${g.hooksOk ? 'ok' : 'failing'}`);
     lines.push(`- gates run: ${g.run.gatesRun}/${g.run.gatesTotal}, blocking: ${g.blocking}, warnings: ${g.warnings}`);
     if (g.declared.length > 0) lines.push(`- declared: ${g.declared.join(', ')}`);
+    if (g.stale) lines.push('- stale: measured at an earlier commit than this one');
   } else {
     lines.push('No check has run: gate state unmeasured.');
   }

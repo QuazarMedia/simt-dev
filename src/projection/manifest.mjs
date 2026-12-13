@@ -1,10 +1,10 @@
-// simt-dev.json - the one manifest per repo.
+// simt.json - the one manifest per repo.
 //
 // One file answers every question the tool needs: what this repo is, what it is
 // allowed to declare, which gates it runs, and which simt-dev produced its rules.
 //
 // This is where two rulings land in code:
-//   ADR-300 file length is two tiers (800 review trigger, 1000 ceiling) - a default,
+//   ADR-300 file length is two tiers, a default held in src/limits/file-lines.mjs and
 //            overridable per repo under limits.fileLines.
 //   ADR-006 evidence discipline is central; the NUMERIC bar is declared per repo.
 //            So limits.coverage defaults to null. A null is a real, valid answer:
@@ -19,16 +19,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { journaledWriteFile } from '../journal.mjs';
-// gates.mjs imports nothing, so this direction cannot cycle. It is the gate table
-// this file already selects from; duplicating the runnability rules here would be two
-// answers to "can this repo run that gate", which is precisely the kind of drift this
-// file exists to prevent elsewhere.
-// the one Node runner table. This module and the card, capability,
-// dispatcher and CI workflow all spell `<manager> run <script>` from it.
-// the ecosystem records. A new ecosystem is a new file under `ecosystems/`, not a
-// row added to this table. records.mjs imports nothing from this package, so this edge
-// cannot cycle.
-
+import { FILE_LINES_DEFAULTS } from '../limits/file-lines.mjs';
 // Imported as well as re-exported: a bare `export { X as Y } from` binds nothing here,
 // and the manifest name is used a dozen times below in remedy strings that name this
 // file by name.
@@ -70,8 +61,13 @@ export const MANIFEST_COMMENT = {
 };
 
 /**
- * Gate names the shared dispatcher knows how to run (step 8). Choosing these from
- * the detected stack rather than asking a human keeps `init` non-interactive.
+ * Build a manifest from a fingerprint. Pure, so the whole default surface is
+ * testable without a filesystem.
+ *
+ * When `capability` is supplied, newly proposed gates the repo cannot run are dropped.
+ * Gates the repo ALREADY declared are kept regardless: that is the repo's choice to
+ * make, and quietly disarming a gate somebody declared on purpose is a worse surprise
+ * than a visible one.
  */
 export function buildManifest({ root, stack = [], sha, version, existing = null, capability = null, surfaces = undefined, facts = [], followSource = undefined }) {
   const gates = defaultGates(stack, facts, root);
@@ -185,22 +181,10 @@ function withRepoKeys(existing, owned) {
   return { ...owned, ...kept };
 }
 
-/**
- * Declared gates this repo cannot run, as findings.
- *
- * `init` no longer writes them, but a manifest written by an older version still
- * carries them and a hand-edited one can add them back. Leaving that to
- * `hooks status` means the repo is green until someone installs hooks, at which
- * point every commit fails and the first exit anyone finds is `--no-verify`.
- * So the check that guards the generated rules also reports the landmine.
- *
- * @returns {{file: string, status: string, gate: string, detail: string, remedy: string}[]}
- */
-function defaultLimits() {
-  return { coverage: null, fileLines: { warn: 800, error: 1000 } };
-}
-
 /** ADR-006: coverage stays null. Set it only if the repo has a real numeric gate. */
+function defaultLimits() {
+  return { coverage: null, fileLines: { ...FILE_LINES_DEFAULTS } };
+}
 
 /**
  * A repo id is the directory name. Using it rather than a guessed field keeps
@@ -216,17 +200,6 @@ function defaultId(root) {
   return name === '' || name === '.' ? 'unnamed-repo' : name;
 }
 
-/**
- * The fields this tool writes. Everything else in a manifest belongs to the
- * repository that adopted the tool.
- *
- * It is a value rather than an expression inside `manifestDrift` because the question
- * "is this field ours?" now has two callers that must answer it identically: the gate
- * that reports one stale, and `sync`, which repairs exactly the fields the gate names.
- * A second implementation of this set is a repair that fixes a field nothing reports,
- * or a report about a field nothing repairs - and each half passes its own test,
- * which is ADR-045's shape reached from the other direction.
- */
 /**
  * The bytes of always-on projection a repository carries per root before the number is
  * worth an argument.
@@ -317,8 +290,20 @@ export function declaredShared(manifest) {
   return { level, rules };
 }
 
-// Derived from the table rather than restated: a key this tool writes is a `tool` key
-// marked generated, and a second list here is the drift this module exists to end.
+/**
+ * The fields this tool writes. Everything else in a manifest belongs to the
+ * repository that adopted the tool.
+ *
+ * It is a value rather than an expression inside `manifestDrift` because the question
+ * "is this field ours?" now has two callers that must answer it identically: the gate
+ * that reports one stale, and `sync`, which repairs exactly the fields the gate names.
+ * A second implementation of this set is a repair that fixes a field nothing reports,
+ * or a report about a field nothing repairs - and each half passes its own test,
+ * which is ADR-045's shape reached from the other direction.
+ *
+ * Derived from the table rather than restated: a key this tool writes is a `tool` key
+ * marked generated, and a second list here is the drift this module exists to end.
+ */
 export const GENERATED_KEYS = GENERATED_KEYS_OF;
 
 // The sub-keys of `projection` this tool writes. `projection` is a generated key, but

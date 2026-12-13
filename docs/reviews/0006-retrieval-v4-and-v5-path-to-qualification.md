@@ -73,9 +73,9 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
 | RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Complete | 4a299f0e5db16348050953cc4fb3138679074ddd |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Complete | ceb2828c9621a6728ddee2c20a0a9aea5e5190a3 |
-| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40,RV41 | Queued | — |
+| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40,RV41,RV42 | Queued | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Complete | ab7f49038e6dc4757ccfea500163be5e24bc0f28 |
-| RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Complete | bc5d3240223e90b10329957505dd650876f9c389 |
+| RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/map-v2.mjs` | RV27 | Complete | 76412223fd349d719f7626b9553f3b8067637e93 |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
 | RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Complete | b6afbcf989164f944b87812bc00427bd32d3569b |
@@ -89,6 +89,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV39 | Diagnose the native-runtime failures under load | P2 | qualification | S | `test/finetune-loop.test.mjs`, `packages/embed/src/inference.mjs`, `src/index/embed-builtin.mjs` | — | Blocked | blocked: needs a recurrence: 103 attempts did not reproduce it; read the raw gate log when it fails |
 | RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training.mjs` | RV10 | Complete | 51f9e54a3bba50d0b1a83d135cc593a9513dfcaf |
 | RV41 | Adopt learned state only for a gain worth serving | P1 | learning | M | `src/index/adoption-guard.mjs` | RV40 | Accepted | no change: dev:ADR-308's rule stands; see Outcome |
+| RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -953,6 +954,33 @@ Median times on this repository, six prompts with five runs each:
 
 **Verify.** `node --test test/retrieval-v3-freeze.test.mjs test/retrieval-v4-regressions.test.mjs test/retrieval-v5-separation.test.mjs`.
 
+**Outcome.** PRF and concept-map expansion now score each term from the BMW postings in v4 and v5, exactly over all of a term's postings. v3 keeps the FTS5 batch under dev:ADR-291. A missing or stale sidecar falls back to FTS5 for the whole query, so one query never mixes the two scorers.
+
+Expansion time on this repository's index, six prompts, median of seven runs:
+
+| Mode | Before | After |
+| --- | --- | --- |
+| v4 | 143.5 ms | 6.3 ms (23×) |
+| v5 | 45.2 ms | 2.4 ms (19×) |
+
+On the same index, 42 prompts compared against `main`:
+
+- **v3:** all 42 byte-identical.
+- **v4:** 5 reordered. Top-10 overlap is 0.998, and one top-1 moved to rank 2.
+- **v5:** 2 reordered.
+
+Two semantic differences from FTS5 remain, and both favour BMW. FTS5 rescored only its own top 200 rows by `bm25`. It also counted document frequency by row, with `meta.fts_field_stats` for N and the average length. The sidecar scores every posting with its own per-term statistics.
+
+A cold rebuild of the internal panel, compared with `main` after RV13:
+
+| Arm | Gates | Severe losses | Real tasks moved |
+| --- | --- | --- | --- |
+| full-v3 | arm byte-identical | — | — |
+| full-v4 | 16/19, unchanged | 15 | 13: 7 up, 6 down, net −0.10 |
+| full-v5 | 19/19, unchanged | 14 | 20: 9 up, 11 down, net +0.20 |
+
+No severe loss was added or removed. v5's severe gains rose from 49 to 50.
+
 ### RV29 — Cache build-derived walk structures by build identity
 
 **Source.** Every query rebuilds structures that depend only on the build ([commit-walk.mjs](../../src/index/commit-walk.mjs#L322)):
@@ -1305,3 +1333,17 @@ The real tasks went the other way from the slice's premise:
 - **Against RV40:** 17 real v5 tasks move, 6 up and 11 down, for a net −0.62. 7 real v4 tasks move, 4 up and 3 down, for a net −0.84, with 2 new severe losses.
 
 So RV40's reading, that gains this small move panel tasks at random, is not borne out. A small gain measured on a repository's own history did, on balance, help that repository's panel tasks. Seven to seventeen moved tasks cannot separate the rules statistically, so neither result is a ruling either way. The user chose to keep dev:ADR-308's rule. RV26's fresh panel is where the size of adopted gains gets judged again.
+
+### RV42 — Train the v4 ranker on the base scores it is served over
+
+**Observed.** RV14's dependency map found this, and it has since been checked in the code. The GAM ranker is trained on each candidate's stage-1 score: `baseScore: s1Info?.score` in `buildTrainingExamples` (`src/index/training.mjs`). `fitMonotoneGam` ignores the calibration it is passed. In v4, when calibration is adopted, `rankMapV2` replaces the fused ranking with the calibrated one, and `applyGamRanker` then reads its `rank` as the base score. The ranker is therefore served over base scores on another scale than the ones it learned its tables, its margin features and its Δ_max on. v5 is not affected: phase fusion never swaps in the calibrated ranking. On the RV28 panel, v4 adopts calibration on 2 of 288 bases and the ranker on 29, so at most 2 bases serve the mismatch today.
+
+**Change.** Fit and judge the v4 ranker on the base scores it will be served over. Where calibration is adopted, take the training pool's base scores from the calibrated fusion, and run the ranker's adoption guard on that pool. Alternatively, refuse to serve a ranker over a fusion it was not fitted on. Record the choice in a dev decision.
+
+**Accept.**
+- For every adopted combination, a test shows the ranker's training base scores and its serving base scores come from the same fusion.
+- A cold rebuild of the internal panel shows no new failing gate.
+
+**Files.** `src/index/training.mjs`, `src/index/ranker.mjs`.
+
+**Verify.** `node --test test/index-ranker.test.mjs test/index-training.test.mjs test/index-training-parity.test.mjs test/retrieval-v4-determinism.test.mjs`, then a cold rebuild of the internal panel with `scripts/qualify-retrieval.mjs`.

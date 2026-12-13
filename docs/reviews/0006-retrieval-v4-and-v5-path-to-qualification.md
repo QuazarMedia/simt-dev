@@ -75,7 +75,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Complete | ceb2828c9621a6728ddee2c20a0a9aea5e5190a3 |
 | RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40,RV41 | Queued | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Complete | ab7f49038e6dc4757ccfea500163be5e24bc0f28 |
-| RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | Queued | — |
+| RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/bm25f.mjs` | RV27 | In progress | — |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Queued | — |
 | RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
 | RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Complete | b6afbcf989164f944b87812bc00427bd32d3569b |
@@ -831,6 +831,21 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 **Files.** `src/index/map-v2.mjs`, `src/index/query-terms.mjs`.
 
 **Verify.** `node --test test/retrieval-v5-determinism.test.mjs test/index-query-terms.test.mjs test/scale-latency-regression.test.mjs`.
+
+**Outcome.** v4 and v5 no longer build a token set for every lexical row. `queryTermMembership` (`src/index/map-v2.mjs`) splits a candidate's rows only when the ranker or the diversifier asks about that candidate. It keeps only query terms, the only thing either reads. The verbose probe now finds query terms in one regex pass over each row instead of splitting the row body.
+
+On this repository's index (six prompts, median of seven runs):
+
+| Per query | Native path, before | Native path, after | Non-native path, before | Non-native path, after |
+| --- | --- | --- | --- | --- |
+| v4 token cost | 11.6 ms | 2.0 ms | 320.3 ms | 8.5 ms |
+| v5 token cost | 12.5 ms | 1.9 ms | 329.0 ms | 8.3 ms |
+
+The probe's median over 72 prompts fell from 38.4 ms to 25.4 ms.
+
+Rankings are byte-identical in path, rank and score on 42 prompts (the six above plus 36 commit subjects), in v3, v4 and v5, on both paths: 252 comparisons. The probe's weights are identical on 72 prompts.
+
+Half of the planned change was not made: the probe still reads its rows through FTS5. It takes the 160 best rows by FTS5 `bm25`, and BMW ranks rows differently. Taking the rows from BMW would change the directory-locality weights, and so the rankings. Its 13 to 15 ms of SQL stays.
 
 ### RV26 — Requalify v4 and v5 on a fresh sealed panel
 

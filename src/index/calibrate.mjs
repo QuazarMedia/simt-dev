@@ -421,7 +421,7 @@ export function scoreExampleCandidates(ex, pav = null) {
  * with recency weighting (`w_i = 2^(-age_i / 120)`), post-OOF recent-block recalibration,
  * and CORD prediction preservation (`TPCR === 0`).
  */
-export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS, rolling = null } = {}) {
+export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS, rolling = null, causal = null } = {}) {
   const groups = temporalViews(examples);
   const holdoutGroups = groups.filter((group) => group.some((ex) => ex.fold === 'holdout'));
   const trainGroups = groups.filter((group) => !group.some((ex) => ex.fold === 'holdout'));
@@ -439,10 +439,8 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
     // The out-of-fold fits are also the rolling-origin fits the adoption guard judges: each is
     // paired with the commits it never saw.
     if (foldPav) {
-      rolling?.push({
-        calibration: { ...foldPav, channels: foldPav.activeChannels },
-        examples: trainGroups.filter((_, i) => foldIdx[i] === f).flat(),
-      });
+      const evaluate = trainGroups.filter((_, i) => foldIdx[i] === f).flat();
+      rolling?.push({ calibration: { ...foldPav, channels: foldPav.activeChannels }, examples: evaluate });
     }
     for (const [i, group] of trainGroups.entries()) {
       if (foldIdx[i] !== f) continue;
@@ -463,6 +461,7 @@ export function fitChannelCalibration(examples, { channels = CALIBRATED_CHANNELS
         });
       }
     }
+    causal?.push({ fold: f, pav: foldPav, rows: oofRows.filter((row) => row.oofFold === f) });
   }
 
   const pav = fitTemporalPav(trainGroups, channels);

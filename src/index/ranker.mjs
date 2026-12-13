@@ -1,6 +1,6 @@
 import {
   CONFORMAL_EVIDENCE_VERSION, CONFORMAL_STATE_KEY, CONFORMAL_V5_STATE_KEY,
-  evaluateConformalCoverage, fitConformalThreshold, hasConformalEvidence,
+  hasConformalEvidence,
 } from '../brief/conformal.mjs';
 import { isTestPath } from '../testing/paths.mjs';
 import { cmp } from '../util/sort.mjs';
@@ -9,14 +9,15 @@ import {
   CALIBRATION_ADOPTION_KEY, CALIBRATION_STATE_KEY,
   CALIBRATION_V5_ADOPTION_KEY, CALIBRATION_V5_STATE_KEY,
   RANKER_ADOPTION_KEY, RANKER_V5_ADOPTION_KEY,
-  cordScaleProbabilities, extractTop1Features, fitChannelCalibration,
-  fuseCalibratedChannels, predictTop1Cord, scoreExampleCandidates,
+  fitChannelCalibration, fuseCalibratedChannels,
 } from './calibrate.mjs';
 import { rollingOriginSplits } from './adoption-guard.mjs';
+import { causalPooledViews } from './causal-pool.mjs';
 import { evaluateCalibrationAdoption } from './calibration-adoption.mjs';
+import { assessConfidence } from './confidence-evidence.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
 import {
-  commitViewWeights, groupCommitViews, reachabilitySummary, reachableCandidates, temporalViews,
+  commitViewWeights, groupCommitViews, reachabilitySummary, reachableCandidates,
 } from './learning-views.mjs';
 import { readSqliteRows } from './persist.mjs';
 import {
@@ -625,7 +626,8 @@ export async function readRankerState(root, { mode = 'v4' } = {}) {
 
 export function fitModeLearning(examples, { mode = 'v4' } = {}) {
   const calibrationFolds = [];
-  const calibration = fitChannelCalibration(examples, { rolling: calibrationFolds });
+  const causalFolds = [];
+  const calibration = fitChannelCalibration(examples, { rolling: calibrationFolds, causal: causalFolds });
   const calAdoption = evaluateCalibrationAdoption(examples, calibration, { rolling: calibrationFolds });
   const familyTune = mode === 'v5'
     ? tuneFamilyWeights(examples)
@@ -633,31 +635,22 @@ export function fitModeLearning(examples, { mode = 'v4' } = {}) {
   const ranker = fitMonotoneGam(examples, calibration);
   const rankerFolds = rollingOriginSplits(examples).map((split) => ({ ...split, model: fitMonotoneGam(split.fit) }));
   const adoption = evaluateGamAdoption(examples, ranker, calibration, { rolling: rankerFolds });
-  const holdoutGroups = temporalViews(examples.filter((ex) => ex.fold === 'holdout'));
-  const split = Math.ceil(holdoutGroups.length / 2);
-  const fitConformal = holdoutGroups.slice(0, split).flat();
-  const evaluateConformal = holdoutGroups.slice(split).flat();
-  const cordProbCache = new WeakMap();
-  const getCandidateProb = (cand, ex) => {
-    let map = cordProbCache.get(ex);
-    if (!map) {
-      const sorted = scoreExampleCandidates(ex, calibration);
-      const p1 = predictTop1Cord(calibration.cord?.weights, extractTop1Features(sorted));
-      const probs = cordScaleProbabilities(sorted.map((s) => s.score), p1, calibration.cord?.alphaT ?? 1);
-      map = new Map(sorted.map((s, idx) => [s.path, probs[idx]]));
-      cordProbCache.set(ex, map);
-    }
-    return map.get(cand.path) ?? 0;
-  };
-  const conformal = fitConformalThreshold(fitConformal, {
-    top1Ece: calibration.metrics.holdoutTop1Ece,
+  const verdict = assessConfidence(causalPooledViews({
+    folds: causalFolds,
+    rolling: calibrationFolds,
+    holdout: examples.filter((ex) => ex.fold === 'holdout'),
+    calibration,
+  }));
+  const { stats } = verdict;
+  const conformal = {
+    ...verdict.conformal,
+    version: CONFORMAL_EVIDENCE_VERSION,
+    top1Ece: stats.top1?.debiased ?? null,
+    candidateEce: stats.candidates?.debiased ?? null,
     cord: calibration.cord,
-    getCandidateProb,
-  });
-  const empirical = evaluateConformalCoverage(evaluateConformal, conformal.tau, getCandidateProb);
-  conformal.version = CONFORMAL_EVIDENCE_VERSION;
-  conformal.candidateEce = calibration.metrics.holdoutEce;
-  conformal.empirical = empirical.total > 0 ? empirical : null;
+    empirical: verdict.empirical.total > 0 ? verdict.empirical : null,
+    evidence: { pass: verdict.pass, reasons: verdict.reasons, ...stats },
+  };
   const summary = {
     ...adoption,
     calAdopted: calAdoption.adopted,
@@ -668,6 +661,7 @@ export function fitModeLearning(examples, { mode = 'v4' } = {}) {
     conformalActive: hasConformalEvidence(conformal),
     conformalEvaluationCommits: conformal.empirical?.total ?? 0,
     conformalCalibrationCommits: conformal.sampleCount,
+    conformalPooledCommits: stats.commits,
   };
   return { calibration, calAdoption, ranker, conformal, summary, familyTune };
 }

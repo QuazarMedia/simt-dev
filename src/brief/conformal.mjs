@@ -9,8 +9,37 @@ import { cmp } from '../util/sort.mjs';
 
 export const CONFORMAL_STATE_KEY = 'conformal_v4';
 export const CONFORMAL_V5_STATE_KEY = 'conformal_v5';
-export const CONFORMAL_EVIDENCE_VERSION = 3;
+export const CONFORMAL_EVIDENCE_VERSION = 4;
+/** The last version judged by fixed bands: coverage 0.88-0.94, equal-width ECE at most 0.040 and 0.025 (dev:ADR-294). */
+export const CONFORMAL_BANDS_VERSION = 3;
 export const DEFAULT_CONFORMAL_ALPHA = 0.1;
+
+/**
+ * The levels of the evidence test dev:ADR-311 sets, simulated in `test/confidence-sim.mjs`.
+ * `src/index/confidence-evidence.mjs` runs the tests; a stored verdict is re-derived against these.
+ */
+export const CONFIDENCE_GATE = Object.freeze({
+  /** Upper-tail level of each calibration test: a calibrated model fails it 5% of the time. */
+  calibrationLevel: 0.05,
+  /** Two-sided level of the coverage test. */
+  coverageLevel: 0.05,
+  /** Top-1: a debiased ECE above this is too large to serve, whatever its p-value. Candidates: the upper bound on it may not exceed theirs. */
+  top1Tolerance: 0.04,
+  candidateTolerance: 0.02,
+  /** Pooled commits below this cannot tell a 0.05 miscalibration from noise: the candidate bound fails a model 0.05 too high 80% of the time from about 210. */
+  minCommits: 210,
+  /** Each side of the conformal split needs this many commits. */
+  minGroup: 10,
+  candidateBins: 10,
+  minTop1Bins: 3,
+  maxTop1Bins: 10,
+  top1CommitsPerBin: 40,
+  draws: 1000,
+  biasDraws: 200,
+  seed: 0x51a70311,
+});
+
+const Z_TWO_SIDED = new Map([[0.1, 1.644854], [0.05, 1.959964], [0.01, 2.575829]]);
 
 export function conformalKeyForMode(mode = 'v4') {
   return mode === 'v5' ? CONFORMAL_V5_STATE_KEY : CONFORMAL_STATE_KEY;
@@ -127,14 +156,56 @@ function calibratedProbForRow(row, maxScore) {
   return clamp01(s / maxScore);
 }
 
-export function hasConformalEvidence(state) {
-  return state?.sampleCount >= 10
-    && state.empirical?.total >= 10
-    && state.empirical.coverage >= 0.88
-    && state.empirical.coverage <= 0.94
-    && typeof state.top1Ece === 'number' && state.top1Ece >= 0 && state.top1Ece <= 0.040
-    && typeof state.candidateEce === 'number' && state.candidateEce >= 0 && state.candidateEce <= 0.025;
+/**
+ * Whether `covered` of `total` evaluation commits is compatible with the coverage a split
+ * conformal threshold fitted on `fitCommits` commits has: its conditional coverage is
+ * Beta(k, n + 1 - k) with k = ceil((n + 1)(1 - alpha)), and the evaluation adds binomial noise,
+ * so the standard error is sqrt(alpha (1 - alpha) (1 / total + 1 / (n + 2))). It passes when the
+ * interval around the measured coverage contains that mean.
+ */
+export function coverageTest({ covered, total, fitCommits }, { alpha = DEFAULT_CONFORMAL_ALPHA, level = CONFIDENCE_GATE.coverageLevel } = {}) {
+  const k = Math.min(fitCommits, Math.ceil((fitCommits + 1) * (1 - alpha)));
+  const nominal = k / (fitCommits + 1);
+  const se = Math.sqrt(alpha * (1 - alpha) * (1 / total + 1 / (fitCommits + 2)));
+  const coverage = covered / total;
+  const half = (Z_TWO_SIDED.get(level) ?? Z_TWO_SIDED.get(0.05)) * se;
+  return {
+    coverage: round4(coverage),
+    nominal: round4(nominal),
+    lower: round4(coverage - half),
+    upper: round4(coverage + half),
+    pass: coverage - half <= nominal && nominal <= coverage + half,
+  };
 }
+
+const calibrationFails = (test, tolerance, gate) => !(test && test.pValue >= gate.calibrationLevel && test.debiased <= tolerance);
+
+/**
+ * Why `state` does not carry confidence evidence, empty when it does. A version-4 state is judged
+ * on the statistics it recorded, re-derived against `CONFIDENCE_GATE` so a state that claims a pass
+ * it does not show is refused; older states keep the fixed bands they were fitted under.
+ */
+export function conformalEvidenceFailures(state, gate = CONFIDENCE_GATE) {
+  const failed = [];
+  if (!(state?.sampleCount >= gate.minGroup)) failed.push('sample-count');
+  if (!(state?.empirical?.total >= gate.minGroup)) failed.push('empirical-total');
+  if (state?.version >= CONFORMAL_EVIDENCE_VERSION) {
+    const e = state.evidence;
+    if (!(e?.commits >= gate.minCommits)) failed.push('pooled-commits');
+    if (state.empirical?.total >= gate.minGroup
+      && !coverageTest({ ...state.empirical, fitCommits: state.sampleCount }, { alpha: state.alpha, level: gate.coverageLevel }).pass) failed.push('coverage');
+    if (calibrationFails(e?.top1, gate.top1Tolerance, gate)) failed.push('top1-ece');
+    if (!(e?.candidates?.upper <= gate.candidateTolerance)) failed.push('candidate-ece');
+    return failed;
+  }
+  const coverage = state?.empirical?.coverage;
+  if (state?.empirical?.total >= gate.minGroup && !(coverage >= 0.88 && coverage <= 0.94)) failed.push('coverage-out-of-band');
+  if (!(typeof state?.top1Ece === 'number' && state.top1Ece >= 0 && state.top1Ece <= 0.040)) failed.push('top1-ece');
+  if (!(typeof state?.candidateEce === 'number' && state.candidateEce >= 0 && state.candidateEce <= 0.025)) failed.push('candidate-ece');
+  return failed;
+}
+
+export const hasConformalEvidence = (state) => conformalEvidenceFailures(state).length === 0;
 
 /**
  * Form the conformal prediction set `{ d : P_CORD(d) >= 1 - tau }` and select the
@@ -212,7 +283,7 @@ export async function readConformalState(root, { mode = 'v4' } = {}) {
   try {
     const conf = JSON.parse(rawConf);
     if (!((conf?.sampleCount ?? 0) >= 10)) return null;
-    if (conf.version >= CONFORMAL_EVIDENCE_VERSION) return hasConformalEvidence(conf) ? conf : null;
+    if (conf.version >= CONFORMAL_BANDS_VERSION) return hasConformalEvidence(conf) ? conf : null;
     if ((conf.version ?? 1) >= 2) {
       if (conf.top1Ece != null && conf.top1Ece > 0.05) return null;
       return conf;

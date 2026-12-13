@@ -1464,6 +1464,17 @@ Fitting the v4 ranker over the calibrated fusion was rejected: it needs a second
 
 **Verify.** `node --test test/qualify-v3-reference.test.mjs test/qualify-cache-key.test.mjs test/qualify-receipt.test.mjs`.
 
+**Outcome.** Landed as `ec42e247`. `--package-decisions <commit>` makes the run index every base with the `docs/decisions/` and `simt.json` of that commit:
+
+- **The seam.** `freezePackageDecisions` in `src/decisions/source.mjs` moves the package source's root, directory and manifest together. Only the harness calls it.
+- **One copy.** It is extracted once under `<cache root>/package-decisions/<sha>`. The parent freezes itself before anything indexes. Shard workers get the commit and preindex workers get the extracted root.
+- **Records.** The cache key, the receipt and `quality.json` record the decisions' digest, from git blob ids. A live run records the working tree's, so a clean checkout digests as its commit does.
+- **The gate.** The v3 reference gate fails, and names both digests, when the run and the reference indexed different decisions.
+
+`src/decisions/select.mjs` stamps its cache from the same path. 83 focused tests pass.
+
+The internal panel ran at `35bca1de` with decisions frozen at `8429bb82`, the commit dev:ADR-305's reference was built at. It compared 780 `full-v3` rankings and moved none. The package decisions explain all of the drift that RV35's outcome reports, and no code change since the pin moved `v3`.
+
 ### RV44 — Repin the v3 reference over frozen package decisions
 
 **Observed.** dev:ADR-305's reference was built at `8429bb82` with whatever package decisions that tree held, and no v3 code has moved it since (RV43). Once RV43 freezes the package decisions, a run can only match a reference built over the same set.

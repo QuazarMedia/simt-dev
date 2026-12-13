@@ -131,7 +131,7 @@ const GOLD = {
   'src/agenthooks/decide.mjs': ['test/agenthooks.test.mjs', 'test/agenthooks-audit.test.mjs', 'test/agenthooks-custom.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/work-agenthooks.test.mjs'],
   'src/agenthooks/policy.mjs': ['test/agenthooks.test.mjs', 'test/lease.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/agenthooks-fixture.mjs'],
   'src/agenthooks/render.mjs': ['test/agenthooks.test.mjs', 'test/lessons.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/agenthooks-fixture.mjs'],
-  'src/argv.mjs': ['test/help.test.mjs', 'test/unit.test.mjs', 'test/completions.test.mjs', 'test/argv-repeat.test.mjs', 'test/spec.test.mjs'],
+  'src/argv.mjs': ['test/help.test.mjs', 'test/unit.test.mjs', 'test/completions.test.mjs', 'test/argv-repeat.test.mjs', 'test/spec.test.mjs', 'test/naming.test.mjs'],
   'src/bench/ablate.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],
   'src/bench/grade.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],
   'src/bench/mine.mjs': ['test/bench.test.mjs', 'test/mapping.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],

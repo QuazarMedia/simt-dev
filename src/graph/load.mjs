@@ -8,23 +8,25 @@
 // trustworthy - an unverified registry would make every selection it produces
 // untrustworthy.
 //
-// Sizing rule: a skill's `bytes` is SKILL.md plus every reference file beneath it.
-// Measured, never asserted. `.cursor/skills`, `.claude/skills` and `.agents/skills`
-// are frequently symlink pairs, so the same body is reachable by two paths; sources
-// are measured once per declared source and never double-counted.
+// Measuring the bodies the registry declares is `./sources.mjs`; this file is the registry
+// itself, where it is found, and whether it is well formed.
 
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { MANIFEST_FILE, PACKAGE_NAME } from '../name.mjs';
+import { MANIFEST_FILE } from '../name.mjs';
 import { KNOWN_TAGS, knownTags } from '../resolve/fingerprint.mjs';
 import { matchesGlob, syntheticPathFor } from '../resolve/resolve.mjs';
 import { tokenize } from '../text/tokens.mjs';
 import { PACKAGE_ROOT, resolveWorkspace, WORKSPACE_REMEDY } from '../workspace.mjs';
 import { implicitRoot } from '../repo-root.mjs';
 import { registryShapeErrors, versionError } from './shape.mjs';
+import { lintSourcesOnDisk } from './sources.mjs';
+
+// Re-exported because they were this module's, and `package.json` exports it by that name.
+export { digestOfFiles, measureSkill } from './sources.mjs';
 
 /**
  * The registry is workspace data (ADR-061): it describes which skill bodies a particular
@@ -47,14 +49,20 @@ function defaultRegistryPath() {
  * reader named is more specific than the checkout the binary happens to live in.
  */
 function repoRegistryPath(flags) {
-  // The REPOSITORY the reader is in, not the directory they typed it from: run
-  // `simt graph lint` inside `src/` and the registry at the top level is still the
-  // repository's own. `implicitRoot` is the same answer `commandRoot` gives every
-  // command, memoised per directory - resolving cwd here made the repo-local tier
-  // exist only for callers that passed `--root`, which is not the tier ADR-202
-  // ruling 3 names.
-  const root = flags?.root ? resolve(process.cwd(), String(flags.root)) : implicitRoot();
-  return join(root, '.simt', 'skills.graph.json');
+  return join(repositoryRoot(flags), '.simt', 'skills.graph.json');
+}
+
+/**
+ * The repository the reader is in, not the directory they typed the command from: run
+ * `simt graph lint` inside `src/` and the registry at the top level is still the
+ * repository's own, and so is the workspace its manifest declares. `implicitRoot` is the
+ * same answer `commandRoot` gives every command, memoised per directory - resolving cwd
+ * here made the repo-local tier exist only for callers that passed `--root`, which is not
+ * the tier ADR-202 ruling 3 names, and made the manifest's `workspace` invisible from any
+ * subdirectory.
+ */
+function repositoryRoot(flags) {
+  return flags?.root ? resolve(process.cwd(), String(flags.root)) : implicitRoot();
 }
 
 /**
@@ -189,38 +197,25 @@ async function userConfigRevision() {
  * now carries a digest of both files, and the map is bounded so a long-lived process that
  * walks many directories does not retain every answer.
  */
-export async function workspace(flags = {}) {
+export async function workspace(flags = {}, { repoRoot = repositoryRoot(flags) } = {}) {
   const key = JSON.stringify([
     flags?.workspace ?? null,
     process.env.SIMT_DEV_WORKSPACE ?? null,
     process.env.XDG_CONFIG_HOME ?? null,
-    process.cwd(),
-    await revisionOf(join(process.cwd(), MANIFEST_FILE)),
+    repoRoot,
+    await revisionOf(join(repoRoot, MANIFEST_FILE)),
     await userConfigRevision(),
   ]);
   if (!workspacePromises.has(key)) {
     if (workspacePromises.size >= MAX_WORKSPACE_CACHE) {
       workspacePromises.delete(workspacePromises.keys().next().value);
     }
-    workspacePromises.set(key, resolveWorkspace(flags));
+    workspacePromises.set(key, resolveWorkspace(flags, { repoRoot }));
   }
   return workspacePromises.get(key);
 }
 
 const VALID_ROLES = new Set(['canonical', 'variant', 'stub', 'duplicate', 'deprecated']);
-
-/**
- * Load and verify the registry.
- *
- * `verified: false` means the structural checks passed but disk verification was SKIPPED
- * because no workspace was available. That is a warning, not an error: the catalogue is
- * still perfectly readable, and its byte counts simply could not be checked against
- * files. Treating an absent workspace as a registry failure is the same mistake as
- * printing 38 `ENOENT` lines - it converts "not configured" into "broken" (ADR-014).
- *
- * @returns {Promise<{ok: boolean, registry: object|null, errors: string[], warnings: string[],
- *                    verified: boolean, workspace: {root: string|null, source: string, detail: string}>}
- */
 
 /**
  * Which registry the tiers select for this root, without reading or verifying it.
@@ -233,6 +228,22 @@ export async function registryLocation(flags = {}) {
   return defaultRegistry(flags);
 }
 
+/**
+ * Load and verify the registry.
+ *
+ * `verified` is true only when every declared source was measured against a body on this
+ * machine. A source whose repository is not in the workspace is not measured, and that is a
+ * warning rather than an error: the catalogue is still perfectly readable, and its byte
+ * counts simply could not be checked against files. Treating an absent workspace as a
+ * registry failure is the same mistake as printing 38 `ENOENT` lines - it converts "not
+ * configured" into "broken" (ADR-014). What the lint must not do is claim the counts were
+ * checked when some were not, so the sources it did and did not measure are returned as
+ * lists and `verified` is derived from them.
+ *
+ * @returns {Promise<{ok: boolean, registry: object|null, errors: string[], warnings: string[],
+ *                    verified: boolean, workspace: {root: string|null, source: string, detail: string},
+ *                    sources: {declared: number, measured: object[], unmeasured: object[], unreadable: object[]}}>}
+ */
 export async function loadRegistry(path = null, flags = {}) {
   // An explicitly named path wins over the default (ADR-061). When none is given,
   // `defaultRegistry` looks in the package root and then in the workspace's members; its
@@ -262,6 +273,7 @@ export async function loadRegistry(path = null, flags = {}) {
       errors: resolveErrors,
       warnings: [],
       verified: false,
+      sources: noSources(),
       workspace: resolvedWorkspace ?? { root: null, source: 'none', detail: 'not resolved' },
     };
   }
@@ -281,6 +293,7 @@ export async function loadRegistry(path = null, flags = {}) {
       errors: [message],
       warnings: [],
       verified: false,
+      sources: noSources(),
       workspace: { root: null, source: 'none', detail: 'not resolved' },
     };
   }
@@ -296,13 +309,14 @@ export async function loadRegistry(path = null, flags = {}) {
       errors: shape.map((message) => `${where}: ${message}`),
       warnings: [],
       verified: false,
+      sources: noSources(),
       workspace: { root: null, source: 'none', detail: 'not resolved' },
     };
   }
 
   const errors = [];
   const warnings = [];
-  const root = flags?.root ? resolve(process.cwd(), String(flags.root)) : implicitRoot();
+  const root = repositoryRoot(flags);
   const lint = lintRegistry(registry, knownTags(root));
 
   for (const error of lint.sync) errors.push(error);
@@ -319,55 +333,55 @@ export async function loadRegistry(path = null, flags = {}) {
     );
   }
 
-  const ws = await workspace(flags);
-
-  // A body that ships with the package is measured from the package root on every
-  // machine, so its declared bytes are verifiable whether or not a workspace
-  // resolves. Workspace-member bodies are verifiable only where a workspace that
-  // holds them resolves. Coupling the two is how the packaged-body check went
-  // silent in exactly the environment that needs it most: the pre-push gate runs
-  // in a disposable worktree under tmpdir, whose "workspace: .." points at a
-  // tmpdir that holds none of the repositories the registry names.
-  const members =
-    ws.error === null && ws.root !== null && existsSync(ws.root) && holdsAnyRepo(registry, ws.root);
+  const ws = await workspace(flags, { repoRoot: root });
 
   if (ws.error) {
     // A config file that exists and does not parse is a real mistake, and it is the
     // author's to fix - so this one IS an error. An absent config is not.
     errors.push(`${ws.detail}: ${ws.error}`);
-  } else {
-    if (ws.root === null) {
-      warnings.push(
-        `skill sources are not available: no workspace configured, so workspace-member byte counts were not verified`,
-      );
-      warnings.push(WORKSPACE_REMEDY);
-    } else if (!existsSync(ws.root)) {
-      // A workspace that was CONFIGURED but is not there is a different fact from one
-      // that was never configured: the reader named a directory that has moved. Naming
-      // it is useful; turning it into 38 ENOENT lines is not, and it is the same
-      // mistake as above with an extra cause (ADR-014).
-      warnings.push(
-        `workspace-member sources were not verified: the configured workspace ${ws.root} (from ${ws.detail}) does not exist`,
-      );
-    } else if (!holdsAnyRepo(registry, ws.root)) {
-      // Exists, but holds none of the directories the registry names. Either the
-      // reader pointed at the wrong directory or the repos are not cloned there. Both
-      // are one fact with one remedy, and neither is 38 ENOENT lines.
-      const named = [...new Set((registry.skills ?? []).flatMap((s) => (s.sources ?? []).map((x) => x.repo)))].sort();
-      warnings.push(
-        `workspace-member sources were not verified: ${ws.root} (from ${ws.detail}) contains none of the ` +
-          `repositories the registry names (${named.slice(0, 4).join(', ')}${named.length > 4 ? ', …' : ''})`,
-      );
-    }
-    // Disk verification is async: a registry that no longer matches the repos is
-    // worse than one that is merely malformed, because it still resolves. Packaged
-    // bodies are checked in every branch; member bodies only where `members` holds.
-    const disk = await lintSourcesOnDisk(registry, ws.root, { members });
-    errors.push(...disk.errors);
-    warnings.push(...disk.warnings);
+  } else if (ws.root === null) {
+    warnings.push(
+      `skill sources are not available: no workspace configured, so workspace-member byte counts were not verified`,
+    );
+    warnings.push(WORKSPACE_REMEDY);
+  } else if (!existsSync(ws.root)) {
+    // A workspace that was CONFIGURED but is not there is a different fact from one
+    // that was never configured: the reader named a directory that has moved. Naming
+    // it is useful; turning it into 38 ENOENT lines is not, and it is the same
+    // mistake as above with an extra cause (ADR-014).
+    warnings.push(
+      `workspace-member sources were not verified: the configured workspace ${ws.root} (from ${ws.detail}) does not exist`,
+    );
+  } else if (!holdsAnyRepo(registry, ws.root)) {
+    // Exists, but holds none of the directories the registry names. Either the
+    // reader pointed at the wrong directory or the repos are not cloned there. Both
+    // are one fact with one remedy, and neither is 38 ENOENT lines.
+    const named = [...new Set((registry.skills ?? []).flatMap((s) => (s.sources ?? []).map((x) => x.repo)))].sort();
+    warnings.push(
+      `workspace-member sources were not verified: ${ws.root} (from ${ws.detail}) contains none of the ` +
+        `repositories the registry names (${named.slice(0, 4).join(', ')}${named.length > 4 ? ', …' : ''})`,
+    );
   }
 
-  const verified = members;
+  // Disk verification is async: a registry that no longer matches the repos is worse than
+  // one that is merely malformed, because it still resolves. It runs whatever the
+  // workspace answered, because a body that ships with the package is measured from the
+  // package root on every machine; coupling the two is how the packaged-body check went
+  // silent in exactly the environment that needs it most (the pre-push gate runs in a
+  // disposable worktree whose "workspace: .." points at a directory holding none of the
+  // repositories the registry names).
+  const disk = await lintSourcesOnDisk(registry, ws.error ? null : ws.root, {
+    noWorkspace: ws.error ? 'the workspace could not be resolved (see the error above)' : undefined,
+  });
+  errors.push(...disk.errors);
+  warnings.push(...disk.warnings);
+
+  const sources = {
+    declared: disk.measured.length + disk.unmeasured.length + disk.unreadable.length,
+    measured: disk.measured,
+    unmeasured: disk.unmeasured,
+    unreadable: disk.unreadable,
+  };
 
   return {
     ok: errors.length === 0,
@@ -375,9 +389,15 @@ export async function loadRegistry(path = null, flags = {}) {
     path: where,
     errors,
     warnings,
-    verified,
+    verified: sources.declared > 0 && sources.measured.length === sources.declared,
+    sources,
     workspace: { root: ws.root, source: ws.source, detail: ws.detail },
   };
+}
+
+/** The sources of a registry that was never read: none declared, none measured. */
+function noSources() {
+  return { declared: 0, measured: [], unmeasured: [], unreadable: [] };
 }
 
 /**
@@ -713,146 +733,6 @@ function checkSources(at, skill, err, warn) {
 for (const duplicate of duplicates(sources.map((s) => `${s.repo}/${s.path}`))) {
     warn(`${at}: declares the same source path twice (${duplicate})`);
   }
-}
-
-/**
- * Compare declared sizes against the filesystem.
- *
- * `members` says whether workspace-member sources may be measured: a member body
- * exists only where the workspace holds it, so measuring one from a directory
- * that does not is an ENOENT that reads as a broken registry. Packaged bodies
- * are measured from the package root in every case.
- */
-async function lintSourcesOnDisk(registry, workspaceRoot, { members }) {
-  const errors = [];
-  const warnings = [];
-  const skippedRepos = new Set();
-
-  for (const skill of registry.skills ?? []) {
-    for (const source of skill.sources ?? []) {
-      const at = `${skill.name}: ${source.repo}/${source.path}`;
-      if (!source.repo || !source.path) continue;
-      // A vendored skill's source lives in a workspace member - a path that will not
-      // exist in a lone clone of this package, so verifying it against the workspace
-      // filesystem is the wrong check there. The exception is a source whose repo is
-      // this package itself: that body ships with the package root, which is on disk
-      // on every machine, so its declared bytes are verifiable everywhere. Skipping
-      // every vendored node was how a 4161-byte declaration outlived a 6689-byte body
-      // (simt-commands, 2026-11) and `skills install` refused every consumer.
-      let full;
-      if (skill.vendored && source.repo === PACKAGE_NAME) {
-        full = join(PACKAGE_ROOT, source.path);
-      } else {
-        if (!members) continue;
-        // A repository the workspace does not hold cannot be measured: its
-        // absence is absence, not drift - the lone-clone rule, per repository.
-        // Naming it once keeps the skip visible without one ENOENT per source.
-        if (!existsSync(join(workspaceRoot, source.repo))) {
-          skippedRepos.add(source.repo);
-          continue;
-        }
-        full = join(workspaceRoot, source.repo, source.path);
-      }
-
-      let measured;
-      try {
-        measured = await measureSkill(full);
-      } catch (error) {
-        errors.push(`${at}: ${error.code ?? error.message} (registry points at a path that does not exist)`);
-        continue;
-      }
-      if (typeof source.bytes === 'number' && source.bytes !== measured.bytes) {
-        // The delta is computed here, not in `measureSkill`: that function measures
-        // one path and knows nothing about the declaration it is being compared with.
-        const delta = measured.bytes - source.bytes;
-        errors.push(
-          `${at}: declared ${source.bytes} bytes, on disk ${measured.bytes} (${delta > 0 ? '+' : ''}${delta})`,
-        );
-      }
-      // A digest is the identity when one is declared: two bodies of the same size are
-      // the case a byte count cannot separate, and this is the check that does.
-      if (typeof source.sha256 === 'string' && source.sha256 !== measured.sha256) {
-        errors.push(
-          `${at}: declared sha256 ${source.sha256.slice(0, 12)}…, on disk ${measured.sha256.slice(0, 12)}…`,
-        );
-      }
-      if (!source.bytes) warnings.push(`${at}: no declared bytes to compare against`);
-    }
-  }
-  for (const repo of [...skippedRepos].sort()) {
-    warnings.push(`${repo} is not in the workspace; its sources were not verified`);
-  }
-  return { errors, warnings };
-}
-
-/**
- * SKILL.md plus every file beneath the skill directory.
- * Handles both layouts: a directory containing SKILL.md, and the flat
- * `skills/<name>.md` form one repository still uses (ADR-009 says that will be
- * wrapped, so lint reports it rather than accepting it silently).
- */
-export async function measureSkill(full) {
-  const info = await stat(full);
-
-  if (info.isFile()) {
-    const data = await readFile(full);
-    return { bytes: data.byteLength, files: 1, flat: true, sha256: digestOfFiles([['', data]]) };
-  }
-  if (!info.isDirectory()) {
-    throw Object.assign(new Error(`${full} is neither a file nor a directory`), { code: 'NOT_A_SKILL' });
-  }
-
-  const contents = [];
-  const walk = async (dir, prefix) => {
-    const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const entry of entries) {
-      const child = join(dir, entry.name);
-      const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
-      if (entry.isDirectory()) {
-        await walk(child, rel);
-        continue;
-      }
-      contents.push([rel, await readFile(child)]);
-    }
-  };
-  await walk(full, '');
-  const bytes = contents.reduce((sum, [, data]) => sum + data.byteLength, 0);
-  const files = contents.length;
-  const sha256 = digestOfFiles(contents);
-
-  // Confirm the entry point exists, because a directory of reference files
-  // without SKILL.md is not a skill.
-  //
-  // `flat` means one thing only: this entry has no SKILL.md to read. It is NOT
-  // "has a .md file sitting beside SKILL.md" - a `checklist.md` reference in the
-  // same directory is a reference, and treating it as a flat layout made install
-  // try to readFile() a directory.
-  let hasEntry = false;
-  try {
-    await stat(join(full, 'SKILL.md'));
-    hasEntry = true;
-  } catch {
-    hasEntry = false;
-  }
-  if (!hasEntry) {
-    throw Object.assign(new Error(`${full} has no SKILL.md entry point`), { code: 'NO_SKILL_MD' });
-  }
-
-  return { bytes, files, flat: false, sha256 };
-}
-
-/**
- * One digest over a skill body: every file's relative path, length and bytes, in sorted
- * order. Path and length are in the hash so moving a byte between two files or renaming
- * one changes it; the content is in the hash so two same-size bodies do not collide.
- */
-export function digestOfFiles(files) {
-  const hash = createHash('sha256');
-  for (const [rel, data] of [...files].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
-    hash.update(`${rel}\0${data.byteLength}\0`, 'utf8');
-    hash.update(data);
-  }
-  return hash.digest('hex');
 }
 
 function duplicates(list) {

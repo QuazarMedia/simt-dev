@@ -96,7 +96,7 @@ export const SPEC = [
   { path: 'finetune import', usage: '[--name <model>] [--from <dir>] [--yes]', summary: 'validate a trained bundle and declare it in the repository model store', writes: 'repo', flags: ['yes', 'dry-run', 'name', 'from'] },
   { path: 'finetune train', usage: '[--dataset <dir>] [--out <dir>] [--python <path>] [--trainer <path>] [--yes]', summary: 'drive the external trainer over the fine-tune dataset and validate the bundle it produced', writes: 'repo', flags: ['yes', 'dry-run', 'dataset', 'out', 'python', 'trainer'] },
   { path: 'gate', usage: '--changed [--precise | --conservative]', summary: 'the tests a change reaches over the import closure, and only those', progress: 'running focused tests — this can take a while', flags: ['changed', 'conservative', 'precise', 'strict'] },
-  { path: 'graph lint', usage: '[--spec agentskills]', summary: 'check the skill registry against the skills on disk', defaultFor: 'graph', aliases: ['skills lint'], flags: ['spec', 'workspace'] },
+  { path: 'graph lint', usage: '[--spec agentskills] [--strict]', summary: 'check the skill registry against the skills on disk', defaultFor: 'graph', aliases: ['skills lint'], flags: ['spec', 'strict', 'workspace'] },
   { path: 'harness detect', usage: '[--user]', summary: 'which harness is installed, and what it carries', defaultFor: 'harness', flags: ['at', 'reader', 'table', 'user'] },
   { path: 'harness loaders', usage: '[--table]', summary: 'the instruction files each harness loads, and what they cost', flags: ['at', 'reader', 'table', 'user'] },
   { path: 'hooks install', usage: '--yes', summary: 'install the shared dispatcher; --agent writes each harness hooks file', writes: 'repo', flags: ['yes', 'agent', 'diff', 'dry-run'] },

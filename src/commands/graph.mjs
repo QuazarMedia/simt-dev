@@ -18,10 +18,12 @@ export async function lintCommand(positional, flags) {
     return fail(`unknown --spec "${spec}"`, EXIT.USAGE, `the one specification this lints is: ${SPEC}`);
   }
 
+  const strict = flags.strict === true;
+
   // The resolved path comes back from the loader, because when no positional is given it
   // falls back to the member that holds the registry in this workspace (ADR-061) - and the
   // reader should see where it actually looked, not a constant that no longer exists.
-  const { ok, registry, errors, warnings, verified, workspace, path } = await loadRegistry(
+  const { ok, registry, errors, warnings, verified, workspace, path, sources } = await loadRegistry(
     positional[0] ?? null,
     flags,
   );
@@ -32,22 +34,30 @@ export async function lintCommand(positional, flags) {
   // reader with no registry can still lint a skill directory, so the two are additive
   // rather than one gating the other.
   //
-  // The pass runs only when asked for (`--spec`) and only against a verified
-  // registry: without it the default lint reported 37 warnings for a pass the
-  // payload claimed never ran (`spec: null`), and `ok` stayed true over errors
-  // the spec pass had just found.
+  // The pass runs only when asked for (`--spec`): without it the default lint reported 37
+  // warnings for a pass the payload claimed never ran (`spec: null`), and `ok` stayed true
+  // over errors the spec pass had just found. It reads every skill whose body this machine
+  // holds, whether or not the byte counts of the others were verified; the skills it could
+  // not read are one warning that names them.
   let specReport = { errors: [], warnings: [], checked: 0 };
   if (spec !== null) {
-    if (registry && verified && workspace?.root) {
+    if (registry) {
       specReport = await lintSpec(registry, workspace.root);
     } else {
-      warnings.push(
-        'spec pass skipped: it needs --spec against a registry verified on disk (see `verified` above)',
-      );
+      warnings.push('spec pass skipped: there is no registry to name the skills');
     }
   }
   errors.push(...specReport.errors);
   warnings.push(...specReport.warnings);
+
+  // A source nobody measured is green by default (ADR-014: absence is not drift), and a
+  // gate that wants the measurement asks for it, because its answer is the difference
+  // between "the byte counts are right" and "nobody looked".
+  if (strict) {
+    for (const source of sources.unmeasured) {
+      errors.push(`${source.skill}: ${source.repo}/${source.path} was not measured: ${source.reason}`);
+    }
+  }
   const finalOk = ok && errors.length === 0;
 
   if (isJson(flags)) {
@@ -57,12 +67,17 @@ export async function lintCommand(positional, flags) {
         registry: path,
         capabilities: registry?.capabilities?.length ?? 0,
         skills: registry?.skills?.length ?? 0,
-        // `verified: false` means the byte counts in the registry were NOT
-        // checked against files on disk. It is not a failure - it is the difference
-        // between "the registry is right" and "the registry could not be checked",
-        // and an agent that cannot see the difference will trust a number nobody
+        // `verified: false` means some byte counts in the registry were NOT checked
+        // against files on disk. It is not a failure unless `--strict` is given - it is the
+        // difference between "the registry is right" and "the registry could not be
+        // checked", and an agent that cannot see the difference will trust a number nobody
         // measured (ADR-014).
         verified,
+        strict,
+        // What was measured and what was not, by skill and declared repository. `verified`
+        // is derived from these lists, so a reader who wants more than the boolean has the
+        // sources it counted.
+        sources,
         workspace,
         // Present only when asked for, so a reader of the default output is not told
         // about a pass that never ran. `null` is the honest value; `true` would be a
@@ -86,10 +101,19 @@ export async function lintCommand(positional, flags) {
     );
   }
 
+  const coverage = `${sources.measured.length} of ${sources.declared} declared sources measured`;
+  const verdict = errors.length > 0
+    ? `FAIL - ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}`
+    : verified
+      ? 'OK - every declared source measured'
+      : `OK - structural checks only: ${coverage}; ${CLI} graph lint --strict fails on the rest`;
   const lines = [
+    // The verdict leads, because the lines below it are the evidence for it and a reader
+    // who stops at the first line should have what the exit code says.
+    `verdict   ${verdict}`,
     `registry  ${path}`,
     `nodes     ${registry.skills.length} skills, ${registry.capabilities.length} capabilities`,
-    `verified  ${verified ? 'byte counts checked against disk' : 'NOT checked - see WARN below'}`,
+    `verified  ${verified ? 'byte counts checked against disk' : `${coverage}; the rest are unchecked - see WARN below`}`,
   ];
   if (spec !== null) {
     lines.push(
@@ -116,7 +140,6 @@ export async function lintCommand(positional, flags) {
     return EXIT.REGISTRY;
   }
 
-  lines.push('', verified ? 'OK no findings' : 'OK structural checks only');
   emit(lines.join('\n'));
   return EXIT.OK;
 }

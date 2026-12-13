@@ -151,7 +151,9 @@ export const ENTRIES = {
   gate: `${CLI} gate [path...]        the tests a change reaches, and only those
                            (--changed reads the diff instead of the paths)`,
   'graph lint': `${CLI} graph lint              check the skill registry against the skills on disk
-                           (byte counts, dangling edges, unresolvable variants)`,
+                           (byte counts, dangling edges, unresolvable variants;
+                           a source whose repository is not in the workspace is
+                           reported as not measured, and --strict fails on it)`,
   'harness detect': `${CLI} harness detect         which harnesses this repo (and, with --user, you)
                            are set up for, and which have a rule channel here
                            (presence only: a directory or an MCP config file
@@ -434,7 +436,9 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --proof                 brief --json: report whether the packet proves what it kept
 --strict                gate: refuse a change whose tests could not be proven
                         to run (the default answer stays compatible);
-                        plan lint: treat warnings as errors
+                        plan lint: treat warnings as errors;
+                        graph lint: fail when a declared source was not
+                        measured, instead of reporting structural checks only
 --precise              gate and tests --run: use bound symbols from a Git diff when supported
 --conservative         gate and tests --run: use the full file import closure
 --with-knowledge       impact: report declared knowledge dependencies of the target paths

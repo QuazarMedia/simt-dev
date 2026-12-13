@@ -229,6 +229,19 @@ async function targetFor(root, dir, body, meta, label = PRIMARY_TARGET) {
   };
 }
 
+/** A region the writer refuses, with the command that retries once the reader has fixed it. */
+function malformedFinding(file, extra, reason, line) {
+  const at = line === undefined ? file : `${file}:${line}`;
+  return {
+    file,
+    ...extra,
+    status: 'malformed',
+    detail: reason,
+    line,
+    remedy: `fix the markers at ${at}, then: ${CLI} sync --yes`,
+  };
+}
+
 /**
  * The findings one write target produces, read off the target itself.
  *
@@ -254,7 +267,7 @@ function targetFindings(target) {
 
   if (target.kind === 'baseline') {
     if (target.action === 'malformed') {
-      return [{ file: target.file, status: 'malformed', detail: target.reason, line: target.line }];
+      return [malformedFinding(target.file, {}, target.reason, target.line)];
     }
     if (!target.exists) {
       return [
@@ -288,7 +301,14 @@ function targetFindings(target) {
 
   if (!target.exists) {
     if (target.readError !== null && target.readError !== undefined && target.readError !== 'ENOENT') {
-      return [{ file: target.file, status: 'unreadable', detail: target.readError }];
+      return [
+        {
+          file: target.file,
+          status: 'unreadable',
+          detail: target.readError,
+          remedy: `make ${target.file} readable by the user running ${CLI} (${target.readError}), then: ${CLI} check`,
+        },
+      ];
     }
     return [
       target.surface
@@ -304,7 +324,13 @@ function targetFindings(target) {
 
   const state = parse(target.previous, target.style);
   if (state.status === 'malformed') {
-    return [{ file: target.file, ...surface, status: 'malformed', detail: state.reason, line: state.line }];
+    return [malformedFinding(target.file, surface, state.reason, state.line)];
+  }
+  // `absent` and refused: the document has no region and cannot take one, which is an
+  // unclosed code fence. UNMANAGED would send the reader to `sync --yes`, which refuses
+  // for the same reason the writer just did.
+  if (state.status === 'absent' && target.action === 'malformed') {
+    return [malformedFinding(target.file, surface, target.reason, target.line)];
   }
   if (state.status === 'absent') {
     return [

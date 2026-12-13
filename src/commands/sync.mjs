@@ -795,7 +795,10 @@ export async function checkCommand(positional, flags) {
   emit(
     findings
       .flatMap((f) => {
-        const head = `${f.status.toUpperCase().padEnd(10)} ${f.file}${f.detail ? `  ${f.detail}` : ''}`;
+        // The line a finding points at, where it has one: `file:line` is what a terminal
+        // and an editor both open, and a malformed region is useless without it.
+        const at = Number.isInteger(f.line) ? `${f.file}:${f.line}` : f.file;
+        const head = `${f.status.toUpperCase().padEnd(10)} ${at}${f.detail ? `  ${f.detail}` : ''}`;
         return f.remedy ? [head, `${' '.repeat(11)}remedy: ${f.remedy}`] : [head];
       })
       .join('\n'),

@@ -459,3 +459,87 @@ test('top placement adds an absent region above the settings', () => {
     'and it settles there',
   );
 });
+
+// Review 0007 CL08. The marker regexes are anchored to the end of a line, and a file
+// checked out with CRLF endings leaves a `\r` there: the region read as absent, `check`
+// said UNMANAGED, and the remedy it printed (`sync --yes`) appended a second region.
+const toCrlf = (text) => text.replace(/\n/g, '\r\n');
+const bareLf = /(?<!\r)\n/;
+
+test('CL08: a CRLF document parses, and an adopted region in it is current', () => {
+  const meta = { sha: 'abc1234' };
+  const lf = inject(HAND, 'the body', meta).text;
+  const crlf = toCrlf(lf);
+
+  assert.equal(parse(crlf).status, 'ok', 'a marker line ending in CR is still a marker');
+  assert.equal(parse(crlf).sha, 'abc1234');
+  assert.ok(parse(crlf).before.startsWith(toCrlf(HAND)), 'the bytes before the region are read as they are, CR included');
+
+  const again = inject(crlf, 'the body', meta);
+  assert.equal(again.action, 'unchanged', 'one sync does not rewrite a CRLF file that is already current');
+  assert.equal(again.text, crlf);
+  assert.equal(diff(crlf, 'the body', meta).action, 'unchanged');
+});
+
+test('CL08: a stale region in a CRLF document is rewritten in CRLF, once', () => {
+  const crlf = toCrlf(inject(HAND, 'v1', { sha: 'abc1234' }).text);
+
+  const next = inject(crlf, 'v2', { sha: 'abc1234' });
+  assert.equal(next.action, 'updated');
+  assert.doesNotMatch(next.text, bareLf, 'no line of a CRLF file may end in a bare LF');
+  assert.equal((next.text.match(new RegExp(BEGIN, 'g')) ?? []).length, 1, 'exactly one region');
+  assert.match(next.text, /^v2\r$/m);
+  assert.equal(inject(next.text, 'v2', { sha: 'abc1234' }).action, 'unchanged', 'and it settles');
+});
+
+test('CL08: a region added to a CRLF document is written with CRLF endings', () => {
+  const crlfHand = toCrlf(HAND);
+  const added = inject(crlfHand, 'the body', { sha: 'abc1234' });
+  assert.equal(added.action, 'added');
+  assert.doesNotMatch(added.text, bareLf);
+  assert.ok(added.text.startsWith(crlfHand), 'the hand-written bytes survive exactly');
+  assert.equal(inject(added.text, 'the body', { sha: 'abc1234' }).action, 'unchanged');
+});
+
+test('CL08: a LF document keeps LF endings', () => {
+  const added = inject(HAND, 'the body', { sha: 'abc1234' });
+  assert.doesNotMatch(added.text, /\r/);
+});
+
+test('CL08: the hash dialect keeps a CRLF file in CRLF', () => {
+  const meta = { sha: 'abc1234' };
+  const crlf = toCrlf(inject('root = true\n', 'a = 1', meta, { style: 'hash', where: 'top' }).text);
+  assert.equal(parse(crlf, 'hash').status, 'ok');
+  const next = inject(crlf, 'a = 2', meta, { style: 'hash', where: 'top' });
+  assert.equal(next.action, 'updated');
+  assert.doesNotMatch(next.text, bareLf);
+  assert.match(next.text, /^root = true\r$/m);
+});
+
+test('CL08: a code fence that is never closed is reported, and nothing is appended', () => {
+  // The fence swallows every marker after it, so the region this would add is invisible
+  // to `parse` and the next run adds another: 16851, 33679, 50507 bytes.
+  const doc = ['# Notes', '', 'Before the fence.', '```sh', 'npm test', ''].join('\n');
+  const result = inject(doc, 'the body', { sha: 'abc1234' });
+  assert.equal(result.action, 'malformed');
+  assert.equal(result.text, doc, 'the document is not rewritten');
+  assert.equal(result.line, 4, 'the finding names the line that opened the fence');
+  assert.match(result.reason, /fence/);
+  assert.equal(diff(doc, 'the body', { sha: 'abc1234' }).action, 'malformed');
+});
+
+test('CL08: an unclosed fence that already hides a region is malformed, not absent', () => {
+  // What a second `sync` used to see: the first run's region, inside the fence.
+  const hidden = ['```sh', 'npm test', BEGIN, 'old', END, ''].join('\n');
+  const state = parse(hidden);
+  assert.equal(state.status, 'malformed');
+  assert.equal(state.line, 1);
+  assert.match(state.reason, /fence/);
+  assert.equal(inject(hidden, 'new', { sha: 'abc1234' }).text, hidden);
+});
+
+test('CL08: a fence that closes still hides the markers it documents', () => {
+  const doc = ['```md', BEGIN, 'example', END, '```', ''].join('\n');
+  assert.equal(parse(doc).status, 'absent');
+  assert.equal(inject(doc, 'real', { sha: 'abc1234' }).action, 'added');
+});

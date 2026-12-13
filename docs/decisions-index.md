@@ -238,3 +238,4 @@ in [architecture/history.md](architecture/history.md).
 | [329](decisions/ADR-329-one-verifier-measures-every-pin-against-the-disk-and-one-context-answers-where.md) | One verifier measures every pin against the disk, and one context answers where | accepted · 2026-12-13 |
 | [330](decisions/ADR-330-doctor-reports-what-check-fails-on-and-exits-by-severity.md) | `doctor` reports what `check` fails on, and its exit code is its severity | accepted · 2026-12-13 |
 | [331](decisions/ADR-331-a-lease-file-that-cannot-be-read-is-reported-not-read-as-empty.md) | A lease file that cannot be read is reported, not read as empty | accepted · 2026-12-13 |
+| [332](decisions/ADR-332-one-finding-table-classifies-every-status.md) | one finding table classifies every status; weight, severity, slot, remedy and explanation are its columns | accepted · 2026-12-13 |

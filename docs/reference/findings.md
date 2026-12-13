@@ -1,6 +1,6 @@
 # Finding codes
 
-Rendered from `src/explain.mjs` by `node scripts/docs-commands.mjs --yes`; do not edit by hand.
+Rendered from the finding table behind `simt explain` (`src/kernel/finding-rows/`, `src/explain.mjs`) by `node scripts/docs-commands.mjs --yes`; do not edit by hand.
 `simt explain <CODE>` prints the full record for each: the defect, the ruling behind it,
 the command that fixes it, and what a reader sees.
 
@@ -16,6 +16,7 @@ the command that fixes it, and what a reader sees.
 | `CAPABILITY-ORPHAN` | A declared capability has no skill covering it. |
 | `CAPABILITY-UNDECLARED` | A skill, or a sibling group, names a capability the registry does not declare. |
 | `CHECK-UNBUILT` | A marked rule line names a checker that has nothing to run against here. Either an import-direction marker has no architecture policy in simt.json, or the directory is not a git repository, so the checkers that read the tracked files or the uncommitted diff did not run. The detail names which. |
+| `CONTRADICTION` | The `.nvmrc` pins a node version that the declared `engines.node` range does not allow, so the version a developer gets locally is one the project says it does not support. |
 | `CURRENT` | Not a defect: the file on disk is byte-for-byte what the tool would write. This is the gate’s passing state for that file. |
 | `DEAD-EXPORT` | A declared export outside the public entrypoints has no observed cross-file binding. |
 | `DECISION-AUTHORITY-AMBIGUOUS-TARGET` | A supersession edge resolves to more than one target. |
@@ -79,6 +80,7 @@ the command that fixes it, and what a reader sees.
 | `MANIFEST-STALE` | Fields of the manifest that this tool writes (the projection pin, the stack, the generated comment) do not match what it would write now. doctor names the fields and offers the repair as a safe fix; `check` reports the same defect as stale-generated-field. |
 | `MANIFEST-UNKNOWN-KEY` | The manifest carries a key this build does not read. |
 | `MANIFEST-UNREADABLE` | simt.json exists and cannot be read or parsed as JSON. doctor lists it and leaves the file alone; `check` reports the same file as manifest-invalid and fails. |
+| `MISMATCHED` | The repository commits more than one lockfile, or its `packageManager` field names a manager other than the one whose lockfile is committed. Either way the package manager is not a single answer. |
 | `MISPLACED` | The region is intact but not at the top of the file, so it overrides the settings below it — and in this format the last matching definition wins, so the repository’s own settings silently stop applying. |
 | `OPTIONAL` | The repo runs GitHub Actions but lacks one of the two .github files `init` writes at adoption (“simt-dev-check.yml”, “dependabot.yml”): the file is offered, not present. |
 | `ORPHANED` | A managed rule file this run would not write: narrowing a surface’s output left a file the tool once generated and now ignores. |
@@ -141,6 +143,8 @@ the command that fixes it, and what a reader sees.
 | `SPEC-UNCHECKED` | The conformance pass could not check a skill: its canonical source is not on this machine, it could not be read, or it has no SKILL.md; or there was no registry to name the skills. |
 | `STACK-TAG-INVALID` | A skill’s `stack` carries a tag the detector cannot emit, or repeats a tag. |
 | `STALE-GENERATED-FIELD` | Generated manifest fields do not match what simt-dev writes: the projection SHA, the stack, or the version pin drifted without a re-run. A repository that declared `projection.follows: "source"` carries no pin, so only a leftover pin can be stale there. |
+| `UNDECLARED` | The repository commits a lockfile and declares no `packageManager`, so the manager is whoever installed it last and corepack is free to pick another. |
+| `UNFLOORED` | The repository commits a lockfile and declares no `engines.node`, so the node floor is a comment and the version is whatever CI happens to run. |
 | `UNKNOWN-GATE-CWD` | gates.cwd names a gate the manifest never declares: the working-directory override points at nothing. |
 | `UNMANAGED` | The file exists but carries no generated region: the repository was never adopted, or the region was deleted by hand. |
 | `UNREADABLE` | The gate could not read a file it must verify: permissions, a broken symlink, or an I/O error — anything but a clean absence. |

@@ -89,7 +89,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV39 | Diagnose the native-runtime failures under load | P2 | qualification | S | `test/finetune-loop.test.mjs`, `packages/embed/src/inference.mjs`, `src/index/embed-builtin.mjs` | — | Blocked | blocked: needs a recurrence: 103 attempts did not reproduce it; read the raw gate log when it fails |
 | RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training.mjs` | RV10 | Complete | 51f9e54a3bba50d0b1a83d135cc593a9513dfcaf |
 | RV41 | Adopt learned state only for a gain worth serving | P1 | learning | M | `src/index/adoption-guard.mjs` | RV40 | Accepted | no change: dev:ADR-308's rule stands; see Outcome |
-| RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Queued | — |
+| RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Complete | 6aeea55e54dc3c4cbc3adf90e175e9d606e6eb7a |
 
 Lanes own disjoint files, so two lanes can run at once.
 

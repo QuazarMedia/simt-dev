@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { fitModeLearning, fitMonotoneGam } from '../src/index/ranker.mjs';
-import { allFoldsExamples, servedModels, servedRefitPlan } from '../src/index/served-refit.mjs';
+import { allFoldsExamples, servedModels, servedRankerAdoption, servedRefitPlan } from '../src/index/served-refit.mjs';
 import { createRng } from '../src/measure/stats.mjs';
 
 /** Gold is a little above the distractors in the base score and carries a clear feature signal. */
@@ -106,4 +106,20 @@ test('RV14 a ranker that was not adopted stays the train-only fit', () => {
   assert.equal(learned.summary.adopted, 0);
   assert.equal(learned.ranker, learned.causal.ranker);
   assert.equal(learned.ranker.fittedOn, undefined);
+});
+
+test('a v4 ranker judged on stage-1 scores is not served over an adopted calibrated fusion', () => {
+  const judged = { adopted: 1, eta: 0.5, deltaMrrLower95: 0.01, reason: 'adopted' };
+  const refused = servedRankerAdoption(judged, { mode: 'v4', calibrationAdopted: 1 });
+  assert.equal(refused.adopted, 0);
+  assert.equal(refused.eta, 0);
+  assert.equal(refused.judgedEta, 0.5);
+  assert.equal(refused.reason, 'calibrated-base-unjudged');
+  assert.equal(refused.deltaMrrLower95, 0.01);
+  assert.equal(servedRefitPlan({ rankerAdopted: refused.adopted, calibrationAdopted: 1, confidenceServed: false }).ranker, false);
+
+  assert.equal(servedRankerAdoption(judged, { mode: 'v4', calibrationAdopted: 0 }), judged);
+  assert.equal(servedRankerAdoption(judged, { mode: 'v5', calibrationAdopted: 1 }), judged);
+  const rejected = { adopted: 0, eta: 0, reason: 'no-significant-gain' };
+  assert.equal(servedRankerAdoption(rejected, { mode: 'v4', calibrationAdopted: 1 }), rejected);
 });

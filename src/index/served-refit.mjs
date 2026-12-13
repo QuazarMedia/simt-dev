@@ -1,5 +1,5 @@
 /*
- * What is served after adoption (dev:ADR-312). Every adoption and evidence decision is made on
+ * What is served after adoption (dev:ADR-312, dev:ADR-314). Every adoption and evidence decision is made on
  * models fitted on the training folds and judged on the holdout. The holdout is the newest
  * commits, so a model that stops there never learns from them. A component is refit on every fold
  * only when nothing served was measured against its exact fit.
@@ -23,6 +23,17 @@ export function servedRefitPlan({ rankerAdopted, calibrationAdopted, confidenceS
     ranker: Boolean(rankerAdopted),
     calibration: Boolean(calibrationAdopted) && !confidenceServed,
   };
+}
+
+/**
+ * The ranker adoption to serve. The ranker is fitted and judged on stage-1 scores, and v4 replaces
+ * its stage-1 fusion with the calibrated fusion once calibration is adopted: a ranker served there
+ * would reorder a list on another scale than the one the guard judged it on. v5 fuses by phase and
+ * never swaps the calibrated list in. The judged statistics are kept so the refusal can be read.
+ */
+export function servedRankerAdoption(adoption, { mode, calibrationAdopted }) {
+  if (mode !== 'v4' || !calibrationAdopted || !adoption.adopted) return adoption;
+  return { ...adoption, adopted: 0, judgedEta: adoption.eta, eta: 0, reason: 'calibrated-base-unjudged' };
 }
 
 /**

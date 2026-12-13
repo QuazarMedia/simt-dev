@@ -6,6 +6,7 @@ import {
   V3_BM25F_FIELDS, V3_BM25F_WEIGHTS, fieldCandidateStatement, fieldQueryTerms, ftsQuote, scoreFtsBm25F,
 } from './bm25f.mjs';
 import { resolveEntityAnchors } from './entities.mjs';
+import { searchBmwBm25F } from './bmw-index.mjs';
 import { readConceptExpansions } from './graph-read.mjs';
 import { collectFileTerms } from './lexical.mjs';
 import { readSqliteBatch } from './persist.mjs';
@@ -156,9 +157,42 @@ async function expandTermBatch(root, terms, fields = V3_BM25F_FIELDS) {
   return { batch, active };
 }
 
+/**
+ * Score every expansion term, from the BMW sidecar when `scorer` is 'bmw' and from FTS5 otherwise.
+ * The sidecar scores each term exactly over all postings; the FTS5 path rescores only the 200 rows
+ * FTS5 pre-cut by `bm25`, so the two agree on a term's top hits but not always beyond them. v3 stays
+ * on FTS5 because its rankings are byte-frozen (dev:ADR-291). A missing or stale sidecar falls back
+ * to FTS5 for the whole batch rather than mixing the two scorers inside one query.
+ */
+async function scoreExpansionTerms(root, terms, { fields, scorer, expectedBuild, expectedTree }) {
+  if (scorer === 'bmw') {
+    const lists = [];
+    for (const { term } of terms) {
+      const found = await searchBmwBm25F(root, term, {
+        fields, limit: FIELD_RESULT_LIMIT, expectedBuild, expectedTree, hydrateRows: false,
+      });
+      if (!found) break;
+      lists.push(found.hits);
+    }
+    if (lists.length === terms.length) return { results: lists, error: null };
+  }
+  const { batch, active } = await expandTermBatch(root, terms, fields);
+  if (batch.error || !batch.results) return { results: null, error: batch.error };
+  const rawStats = batch.results[0]?.[0]?.value;
+  const parsedStats = rawStats ? JSON.parse(rawStats) : null;
+  const results = terms.map(({ term }, index) => {
+    const rows = batch.results[1 + index] ?? [];
+    const df = batch.results[1 + terms.length + index]?.[0]?.df ?? 0;
+    const stats = parsedStats ? { N: parsedStats.N, avgdl: parsedStats.avgdl, df: [df] } : null;
+    return scoreFtsBm25F(rows, term, { fields: active, stats });
+  });
+  return { results, error: null };
+}
+
 /** Execute only after the caller has built or supplied a fielded index. */
 export async function searchWithFeedback(root, task, {
   ranking, graph, anchors, fts, method = 'bo1', expansionWeight = null, fields = V3_BM25F_FIELDS,
+  scorer = 'fts', expectedBuild = null, expectedTree = null,
 } = {}) {
   if (method !== 'bo1' && method !== 'rm3-lite') throw new Error(`unknown feedback method: ${method}`);
   const original = ranking ?? await searchFtsBm25F(root, task, { fts, fields });
@@ -207,18 +241,7 @@ export async function searchWithFeedback(root, task, {
   let results;
   let error = null;
   if (fts === undefined) {
-    const { batch, active } = await expandTermBatch(root, expansion, fields);
-    error = batch.error;
-    if (!error && batch.results) {
-      const rawStats = batch.results[0]?.[0]?.value;
-      const parsedStats = rawStats ? JSON.parse(rawStats) : null;
-      results = expansion.map(({ term }, index) => {
-        const rows = batch.results[1 + index] ?? [];
-        const df = batch.results[1 + expansion.length + index]?.[0]?.df ?? 0;
-        const stats = parsedStats ? { N: parsedStats.N, avgdl: parsedStats.avgdl, df: [df] } : null;
-        return scoreFtsBm25F(rows, term, { fields: active, stats });
-      });
-    }
+    ({ results, error } = await scoreExpansionTerms(root, expansion, { fields, scorer, expectedBuild, expectedTree }));
   } else {
     results = expansion.map(({ term }) => scoreFtsBm25F(fts, term, { fields }));
   }
@@ -228,6 +251,7 @@ export async function searchWithFeedback(root, task, {
 
 export async function searchWithConceptMap(root, task, {
   ranking = [], fts, conceptRows = null, expansionWeight = null, fields = V3_BM25F_FIELDS,
+  scorer = 'fts', expectedBuild = null, expectedTree = null,
 } = {}) {
   const cap = expansionWeight === null ? 0.35 : expansionWeight;
   if (!(cap > 0)) return { ranking, conceptExpansions: [], reason: 'confident-top1' };
@@ -239,18 +263,7 @@ export async function searchWithConceptMap(root, task, {
   let results;
   let error = null;
   if (fts === undefined) {
-    const { batch, active } = await expandTermBatch(root, terms, fields);
-    error = batch.error;
-    if (!error && batch.results) {
-      const rawStats = batch.results[0]?.[0]?.value;
-      const parsedStats = rawStats ? JSON.parse(rawStats) : null;
-      results = terms.map(({ term }, index) => {
-        const rows = batch.results[1 + index] ?? [];
-        const df = batch.results[1 + terms.length + index]?.[0]?.df ?? 0;
-        const stats = parsedStats ? { N: parsedStats.N, avgdl: parsedStats.avgdl, df: [df] } : null;
-        return scoreFtsBm25F(rows, term, { fields: active, stats });
-      });
-    }
+    ({ results, error } = await scoreExpansionTerms(root, terms, { fields, scorer, expectedBuild, expectedTree }));
   } else {
     results = terms.map(({ term }) => scoreFtsBm25F(fts, term, { fields }));
   }

@@ -41,7 +41,7 @@ export const TOOLS_READ = [
     outputSchema: output.doctor,
     name: 'doctor',
     description:
-      'Classify a repository: stack tags, the facts with the file that proved each, and manifest presence. Call this first when the repo is unknown. Read-only: `--fix` and `--diff` stay on the command.',
+      'Classify a repository: stack tags, the facts with the file that proved each, manifest presence, and its findings; severity error is what `check` fails on. Call this first when the repo is unknown. Read-only: `--fix` stays on the command.',
     inputSchema: rootArg,
     async run(args) {
       const root = rootOf(args);

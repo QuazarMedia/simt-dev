@@ -64,11 +64,8 @@ async function recordedGit() {
   };
 }
 
-test('one check lists the tracked files once, with and without --frozen', async () => {
-  // Six sites fingerprinted the same repository, and the shell-out each one makes is
-  // `git ls-files --cached`: six listings for one answer. The repository here has the
-  // hooks installed and a lock, because the hook-state reader and the lock digest were
-  // two of the sites the first threading missed.
+/** An adopted repository with hooks installed and a lock: every site that once listed the tree on its own. */
+async function adoptedWithHooks() {
   const root = await tempDir('simt-one-listing-');
   await writeFile(join(root, 'package.json'), '{"name":"x","version":"1.0.0","scripts":{"lint":"node -e 0","test":"node -e 0"}}\n');
   await ensureGit(root);
@@ -76,6 +73,15 @@ test('one check lists the tracked files once, with and without --frozen', async 
   assert.equal(adopted.code, 0, adopted.stderr);
   const hooked = await simt(['hooks', 'install', '--yes', '--root', root]);
   assert.equal(hooked.code, 0, hooked.stderr);
+  return root;
+}
+
+test('one check lists the tracked files once, with and without --frozen', async () => {
+  // Six sites fingerprinted the same repository, and the shell-out each one makes is
+  // `git ls-files --cached`: six listings for one answer. The repository here has the
+  // hooks installed and a lock, because the hook-state reader and the lock digest were
+  // two of the sites the first threading missed.
+  const root = await adoptedWithHooks();
 
   const git = await recordedGit();
   for (const flags of [[], ['--frozen']]) {
@@ -84,4 +90,17 @@ test('one check lists the tracked files once, with and without --frozen', async 
     assert.equal(checked.code, 0, `${checked.stdout}${checked.stderr}`);
     assert.equal(await git.listings(), 1, `check ${flags.join(' ')} listed the tracked files more than once`);
   }
+});
+
+test('one doctor lists the tracked files once', async () => {
+  // Doctor listed them three times: its own classification, the hook plan, and the decision
+  // governance input, which fingerprinted again for signals the run already held. It now
+  // reports what `check` fails on besides, and has to do so without a fourth.
+  const root = await adoptedWithHooks();
+
+  const git = await recordedGit();
+  await git.reset();
+  const diagnosed = await simt(['doctor', '--root', root], { env: git.env });
+  assert.equal(diagnosed.code, 0, `${diagnosed.stdout}${diagnosed.stderr}`);
+  assert.equal(await git.listings(), 1, 'doctor listed the tracked files more than once');
 });

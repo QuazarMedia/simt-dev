@@ -21,22 +21,19 @@ import { dirname, join } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
 import { repoContext } from '../context.mjs';
 import { plan, checkTargets, checkTarget, select, pointerTargets, pointerState } from '../projection/project.mjs';
-import { manifestDrift, readManifest, unrunnableGates, buildManifest, writeManifest, withGenerated, manifestText, manifestPath, gateList, unknownKeys } from '../projection/manifest.mjs';
+import { manifestDrift, readManifest, buildManifest, writeManifest, withGenerated, manifestText, manifestPath, unknownKeys } from '../projection/manifest.mjs';
 import { diffField, emitDiffs, readBefore } from '../diff.mjs';
 import { readWorktreeState } from '../index/live.mjs';
-import { readCapability } from '../hooks/capability.mjs';
-import { resolveGateCwd } from '../hooks/cwd.mjs';
-import { ecosystemFindings } from '../ecosystem/records.mjs';
 import { surfacesLine } from '../projection/surfaces.mjs';
 import { CLI, LOCK_FILE, MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
-import { assertVersionPin, packageVersion } from '../package-version.mjs';
-import { resolvePacks } from '../packs.mjs';
+import { packageVersion } from '../package-version.mjs';
 import { commitJournal } from '../journal.mjs';
 import { applyPlan, change } from '../write/plan.mjs';
 import { hooksSummary, invalidateCheckCache, isPlainRun, keepsState, recordCheck } from '../status.mjs';
 import { computeLock, readLock } from '../projection/lock.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
 import { runDeclaredChecks } from '../kernel/checks.mjs';
+import { installationFindings } from '../kernel/installation-findings.mjs';
 import { lintDecisionCorpus } from '../memory/decide.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { planRepositoryIndexRefresh, repositoryIndexState } from '../decisions/index-doc.mjs';
@@ -513,33 +510,6 @@ async function formatterIgnoresManifest(root) {
 }
 
 /**
- * `gates.cwd` entries that do not resolve to a directory inside the repository.
- *
- * Reported here, not only where the gate runs: the dispatcher fails closed on the same
- * condition, so a reader finds out on their next commit — after writing a commit, which
- * is the wrong order. The finding names the gate and the path, and says which of the two
- * things is wrong, because "no such directory" and "outside the repository" are repaired
- * by different edits.
- *
- * @returns {Promise<{file: string, status: string, gate: string, detail: string, remedy: string}[]>}
- */
-async function gateCwdFindings(root, manifest) {
-  const cwds = manifest?.gates?.cwd;
-  if (!cwds || typeof cwds !== 'object' || Array.isArray(cwds)) return [];
-  const declared = [...gateList(manifest, 'preCommit'), ...gateList(manifest, 'prePush')];
-  const findings = [];
-  for (const name of Object.keys(cwds).sort()) {
-    if (!declared.includes(name)) continue;
-    // The same resolver the dispatcher runs, so "check is green, the commit is red" is
-    // not a state this repository can reach.
-    const placement = await resolveGateCwd(root, cwds[name], name);
-    if (placement.ok) continue;
-    findings.push({ file: MANIFEST_FILE, status: placement.status, gate: name, detail: placement.detail, remedy: placement.remedy });
-  }
-  return findings;
-}
-
-/**
  * A root that is not a directory fails before anything reads it. Read as a missing one it
  * answered `absent` and a manifest error naming an ENOENT, and the cache write that
  * followed created the directory the reader had mistyped.
@@ -622,41 +592,11 @@ export async function checkRepo(root, opts = {}) {
   let gatesTotal = 0;
   let hooksOk = true;
   if (manifest) {
-    // The gate runs from whatever binary resolved it. For a repository without npm that
-    // is the release binary in `.simt/bin` (ADR-098), and the only thing that knows
-    // which version it should be is the pin the repo recorded at adoption. A stale binary would run a different gate
-    // than CI does, so the mismatch fails the gate rather than warning.
-    const mismatch = assertVersionPin(manifest);
-    if (mismatch) {
-      findings.push({ file: MANIFEST_FILE, status: 'version-mismatch', detail: mismatch, remedy: `run: ${CLI} upgrade --yes` });
-    }
-    const unrunnable = unrunnableGates(manifest, await readCapability(root));
-    findings.push(...unrunnable);
-    const cwdFindings = await gateCwdFindings(root, manifest);
-    findings.push(...cwdFindings);
-    // A record under `.simt/ecosystems/` that did not validate is quarantined at load,
-    // and this is where the reader is told so. Silence was the old behaviour: the record
-    // was half-applied, or dropped, and every command that read it disagreed with the
-    // reader about what the repository had configured.
-    findings.push(...ecosystemFindings(root));
-    gatesTotal = gateList(manifest, 'preCommit').length + gateList(manifest, 'prePush').length;
-    const notRun =
-      unrunnable.filter((f) => f.status === 'unrunnable').length + cwdFindings.length;
-    gatesRun = Math.max(0, gatesTotal - notRun);
+    const installed = await installationFindings(root, { manifest, ctx });
+    findings.push(...installed.findings);
+    gatesTotal = installed.gatesTotal;
+    gatesRun = Math.max(0, gatesTotal - installed.gatesNotRun);
     hooksOk = (await hooksSummary(root, manifest, exists, ctx)).ok;
-    // A pack the repository declares but cannot produce is reported here rather
-    // than when a rule happens to be missing, because that is the failure mode
-    // this guards: the region still renders, it renders SHORT, and `check` would
-    // pass. A reader whose rules were quietly halved is worse off than one whose
-    // gate is red, so this is a blocking finding, not a note.
-    findings.push(...(await resolvePacks(root)).findings);
-    // A manifest a formatter has rewritten is not wrong, and not editable-away by
-    // hand either: the next `init` puts simt-dev's own bytes back and the formatter
-    // takes them away again. Reporting it here is what stops that being a surprise
-    // discovered at upgrade time.
-    const { stack } = await ctx.fingerprint();
-    const drift = await manifestDrift(root, stack, await ctx.digest());
-    if (drift) findings.push(drift);
   }
   // A lock that cannot be used is a finding of every check, not only a frozen one: it is
   // damage whether or not the comparison was asked for (ADR-325).

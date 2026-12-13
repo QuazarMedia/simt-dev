@@ -176,7 +176,7 @@ async function relativeTarget(root, target) {
  */
 export async function planHooksInstall(root, { manifest, exists }, ctx = null) {
   const declaresGate = (event) => wantsShim(manifest, exists, event);
-  const state = await readHooksState(root, { declaresGate });
+  const state = await readHooksState(root, { declaresGate, ctx });
   const current = state.current;
   const wants = HOOKS_DIR;
 

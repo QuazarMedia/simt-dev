@@ -541,6 +541,26 @@ test('GH13: includeGateStatus prepends failing gates and backgroundIndex spawns 
   assert.ok(Number.isFinite(lock1.startedAt));
 });
 
+test('CL09: the gate status header says when the record is from an earlier commit and stays silent about a stale pass', async () => {
+  const { mkdir: mk } = await import('node:fs/promises');
+  const root = await served();
+  await mk(join(root, '.simt', 'local'), { recursive: true });
+  const head = (await git(['-C', root, 'rev-parse', 'HEAD'])).stdout.trim();
+  const record = { version: 1, at: Date.now(), rulesOk: true, hooksOk: true, gatesRun: 1, gatesTotal: 1, warnings: 0 };
+  const header = async (extra) => {
+    await writeFile(join(root, '.simt', 'local', 'check.json'), JSON.stringify({ ...record, ...extra }));
+    const out = DELIVER('claude', prompt.claude('fix the keep helper in src/keep.mjs', root));
+    assert.equal(out.code, 0, out.text);
+    const ctx = JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
+    return ctx.split('\n', 1)[0];
+  };
+
+  assert.match(await header({ head, blocking: 2 }), /^GATE STATUS: 2 blocking check finding\(s\) — run `simt check`$/);
+  assert.match(await header({ head: 'a'.repeat(40), blocking: 2 }), /^GATE STATUS: 2 blocking check finding\(s\) as of an earlier commit — run `simt check`$/);
+  assert.match(await header({ head: null, blocking: 2 }), /as of an earlier commit/, 'a record with no head is older than the first commit');
+  assert.doesNotMatch(await header({ head: 'a'.repeat(40), blocking: 0 }), /GATE STATUS/, 'a stale pass makes no claim');
+});
+
 test('GH13: post-tool-use micro-diagnostics detect secrets, fileLines, generated-region drift, and watcher diagnostics within 512B', async () => {
   const { mkdir: mk } = await import('node:fs/promises');
   const root = await repo({

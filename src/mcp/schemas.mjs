@@ -293,6 +293,8 @@ export const output = {
     properties: {
       root: { type: 'string' },
       ok: { type: 'boolean' },
+      scoped: { type: 'boolean' },
+      changedFiles: { type: 'integer' },
       findings: {
         type: 'array',
         items: {

@@ -14,7 +14,8 @@ import { before, test } from 'node:test';
 // These tests are about the protocol, not workspace discovery, so decline it.
 process.env.SIMT_DEV_WORKSPACE = 'off';
 
-import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -836,4 +837,38 @@ test('CL12: the doctor tool reports an unreadable root as a payload its schema a
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('CL09: the check tool says when a run was scoped, and fails a root that does not exist', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-mcp-scoped-'));
+  try {
+    await exec('git', ['init', '-q', '-b', 'main'], { cwd: root });
+    await exec('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: root });
+    await writeFile(join(root, 'a.mjs'), 'export const a = 1;\n');
+
+    const scoped = await handle(req('tools/call', { name: 'check', arguments: { root, changed: true } }), TOOLS);
+    assert.ok(!scoped.result.isError, JSON.stringify(scoped.result));
+    assert.equal(scoped.result.structuredContent.scoped, true);
+    assert.equal(scoped.result.structuredContent.changedFiles, 1);
+
+    const whole = await handle(req('tools/call', { name: 'check', arguments: { root } }), TOOLS);
+    assert.equal('scoped' in whole.result.structuredContent, false);
+    assert.equal('changedFiles' in whole.result.structuredContent, false);
+
+    const missing = await handle(req('tools/call', { name: 'check', arguments: { root: join(root, 'typo') } }), TOOLS);
+    assert.equal(missing.result.isError, true);
+    assert.match(missing.result.structuredContent.error, /typo/);
+    assert.equal(existsSync(join(root, 'typo')), false);
+    assert.equal(existsSync(join(root, '.simt')), false, 'a read tool records nothing');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('CL09: the check tool describes the whole gate and what a scoped run means', () => {
+  const tool = TOOLS.find((t) => t.name === 'check');
+  assert.doesNotMatch(tool.description, /rule files lacking an id/, 'the description named three of the statuses check reports');
+  assert.match(tool.description, /scoped/);
+  assert.match(tool.description, /records nothing/);
+  assert.match(tool.inputSchema.properties.changed.description, /scoped/);
 });

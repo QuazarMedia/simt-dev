@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { buildPrBody, renderPrBody } from '../src/prbody.mjs';
+import { buildCacheRecord, writeCheckCache } from '../src/status.mjs';
 import { git, tempDir } from './fixture.mjs';
 
 async function repo() {
@@ -136,4 +137,39 @@ test('PS16: changed plan slices appear with doc, id, state and sha', async () =>
   const text = renderPrBody(report);
   assert.match(text, /## Changed slices/);
   assert.match(text, /`0001-demo\.md` \*\*D1\*\* \(queued -> complete · abc1234\)/);
+});
+
+const MEASURED = { rulesOk: true, hooksOk: true, gatesRun: 1, gatesTotal: 1, blocking: 0, warnings: 0 };
+
+test('CL09: a gate state from an earlier commit is listed as unreviewed, not read as a measurement', async () => {
+  const root = await repo();
+  await writeCheckCache(root, await buildCacheRecord(root, MEASURED));
+  const current = await buildPrBody(root);
+  assert.equal(current.gates.stale, false);
+  assert.ok(!current.unreviewed.some((item) => /earlier commit/.test(item)), JSON.stringify(current.unreviewed));
+
+  await git(['-C', root, 'commit', '-qm', 'moved', '--allow-empty']);
+  const moved = await buildPrBody(root);
+  assert.equal(moved.gates.stale, true);
+  assert.ok(moved.unreviewed.some((item) => /earlier commit/.test(item) && /simt check/.test(item)), JSON.stringify(moved.unreviewed));
+  assert.notEqual(moved.verdict, 'APPROVE');
+  assert.match(renderPrBody(moved), /stale/i);
+});
+
+test('CL09: a record taken before the first commit is stale in the body too', async () => {
+  const root = await repo();
+  const record = await buildCacheRecord(root, MEASURED);
+  await writeCheckCache(root, { ...record, head: null });
+  const report = await buildPrBody(root);
+  assert.equal(report.gates.stale, true);
+  assert.ok(report.unreviewed.some((item) => /before the first commit/.test(item)), JSON.stringify(report.unreviewed));
+});
+
+test('CL09: a stale record that held a blocking finding still blocks until a check replaces it', async () => {
+  const root = await repo();
+  await writeCheckCache(root, await buildCacheRecord(root, { ...MEASURED, blocking: 2 }));
+  await git(['-C', root, 'commit', '-qm', 'moved', '--allow-empty']);
+  const report = await buildPrBody(root);
+  assert.equal(report.verdict, 'BLOCK');
+  assert.equal(report.gates.stale, true);
 });

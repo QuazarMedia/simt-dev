@@ -16,13 +16,14 @@
 //     three `.mdc` rules would let a reader believe a repo is fully current when
 //     only the file they happened to open is.
 
-import { mkdir, readFile, symlink, unlink } from 'node:fs/promises';
+import { mkdir, readFile, stat, symlink, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
 import { repoContext } from '../context.mjs';
 import { plan, checkTargets, checkTarget, select, pointerTargets, pointerState } from '../projection/project.mjs';
 import { manifestDrift, readManifest, unrunnableGates, buildManifest, writeManifest, withGenerated, manifestText, manifestPath, gateList, unknownKeys } from '../projection/manifest.mjs';
 import { diffField, emitDiffs, readBefore } from '../diff.mjs';
+import { readWorktreeState } from '../index/live.mjs';
 import { readCapability } from '../hooks/capability.mjs';
 import { resolveGateCwd } from '../hooks/cwd.mjs';
 import { ecosystemFindings } from '../ecosystem/records.mjs';
@@ -32,7 +33,7 @@ import { assertVersionPin, packageVersion } from '../package-version.mjs';
 import { resolvePacks } from '../packs.mjs';
 import { commitJournal } from '../journal.mjs';
 import { applyPlan, change } from '../write/plan.mjs';
-import { buildCacheRecord, hooksSummary, invalidateCheckCache, writeCheckCache } from '../status.mjs';
+import { hooksSummary, invalidateCheckCache, isPlainRun, keepsState, recordCheck } from '../status.mjs';
 import { computeLock, readLock } from '../projection/lock.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
 import { runDeclaredChecks } from '../kernel/checks.mjs';
@@ -585,6 +586,26 @@ async function gateCwdFindings(root, manifest) {
   return findings;
 }
 
+/**
+ * A root that is not a directory fails before anything reads it. Read as a missing one it
+ * answered `absent` and a manifest error naming an ENOENT, and the cache write that
+ * followed created the directory the reader had mistyped.
+ */
+async function requireRoot(root) {
+  const info = await stat(root).catch(() => null);
+  if (info?.isDirectory()) return;
+  throw Object.assign(new Error(`${root} is not a directory`), {
+    exitCode: EXIT.USAGE,
+    remedy: `name the repository directory: ${CLI} check --root <directory>`,
+  });
+}
+
+/** How many files the working tree differs by, the set a `--changed` run starts its scope from. */
+async function changedFileCount(root) {
+  const [, changes] = await readWorktreeState(root).catch(() => [null, []]);
+  return changes.length;
+}
+
 // --- core: the gate both the CLI and the MCP `check` tool answer from  ----
 //
 // The MCP tool rebuilt a smaller gate from `checkTargets` alone: no manifest,
@@ -592,6 +613,7 @@ async function gateCwdFindings(root, manifest) {
 // reports 77. The command below renders these facts for terminals; the tool
 // returns them as JSON. The CLI keeps its field names; the tool adopts them.
 export async function checkRepo(root, opts = {}) {
+  await requireRoot(root);
   const ctx = opts.ctx ?? repoContext(root);
   const findings = await checkTargets(root, { ...opts, ctx });
   const rules = await ctx.rules();
@@ -752,33 +774,41 @@ export async function checkRepo(root, opts = {}) {
   // acts on, so a finding it reports and does not fail on is a decision recorded in a
   // set — not one inherited from the writer that shares this file (ADR-051).
   const bad = findings.filter((f) => f.status !== 'current' && !CHECK_NON_BLOCKING.has(f.status));
-  // The `--line` cache is local state, not a write: counts and booleans under
+  // The `--line` record is local state, not a write: counts and booleans under
   // `.simt/`, never repo content, the same standing as the ledger and the
   // index. It is written only by the CLI path that owns it (`opts.writeCache`):
   // `checkRepo` is also the MCP tool's implementation, and a read tool that created a
-  // cache on a fresh fixture was writing a file it never said it would. A pure check is
-  // the default; the command below opts in.
-  if (opts.writeCache === true && opts.changed !== true) await writeCheckCache(
-    root,
-    await buildCacheRecord(root, {
+  // record on a fresh fixture was writing a file it never said it would. A pure check is
+  // the default; the command below opts in. Of those runs only a plain one in a root that
+  // keeps state records: the others answer a different question or name a directory
+  // nothing adopted, and a failed write is a note because the verdict is already reached.
+  if (opts.writeCache === true && isPlainRun(opts) && keepsState(root, exists)) {
+    const unrecorded = await recordCheck(root, {
       rulesOk,
       hooksOk,
       gatesRun,
       gatesTotal,
       blocking: bad.length,
       warnings: findings.filter((f) => CHECK_NON_BLOCKING.has(f.status)).length,
-    }),
-  );
-  return { ok: bad.length === 0, findings: withFindingCauses(findings) };
+    });
+    if (unrecorded !== null) note(`note     ${unrecorded}`);
+  }
+  const scoped = opts.changed === true;
+  return {
+    ok: bad.length === 0,
+    ...(scoped ? { scoped, changedFiles: await changedFileCount(root) } : {}),
+    findings: withFindingCauses(findings),
+  };
 }
 
 export async function checkCommand(positional, flags) {
   const root = commandRoot(flags, positional);
-  const { ok, findings } = await checkRepo(root, { ...flags, writeCache: true });
+  const { ok, scoped, changedFiles, findings } = await checkRepo(root, { ...flags, writeCache: true });
   const payload = {
     ok,
     command: 'check',
     root,
+    ...(scoped ? { scoped, changedFiles } : {}),
     findings,
     // Uniform with every writer's `--json --diff`: the gate carries no file
     // plan, so its diff is always empty — pinned, not excused .
@@ -792,17 +822,21 @@ export async function checkCommand(positional, flags) {
 
   // Every finding that carries a remedy prints it. A finding with a fix the reader
   // has to guess at is a finding that gets skipped.
-  emit(
-    findings
-      .flatMap((f) => {
-        // The line a finding points at, where it has one: `file:line` is what a terminal
-        // and an editor both open, and a malformed region is useless without it.
-        const at = Number.isInteger(f.line) ? `${f.file}:${f.line}` : f.file;
-        const head = `${f.status.toUpperCase().padEnd(10)} ${at}${f.detail ? `  ${f.detail}` : ''}`;
-        return f.remedy ? [head, `${' '.repeat(11)}remedy: ${f.remedy}`] : [head];
-      })
-      .join('\n'),
-  );
+  const lines = findings.flatMap((f) => {
+    // The line a finding points at, where it has one: `file:line` is what a terminal
+    // and an editor both open, and a malformed region is useless without it.
+    const at = Number.isInteger(f.line) ? `${f.file}:${f.line}` : f.file;
+    const head = `${f.status.toUpperCase().padEnd(10)} ${at}${f.detail ? `  ${f.detail}` : ''}`;
+    return f.remedy ? [head, `${' '.repeat(11)}remedy: ${f.remedy}`] : [head];
+  });
+  // A scoped run's `ok` is not the gate's: the same tree can be green here and red whole.
+  if (scoped) {
+    lines.push(
+      `${'SCOPED'.padEnd(10)} --changed: ${changedFiles} changed file(s) and their direct neighbours; findings elsewhere are not reported`,
+      `${' '.repeat(11)}remedy: run: ${CLI} check   (the whole gate)`,
+    );
+  }
+  emit(lines.join('\n'));
   return ok ? EXIT.OK : EXIT.FAIL;
 }
 

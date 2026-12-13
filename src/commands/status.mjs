@@ -1,7 +1,7 @@
 // `simt status [--line]`
 //
 // Two questions, one command. `--line` is for shell prompts, tmux and agent status lines:
-// one line from the last `check`, read only from `.simt/check.json` plus one
+// one line from the last `check`, read only from `.simt/local/check.json` plus one
 // `git rev-parse HEAD`, so it answers in milliseconds while `check` itself takes the time
 // projection takes. Bare `status` is the aggregate a UI's home view asks for - last
 // check, git hooks, agent hooks, evidence for the tree on disk, active leases, tracker
@@ -13,7 +13,7 @@
 // prompt nobody reads.
 
 import { EXIT, emit, emitJson, isJson, present } from '../output/index.mjs';
-import { currentHead, readCheckCache, renderStatusLine } from '../status.mjs';
+import { readCheckState, renderStatusLine } from '../status.mjs';
 import { renderSnapshot, statusSnapshot } from '../status-snapshot.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { watchStatusFacts } from '../watch/status.mjs';
@@ -33,7 +33,7 @@ export async function statusCommand(args, flags) {
 }
 
 async function statusLine(root, flags) {
-  const record = await readCheckCache(root);
+  const [{ record, stale }, watch] = await Promise.all([readCheckState(root), watchStatusFacts(root)]);
   if (record === null) {
     // Informational, not a failure: a repository that never ran `check` — or
     // one a writer just invalidated — has no state to report, and a prompt
@@ -42,10 +42,6 @@ async function statusLine(root, flags) {
     return EXIT.OK;
   }
 
-  const [head, watch] = await Promise.all([currentHead(root), watchStatusFacts(root)]);
-  // Stale when HEAD moved since the check ran. When either side is unknown
-  // there is nothing to compare, so the record stands as written.
-  const stale = head !== null && record.head !== null && head !== record.head;
   const line = renderStatusLine(record, stale, { watchRunning: watch.running });
   const code = record.blocking === 0 ? EXIT.OK : EXIT.FAIL;
 

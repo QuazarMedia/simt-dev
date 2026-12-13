@@ -11,7 +11,8 @@ import './isolate.mjs';
 
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -76,6 +77,7 @@ test('R48: the line is short, deterministic, and worst-case bounded', () => {
   );
   assert.equal(worst, 'simt FAIL ✗rules ✗hooks 0/99gates ⚠99 stale');
   assert.ok(worst.length <= 60, `worst case is ${worst.length} chars: ${worst}`);
+  assert.equal(renderStatusLine(record, true), 'simt STALE ✓rules ✓hooks 3/3gates', 'a stale record is not a pass');
 
   // A blocking finding that fits no slot still fails the line: the outcome is
   // carried explicitly, not inferred from the symbols.
@@ -304,4 +306,177 @@ test('PS16: status snapshot separates active vs archived totals and includes act
   assert.match(rendered, /slices\s+0 ready \(50% done\)/);
   assert.match(rendered, /archived 1 doc\(s\) \(1 done\)/);
   assert.match(rendered, /1 active slice\(s\), 1 worktree\(s\)/);
+});
+
+// --- review 0007 CL09: one record, written only by a plain run, read with a staleness test ----
+
+/** A repository `init` adopted, with no commit yet: the state a first `check` sees. */
+async function adopted(t) {
+  const root = await freshRoot(t);
+  const env = { HOME: await mkdtemp(join(tmpdir(), 'simt-status-home-')), SIMT_DEV_WORKSPACE: 'off' };
+  t.after(() => rm(env.HOME, { recursive: true, force: true }));
+  await writeFile(join(root, 'package.json'), '{"name":"cl09","scripts":{"test":"exit 0"}}\n', 'utf8');
+  const init = await runCli(['init', '--root', root, '--yes'], env);
+  assert.equal(init.code, 0, init.stderr.slice(0, 400));
+  return { root, env };
+}
+
+async function commit(root, message) {
+  await git(['add', '-A'], { cwd: root });
+  await git(['commit', '-qm', message], { cwd: root });
+}
+
+const recordPath = (root) => join(root, '.simt', 'local', 'check.json');
+const porcelain = async (root) => (await git(['status', '--porcelain'], { cwd: root })).stdout;
+
+test('CL09: a record taken before the first commit goes stale at it, and a tree check fails never reads as a bare PASS', async (t) => {
+  const { root, env } = await adopted(t);
+  const first = await runCli(['check', '--root', root], env);
+  assert.equal(first.code, 0, first.stdout);
+  assert.equal(JSON.parse(await readFile(recordPath(root), 'utf8')).head, null);
+
+  const before = await runCli(['status', '--line', '--root', root, '--json'], env);
+  assert.equal(JSON.parse(before.stdout).stale, false, 'with no commit there is nothing to compare');
+
+  await commit(root, 'base');
+  // The commit that replaces the generated file: the tree the record described is gone.
+  await writeFile(join(root, 'AGENTS.md'), 'written by hand, no region\n', 'utf8');
+  await commit(root, 'replace AGENTS.md');
+
+  const line = await runCli(['status', '--line', '--root', root], env);
+  assert.match(line.stdout, /^simt STALE /, `a record with no head must not outlive the first commit: ${line.stdout}`);
+  assert.doesNotMatch(line.stdout, /PASS/);
+  assert.equal(line.code, 0, 'staleness marks the line, it does not re-judge the exit code');
+  assert.equal(JSON.parse((await runCli(['status', '--line', '--root', root, '--json'], env)).stdout).stale, true);
+
+  const gate = await runCli(['check', '--root', root], env);
+  assert.equal(gate.code, 1);
+  assert.match(gate.stdout, /UNMANAGED/);
+  const fresh = await runCli(['status', '--line', '--root', root], env);
+  assert.match(fresh.stdout, /^simt FAIL/, 'the next check replaces the record');
+  assert.ok(!fresh.stdout.trim().endsWith('stale'));
+});
+
+test('CL09: readCheckState answers the record and whether it describes this commit', async (t) => {
+  const { readCheckState, writeCheckCache, buildCacheRecord } = await import('../src/status.mjs');
+  const root = await freshRoot(t);
+  assert.deepEqual(await readCheckState(root), { record: null, stale: false }, 'no record is a miss, not a staleness');
+
+  const summary = { rulesOk: true, hooksOk: true, gatesRun: 1, gatesTotal: 1, blocking: 0, warnings: 0 };
+  await writeCheckCache(root, await buildCacheRecord(root, summary));
+  const unborn = await readCheckState(root);
+  assert.equal(unborn.record.head, null);
+  assert.equal(unborn.stale, false, 'no head on either side: nothing to compare');
+
+  await writeFile(join(root, 'a.txt'), 'a\n');
+  await commit(root, 'first');
+  assert.equal((await readCheckState(root)).stale, true, 'a record with no head against a repository that has one');
+
+  await writeCheckCache(root, await buildCacheRecord(root, summary));
+  assert.equal((await readCheckState(root)).stale, false);
+  await git(['commit', '-qm', 'moved', '--allow-empty'], { cwd: root });
+  assert.equal((await readCheckState(root)).stale, true, 'HEAD moved');
+  assert.equal((await readCheckState(root, { head: null })).stale, false, 'git cannot answer: the record stands');
+});
+
+test('CL09: a record that cannot be written is a note, never the verdict', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('root writes through a read-only directory');
+  const { root, env } = await adopted(t);
+  const plain = await runCli(['check', '--root', root], env);
+  assert.equal(plain.code, 0, plain.stdout);
+
+  await rm(recordPath(root));
+  const local = join(root, '.simt', 'local');
+  await chmod(local, 0o555);
+  // Restored before the fixture's own cleanup runs, which would fail to unlink inside it.
+  const locked = await runCli(['check', '--root', root], env).finally(() => chmod(local, 0o755));
+  assert.equal(locked.code, plain.code, `an unwritable record changed the verdict: ${locked.stderr}`);
+  assert.equal(locked.stdout, plain.stdout);
+  assert.doesNotMatch(locked.stderr, /^ERROR/m);
+  assert.match(locked.stderr, /not recorded/);
+  assert.match(locked.stderr, /\.simt\/local/, 'the note names the directory to make writable');
+  assert.equal(existsSync(recordPath(root)), false);
+});
+
+test('CL09: a root that does not exist fails fast and leaves nothing behind', async (t) => {
+  const { root, env } = await adopted(t);
+  const typo = join(root, 'typo');
+  const text = await runCli(['check', '--root', typo], env);
+  assert.equal(text.code, 2);
+  assert.match(text.stderr, /typo/);
+  assert.doesNotMatch(text.stdout, /MANIFEST-INVALID/);
+  assert.equal(existsSync(typo), false, 'a mistyped root must not become a directory');
+
+  const json = await runCli(['check', '--root', typo, '--json'], env);
+  assert.equal(json.code, 2);
+  assert.equal(JSON.parse(json.stdout).ok, false);
+
+  const file = join(root, 'package.json');
+  const notDir = await runCli(['check', '--root', file], env);
+  assert.equal(notDir.code, 2, 'a file is not a root either');
+});
+
+test('CL09: a directory that is not a project root records nothing', async (t) => {
+  const { root, env } = await adopted(t);
+  await commit(root, 'base');
+  await mkdir(join(root, 'src'));
+  const before = await porcelain(root);
+  const run = await runCli(['check', join(root, 'src')], env);
+  assert.equal(run.code, 1, 'src is not an adopted root, so the gate still says so');
+  assert.equal(existsSync(join(root, 'src', '.simt')), false);
+  assert.equal(await porcelain(root), before, 'check src must leave the adopted repository as it found it');
+});
+
+test('CL09: only a plain run writes the record', async (t) => {
+  const { root, env } = await adopted(t);
+  const plain = await runCli(['check', '--root', root], env);
+  assert.equal(plain.code, 0);
+  const recorded = await readFile(recordPath(root), 'utf8');
+  assert.equal(JSON.parse(recorded).blocking, 0);
+
+  // Each of these asks a different question from the gate, so none of their answers is
+  // the repository's state: --surfaces claude alone turns four findings red here.
+  for (const extra of [['--surfaces', 'claude'], ['--frozen'], ['--dry-run'], ['--changed']]) {
+    await runCli(['check', '--root', root, ...extra], env);
+    assert.equal(await readFile(recordPath(root), 'utf8'), recorded, `check ${extra.join(' ')} replaced the record`);
+  }
+
+  await rm(recordPath(root));
+  for (const extra of [['--surfaces', 'claude'], ['--frozen'], ['--dry-run']]) {
+    await runCli(['check', '--root', root, ...extra], env);
+    assert.equal(existsSync(recordPath(root)), false, `check ${extra.join(' ')} created a record`);
+  }
+  await runCli(['check', '--root', root], env);
+  assert.equal(existsSync(recordPath(root)), true, 'the plain run still records');
+});
+
+test('CL09: a scoped run says it was scoped, in text and in JSON', async (t) => {
+  const { root, env } = await adopted(t);
+  await commit(root, 'base');
+  await writeFile(join(root, 'a.mjs'), 'export const a = 1;\n');
+  await writeFile(join(root, 'b.mjs'), 'export const b = 1;\n');
+
+  const json = JSON.parse((await runCli(['check', '--root', root, '--changed', '--json'], env)).stdout);
+  assert.equal(json.scoped, true);
+  assert.equal(json.changedFiles, 2);
+  const text = (await runCli(['check', '--root', root, '--changed'], env)).stdout;
+  assert.match(text, /SCOPED\s+--changed: 2 changed file\(s\)/);
+  assert.match(text, /remedy: run: simt check/, 'the text names the command that runs the whole gate');
+
+  const whole = JSON.parse((await runCli(['check', '--root', root, '--json'], env)).stdout);
+  assert.equal('scoped' in whole, false, 'a whole run carries no scope label');
+  assert.equal('changedFiles' in whole, false);
+  assert.doesNotMatch((await runCli(['check', '--root', root], env)).stdout, /SCOPED/);
+});
+
+test('CL09: the aggregate snapshot applies the same staleness test as the line', async (t) => {
+  const { writeCheckCache, buildCacheRecord } = await import('../src/status.mjs');
+  const { statusSnapshot } = await import('../src/status-snapshot.mjs');
+  const root = await freshRoot(t);
+  await writeCheckCache(root, await buildCacheRecord(root, { rulesOk: true, hooksOk: true, gatesRun: 1, gatesTotal: 1, blocking: 0, warnings: 0 }));
+  await writeFile(join(root, 'a.txt'), 'a\n');
+  await commit(root, 'first');
+  const snap = await statusSnapshot(root, {});
+  assert.equal(snap.check.stale, true);
+  assert.match(snap.check.line, /^simt STALE /);
 });

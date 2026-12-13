@@ -1,5 +1,5 @@
 ---
-simt-affects: ["src/projection/markers.mjs", "src/projection/project.mjs", "src/projection/rules.mjs", "src/gates/index.mjs", "src/ci/workflow.mjs", "src/commands/sync.mjs", "src/explain.mjs", "test/markers.test.mjs", "test/project.test.mjs", "test/init.test.mjs", "test/genericity.test.mjs", "test/ci.test.mjs"]
+simt-affects: ["src/projection/markers.mjs", "src/projection/project.mjs", "src/projection/rules.mjs", "src/gates/index.mjs", "src/ci/workflow.mjs", "src/commands/sync.mjs", "src/explain.mjs", "src/status.mjs", "src/status-snapshot.mjs", "src/commands/status.mjs", "src/prbody.mjs", "src/agenthooks/prompt.mjs", "src/mcp/tools-facts.mjs", "src/mcp/schemas.mjs", "test/markers.test.mjs", "test/project.test.mjs", "test/init.test.mjs", "test/genericity.test.mjs", "test/ci.test.mjs", "test/status.test.mjs", "test/prbody.test.mjs", "test/mcp.test.mjs", "test/agenthooks-delivery.test.mjs"]
 simt-supersedes: []
 ---
 
@@ -22,7 +22,12 @@ than the repository, or recorded an answer and forgot to say what it was an answ
   selected nothing, a scalar `simt-scope` loaded on every file), and the workflow check
   counted a `simt` on the PATH of the machine running it, which the CI runner does not share.
 - `check` records its verdict for `status --line`, `pr-body` and the agent prompt, and
-  nothing recorded which tree the verdict was about.
+  nothing recorded which tree the verdict was about. A record taken before the first commit
+  never went stale, so the line read `PASS` for a tree the next `check` failed; `pr-body` and
+  the prompt did not test staleness at all. The record was also written by runs that asked a
+  different question (`--surfaces`, `--frozen`, `--dry-run`), into directories that were no
+  project root (`check src`, a mistyped `--root`), and a failed write ended the gate with
+  `EACCES` after its verdict was reached. A `--changed` run said nothing of its scope.
 
 This record settles each group at the layer that owns it. The rulings are added by the commits
 that fix them, so each commit is read against the ruling it implements.
@@ -64,6 +69,32 @@ that fix them, so each commit is read against the ruling it implements.
    and, for a repository with no `package.json`, the install step its own workflow carries.
    The remedy for the last case is the command that writes the binary and the path it lands
    at.
+8. **One reader answers whether a recorded verdict still describes the tree.**
+   `readCheckState(root)` returns the record and `stale`, and the line, the status snapshot,
+   `pr-body` and the agent prompt all read it. A record is stale when git names a HEAD and
+   it is not the head the record was taken at; a record taken before any commit has no head,
+   so the first commit makes it stale. Where git cannot answer there is nothing to compare
+   and the record stands.
+9. **A stale record says what it can and no more.** A stale pass is `STALE` on the line, never
+   `PASS`; a stale failure stays `FAIL` and says `stale`, because a commit nobody has checked
+   does not clear it. The exit code is the record's either way, so staleness marks and does
+   not re-judge. `pr-body` lists a stale state among what was not reviewed, so the verdict is
+   never `APPROVE` on it and stays `BLOCK` if it held a blocking finding. The prompt header
+   says "as of an earlier commit" for a stale failure and says nothing for a stale pass.
+10. **Only a plain run in a root that keeps state records, and failing to record is a note.**
+    A run carrying `--changed`, `--surfaces`, `--frozen`, `--baselines` or `--dry-run` answers
+    a different question and writes nothing. A root keeps state when it holds the manifest or
+    is the top of a repository; any other directory `check` is pointed at is read and left
+    alone. A record that cannot be written prints one `note` line naming the directory to make
+    writable, and the verdict and exit code are those the gate reached.
+11. **A root that is not a directory fails before anything reads it,** with exit code 2 and the
+    command that names one. The gate no longer answers `ABSENT` and a manifest error for a
+    path its reader mistyped.
+12. **A scoped run says it was scoped.** `check --changed` carries `scoped: true` and
+    `changedFiles` in `--json` and in the MCP answer, and prints a `SCOPED` line whose remedy
+    is the command that runs the whole gate; a run that was not scoped carries neither key.
+    `changedFiles` counts the files the working tree differs by, which is the set the scope
+    starts from; its direct neighbours are not counted.
 
 ## Consequences
 
@@ -80,6 +111,13 @@ that fix them, so each commit is read against the ruling it implements.
 - A profile that loaded and silently applied to nothing is `invalid` and fails `check`. Such a
   profile was already not doing what its author believed, so the failure reports a state that
   existed; it does not create one.
+- `status --line` prints `STALE` where it printed `PASS` for a record that no longer describes
+  the commit. A prompt that matched on `PASS` alone sees the difference once the repository
+  moves past the commit it was checked at, which is the case it was wrong about.
+- A repository that had run `check --surfaces claude` to see a surface's findings no longer
+  has that run overwrite the line; the line reports the plain gate, which is what it always
+  claimed to.
+- `check --json` and the MCP `check` answer gain two keys, only on a scoped run.
 - A file with mixed line endings is read correctly. When its region changes the whole file is
   written in the ending most of its lines use, so a stray line of the other kind is
   normalised then and not before; a file whose region is current is never rewritten.
@@ -98,3 +136,15 @@ that fix them, so each commit is read against the ruling it implements.
   finding matters, and a verdict that depends on which machine asked is the defect.
 - **Make the parser strip every carriage return.** The text it returns is the text a
   formatter reads back; a region comparison is the only place the ending is irrelevant.
+- **Write the record only where a manifest exists.** An unadopted repository would then print
+  `no cache - run check` after the reader ran `check`, and nothing would ever change that
+  line until `init`. The top of a repository is a root the tool owns whether or not it has
+  been adopted; `src` and a mistyped path are not.
+- **Key the record by the tree and not the commit.** It would notice a hand edit, which is the
+  documented blind spot, at the price of a second git process on the hot path of a prompt.
+  The commit is the comparison that is free where the line already asks git.
+- **Exit non-zero for a stale pass.** A prompt is read for its text and a script for its
+  code; changing the code for a record that has not failed would break every script that
+  treated a moved HEAD as no news.
+- **Count the scope's neighbours in `changedFiles`.** The set is computed inside the checker
+  that scopes its findings, and reading it from outside would load the graph a second time.

@@ -19,8 +19,9 @@ import { buildPacket, DEFAULT_BRIEF_BYTES, PROMPT_CAP_BYTES } from '../brief/pac
 import { retrievalMode } from '../index/retrieval-mode.mjs';
 import { readManifest } from '../projection/manifest.mjs';
 import { repoRoot } from '../repo-root.mjs';
+import { CLI } from '../name.mjs';
 import { localRel } from '../state.mjs';
-import { readCheckCache } from '../status.mjs';
+import { readCheckState } from '../status.mjs';
 import { deliveryJson, factsFrom, promptText } from './render.mjs';
 
 const PROMPT_SESSIONS_FILE = localRel('prompt-sessions.json');
@@ -128,8 +129,8 @@ async function maybeSpawnBackgroundIndex(root) {
 }
 
 async function gateStatusHeader(root) {
-  const [checkCache, watcher] = await Promise.all([
-    readCheckCache(root),
+  const [{ record: checkCache, stale }, watcher] = await Promise.all([
+    readCheckState(root),
     readJsonOrNull(join(root, DIAGNOSTICS_FILE)),
   ]);
   const parts = [];
@@ -137,10 +138,10 @@ async function gateStatusHeader(root) {
     parts.push(`${watcher.failingGates.slice(0, 4).join(', ')} failing`);
   }
   if (checkCache && Number.isInteger(checkCache.blocking) && checkCache.blocking > 0) {
-    parts.push(`${checkCache.blocking} blocking check finding(s)`);
+    parts.push(`${checkCache.blocking} blocking check finding(s)${stale ? ' as of an earlier commit' : ''}`);
   }
   if (parts.length === 0) return null;
-  return `GATE STATUS: ${parts.join('; ')} — run \`simt check\``;
+  return `GATE STATUS: ${parts.join('; ')} — run \`${CLI} check\``;
 }
 
 function taskDigest(task) {

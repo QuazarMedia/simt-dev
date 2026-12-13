@@ -109,14 +109,14 @@ export const TOOLS_FACTS = [
     outputSchema: output.check,
     name: 'check',
     description:
-      'The gate for one repository: region current, unmanaged, drifted or malformed, and rule files lacking an id. Read-only - it never repairs.',
+      'The whole gate, as the check command: every finding with its remedy. Read-only; it records nothing. With changed the run is scoped to changed files and says scoped: true; a scoped ok is not the gate\'s verdict.',
     inputSchema: { ...rootArg, properties: { ...rootArg.properties,
-      changed: { type: 'boolean', description: 'limit source and graph findings to changed files and their direct neighbors' },
+      changed: { type: 'boolean', description: 'scope source and graph findings to changed files and their direct neighbors; the answer says scoped: true and the changed-file count' },
     } },
     async run(args) {
       const root = rootOf(args);
-      const { ok, findings } = await checkRepo(root, { changed: args?.changed === true });
-      return { root, ok, findings };
+      const { ok, scoped, changedFiles, findings } = await checkRepo(root, { changed: args?.changed === true });
+      return { root, ok, ...(scoped ? { scoped, changedFiles } : {}), findings };
     },
   },
 

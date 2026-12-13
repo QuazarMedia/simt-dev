@@ -270,6 +270,23 @@ export function computeQueryTermWeights(task, {
 }
 
 /**
+ * A scanner returning which of `terms` occur as whitespace-separated tokens of a text, in one
+ * pass and without splitting it: a probe row's body is large and only query terms are asked about.
+ */
+export function queryTokenScanner(terms) {
+  const usable = [...terms].filter((t) => t && !/\s/.test(t));
+  if (!usable.length) return () => new Set();
+  const alternation = usable.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const pattern = new RegExp(`(?<![^\\s])(?:${alternation})(?![^\\s])`, 'g');
+  return (text) => {
+    const found = new Set();
+    pattern.lastIndex = 0;
+    for (let m = pattern.exec(text); m; m = pattern.exec(text)) found.add(m[0]);
+    return found;
+  };
+}
+
+/**
  * Resolve `identVocab` (`nodes.lower_name` + path stems), directory locality,
  * and `translation_model` entropies in one SQLite batch, then compute weights.
  */
@@ -377,6 +394,7 @@ export async function resolveQueryTermWeights(root, task, {
           pathStemVocab ??= new Set();
           dirCountsByTerm = new Map();
           const querySet = new Set(queryTerms);
+          const scanTokens = queryTokenScanner(querySet);
           for (const row of results[ftsIdx]) {
             const path = String(row.path ?? '');
             const slash = path.indexOf('/');
@@ -384,18 +402,14 @@ export async function resolveQueryTermWeights(root, task, {
             for (const pt of String(row.pathTokens ?? '').split(/\s+/)) {
               if (pt && querySet.has(pt)) pathStemVocab.add(pt);
             }
-            const seenInDoc = new Set();
             const text = `${row.pathTokens ?? ''} ${row.symbolNames ?? ''} ${row.body ?? ''}`;
-            for (const tok of text.split(/\s+/)) {
-              if (tok && querySet.has(tok) && !seenInDoc.has(tok)) {
-                seenInDoc.add(tok);
-                let counts = dirCountsByTerm.get(tok);
-                if (!counts) {
-                  counts = new Map();
-                  dirCountsByTerm.set(tok, counts);
-                }
-                counts.set(topDir, (counts.get(topDir) ?? 0) + 1);
+            for (const tok of scanTokens(text)) {
+              let counts = dirCountsByTerm.get(tok);
+              if (!counts) {
+                counts = new Map();
+                dirCountsByTerm.set(tok, counts);
               }
+              counts.set(topDir, (counts.get(topDir) ?? 0) + 1);
             }
           }
         }

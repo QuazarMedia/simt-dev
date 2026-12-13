@@ -311,3 +311,85 @@ test('a repository with no commits still counts its staged files', async () => {
   assert.ok(findings.some((f) => f.status === 'file-lines' && f.file === 'long.js'));
   assert.ok(!findings.some((f) => f.status === 'git-unreadable' || f.status === 'check-unbuilt'));
 });
+
+// Review 0007 CL03: a marker is read to its closing `-->`, keeps its argument byte for
+// byte, and means something only on a list item.
+test('a marker argument may contain > and is enforced, not copied into the projection', async () => {
+  const body = '- Keep the type honest. <!-- simt-check: forbid-regex Array<any> -->\n';
+  assert.equal(checkDefect(body), null);
+  const folded = foldChecks(body);
+  assert.equal(folded.enforced.length, 1);
+  assert.doesNotMatch(folded.body, /simt-check/);
+  assert.match(folded.body, /Enforced: added lines matching `Array<any>` are rejected/);
+
+  const root = await repo();
+  await writeFile(join(root, 'a.ts'), 'const a: Array<any> = [];\n');
+  const findings = await runDeclaredChecks(root, [{ id: 'types', source: 'house.md', body }], null);
+  assert.ok(findings.some((f) => f.status === 'forbid-regex' && f.file === 'a.ts'), JSON.stringify(findings));
+});
+
+test('a marker argument keeps its whitespace', async () => {
+  const root = await repo();
+  const rules = [{ id: 'spaces', source: 'house.md', body: '- Two spaces. <!-- simt-check: forbid-regex a  b -->\n' }];
+  await writeFile(join(root, 'one.txt'), 'x a b y\n');
+  assert.deepEqual(await runDeclaredChecks(root, rules, null), []);
+  await writeFile(join(root, 'two.txt'), 'x a  b y\n');
+  const findings = await runDeclaredChecks(root, rules, null);
+  assert.deepEqual(findings.map((f) => f.file), ['two.txt']);
+  assert.match(foldChecks(rules[0].body).body, /`a {2}b`/);
+});
+
+test('a marker outside a list item is a defect that names it', () => {
+  const table = '| Rule | Check |\n| --- | --- |\n| x | y <!-- simt-check: max-file-lines --> |\n';
+  assert.match(checkDefect(table), /outside a list item/);
+  assert.match(checkDefect('## A heading <!-- simt-check: required-file LICENSE -->\n'), /outside a list item/);
+  assert.match(checkDefect('A paragraph. <!-- simt-check: required-file LICENSE -->\n'), /outside a list item/);
+  // A defective rule is left exactly as written; the table is not replaced by one line.
+  assert.equal(foldChecks(table).body, table);
+  assert.equal(checkDefect('1. A numbered item. <!-- simt-check: required-file LICENSE -->\n'), null);
+  assert.equal(checkDefect('  - A nested item. <!-- simt-check: required-file LICENSE -->\n'), null);
+});
+
+test('marker text that is not a complete marker is a defect', () => {
+  assert.match(checkDefect('- x <!-- simt-check: required-file LICENSE\n'), /not a complete marker/);
+  assert.match(checkDefect('- x simt-check: required-file LICENSE\n'), /not a complete marker/);
+  assert.match(checkDefect('- x <!-- simt-check : required-file LICENSE -->\n'), /not a complete marker/);
+  assert.match(checkDefect('- x <!-- simt-check: required-file A --> and <!-- simt-check: required-file B -->\n'), /more than one/);
+  assert.equal(checkDefect('- Name the `simt-check` comment in backticks.\n'), null);
+});
+
+test('a code fence is as long as the line that opened it', async () => {
+  const body = [
+    '- A real item.',
+    '',
+    '````md',
+    '```',
+    '- A sample. <!-- simt-check: required-file SAMPLE -->',
+    '```',
+    '- Still a sample. <!-- simt-check: required-file ALSO-SAMPLE -->',
+    '````',
+    '',
+  ].join('\n');
+  assert.equal(checkDefect(body), null);
+  const folded = foldChecks(body);
+  assert.equal(folded.changed, false);
+  const root = await repo();
+  const findings = await runDeclaredChecks(root, [{ id: 'sample', source: 'house.md', body }], null);
+  assert.deepEqual(findings, []);
+});
+
+test('an unclosed code fence is a defect, and a tilde fence is not closed by backticks', () => {
+  assert.match(checkDefect('```js\nstuff\n- x <!-- simt-check: required-file Y -->\n'), /never closed/);
+  assert.match(checkDefect('~~~\n```\n- x\n'), /never closed/);
+  assert.equal(checkDefect('~~~\n```\n~~~\n- x <!-- simt-check: required-file Y -->\n'), null);
+});
+
+test('a rule that carries an inert marker fails the gate as a rule defect', async () => {
+  const root = await repo();
+  await writeFile(join(root, '.simt', 'profiles', 'broken.md'), [
+    '---', 'simt-id: broken-marker', 'simt-title: Broken marker', 'simt-applies: [python]', 'simt-priority: hard', '---', '',
+    '- Typos happen. <!-- simt-check: forbid-regex Array<any> -- >', '',
+  ].join('\n'));
+  const rule = (await loadRules(root)).find((r) => r.id === 'broken-marker');
+  assert.match(rule.error, /not a complete marker/);
+});

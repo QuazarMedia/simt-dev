@@ -23,10 +23,13 @@ export const CHECK_MARKER = 'simt-check';
 /** Checkers this tool can run. `import-direction` is recognised and waits on a named direction. */
 const RUNNABLE = new Set(['max-file-lines', 'forbid-regex', 'forbidden-path-edit', 'required-file']);
 
-const MARKER = /<!--\s*simt-check:\s*([^>]*?)\s*-->/g;
-const MARKER_AT = /\s*<!--\s*simt-check:\s*[^>]*?-->/g;
+// The argument runs to the first `-->` and may hold any other character: a pattern like
+// `Array<any>` is the reason for the marker. `.` stops at a newline, so one marker is one line.
+const MARKER = /<!--\s*simt-check:\s*(.*?)\s*-->/g;
+const MARKER_AT = /\s*<!--\s*simt-check:.*?-->/g;
 const HAS_MARKER = /<!--\s*simt-check:/;
 const ITEM_START = /^(\s*)(?:[-*]|\d+\.)\s+/;
+const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
 
 /** ADR-300's two tiers, used when a repository has not named its own. */
 const DEFAULT_WARN = 800;
@@ -37,12 +40,22 @@ const DEFAULT_ERROR = 1000;
  * frontmatter defect, so `check` needs no second way to see a broken rule.
  */
 export function checkDefect(body) {
-  for (const unit of units(body)) {
+  const { units: parts, unclosed } = scan(body);
+  if (unclosed !== null) {
+    return `has a code fence opened at line ${unclosed} that is never closed, so every ${CHECK_MARKER} marker after it is unread`;
+  }
+  for (const unit of parts) {
     if (fenced(unit)) continue;
+    if (mentionsMarker(unit)) {
+      return `has ${CHECK_MARKER} text that is not a complete marker (\`<!-- ${CHECK_MARKER}: <checker> [argument] -->\` on one line): ${excerpt(unit)}`;
+    }
     const found = markersIn(unit);
     if (found.length === 0) continue;
     if (found.length > 1) {
       return `carries more than one ${CHECK_MARKER} marker on one line; one line is one checker`;
+    }
+    if (!ITEM_START.test(unit)) {
+      return `carries a ${CHECK_MARKER} marker outside a list item, where it replaces its whole block; put it on the rule's own list item: ${excerpt(unit)}`;
     }
     const parsed = parseCheck(found[0]);
     if (parsed.error) return parsed.error;
@@ -94,10 +107,8 @@ export function foldChecks(body) {
       kept.push(stripMarkers(unit));
       continue;
     }
-    const indent = ITEM_START.exec(unit)?.[1] ?? '';
-    const bullet = ITEM_START.test(unit) ? '- ' : '';
     const summary = checkSummary(parsed);
-    kept.push(`${indent}${bullet}Enforced: ${summary}`);
+    kept.push(`${ITEM_START.exec(unit)[1]}- Enforced: ${summary}`);
     enforced.push({ name: parsed.name, summary });
   }
   const next = kept.join('\n');
@@ -391,9 +402,7 @@ function underPath(path, arg) {
 }
 
 function parseCheck(expr) {
-  const parts = String(expr).trim().split(/\s+/);
-  const name = parts[0] ?? '';
-  const arg = parts.slice(1).join(' ');
+  const [, name = '', arg = ''] = /^(\S*)\s*([\s\S]*)$/u.exec(String(expr).trim());
   if (name === 'import-direction') {
     if (arg !== '') return { error: `${CHECK_MARKER} import-direction takes no argument` };
     return { name, arg: '', runnable: false };
@@ -421,8 +430,25 @@ function parseCheck(expr) {
 }
 
 function fenced(unit) {
-  return /^\s*(```|~~~)/.test(unit);
+  return opensFence(unit.split('\n', 1)[0]) !== null;
 }
+
+/** A fence-opening line's character and length; a backtick fence's info string has no backtick. */
+function opensFence(line) {
+  const open = FENCE_LINE.exec(line);
+  if (!open || (open[1][0] === '`' && open[2].includes('`'))) return null;
+  return { char: open[1][0], length: open[1].length };
+}
+
+/** Marker text left over once every complete marker and every code span is taken out. */
+function mentionsMarker(unit) {
+  return unit.replace(MARKER, '').replace(/`[^`\n]*`/g, '').includes(CHECK_MARKER);
+}
+
+const excerpt = (unit) => {
+  const line = unit.split('\n', 1)[0].trim();
+  return line.length > 72 ? `${line.slice(0, 69)}...` : line;
+};
 
 function markersIn(unit) {
   return [...unit.matchAll(MARKER)].map((m) => m[1]);
@@ -434,36 +460,50 @@ function stripMarkers(unit) {
 
 /** Lines of a body, fences kept whole, list items split from their neighbours. */
 function units(body) {
+  return scan(body).units;
+}
+
+/**
+ * The units of a body, and the line of a fence that is never closed. A fence is closed by a
+ * line of the same character at least as long as the one that opened it, so a longer fence
+ * can carry a shorter one as its sample.
+ */
+function scan(body) {
   const lines = String(body ?? '').split('\n');
   const out = [];
-  let fenced = false;
+  let open = null;
   let current = [];
   const flush = () => {
     if (current.length > 0) out.push(current.join('\n'));
     current = [];
   };
-  for (const line of lines) {
-    if (/^\s*(```|~~~)/.test(line)) {
-      if (!fenced) flush();
+  lines.forEach((line, index) => {
+    if (open !== null) {
       current.push(line);
-      fenced = !fenced;
-      if (!fenced) flush();
-      continue;
+      const close = FENCE_LINE.exec(line);
+      if (close && close[1][0] === open.char && close[1].length >= open.length && close[2].trim() === '') {
+        open = null;
+        flush();
+      }
+      return;
     }
-    if (fenced) {
+    const fence = opensFence(line);
+    if (fence !== null) {
+      flush();
       current.push(line);
-      continue;
+      open = { ...fence, line: index + 1 };
+      return;
     }
     if (line.trim() === '') {
       flush();
       out.push(line);
-      continue;
+      return;
     }
     if (ITEM_START.test(line) && current.length > 0) flush();
     current.push(line);
-  }
+  });
   flush();
-  return out;
+  return { units: out, unclosed: open?.line ?? null };
 }
 
 function exempt(rel, prefixes) {

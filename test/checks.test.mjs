@@ -50,18 +50,15 @@ async function repo() {
 test('the file-length line leaves the projection and the neighbours stay', async () => {
   const sample = [
     '- No type-system escapes.',
-    '- 800 lines is a review trigger; 1000 lines is a hard ceiling.',
+    '- A file past the trigger needs a reason; one past the ceiling is split.',
     '  Generated files are exempt. <!-- simt-check: max-file-lines -->',
     '- Never weaken a control.',
   ].join('\n');
   const folded = foldChecks(sample);
+  const enforced = '- Enforced: by `simt check`: a file longer than `limits.fileLines.warn` lines warns and one longer than `limits.fileLines.error` fails (both are set in `simt.json`)';
   assert.equal(
     folded.body,
-    [
-      '- No type-system escapes.',
-      '- Enforced: by `simt check`: more than 800 lines warns, more than 1000 fails (`limits.fileLines`)',
-      '- Never weaken a control.',
-    ].join('\n'),
+    ['- No type-system escapes.', enforced, '- Never weaken a control.'].join('\n'),
   );
 
   const rules = await loadRules();
@@ -69,15 +66,27 @@ test('the file-length line leaves the projection and the neighbours stay', async
   assert.equal(core.error, null);
   const shipped = foldChecks(core.body);
   assert.ok(shipped.changed);
-  assert.match(shipped.body, /Enforced: by `simt check`: more than 800 lines warns/);
-  assert.doesNotMatch(shipped.body, /800 lines is a review trigger/);
+  assert.ok(shipped.body.includes(enforced));
+  assert.doesNotMatch(shipped.body, /needs a stated reason to stay/);
   assert.ok(Buffer.byteLength(shipped.body) < Buffer.byteLength(core.body));
 
   const root = await repo();
   const region = await desiredRegion(root, {});
-  assert.match(region.body, /Enforced: by `simt check`: more than 800 lines warns/);
-  assert.doesNotMatch(region.body, /800 lines is a review trigger/);
+  assert.ok(region.body.includes(enforced));
+  assert.doesNotMatch(region.body, /needs a stated reason to stay/);
   assert.match(region.notes.join('\n'), /enforced: \d+ line/);
+});
+
+// ADR-319: the projected line is the same bytes in every repository, so it cannot carry a
+// number that is only the default in some of them.
+test('the projected file-length line states no line count', async () => {
+  const line = foldChecks('- x <!-- simt-check: max-file-lines -->').body;
+  assert.doesNotMatch(line, /\d/);
+  const root = await repo();
+  const region = await desiredRegion(root, {});
+  const enforced = region.body.split('\n').find((l) => l.includes('limits.fileLines.warn'));
+  assert.ok(enforced, 'the region names the warn tier');
+  assert.doesNotMatch(enforced, /\d/);
 });
 
 test('a checker that is not built keeps its instruction', () => {

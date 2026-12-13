@@ -142,7 +142,7 @@ const PROBES = [
   {
     id: 'file-length-hard-split',
     adr: 'ADR-300',
-    canonical: '800 lines is a review trigger, 1000 is the hard ceiling',
+    canonical: 'a review trigger (limits.fileLines.warn) and a hard ceiling (limits.fileLines.error), both set in simt.json',
     detail: 'restates one tier of the two-tier file-length ruling in prose',
     // Two tiers must both be recognised: "split any file once it exceeds 1000
     // lines" (the ceiling) and "keep every file under 800 lines" (the trigger).

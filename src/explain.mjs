@@ -71,16 +71,16 @@ export const EXPLAIN_CODES = {
     example: 'A hand-added paragraph inside the simt region of AGENTS.md.',
   },
   'file-lines': {
-    what: 'A file exceeds the 1000-line hard ceiling: it fails the gate.',
-    why: 'ADR-300: 800 lines is a review trigger, 1000 is a hard ceiling, and excluded files are exempt. The ceiling is a default a repository can narrow, never a number an agent negotiates at write time.',
+    what: 'A file is longer than the hard ceiling, limits.fileLines.error: it fails the gate.',
+    why: 'ADR-300 and ADR-319: the rule has two tiers, a review trigger and a hard ceiling, and excluded files are exempt. The tool ships defaults for both; a repository sets its own in simt.json, and the ceiling is never a number an agent negotiates at write time.',
     fix: 'Split the file, or name it in limits.fileLines.exclude — not by editing the generated line.',
-    example: 'A 1240-line module with no exemption: FILE-LINES names the file and the count.',
+    example: 'A module longer than limits.fileLines.error with no exemption: FILE-LINES names the file, its line count and the ceiling.',
   },
   'file-lines-warn': {
-    what: 'A file passed the 800-line review trigger but is under the ceiling: reported, and the gate stays green.',
+    what: 'A file is longer than the review trigger, limits.fileLines.warn, but not the ceiling: reported, and the gate stays green.',
     why: 'ADR-300: the trigger exists to start a review, not to fail a gate. A warning that failed would turn every growing file into a red repository months before the ceiling mattered.',
-    fix: 'No fix needed unless the growth continues: review the file, split it early, or ignore the warning.',
-    example: 'A 850-line file: FILE-LINES-WARN, no remedy, exit still 0.',
+    fix: 'No fix needed unless the growth continues: review the file, say why it stays whole, or split it early.',
+    example: 'A file between the two thresholds: FILE-LINES-WARN names it and the trigger, and the exit is still 0.',
   },
   'forbid-regex': {
     what: 'A rule forbids a pattern and the pattern occurs: the file contains text the repository\u2019s own rules refuse.',

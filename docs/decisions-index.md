@@ -228,3 +228,4 @@ in [architecture/history.md](architecture/history.md).
 | [316](decisions/ADR-316-a-row-id-takes-dashes-only-between-its-digits.md) | a row id takes dashes only between its digits | accepted · 2026-12-12 |
 | [317](decisions/ADR-317-the-command-that-files-a-record-keeps-the-generated-index-current.md) | the command that files a record keeps the generated index current | accepted · 2026-12-12 |
 | [318](decisions/ADR-318-sync-brings-the-generated-decision-index-current.md) | sync brings the generated decision index current | accepted · 2026-12-12 |
+| [319](decisions/ADR-319-agent-facing-text-names-the-file-length-tiers-not-their-default-numbers.md) | Agent-facing text names the file-length tiers, not their default numbers | accepted · 2026-12-13 |

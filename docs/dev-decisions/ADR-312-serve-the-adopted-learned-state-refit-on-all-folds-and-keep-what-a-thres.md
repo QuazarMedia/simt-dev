@@ -89,6 +89,10 @@ measurement. In `fitModeLearning` (`src/index/ranker.mjs`):
 - Indexing fits at most two more models per mode on a cold fit and none when state is reused.
 - Reading `fittedOn` tells whether a stored model saw the holdout.
 - Stored learned state at version 4 refits on the next index.
+- **Measured on the internal panel** with a cold rebuild, against the state before this record:
+  - the gates and severe-loss counts are unchanged in both modes;
+  - seven real tasks moved, for a net gain;
+  - adoption is unchanged except one confidence base per mode.
 
 ## Rejected
 

@@ -61,7 +61,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV11 | Select family weights on data the guard has not seen | P1 | learning | M | `src/index/ranker-guard.mjs` | RV09 | Complete | 35b7578712e4ff19d51cc56549ca5fd7d4b52451 |
 | RV12 | Remove train and serve skew from features, lists and pools | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV08 | Complete | aa75cb40cce02b24caed798e427f67ea5d4276b2 |
 | RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/brief/conformal.mjs`, `src/index/confidence-evidence.mjs`, `src/index/causal-pool.mjs` | RV07,RV10,RV15 | Complete | 8b34ab8c52c9e0a89468957310419d2dd21a944c |
-| RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs` | RV10,RV15 | Complete | 7419ad5ea75dab6131f6912ade52a241ee74f6e7 |
+| RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/served-refit.mjs`, `src/index/ranker.mjs` | RV10,RV15 | Complete | 839b397cbac726afc5396e21429c48a2edc76827 |
 | RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | Complete | 2dc648b9229c208cfda1e0639c9bc36b0eb682d4 |
 | RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Complete | 06a55d617af96805c0807276c3757d5138acb81a |
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
@@ -555,6 +555,24 @@ No graded task changed, including the 20 of 36 real-composite tasks on bases whe
 **Files.** `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs`.
 
 **Verify.** `node --test test/index-cord-calib.test.mjs test/index-calibrate.test.mjs`.
+
+**Outcome.** dev:ADR-312 settles three changes. It supersedes the step at `z² = 4` and the in-sample drift measurement in dev:ADR-293.
+
+- **Shrinkage.** The recent block's prior weight is `4R · B`. B is 1 within two standard errors of drift, and `(4 / z²)²` beyond, so it is continuous at the edge. On the regime-shift fixture (`z² = 66.5`) the prior is 1.04 and the served holdout top-1 ECE is 0.036, against the 0.040 bar. The review's `min(1, k / z²)` could not both keep the prior whole within noise and shed it under a large shift: `k = 4` scores 0.049 on that fixture, and `k = 0.5` halves the prior at one standard error.
+- **Drift.** It is measured on a Platt fit of the prior rows alone. A non-finite probability raises `NonFiniteProbabilityError`.
+- **Serving.** An adopted ranker is refit on all folds and served at its adopted η. An adopted calibration is refit too, unless confidence is served on it, because the confidence threshold's evidence was measured on the causal model. Verdicts and evidence stay causal, and a refit model records `fittedOn: 'all-folds'`. `LEARNING_VERSION` is now 5.
+
+A cold rebuild of the internal panel, compared with RV28's:
+
+| Measure | Result |
+| --- | --- |
+| Gates | unchanged: v4 16/19, v5 19/19 |
+| Severe losses | unchanged: v4 15, v5 14 (2.97%) |
+| Real tasks moved, v4 | 3, net +0.001 |
+| Real tasks moved, v5 | 4, net +0.43 |
+| full-v3 arm | byte-identical |
+
+Adoption is unchanged except that confidence lost one base in each mode (v4 118, v5 167 of 288). The panel's 29 v4 and 78 v5 adopted rankers are now served refit on all folds.
 
 ### RV15 — Pool correlated history evidence in v4 fusion
 

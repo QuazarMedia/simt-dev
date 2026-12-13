@@ -2,14 +2,14 @@
 // packs and its plan tracker. The three gate statuses are what the `gates` slot of the
 // `status --line` record counts.
 
-import { CLI, MANIFEST_FILE } from '../../name.mjs';
+import { CLI, MANIFEST_FILE, cmd } from '../../name.mjs';
 
-const SYNC = `run: ${CLI} sync --yes`;
+const SYNC = `run: ${cmd('sync', '--yes')}`;
 
 export const INSTALLATION_ROWS = {
   'version-mismatch': {
     weight: 'blocking',
-    remedy: () => `run: ${CLI} upgrade --yes`,
+    remedy: () => `run: ${cmd('upgrade', '--yes')}`,
     explain: {
       what: 'The binary running the gate is not the version the manifest pins: the gate that runs is not the gate CI runs. A repository that declared `projection.follows: "source"` has no release pin, so this finding never applies to it.',
       why: 'ADR-059: the version a repository runs is the one it pinned, and a stale binary would run a different gate than the one the pin promises. The mismatch fails the gate rather than warning, because a warning is a gate that passes while disagreeing with CI. ADR-200: a repository that runs from a source checkout declares `projection.follows: "source"` and pins no release, so there is no version to mismatch.',
@@ -67,7 +67,7 @@ export const INSTALLATION_ROWS = {
   },
   'pack-declared-twice': {
     weight: 'blocking',
-    remedy: () => `remove the duplicate entry, then: ${CLI} sync --yes`,
+    remedy: () => `remove the duplicate entry, then: ${cmd('sync', '--yes')}`,
     explain: {
       what: 'The manifest declares the same pack twice: the second declaration is read as the first, so one of them is dead text.',
       why: 'ADR-065: a pack declaration is a pin, and two pins for one name cannot both be true. The resolver reads the first and reports the second rather than merging them and guessing.',
@@ -95,7 +95,7 @@ export const INSTALLATION_ROWS = {
   },
   'pack-name-invalid': {
     weight: 'blocking',
-    remedy: () => `correct or remove the entry, then: ${CLI} sync --yes`,
+    remedy: () => `correct or remove the entry, then: ${cmd('sync', '--yes')}`,
     explain: {
       what: 'The manifest names a pack that cannot be a directory name: it escapes the pack directory or uses characters a path cannot hold.',
       why: 'ADR-065: a pack name is built into a path the renderer reads, so a hand-edited manifest pointing outside the repository would make the region depend on bytes the reader does not have — the one failure this tool exists to prevent.',
@@ -118,7 +118,7 @@ export const INSTALLATION_ROWS = {
   },
   reformatted: {
     weight: 'blocking',
-    remedy: () => `add ${MANIFEST_FILE} to .prettierignore (a generated file is not prose), then: ${CLI} sync --yes`,
+    remedy: () => `add ${MANIFEST_FILE} to .prettierignore (a generated file is not prose), then: ${cmd('sync', '--yes')}`,
     explain: {
       what: 'The manifest\u2019s content is what simt-dev would write, but the bytes differ: another formatter owns this file\u2019s shape.',
       why: 'ADR-050: a formatter that rewrites the file on every run and a tool that rewrites it back would fight forever, with init as the only repair — which re-runs adoption to change one file\u2019s formatting. Comparing content-to-content isolates the real question: does another tool own this file.',

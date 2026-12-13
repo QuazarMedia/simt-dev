@@ -112,6 +112,21 @@ export const BIN_ENV = 'SIMT_DEV_BIN';
 export const CLI = 'simt';
 
 /**
+ * A command a remedy tells the reader to run, with its path and flags as separate words.
+ *
+ * `${CLI} sync --yes` inside a sentence has no edges: a scan cannot tell where the command
+ * ends and the prose begins, so it has to guess. Here the words are the arguments, so
+ * `test/naming.test.mjs` reads exactly the path and the flags the author meant and resolves
+ * them against the command spec. The check lives in that test and not in this function: in
+ * production this only joins, and loads nothing.
+ *
+ * @param {...string} words the command path, then its flags, in the order they are typed
+ */
+export function cmd(...words) {
+  return [CLI, ...words].join(' ');
+}
+
+/**
  * The package a repository installs to obtain the command.
  *
  * Unscoped, and equal to the project name, because that name was reserved on the npm

@@ -5,7 +5,7 @@
 // composes that in; a row here that restated it would be a second place to disagree, so the
 // registry refuses one.
 
-import { CLI, MANIFEST_FILE } from '../../name.mjs';
+import { CLI, MANIFEST_FILE, cmd } from '../../name.mjs';
 
 export const CHECKER_ROWS = {
   'broken-relative-import': {
@@ -33,7 +33,7 @@ export const CHECKER_ROWS = {
     },
   },
   'diff-overflow': {
-    remedy: () => `commit this file's change on its own: \`${CLI} check\` reads only uncommitted changes, so a committed file leaves the diff`,
+    remedy: () => `commit this file's change on its own: \`${cmd('check')}\` reads only uncommitted changes, so a committed file leaves the diff`,
     explain: {
       what: 'A file adds more text than check reads for one file, so a forbid-regex marker could not be checked against it.',
       why: 'ADR-320: a change that cannot be read in full has not passed the pattern it was meant to be checked against. An empty answer for it was the defect: a large append to one file removed the findings for every other file with it.',

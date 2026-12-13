@@ -2,10 +2,12 @@
 // no gate exit code reads them: a repair the reader has not chosen, or a state that is described and
 // not failed.
 
-import { CLI, MANIFEST_FILE } from '../../name.mjs';
+import { CLI, MANIFEST_FILE, cmd } from '../../name.mjs';
 
-/** ` --root <root>` for the command a repair names when it was asked about one repository, and nothing when it was not. */
-const at = (root) => (root === undefined ? '' : ` --root ${root}`);
+/** The words `--root <root>` for the command a repair names when it was asked about one repository, and none when it was not. */
+const at = (root) => (root === undefined ? [] : ['--root', root]);
+
+const GC = `run: ${cmd('slice', 'gc', '--yes')} (or ${cmd('doctor', '--fix', '--yes')})`;
 
 export const DOCTOR_ROWS = {
   fingerprint: {
@@ -19,7 +21,7 @@ export const DOCTOR_ROWS = {
   },
   'manifest-absent': {
     severity: 'warning',
-    remedy: ({ root } = {}) => `run: ${CLI} init${at(root)} --yes`,
+    remedy: ({ root } = {}) => `run: ${cmd('init', ...at(root), '--yes')}`,
     explain: {
       what: `The repository has no ${MANIFEST_FILE}: it was never adopted, so there is nothing to check the rest of it against.`,
       why: 'ADR-330: an unadopted repository is described, not failed, so this is a warning. Adoption chooses the rules, the regions and the CI a repository carries, and a repair only restores what was chosen, so doctor lists it and never applies it under any flag.',
@@ -39,7 +41,7 @@ export const DOCTOR_ROWS = {
   },
   'manifest-stale': {
     severity: 'error',
-    remedy: ({ root } = {}) => `run: ${CLI} sync${at(root)} --yes`,
+    remedy: ({ root } = {}) => `run: ${cmd('sync', ...at(root), '--yes')}`,
     explain: {
       what: 'Fields of the manifest that this tool writes (the projection pin, the stack, the generated comment) do not match what it would write now. doctor names the fields and offers the repair as a safe fix; `check` reports the same defect as stale-generated-field.',
       why: 'ADR-050: sync repairs exactly this field set and nothing else, and doctor --fix applies that same repair rather than one of its own. The gate fails on it, so doctor exits with the configuration code until it is repaired (ADR-330).',
@@ -49,7 +51,7 @@ export const DOCTOR_ROWS = {
   },
   'hooks-incomplete': {
     severity: 'warning',
-    remedy: ({ root } = {}) => `run: ${CLI} hooks install${at(root)} --yes`,
+    remedy: ({ root } = {}) => `run: ${cmd('hooks', 'install', ...at(root), '--yes')}`,
     explain: {
       what: 'The hooks this repository declares gates for are not all installed, or an installed shim is out of date: a declared gate has no hook running it, or a hook is routed that enforces nothing.',
       why: 'ADR-018: an unset hooks path is not an absent hook, so the state is read from what git actually runs, and a gate that no hook runs is a suggestion. ADR-122: doctor --fix installs through the same plan as hooks install, so the two cannot disagree about what is installed.',
@@ -59,7 +61,7 @@ export const DOCTOR_ROWS = {
   },
   'hooks-takeover': {
     severity: 'warning',
-    remedy: ({ root } = {}) => `inspect the existing hooks, then run: ${CLI} hooks install${at(root)} --yes`,
+    remedy: ({ root } = {}) => `inspect the existing hooks, then run: ${cmd('hooks', 'install', ...at(root), '--yes')}`,
     explain: {
       what: 'Git runs hooks this tool did not write, or routes hooks somewhere other than its own hooks directory. Installing the shims would replace what runs today.',
       why: 'ADR-018: routing replaces the whole directory git reads from, so a live hand-written hook stops running unless somebody read it first. The bytes would be journaled, and the decision still belongs to a human, so --fix never applies it.',
@@ -78,7 +80,7 @@ export const DOCTOR_ROWS = {
   },
   'shared-copy': {
     severity: 'warning',
-    remedy: () => `run: ${CLI} shared install --yes`,
+    remedy: () => `run: ${cmd('shared', 'install', '--yes')}`,
     explain: {
       what: 'This repository declares shared rules in its manifest, and the copy they were moved into at user level is stale, absent, unreadable or not a target here. A reader without that copy loses the rules the region leaves out.',
       why: 'ADR-084: the region is a function of the declaration, not of the reader\u2019s home directory, so CI and the reader render the same bytes. doctor is the one command that reads the copy; it reports and does not fail the gate. The copy lives outside the repository, past what undo can restore, so --fix never writes it.',
@@ -98,9 +100,7 @@ export const DOCTOR_ROWS = {
   },
   'slice-orphaned-worktree': {
     severity: 'warning',
-    remedy: ({ clean = true, path = 'the path' } = {}) => (clean
-      ? `run: ${CLI} slice gc --yes (or ${CLI} doctor --fix --yes)`
-      : `inspect ${path} and commit, finish, or remove it manually`),
+    remedy: ({ clean = true, path = 'the path' } = {}) => (clean ? GC : `inspect ${path} and commit, finish, or remove it manually`),
     explain: {
       what: 'A slice worktree has no active slice and no prompt record: work nothing tracks. A clean one is removed by --fix; one with uncommitted, untracked or unmerged work is listed with its counts.',
       why: 'Removing a worktree loses what is in it, so doctor removes only one with nothing in it (no dirty files, no untracked files, nothing ahead of its base) and lists the rest with the reason each needs a human.',
@@ -119,7 +119,7 @@ export const DOCTOR_ROWS = {
   },
   'slice-lease-expired': {
     severity: 'warning',
-    remedy: () => `run: ${CLI} slice gc --yes (or ${CLI} doctor --fix --yes)`,
+    remedy: () => GC,
     explain: {
       what: 'The lease store, .simt/local/leases.json, still holds slice leases whose time has passed. Nothing treats an expired lease as held; they only hide which sessions are live.',
       why: 'Pruning removes only records whose expiry has passed, under the store\u2019s lock, so it is local and idempotent and --fix applies it.',
@@ -138,7 +138,7 @@ export const DOCTOR_ROWS = {
   },
   'slice-status-unreadable': {
     severity: 'warning',
-    remedy: () => `run: ${CLI} slice status`,
+    remedy: () => `run: ${cmd('slice', 'status')}`,
     explain: {
       what: 'The slice status, the collection of worktrees, prompt records, briefs and leases that `slice status` prints, failed with an error. doctor reports the failure instead of a list of slices it could not read.',
       why: 'An empty report is also what a repository that never used slices says, so a failure read as "no slices" looks like a clean installation. This is a warning: nothing `check` gates on is affected.',
@@ -148,7 +148,7 @@ export const DOCTOR_ROWS = {
   },
   'decision-index-stale': {
     severity: 'warning',
-    remedy: () => `run: ${CLI} rules decisions --yes`,
+    remedy: () => `run: ${cmd('rules', 'decisions', '--yes')}`,
     explain: {
       what: 'The generated repository decision index, the file configured under decisions in the manifest, no longer matches the records it lists.',
       why: 'ADR-317 and ADR-318: the index is generated, and the writers that change records and sync regenerate it through one function; doctor --fix applies through the same function, so the three cannot disagree about what is stale.',

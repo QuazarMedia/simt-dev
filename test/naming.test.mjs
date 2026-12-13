@@ -14,7 +14,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BIN_ENV, BIN_REL, CLI, CONFIG_DIR, MANIFEST_FILE, MANIFEST_LEGACY, MARKER_PREFIX, MARKER_PREFIX_LEGACY, PACKAGE_NAME, PROJECT, WORKFLOW_FILE_NAME } from '../src/name.mjs';
+import { BIN_ENV, BIN_REL, CLI, CONFIG_DIR, MANIFEST_FILE, MANIFEST_LEGACY, MARKER_PREFIX, MARKER_PREFIX_LEGACY, PACKAGE_NAME, PROJECT, WORKFLOW_FILE_NAME, cmd } from '../src/name.mjs';
+import { BOOL_FLAGS } from '../src/argv.mjs';
+import { GLOBAL_FLAGS, GROUPS, normalizeCommandPath } from '../src/commands/index.mjs';
+import { ALIASES, SPEC } from '../src/commands/spec.mjs';
+import { EXPLAIN_CODES } from '../src/explain.mjs';
+import { FINDING_ROWS, remedyFor } from '../src/kernel/finding-registry.mjs';
 import { manifestPath, writeManifest } from '../src/projection/manifest.mjs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -28,6 +33,7 @@ async function scratch(files = {}) {
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = join(HERE, '..');
 const SRC = join(HERE, '..', 'src');
 const pkg = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
 
@@ -250,4 +256,321 @@ test('both .github templates hand the same command to the reader', async () => {
     CLI,
     'the dependabot file names a different program than the gate next to it',
   );
+});
+
+
+// What follows guards the other half of a command reference: that the command exists and
+// takes the flags the reference passes. `CLI` fixes the name; nothing fixed the words after
+// it, so a remedy could tell a reader to run a command this binary has not had since a
+// refactor, or to pass a flag it never read. Both fail the reader at the worst moment, with
+// "unknown command" from the tool whose advice it was.
+//
+// The words are resolved the way the dispatcher resolves them (`normalizeCommandPath`) and
+// the flags against the spec row's own list, so there is no second table to keep in step.
+// Prose is the hard part: `simt on PATH` is a sentence and `simt sync --yes` is a command,
+// and nothing in their syntax separates them. A word after the program name is therefore a
+// command, or one of the words `PROSE` lists - the ones a sentence puts there when the
+// program is its subject or object. The list is closed on purpose: an unlisted word is
+// read as a command, so a misspelling or a command that was removed fails instead of
+// passing as prose, and a new sentence of the first kind costs one word here.
+
+const ROWS = new Map(SPEC.map((row) => [row.path, row]));
+// `help` is dispatched before the spec is read (`positional[0] === 'help'`), so it has no
+// row; its one flag is declared where it is read.
+const HELP = { path: 'help', flags: ['all'] };
+const kebab = (key) => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+const GLOBAL = new Set([...GLOBAL_FLAGS].map(kebab));
+const OPAQUE = '\u0001';
+const WORD = /^[a-z][a-z0-9-]*$/;
+const CLOSER = /(?:\\?[`'",;:.)}\]])+$/;
+const PROSE = new Set([
+  'is', 'are', 'was', 'were', 'will', 'would', 'does', 'did', 'has', 'have', 'can', 'cannot', 'could', 'must', 'should', 'may',
+  'not', 'no', 'never', 'still', 'also', 'only', 'on', 'in', 'to', 'of', 'from', 'with', 'and', 'or',
+  'binary', 'build', 'process', 'tools', 'region', 'key', 'installed', 'checked',
+]);
+
+/** `${...}` replaced by one character, so a token with an interpolation in it stays one token. */
+function opaque(text) {
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (depth === 0 && text[i] === '$' && text[i + 1] === '{') { depth = 1; i += 1; out += OPAQUE; continue; }
+    if (depth > 0) { if (text[i] === '{') depth += 1; else if (text[i] === '}') depth -= 1; continue; }
+    out += text[i];
+  }
+  return out;
+}
+
+/** Whether a path is a whole command: a path that more words can extend is not. */
+function completes(words) {
+  if (words.length === 2) return ROWS.has(normalizeCommandPath(words.join(' ')));
+  if (words.length !== 1) return false;
+  const only = normalizeCommandPath(words[0]);
+  return ROWS.has(only) && !GROUPS.has(words[0]) && !SPEC.some((row) => row.path.startsWith(`${words[0]} `));
+}
+
+/** The command path and flags a run of text names, read the way a reader would type them. */
+function parseReference(text) {
+  const tokens = opaque(text).trim().split(/\s+/).filter(Boolean);
+  const ref = { words: [], flags: [], dynamic: false, opens: 'other' };
+  let i = 0;
+  const take = () => {
+    const [head, ...rest] = tokens[i].split('\\n');
+    i += 1;
+    return [head.replace(CLOSER, ''), rest.length > 0 || CLOSER.test(head)];
+  };
+  let done = false;
+  while (!done && i < tokens.length && ref.words.length < 2 && !tokens[i].startsWith('(')) {
+    const [token, closes] = take();
+    const gap = token.indexOf(OPAQUE);
+    if (gap >= 0) {
+      if (WORD.test(token.slice(0, gap))) ref.words.push(token.slice(0, gap));
+      ref.dynamic = !completes(ref.words);
+      if (ref.dynamic) done = true;
+      break;
+    }
+    if (!WORD.test(token)) { i -= 1; break; }
+    ref.words.push(token);
+    done = closes;
+  }
+  ref.opens = ref.words.length > 0 ? 'word' : (tokens[i] ?? '').startsWith('--') ? 'flag' : 'other';
+  while (!done && !ref.dynamic && i < tokens.length && !tokens[i].startsWith('(')) {
+    const [token, closes] = take();
+    const named = /^--([a-z][a-z0-9-]*)(?:=(.*))?$/.exec(token);
+    if (named) {
+      const flag = { name: named[1], value: named[2] };
+      if (flag.value === undefined && !BOOL_FLAGS.has(flag.name.replace(/^no-/, '')) && !closes && i < tokens.length) {
+        const [value, valueCloses] = take();
+        flag.value = value;
+        done = valueCloses;
+      }
+      ref.flags.push(flag);
+    }
+    if (closes) done = true;
+  }
+  return ref;
+}
+
+/** Whether some command or alias begins with these words. */
+const extendable = (words) => [...ROWS.keys(), ...ALIASES.keys()].some((path) => path === words.join(' ') || path.startsWith(`${words.join(' ')} `));
+
+/** What is wrong with one reference, as sentences; empty when it names a real command. */
+function referenceProblems(ref) {
+  const named = `${CLI} ${ref.words.join(' ')}`.trim();
+  if (ref.dynamic) return ref.words.length > 0 && !extendable(ref.words) ? [`\`${named}\` begins no command`] : [];
+  let row = null;
+  if (ref.words.length > 0) {
+    if (ref.words[0] === 'help') row = HELP;
+    else if (ref.words.length === 2 && ROWS.has(normalizeCommandPath(ref.words.join(' ')))) row = ROWS.get(normalizeCommandPath(ref.words.join(' ')));
+    else if (!(ref.words.length === 2 && GROUPS.has(ref.words[0])) && ROWS.has(normalizeCommandPath(ref.words[0]))) row = ROWS.get(normalizeCommandPath(ref.words[0]));
+    if (row === null) return PROSE.has(ref.words[0]) && ref.flags.length === 0 ? [] : [`\`${named}\` is not a command`];
+  } else if (ref.opens !== 'flag') {
+    return [];
+  }
+  const declared = new Set(row?.flags ?? []);
+  const problems = [];
+  for (const { name, value } of ref.flags) {
+    const positive = name.replace(/^no-/, '');
+    const negated = positive !== name && BOOL_FLAGS.has(positive);
+    if (!declared.has(negated ? positive : name) && !GLOBAL.has(name)) {
+      problems.push(`\`${row ? row.path : CLI}\` has no flag --${name}`);
+      continue;
+    }
+    const closed = row?.values?.[name];
+    if (closed && value !== undefined && WORD.test(value) && !closed.includes(value)) problems.push(`--${name} takes ${closed.join(', ')}, not ${value}`);
+  }
+  return problems;
+}
+
+const PROGRAM = /\$\{CLI\}(?=[ \t]+\S)|(?<![\w./@$:{}-])simt(?=[ \t]+\S)|\bCLI \+ '(?=[a-z-])/g;
+const SHELL_PROGRAM = /(?<![\w./@$:{}-])simt(?=[ \t]+\S)/g;
+
+/**
+ * Every command reference in a text, checked.
+ *
+ * `source` reads a source file: `${CLI}` and a literal `simt` in code, `${CLI}` alone in a
+ * comment (a comment may say what a command used to be called). Rendered text has only
+ * the literal.
+ */
+function scanReferences(text, label, { source }) {
+  const out = { checked: 0, problems: [] };
+  text.split('\n').forEach((line, index) => {
+    const comment = /^\s*(?:\/\/|\*|\/\*)/.test(line);
+    const program = source ? (comment ? /\$\{CLI\}(?=[ \t]+\S)/g : PROGRAM) : SHELL_PROGRAM;
+    for (const match of line.matchAll(program)) {
+      const rest = line.slice(match.index + match[0].length).replace(/\$\{CLI\}.*$/, '').replace(/(?<![\w./@$:{}-])simt(?=\s).*$/, '');
+      const ref = parseReference(rest);
+      const problems = referenceProblems(ref);
+      if (ref.words.length > 0 || ref.opens === 'flag') out.checked += 1;
+      for (const problem of problems) out.problems.push(`${label}:${index + 1}  ${problem}  | ${line.trim().slice(0, 90)}`);
+    }
+  });
+  return out;
+}
+
+/** The text a `cmd(...)` call prints, with a `${...}` where an argument is not a literal. */
+function cmdCalls(text, label) {
+  const out = { checked: 0, problems: [] };
+  for (const match of text.matchAll(/(?<![\w.$])(?<!function )cmd\(/g)) {
+    const line = text.slice(0, match.index).split('\n').length;
+    const args = [];
+    let depth = 1;
+    let quote = null;
+    let current = '';
+    for (let i = match.index + match[0].length; i < text.length && depth > 0; i += 1) {
+      const char = text[i];
+      if (quote) { current += char; if (char === quote && text[i - 1] !== '\\') quote = null; continue; }
+      if (char === "'" || char === '"' || char === '`') { quote = char; current += char; continue; }
+      if ('([{'.includes(char)) depth += 1;
+      if (')]}'.includes(char)) depth -= 1;
+      if (depth === 0) break;
+      if (char === ',' && depth === 1) { args.push(current.trim()); current = ''; continue; }
+      current += char;
+    }
+    if (current.trim() !== '') args.push(current.trim());
+    const literal = (arg) => /^(['"])[^'"`$]*\1$/.test(arg);
+    const printed = args.map((arg) => (literal(arg) ? arg.slice(1, -1) : '${x}')).join(' ');
+    const nested = args.filter((arg) => !literal(arg)).flatMap((arg) => arg.match(/(['"])--[a-z][a-z0-9-]*\1/g) ?? []).map((arg) => arg.slice(1, -1));
+    if (args.length === 0 || !literal(args[0])) {
+      out.problems.push(`${label}:${line}  cmd() does not name its command with a literal`);
+      continue;
+    }
+    const ref = parseReference(`${printed} ${nested.join(' ')}`);
+    out.checked += 1;
+    for (const problem of referenceProblems(ref)) out.problems.push(`${label}:${line}  ${problem}  | cmd(${args.join(', ').slice(0, 80)})`);
+  }
+  return out;
+}
+
+function walkTree(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : walkTree(path);
+    return entry.name.endsWith('.mjs') ? [path] : [];
+  });
+}
+
+const SHIPPED_AND_TOOLING = [...walkTree(SRC), ...walkTree(join(REPO, 'scripts')), ...walkTree(join(REPO, 'bin'))];
+
+test('cmd() names the command and nothing else', () => {
+  assert.equal(cmd('sync', '--yes'), `${CLI} sync --yes`);
+  assert.equal(cmd('hooks', 'install', '--root', '/r', '--yes'), `${CLI} hooks install --root /r --yes`);
+  assert.equal(cmd('status'), `${CLI} status`);
+});
+
+test('every command a source file tells the reader to run exists, and takes the flags passed to it', () => {
+  const found = { checked: 0, problems: [] };
+  for (const file of SHIPPED_AND_TOOLING) {
+    const text = readFileSync(file, 'utf8');
+    const label = file.replace(`${REPO}/`, '');
+    for (const part of [scanReferences(text, label, { source: true }), cmdCalls(text, label)]) {
+      found.checked += part.checked;
+      found.problems.push(...part.problems);
+    }
+  }
+  assert.deepEqual(found.problems, [], `these name a command or flag this binary does not have:\n${found.problems.join('\n')}`);
+  // A scan that finds nothing passes by itself; the floor is what makes "no problems" mean
+  // the references were read.
+  assert.ok(found.checked >= 700, `only ${found.checked} command references were resolved`);
+});
+
+test('every command the rendered finding text names exists, and takes the flags passed to it', () => {
+  const found = { checked: 0, problems: [] };
+  const read = (text, label) => {
+    const part = scanReferences(text, label, { source: false });
+    found.checked += part.checked;
+    found.problems.push(...part.problems);
+  };
+  for (const [code, entry] of Object.entries(EXPLAIN_CODES)) {
+    for (const field of ['what', 'why', 'fix', 'example']) read(entry[field] ?? '', `explain ${code}.${field}`);
+  }
+  // The remedy a producer prints is a different string from the one `explain` shows, and both
+  // are asked of every row that declares one, under each parameter the row reads.
+  const params = [{ root: '/repo', key: 'k', clean: true, path: 'wt/a' }, { clean: false, path: 'wt/a' }, {}];
+  for (const [status, row] of FINDING_ROWS) {
+    if (!row.remedy) continue;
+    for (const given of params) read(remedyFor(status, given), `remedy ${status}`);
+  }
+  assert.deepEqual(found.problems, [], `these name a command or flag this binary does not have:\n${found.problems.join('\n')}`);
+  assert.ok(found.checked >= 100, `only ${found.checked} rendered command references were resolved`);
+});
+
+test('the shipped templates name commands this binary has', async () => {
+  const { renderShim } = await import('../src/hooks/shim.mjs');
+  const { renderWorkflow } = await import('../src/ci/workflow.mjs');
+  const { renderDependabot } = await import('../src/ci/dependabot.mjs');
+  const artifacts = {
+    'the pre-commit shim': renderShim('pre-commit'),
+    'the adopting gate': renderWorkflow(),
+    'the dependabot file': renderDependabot([], { stack: ['node'] }),
+  };
+  const problems = Object.entries(artifacts).flatMap(([what, text]) => scanReferences(text, what, { source: false }).problems);
+  assert.deepEqual(problems, [], `these name a command or flag this binary does not have:\n${problems.join('\n')}`);
+});
+
+test('the rule text, skills and agent instructions name commands this binary has', () => {
+  // These are the bytes an adopting repository's agent reads and types back: a command in
+  // them that is not in the spec is advice that fails at the first attempt to follow it.
+  const found = { checked: 0, problems: [], files: 0 };
+  const read = (dir) => readdirSync(dir, { withFileTypes: true }).forEach((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) { read(path); return; }
+    if (!/\.(?:md|mdc)$/.test(entry.name)) return;
+    const part = scanReferences(readFileSync(path, 'utf8'), path.replace(`${REPO}/`, ''), { source: false });
+    found.files += 1;
+    found.checked += part.checked;
+    found.problems.push(...part.problems);
+  });
+  for (const dir of ['rules', 'skills', 'agents']) read(join(REPO, dir));
+  assert.deepEqual(found.problems, [], `these name a command or flag this binary does not have:\n${found.problems.join('\n')}`);
+  assert.ok(found.files >= 30 && found.checked >= 200, `${found.checked} references were resolved in ${found.files} files`);
+});
+
+test('a script a source file tells the reader to run exists, and its usage line has the flags passed to it', () => {
+  // `node scripts/ci.mjs --yes` reads like a command named `ci` to anything that splits on
+  // the verb, and it is a script beside this package that the shipped surface does not carry
+  // (the receiving repository never sees it). A script has no spec row, so what can be said
+  // is that the file is there and that each flag appears in the text that documents its use.
+  const missing = [];
+  for (const file of SHIPPED_AND_TOOLING) {
+    const text = readFileSync(file, 'utf8');
+    for (const match of text.matchAll(/\bnode (scripts\/[A-Za-z0-9._/-]+\.mjs)([^`'"\\\n]*)/g)) {
+      const script = join(REPO, match[1]);
+      if (!existsSync(script)) { missing.push(`${file.replace(`${REPO}/`, '')}  ${match[1]}`); continue; }
+      const source = readFileSync(script, 'utf8');
+      for (const [flag] of match[2].matchAll(/--[a-z][a-z0-9-]*/g)) {
+        if (!source.includes(flag)) missing.push(`${file.replace(`${REPO}/`, '')}  ${match[1]} has no ${flag}`);
+      }
+    }
+  }
+  assert.deepEqual(missing, [], `these name a script or a script flag that is not in this repository:\n${missing.join('\n')}`);
+});
+
+test('the command-reference scan fails on the references it exists to catch, and on nothing else', () => {
+  const bad = (text, source = true) => scanReferences(text, 'seed', { source }).problems.length;
+  // A remedy that names a command the binary does not have, or a flag the command never read.
+  assert.equal(bad('remedy: `run: ${CLI} frobnicate --yes`,'), 1);
+  assert.equal(bad('then run `${CLI} sycn` again'), 1, 'a misspelled command in backticks');
+  assert.equal(bad('remedy: `${CLI} sync --yez`'), 1);
+  assert.equal(bad('remedy: `${CLI} check --yes`'), 1, 'a real flag on a command that does not take it');
+  assert.equal(bad('remedy: `${CLI} skills nonsense`'), 1, 'a group followed by a word that is not its subcommand is refused by the dispatcher');
+  assert.equal(bad('remedy: `${CLI} brief --retrieval v9`'), 1, 'a value outside the closed set');
+  assert.equal(bad("remedy: 'run: simt plan nxt'"), 1, 'a literal spelling is read as well as the interpolated one');
+  assert.equal(bad(`remedy: ${'`'}\${CLI} sync --yes${'`'} and \${CLI} doctor --fix --yes`), 0);
+  // The same words, written so that they are prose, or real.
+  assert.equal(bad('the simt binary, or remove the hook'), 0);
+  assert.equal(bad('# 4. simt on PATH       a global install'), 0);
+  assert.equal(bad('run: ${CLI} sync --yes to write the lock'), 0);
+  assert.equal(bad('`${CLI} hooks install${at(root)} --yes`'), 0, 'an interpolation after a whole command does not hide its flags');
+  assert.equal(bad('`${CLI} hooks install${at(root)} --nope`'), 1);
+  assert.equal(bad('`${CLI} conf ${sub} ${setting} --anything`'), 0, 'a subcommand chosen at run time cannot be resolved');
+  assert.equal(bad('`${CLI} --version` and `${CLI} help --all`'), 0, 'the global flags and the help page');
+  assert.equal(bad('// it used to be `simt docs commands`, and `${CLI} sync --yes` replaced it'), 0, 'a comment may name what a command used to be');
+  // cmd() is checked by its arguments, not by guessing where a sentence stops.
+  assert.equal(cmdCalls("cmd('sync', '--yes')", 'seed').problems.length, 0);
+  assert.equal(cmdCalls("cmd('syncc', '--yes')", 'seed').problems.length, 1);
+  assert.equal(cmdCalls("cmd('sync', '--nope')", 'seed').problems.length, 1);
+  assert.equal(cmdCalls("cmd('hooks', 'install', ...at(root), '--yes')", 'seed').problems.length, 0);
+  assert.equal(cmdCalls("cmd('init', ...(root === undefined ? [] : ['--root', root]), '--yes')", 'seed').problems.length, 0);
+  assert.equal(cmdCalls("cmd(name, '--yes')", 'seed').problems.length, 1, 'a command that is not a literal cannot be checked');
 });

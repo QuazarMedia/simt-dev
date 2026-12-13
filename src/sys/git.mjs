@@ -12,6 +12,7 @@
 // knows which.
 
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 /** How much stdout one git call may buffer before the call is refused. */
 const GIT_MAX_BUFFER = 32 << 20;
@@ -20,7 +21,7 @@ const GIT_MAX_BUFFER = 32 << 20;
  *  `stdout` is kept too: a call that fails part-way (a `diff` in a tree with no HEAD)
  *  can still have printed, and a caller that salvages the partial output must not lose
  *  it to the wrap. */
-class GitError extends Error {
+export class GitError extends Error {
   constructor(args, cause) {
     const stderr = String(cause?.stderr ?? '').trim();
     super(`git ${args.join(' ')} failed${stderr ? `: ${stderr}` : ''}`);
@@ -81,4 +82,43 @@ export async function gitPaths(root, args, options = {}) {
   const stdout = await git(root, [...args.slice(0, end), '-z', ...args.slice(end)], options);
   if (stdout === null) return null;
   return stdout.split('\0').filter(Boolean);
+}
+
+/**
+ * Whether `root` is inside a git work tree, and when git cannot say, why.
+ *
+ * A caller that treats every git failure as "no repository" reports a green result for a
+ * tree it never read, so the three answers are kept apart: `repository`, `absent` (git ran
+ * and said there is no work tree here, the only answer a caller may treat as a fact about
+ * the directory) and `unreadable` (git could not be asked). `LC_ALL=C` makes git's refusal
+ * the English sentence the pattern below matches, whatever locale the reader runs in.
+ *
+ * ENOENT is ambiguous in Node: a missing executable and a missing working directory fail
+ * with the same `spawn git ENOENT`, so the directory is looked at before git is blamed.
+ *
+ * @param {string} root
+ * @returns {Promise<{state: 'repository'|'absent'}|{state: 'unreadable', kind: 'git-not-found'|'root-missing'|'failed', message: string}>}
+ */
+export async function probeRepository(root) {
+  try {
+    const stdout = await git(root, ['rev-parse', '--is-inside-work-tree'], {
+      env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' },
+    });
+    return { state: stdout.trim() === 'true' ? 'repository' : 'absent' };
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return existsSync(root)
+        ? { state: 'unreadable', kind: 'git-not-found', message: 'git is not installed or not on PATH' }
+        : { state: 'unreadable', kind: 'root-missing', message: `${root} does not exist` };
+    }
+    if (/not a git repository/iu.test(error.stderr ?? '')) return { state: 'absent' };
+    return { state: 'unreadable', kind: 'failed', message: gitErrorLine(error) };
+  }
+}
+
+/** The line of a failed call a reader acts on: git's last stderr line, without its `fatal:`. */
+export function gitErrorLine(error) {
+  const lines = String(error?.stderr ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const last = lines.at(-1) ?? error?.message ?? 'git failed';
+  return last.replace(/^(?:fatal|error):\s*/u, '');
 }

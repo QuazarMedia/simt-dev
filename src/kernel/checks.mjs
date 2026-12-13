@@ -14,7 +14,7 @@ import { relative, resolve, sep } from 'node:path';
 import { architectureProblem, graphLimitsProblem } from '../manifest/architecture.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { loadLiveGraph, readWorktreeState } from '../index/live.mjs';
-import { git, gitPaths } from '../sys/git.mjs';
+import { git, gitErrorLine, GitError, gitPaths, probeRepository } from '../sys/git.mjs';
 import { changedNeighborhood, readCheckSources } from './check-sources.mjs';
 
 export const CHECK_MARKER = 'simt-check';
@@ -104,9 +104,14 @@ export function foldChecks(body) {
 }
 
 /**
- * Run the checkers the selected rules declare. A directory that is not a git
- * repository has no tracked tree and no diff, so the checkers that need one
- * report nothing rather than failing a repository they cannot see.
+ * Run the checkers the selected rules declare.
+ *
+ * Three states of the tree are kept apart, because only one of them is an answer. A directory
+ * that is not a git repository has no tracked tree and no diff, so the checkers that need one
+ * are named as skipped (ADR-088 ruling 4: not a failure). A repository git cannot read, or a
+ * git that cannot run, is a failure: a checker that did not read the tree has not passed it
+ * (ADR-320). Graph and non-graph runs share this rule, because one of them used to throw out
+ * of `check` for the very index the other reported green.
  *
  * @param {string} root
  * @param {{id: string, source: string, body: string}[]} rules
@@ -139,38 +144,59 @@ export async function runDeclaredChecks(root, rules, manifest, { changed = false
       || graphLimits.maxFanIn !== undefined || graphLimits.maxFanOut !== undefined);
   const needsGraph = hasArchitecture || hasLimits || changed;
   const needsLines = declared.some(({ name }) => name === 'max-file-lines');
-  const gitState = needsGraph || needsLines ? await readWorktreeState(root).catch((error) => {
-    if (!needsGraph || /not a git repository/u.test(error.stderr ?? '')) return null;
-    throw error;
-  }) : null;
+  const gitBacked = [...new Set([
+    ...declared.map(({ name }) => name).filter((name) => name === 'max-file-lines' || DIFF_CHECKERS.has(name)),
+    ...(hasArchitecture ? ['import-direction'] : []),
+    ...(hasLimits ? ['limits.graph'] : []),
+  ])];
+  const reading = gitBacked.length > 0 ? await readTree(root, needsGraph || needsLines) : null;
+  if (reading?.absent) findings.push(checkSkipped(gitBacked));
+  if (reading?.failure) findings.push(gitUnreadable(reading.failure, gitBacked));
+  const gitState = reading?.gitState ?? null;
+  let readable = Boolean(reading && !reading.absent && !reading.failure);
+  const attempt = async (run) => {
+    if (!readable) return [];
+    try {
+      return await run();
+    } catch (error) {
+      if (!(error instanceof GitError)) throw error;
+      readable = false;
+      return [gitUnreadable({ kind: 'failed', message: gitErrorLine(error) }, gitBacked)];
+    }
+  };
   let scope;
   if (needsGraph && gitState) {
-    const live = await loadLiveGraph(root, {
-      binding: hasLimits && graphLimits.deadExports === true, gitState, checkScope: changed,
-    });
-    if (live.broken && (hasArchitecture || hasLimits)) {
-      findings.push({ file: 'simt.json', status: 'invalid', detail: 'cannot read the import graph',
-        remedy: 'run `simt index` to rebuild the local index' });
-    }
-    if (changed) scope = changedNeighborhood(gitState[1], live);
-    if (!live.broken && (hasArchitecture || hasLimits)) {
-      const files = new Map(live.files.map(({ path, lang }) => [path, lang]));
-      const allEdges = live.edges.filter(({ kind }) => kind === 'import');
-      const edges = allEdges.filter(({ dst }) => files.has(dst));
-      const graph = { ...live, root: await realpath(root), files, allEdges, edges, scope };
-      if (hasArchitecture) {
-        const { architectureFindings } = await import('./graph-checks.mjs');
-        findings.push(...await architectureFindings(graph, architecture));
+    findings.push(...await attempt(async () => {
+      const graphFindings = [];
+      const live = await loadLiveGraph(root, {
+        binding: hasLimits && graphLimits.deadExports === true, gitState, checkScope: changed,
+      });
+      if (live.broken && (hasArchitecture || hasLimits)) {
+        graphFindings.push({ file: 'simt.json', status: 'invalid', detail: 'cannot read the import graph',
+          remedy: 'run `simt index` to rebuild the local index' });
       }
-      if (hasLimits) {
-        const { graphInvariantFindings } = await import('./graph-invariants.mjs');
-        findings.push(...await graphInvariantFindings(graph, graphLimits));
+      if (changed) scope = changedNeighborhood(gitState[1], live);
+      if (!live.broken && (hasArchitecture || hasLimits)) {
+        const files = new Map(live.files.map(({ path, lang }) => [path, lang]));
+        const allEdges = live.edges.filter(({ kind }) => kind === 'import');
+        const edges = allEdges.filter(({ dst }) => files.has(dst));
+        const graph = { ...live, root: await realpath(root), files, allEdges, edges, scope };
+        if (hasArchitecture) {
+          const { architectureFindings } = await import('./graph-checks.mjs');
+          graphFindings.push(...await architectureFindings(graph, architecture));
+        }
+        if (hasLimits) {
+          const { graphInvariantFindings } = await import('./graph-invariants.mjs');
+          graphFindings.push(...await graphInvariantFindings(graph, graphLimits));
+        }
       }
-    }
+      return graphFindings;
+    }));
   }
   for (const check of declared) {
     if (check.name === 'max-file-lines') findings.push(...await fileLines(root, manifest, gitState, scope));
-    else if (check.name !== 'import-direction') findings.push(...await runOne(root, check));
+    else if (check.name === 'required-file') findings.push(...await requiredFile(root, check));
+    else if (check.name !== 'import-direction') findings.push(...await attempt(() => runOne(root, check)));
     else if (architecture === undefined) {
       findings.push({
         file: check.source,
@@ -183,10 +209,55 @@ export async function runDeclaredChecks(root, rules, manifest, { changed = false
   return findings;
 }
 
+const DIFF_CHECKERS = new Set(['forbid-regex', 'forbidden-path-edit']);
+
+/**
+ * The tracked tree and its uncommitted changes, or the reason there are none.
+ * `absent`: git ran and there is no work tree here. `failure`: git could not be asked, or
+ * answered with an error. Anything else is a tree the checkers may read.
+ */
+async function readTree(root, wantsState) {
+  const probe = await probeRepository(root);
+  if (probe.state === 'absent') return { absent: true };
+  if (probe.state === 'unreadable') return { failure: probe };
+  if (!wantsState) return {};
+  try {
+    return { gitState: await readWorktreeState(root) };
+  } catch (error) {
+    if (!(error instanceof GitError)) throw error;
+    return { failure: { kind: 'failed', message: gitErrorLine(error) } };
+  }
+}
+
+// Reported as `check-unbuilt`, the status `check` already reports without failing: the
+// marked line names a checker that has nothing to run against here. A status of its own
+// would fail every adopted directory that is not a repository until the sets in
+// `commands/sync.mjs` named it.
+function checkSkipped(names) {
+  return {
+    file: '.',
+    status: 'check-unbuilt',
+    detail: `not a git repository, so ${names.join(', ')} did not run`,
+    remedy: `run \`${CLI} check\` inside a git repository (\`git init\` makes this directory one): these checkers read the tracked files and the uncommitted diff`,
+  };
+}
+
+function gitUnreadable({ kind, message }, names) {
+  const remedies = {
+    'git-not-found': `install git and put it on PATH, then re-run \`${CLI} check\``,
+    'root-missing': `pass a root that exists: \`${CLI} check --root <repository>\``,
+    failed: `repair the repository, then re-run \`${CLI} check\`: \`git status\` shows the failure, and a corrupt index is rebuilt by deleting the file \`git rev-parse --git-path index\` names and running \`git reset\``,
+  };
+  return {
+    file: '.git',
+    status: 'git-unreadable',
+    detail: `${message}; ${names.join(', ')} did not run`,
+    remedy: remedies[kind],
+  };
+}
+
 async function runOne(root, check) {
-  if (check.name === 'required-file') return requiredFile(root, check);
   const diff = await workDiff(root);
-  if (diff === null) return [];
   if (check.name === 'forbid-regex') return forbidRegex(check, diff);
   return forbiddenPath(check, diff);
 }
@@ -374,21 +445,14 @@ function exempt(rel, prefixes) {
 }
 
 async function workDiff(root) {
-  let text = '';
-  try {
-    text = await git(root, ['diff', '--no-ext-diff', '--unified=0', 'HEAD'], { maxBuffer: 8 * 1024 * 1024 });
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    text = typeof error.stdout === 'string' ? error.stdout : '';
-  }
+  // A repository with no commits has no HEAD to diff against, so its tracked changes read
+  // as empty here and its untracked files below are the whole diff.
+  const hasHead = await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { allowFailure: true }) !== null;
+  const text = hasHead
+    ? await git(root, ['diff', '--no-ext-diff', '--unified=0', 'HEAD'], { maxBuffer: 8 * 1024 * 1024 })
+    : '';
   const files = parseDiff(text);
-  let untracked = [];
-  try {
-    untracked = await gitPaths(root, ['ls-files', '--others', '--exclude-standard']);
-  } catch {
-    return { files };
-  }
-  for (const path of untracked) {
+  for (const path of await gitPaths(root, ['ls-files', '--others', '--exclude-standard'])) {
     let raw;
     try {
       raw = await readFile(resolve(root, path));

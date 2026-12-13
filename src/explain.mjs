@@ -10,6 +10,8 @@
 // Keys are the canonical lowercase codes. `check` prints them uppercased; the
 // command folds case before lookup, so DRIFT and drift are the same question.
 
+import { CLI } from './name.mjs';
+
 /**
  * @typedef {{what: string, why: string, fix: string, example: string}} CodeRow
  * @type {Record<string, CodeRow>}
@@ -47,10 +49,10 @@ export const EXPLAIN_CODES = {
     example: 'A module still imports "./rates.mjs" after that file was renamed.',
   },
   'check-unbuilt': {
-    what: 'A selected import-direction marker has no architecture policy in simt.json.',
-    why: 'ADR-249 requires the receiving repository to declare the directions it wants to enforce.',
-    fix: 'Declare architecture.layers or architecture.forbid in simt.json to activate the check.',
-    example: 'A rule names import-direction in a repository that has yet to declare layers.',
+    what: 'A marked rule line names a checker that has nothing to run against here. Either an import-direction marker has no architecture policy in simt.json, or the directory is not a git repository, so the checkers that read the tracked files or the uncommitted diff did not run. The detail names which.',
+    why: 'ADR-249 requires the receiving repository to declare the directions it wants to enforce. ADR-088 ruling 4 and ADR-320: a directory with no git has no tracked tree to count and no diff to read, which is not a failure, but the projected rule says the checker is enforced, so a repository that is not enforcing it is told.',
+    fix: `For import-direction, declare architecture.layers or architecture.forbid in simt.json. For a directory that is not a repository, run \`${CLI} check\` inside a git repository (\`git init\` makes the directory one).`,
+    example: 'A rule names import-direction in a repository that has yet to declare layers, or a copy of a repository without its .git directory: CHECK-UNBUILT names max-file-lines and forbid-regex.',
   },
   current: {
     what: 'Not a defect: the file on disk is byte-for-byte what the tool would write. This is the gate\u2019s passing state for that file.',
@@ -111,6 +113,12 @@ export const EXPLAIN_CODES = {
     why: 'ADR-036: the region is generated text and the repository owns the prose around it. An edit inside the markers is an edit the next writer overwrites, which is why the hook refuses the write and names the source rather than letting the work disappear quietly.',
     fix: 'Edit the source the region comes from - the rule body, or this repository manifest - then run: simt sync --yes.',
     example: 'A hand edit inside the simt region of AGENTS.md: the write is refused with this code.',
+  },
+  'git-unreadable': {
+    what: 'git could not be run or could not read this repository, so the checkers that need the tracked files or the uncommitted diff did not run. The finding names git\u2019s own error and the checkers.',
+    why: 'ADR-320: a checker that did not read the tree has not passed it. Reporting such a repository as current was the defect, and it was a quiet one: a CI image with no git, or a corrupt index, turned every file-length, forbidden-path and forbidden-pattern finding into silence.',
+    fix: `Read the detail. If git is missing, install it and put it on PATH. If the repository is damaged, run \`git status\`; a corrupt index is rebuilt by deleting the file \`git rev-parse --git-path index\` names and running \`git reset\`. Then re-run \`${CLI} check\`.`,
+    example: 'git absent from PATH in a minimal CI image, or a .git/index overwritten by a crashed editor: GIT-UNREADABLE with the checkers that did not run.',
   },
   'graph-coverage-warn': {
     what: 'The dead-export review skipped a language or lacked a declared public entrypoint.',

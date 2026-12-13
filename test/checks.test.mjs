@@ -9,7 +9,7 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { git } from './fixture.mjs';
+import { cmd, git } from './fixture.mjs';
 import { checkDefect, foldChecks, runDeclaredChecks } from '../src/kernel/checks.mjs';
 import { desiredRegion, loadRules } from '../src/projection/rules.mjs';
 import { buildManifest } from '../src/projection/manifest.mjs';
@@ -217,4 +217,97 @@ test('check reports the ceiling', async () => {
   } finally {
     process.stdout.write = write;
   }
+});
+
+// Review 0007 CL01: a git failure is a finding, never an empty answer. A checker that
+// cannot read the tree has not passed it.
+const selectedRules = async (root) => (await loadRules(root))
+  .filter((r) => r.error === null && (r.id === 'core' || r.id === 'house-checks'));
+const lengthPolicy = { limits: { fileLines: { warn: 400, error: 1000 } } };
+
+async function withEnv(patch, run) {
+  const saved = Object.fromEntries(Object.keys(patch).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, patch);
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+test('git missing from PATH is a blocking finding, not a pass', async () => {
+  const root = await repo();
+  const rules = await selectedRules(root);
+  await mkdir(join(root, 'vendor'), { recursive: true });
+  await writeFile(join(root, 'vendor', 'lib.js'), 'x\n');
+  const baseline = await runDeclaredChecks(root, rules, lengthPolicy);
+  assert.ok(baseline.some((f) => f.status === 'forbidden-path'), 'with git the vendor edit is found');
+
+  const findings = await withEnv({ PATH: join(root, 'no-such-bin') }, () => runDeclaredChecks(root, rules, lengthPolicy));
+  const blocked = findings.filter((f) => f.status === 'git-unreadable');
+  assert.equal(blocked.length, 1, JSON.stringify(findings));
+  assert.match(blocked[0].detail, /git is not installed or not on PATH/);
+  assert.match(blocked[0].detail, /max-file-lines/);
+  assert.match(blocked[0].detail, /forbidden-path-edit/);
+  assert.match(blocked[0].remedy, cmd('install git'));
+  assert.match(blocked[0].remedy, cmd('{cli} check'));
+});
+
+test('a corrupt index is a blocking finding that names git’s error and the repair', async () => {
+  const root = await repo();
+  const rules = await selectedRules(root);
+  await writeFile(join(root, '.git', 'index'), Buffer.alloc(100, 0xe5));
+
+  const plain = await runDeclaredChecks(root, rules, lengthPolicy);
+  const blocked = plain.filter((f) => f.status === 'git-unreadable');
+  assert.equal(blocked.length, 1, JSON.stringify(plain));
+  assert.match(blocked[0].detail, /index file corrupt/);
+  assert.match(blocked[0].remedy, /git reset/);
+  assert.match(blocked[0].remedy, /git rev-parse --git-path index/);
+  assert.ok(!plain.some((f) => f.status === 'file-lines'), 'no checker answers from an unreadable tree');
+
+  // The graph path used to throw out of `check` for the same index; one rule serves both.
+  const graph = { limits: { ...lengthPolicy.limits, graph: { cycles: true } } };
+  const withGraph = await runDeclaredChecks(root, rules, graph);
+  const graphBlocked = withGraph.filter((f) => f.status === 'git-unreadable');
+  assert.equal(graphBlocked.length, 1, JSON.stringify(withGraph));
+  assert.match(graphBlocked[0].detail, /index file corrupt/);
+  assert.equal(graphBlocked[0].remedy, blocked[0].remedy);
+  assert.equal(graphBlocked[0].file, blocked[0].file);
+});
+
+test('outside a repository the git-backed checkers say they did not run', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-checks-nogit-'));
+  await writeFile(join(root, 'pyproject.toml'), '[project]\nname = "x"\n');
+  await mkdir(join(root, '.simt', 'profiles'), { recursive: true });
+  await writeFile(join(root, '.simt', 'profiles', 'house.md'), [
+    '---', 'simt-id: house-checks', 'simt-title: House checks', 'simt-applies: [python]', 'simt-priority: hard', '---', '',
+    '- Keep the licence. <!-- simt-check: required-file LICENSE -->',
+    '- No TODO left. <!-- simt-check: forbid-regex \\bTODO\\b -->', '',
+  ].join('\n'));
+  const rules = await selectedRules(root);
+  await withEnv({ GIT_CEILING_DIRECTORIES: tmpdir() }, async () => {
+    const findings = await runDeclaredChecks(root, rules, lengthPolicy);
+    const skipped = findings.filter((f) => f.status === 'check-unbuilt');
+    assert.equal(skipped.length, 1, JSON.stringify(findings));
+    assert.match(skipped[0].detail, /not a git repository/);
+    assert.match(skipped[0].detail, /max-file-lines, forbid-regex/);
+    assert.doesNotMatch(skipped[0].detail, /required-file/, 'a checker that needs no git did run');
+    assert.match(skipped[0].remedy, cmd('{cli} check'));
+    assert.ok(!findings.some((f) => f.status === 'git-unreadable'));
+    assert.ok(findings.some((f) => f.status === 'required-file'), 'the checkers that need no tree still ran');
+  });
+});
+
+test('a repository with no commits still counts its staged files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-checks-nocommit-'));
+  await git(['init', '-q', root]);
+  await writeFile(join(root, 'long.js'), 'x\n'.repeat(1001));
+  await git(['-C', root, 'add', 'long.js']);
+  const findings = await runDeclaredChecks(root, [{ id: 'length', source: 'house.md', body: '- File length. <!-- simt-check: max-file-lines -->' }], lengthPolicy);
+  assert.ok(findings.some((f) => f.status === 'file-lines' && f.file === 'long.js'));
+  assert.ok(!findings.some((f) => f.status === 'git-unreadable' || f.status === 'check-unbuilt'));
 });

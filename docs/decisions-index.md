@@ -234,3 +234,5 @@ in [architecture/history.md](architecture/history.md).
 | [323](decisions/ADR-323-graph-lint-says-what-it-measured-and-verified-means-every-declared-source.md) | `graph lint` says what it measured, and `verified` means every declared source | accepted · 2026-12-13 |
 | [324](decisions/ADR-324-a-pre-commit-skip-for-a-working-tree-gate-needs-a-pass-from-that-working-tree.md) | A pre-commit skip for a working-tree gate needs a pass from that working tree | accepted · 2026-12-13 |
 | [325](decisions/ADR-325-a-lock-that-cannot-be-used-is-a-finding-of-every-check.md) | A lock that cannot be used is a finding of every check | accepted · 2026-12-13 |
+| [328](decisions/ADR-328-the-lints-share-one-report-one-exit-table-and-rules-as-rows.md) | The lints share one report, one exit table, and rules as rows | accepted · 2026-12-13 |
+| [329](decisions/ADR-329-one-verifier-measures-every-pin-against-the-disk-and-one-context-answers-where.md) | One verifier measures every pin against the disk, and one context answers where | accepted · 2026-12-13 |

@@ -12,8 +12,8 @@
 import { ecosystemFindings } from '../ecosystem/records.mjs';
 import { readCapability } from '../hooks/capability.mjs';
 import { resolveGateCwd } from '../hooks/cwd.mjs';
-import { slotOf } from './finding-rows.mjs';
-import { CLI, MANIFEST_FILE } from '../name.mjs';
+import { remedyFor, slotOf } from './finding-rows.mjs';
+import { MANIFEST_FILE } from '../name.mjs';
 import { assertVersionPin } from '../package-version.mjs';
 import { resolvePacks } from '../packs.mjs';
 import { gateList, manifestDrift, unrunnableGates } from '../projection/manifest.mjs';
@@ -69,7 +69,7 @@ export async function installationFindings(root, { manifest, ctx }) {
   const findings = [];
   const mismatch = assertVersionPin(manifest);
   if (mismatch) {
-    findings.push({ file: MANIFEST_FILE, status: 'version-mismatch', detail: mismatch, remedy: `run: ${CLI} upgrade --yes` });
+    findings.push({ file: MANIFEST_FILE, status: 'version-mismatch', detail: mismatch, remedy: remedyFor('version-mismatch') });
   }
   // A declared gate this repo cannot run fails closed on every commit once hooks are
   // installed. Reported here rather than left to `hooks status`, so the repo is red

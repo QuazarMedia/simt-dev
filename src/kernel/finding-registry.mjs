@@ -12,9 +12,9 @@
 // to ignore, and an exit code that guessed the other way would pass a gate it never judged.
 
 import { checkStatuses } from './checks.mjs';
-import { explainEntries, findingRow, FINDING_ROWS, remedyFor, slotOf } from './finding-rows.mjs';
+import { findingRow, FINDING_ROWS, remedyFor, slotOf } from './finding-rows.mjs';
 
-export { explainEntries, findingRow, FINDING_ROWS, remedyFor, slotOf };
+export { findingRow, FINDING_ROWS, remedyFor, slotOf };
 
 /** Where a decision finding that does not block is reported. One status, so a gate lists one kind of warning. */
 export const DECISION_ADVISORY = 'decision-authority-warning';
@@ -45,6 +45,7 @@ function analyse(rows, owned) {
     if (row.weight !== undefined && !WEIGHTS.has(row.weight)) problems.push(`${status}: weight "${row.weight}" is not blocking, advisory or pass`);
     if (row.severity !== undefined && !SEVERITIES.has(row.severity)) problems.push(`${status}: severity "${row.severity}" is not error or warning`);
     if (row.slot !== undefined && !SLOTS.has(row.slot)) problems.push(`${status}: slot "${row.slot}" is not rules or gates`);
+    if (typeof row.explain?.fix === 'function' && typeof row.remedy !== 'function') problems.push(`${status}: the explanation restates a remedy the row does not declare`);
     for (const field of ['what', 'why', 'fix', 'example']) {
       const text = row.explain?.[field];
       if (typeof text !== 'string' && !(field === 'fix' && typeof text === 'function')) problems.push(`${status}: the explanation has no ${field}`);

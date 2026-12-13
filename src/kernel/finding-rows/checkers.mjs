@@ -33,18 +33,20 @@ export const CHECKER_ROWS = {
     },
   },
   'diff-overflow': {
+    remedy: () => `commit this file's change on its own: \`${CLI} check\` reads only uncommitted changes, so a committed file leaves the diff`,
     explain: {
       what: 'A file adds more text than check reads for one file, so a forbid-regex marker could not be checked against it.',
       why: 'ADR-320: a change that cannot be read in full has not passed the pattern it was meant to be checked against. An empty answer for it was the defect: a large append to one file removed the findings for every other file with it.',
-      fix: `Commit this file's change on its own: \`${CLI} check\` reads only uncommitted changes, so a committed file leaves the diff. Then re-run \`${CLI} check\`.`,
+      fix: (remedy, sentence) => `${sentence(remedy())}. Then re-run \`${CLI} check\`.`,
       example: 'A generated 10 MB data file appended to in the working tree: DIFF-OVERFLOW names the file, and the other files are still checked.',
     },
   },
   'file-lines': {
+    remedy: () => 'split the file, or name it in limits.fileLines.exclude',
     explain: {
       what: 'A file is longer than the hard ceiling, limits.fileLines.error: it fails the gate.',
       why: 'ADR-300 and ADR-319: the rule has two tiers, a review trigger and a hard ceiling, and excluded files are exempt. The tool ships defaults for both; a repository sets its own in simt.json, and the ceiling is never a number an agent negotiates at write time.',
-      fix: 'Split the file, or name it in limits.fileLines.exclude — not by editing the generated line.',
+      fix: (remedy, sentence) => `${sentence(remedy())} — not by editing the generated line.`,
       example: 'A module longer than limits.fileLines.error with no exemption: FILE-LINES names the file, its line count and the ceiling.',
     },
   },

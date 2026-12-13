@@ -12,7 +12,8 @@
 //   remedy    (params) => the command or edit a producer prints with the finding. Only a
 //             status more than one producer reports, or one `explain` restates, has one.
 //   explain   what, why, fix and example for `simt explain <code>`. `fix` is a string, or a
-//             function of the row's remedy when the explanation restates it.
+//             function of the row's remedy when the explanation restates it, so the sentence a
+//             producer prints and the one `explain` prints are one string.
 //
 // This module is data and lookups with no dependency on the checker table, so a producer
 // deep inside the checker closure and the explain command can both import it without
@@ -68,10 +69,15 @@ export function remedyFor(status, params = {}) {
   return row.remedy(params);
 }
 
-/** `{what, why, fix, example}` for a row, with a `fix` that restates the remedy resolved. */
+const sentence = (text) => text[0].toUpperCase() + text.slice(1);
+
+/**
+ * `{what, why, fix, example}` for a row. A `fix` that restates the remedy is a function of it
+ * and of a sentence-case helper, so the explanation and the finding cannot say two things.
+ */
 function explained(row) {
   const { what, why, fix, example } = row.explain;
-  return { what, why, fix: typeof fix === 'function' ? fix(row.remedy) : fix, example };
+  return { what, why, fix: typeof fix === 'function' ? fix(row.remedy, sentence) : fix, example };
 }
 
 /** The explain entry of every status in the table, keyed by code. */

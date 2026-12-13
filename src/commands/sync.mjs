@@ -32,7 +32,7 @@ import { applyPlan, change } from '../write/plan.mjs';
 import { hooksSummary, invalidateCheckCache, isPlainRun, keepsState, recordCheck } from '../status.mjs';
 import { computeLock, readLock } from '../projection/lock.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
-import { DECISION_ADVISORY, decisionStatus, isAdvisory, isBlocking } from '../kernel/finding-registry.mjs';
+import { DECISION_ADVISORY, decisionStatus, isAdvisory, isBlocking, remedyFor } from '../kernel/finding-registry.mjs';
 import { runDeclaredChecks } from '../kernel/checks.mjs';
 import { installationFindings } from '../kernel/installation-findings.mjs';
 import { lintDecisionCorpus } from '../memory/decide.mjs';
@@ -518,7 +518,7 @@ export async function checkRepo(root, opts = {}) {
       file: MANIFEST_FILE,
       status: 'manifest-unknown-key',
       detail: `unknown key \`${key}\` is not read by this version`,
-      remedy: `rename it to \`x-${key}\` to keep it as an extension key, or remove it`,
+      remedy: remedyFor('manifest-unknown-key', { key }),
     });
   }
   // The gates slot, counted — not just reported — so the line can print run/total.
@@ -564,7 +564,7 @@ export async function checkRepo(root, opts = {}) {
       file: indexState.relPath,
       status: DECISION_ADVISORY,
       detail: `generated repository decision index is stale: ${indexState.relPath}`,
-      remedy: `run: ${CLI} rules decisions --yes`,
+      remedy: remedyFor('decision-index-stale'),
     });
   }
 
@@ -583,7 +583,7 @@ export async function checkRepo(root, opts = {}) {
       file: MANIFEST_FILE,
       status: 'plan-config-invalid',
       detail: planFormat.error,
-      remedy: planFormat.remedy ?? `fix \`plans\` in ${MANIFEST_FILE} by hand`,
+      remedy: planFormat.remedy ?? remedyFor('plan-config-invalid'),
     });
   } else {
     const lint = await planLint(root);
@@ -684,7 +684,7 @@ async function frozenFindings(root, flags, read = null) {
       file: LOCK_FILE,
       status: 'lock-absent',
       detail: 'no lock is recorded',
-      remedy: `run: ${CLI} sync --yes`,
+      remedy: remedyFor('lock-absent'),
     }];
   }
   const next = await computeLock(root, flags);
@@ -693,7 +693,7 @@ async function frozenFindings(root, flags, read = null) {
       file: LOCK_FILE,
       status: 'lock-stale',
       detail: 'the inputs changed and the lock was not rewritten',
-      remedy: `run: ${CLI} sync --yes`,
+      remedy: remedyFor('lock-stale'),
     }];
   }
   if (next.outputs !== lock.outputs) {
@@ -701,7 +701,7 @@ async function frozenFindings(root, flags, read = null) {
       file: LOCK_FILE,
       status: 'lock-unexplained',
       detail: 'the projection changed and the inputs did not',
-      remedy: `run: ${CLI} sync --yes`,
+      remedy: remedyFor('lock-unexplained'),
     }];
   }
   return [];

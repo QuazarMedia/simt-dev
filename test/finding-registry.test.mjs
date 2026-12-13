@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { checkStatuses } from '../src/kernel/checks.mjs';
 import {
   advisoryStatuses, blockingStatuses, decisionBlocks, decisionSeverity, decisionStatus, DECISION_ADVISORY,
-  FINDING_ROWS, findingRow, isAdvisory, isBlocking, registryProblems, severityOf, slotOf, statusesInSlot, weightOf,
+  FINDING_ROWS, findingRow, isAdvisory, isBlocking, registryProblems, remedyFor, severityOf, slotOf, statusesInSlot, weightOf,
 } from '../src/kernel/finding-registry.mjs';
 import { EXPLAIN_CODES } from '../src/explain.mjs';
 import {
@@ -186,5 +186,53 @@ test('every site that reports an advisory decision code says it does not block',
   for (const [code, calls] of sites) {
     assert.ok(calls.length > 0, `no report site found for ${code}`);
     for (const call of calls) assert.match(call, /blocking: false|advisory: true/u, `${code} is reported without saying it does not block:\n${call}`);
+  }
+});
+
+// What each producer printed before its remedy moved into the row, written out so a reworded
+// remedy is a failure here and not a quiet change to the output of `check` and `doctor`.
+const ROOT_DIR = '/repo';
+const OLD_REMEDIES = [
+  ['lock-absent', {}, 'run: simt sync --yes'],
+  ['lock-stale', {}, 'run: simt sync --yes'],
+  ['lock-unexplained', {}, 'run: simt sync --yes'],
+  ['stale-generated-field', {}, 'run: simt sync --yes'],
+  ['version-mismatch', {}, 'run: simt upgrade --yes'],
+  ['manifest-unknown-key', { key: 'k' }, 'rename it to `x-k` to keep it as an extension key, or remove it'],
+  ['plan-config-invalid', {}, 'fix `plans` in simt.json by hand'],
+  ['pack-declared-twice', {}, 'remove the duplicate entry, then: simt sync --yes'],
+  ['pack-name-invalid', {}, 'correct or remove the entry, then: simt sync --yes'],
+  ['reformatted', {}, 'add simt.json to .prettierignore (a generated file is not prose), then: simt sync --yes'],
+  ['manifest-unreadable', {}, 'fix simt.json by hand, or restore it from version control'],
+  ['manifest-absent', { root: ROOT_DIR }, `run: simt init --root ${ROOT_DIR} --yes`],
+  ['manifest-stale', { root: ROOT_DIR }, `run: simt sync --root ${ROOT_DIR} --yes`],
+  ['hooks-incomplete', { root: ROOT_DIR }, `run: simt hooks install --root ${ROOT_DIR} --yes`],
+  ['hooks-takeover', { root: ROOT_DIR }, `inspect the existing hooks, then run: simt hooks install --root ${ROOT_DIR} --yes`],
+  ['shared-copy', {}, 'run: simt shared install --yes'],
+  ['workspace-config', {}, 'fix the JSON, or remove the file'],
+  ['slice-orphaned-worktree', { clean: true, path: 'wt/a' }, 'run: simt slice gc --yes (or simt doctor --fix --yes)'],
+  ['slice-orphaned-worktree', { clean: false, path: 'wt/a' }, 'inspect wt/a and commit, finish, or remove it manually'],
+  ['slice-lease-expired', {}, 'run: simt slice gc --yes (or simt doctor --fix --yes)'],
+  ['slice-status-unreadable', {}, 'run: simt slice status'],
+  ['decision-index-stale', {}, 'run: simt rules decisions --yes'],
+  ['decision-authority-package-over-repository', {}, 'Withdraw the edge; only a repository decision may supersede a package decision, never the reverse.'],
+  ['file-lines', {}, 'split the file, or name it in limits.fileLines.exclude'],
+  ['diff-overflow', {}, 'commit this file\'s change on its own: `simt check` reads only uncommitted changes, so a committed file leaves the diff'],
+];
+
+test('a row remedy says what its producer always said', () => {
+  for (const [status, params, printed] of OLD_REMEDIES) assert.equal(remedyFor(status, params), printed, status);
+});
+
+test('a producer cannot ask for a remedy the table does not hold', () => {
+  assert.throws(() => remedyFor('current'), /declares no remedy/u);
+  assert.throws(() => remedyFor('a-status-no-row-holds'), /declares no remedy/u);
+});
+
+test('an explanation that restates a remedy contains it', () => {
+  const restating = [...FINDING_ROWS].filter(([, row]) => typeof row.explain.fix === 'function');
+  assert.ok(restating.length >= 20, `only ${restating.length} explanations derive from a remedy`);
+  for (const [status, row] of restating) {
+    assert.ok(EXPLAIN_CODES[status].fix.toLowerCase().includes(row.remedy().toLowerCase()), `${status}: ${EXPLAIN_CODES[status].fix}`);
   }
 });

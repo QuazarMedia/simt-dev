@@ -24,6 +24,7 @@ import { FILE_LINES_DEFAULTS } from '../limits/file-lines.mjs';
 // and the manifest name is used a dozen times below in remedy strings that name this
 // file by name.
 import { MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
+import { remedyFor } from '../kernel/finding-rows.mjs';
 import { GENERATED_KEYS_OF, loadManifest, manifestPath } from '../manifest/schema.mjs';
 // The manifest's validity vocabulary is owned by the schema; re-exported here because this
 // module is where every reader of the manifest already imports from.
@@ -455,7 +456,7 @@ export async function manifestDrift(root, stack, sha) {
       // No trailing parenthetical, because `compare` prints this string verbatim as
       // the remedy on its own row. A remedy that reads well in one command's output
       // and badly in another's is two answers wearing one string.
-      remedy: `run: ${CLI} sync --yes`,
+      remedy: remedyFor('stale-generated-field'),
     };
   }
 
@@ -471,7 +472,7 @@ export async function manifestDrift(root, stack, sha) {
     file: MANIFEST,
     status: 'reformatted',
     detail: 'content is what simt-dev would write, but the bytes differ - another formatter owns this file',
-    remedy: `add ${MANIFEST_FILE} to .prettierignore (a generated file is not prose), then: ${CLI} sync --yes`,
+    remedy: remedyFor('reformatted'),
   };
 }
 

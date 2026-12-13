@@ -7,6 +7,7 @@ import {
   sameOriginAuthorityConflicts,
   stronglyConnectedComponents,
 } from './authority-graph.mjs';
+import { remedyFor } from '../kernel/finding-rows.mjs';
 import { decisionKey, parseDecisionKey, proseSupersessionClaims } from './index.mjs';
 
 const EDGE_KINDS = new Set(['superseded', 'narrowed', 'withdrawn']);
@@ -566,7 +567,7 @@ export function resolveDecisionAuthority(catalog) {
         {
           source: from.source,
           path: from.path,
-          remedy: 'Withdraw the edge; only a repository decision may supersede a package decision, never the reverse.',
+          remedy: remedyFor('decision-authority-package-over-repository'),
           invalidateOrigin: edge.from,
         },
       );

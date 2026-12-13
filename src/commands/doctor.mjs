@@ -39,7 +39,7 @@ import { applyHooksInstall, plannedDiffs, planHooksInstall } from './hooks.mjs';
 import { fileFor } from '../hooks/shim.mjs';
 import { commitJournal, ignoreJournal, journalHygiene, journalIgnoreNext } from '../journal.mjs';
 import { withFindingCauses } from '../kernel/finding-causes.mjs';
-import { severityOf } from '../kernel/finding-registry.mjs';
+import { remedyFor, severityOf } from '../kernel/finding-registry.mjs';
 import { installationFindings } from '../kernel/installation-findings.mjs';
 import { knowledgeInputFindings } from '../knowledge/inputs.mjs';
 import { commandRoot } from '../repo-root.mjs';
@@ -126,7 +126,7 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     findings.push({
       id: 'manifest-unreadable',
       detail: `${MANIFEST_FILE}: ${manifestError}`,
-      remedy: `fix ${MANIFEST_FILE} by hand, or restore it from version control`,
+      remedy: remedyFor('manifest-unreadable'),
       why: 'only a human knows which bytes were intended',
       safe: false,
     });
@@ -136,7 +136,7 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     findings.push({
       id: 'manifest-absent',
       detail: `no ${MANIFEST_FILE}; this repository was never adopted`,
-      remedy: `run: ${CLI} init --root ${root} --yes`,
+      remedy: remedyFor('manifest-absent', { root }),
       why: 'adoption chooses the rules; a fix only restores them',
       safe: false,
     });
@@ -158,7 +158,7 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
       findings.push({
         id: 'manifest-unknown-key',
         detail: `${MANIFEST_FILE}: unknown key \`${key}\` is not read by this version`,
-        remedy: `rename it to \`x-${key}\` to keep it as an extension key, or remove it`,
+        remedy: remedyFor('manifest-unknown-key', { key }),
         why: null,
         safe: false,
       });
@@ -174,7 +174,7 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
       findings.push({
         id: 'manifest-stale',
         detail: `generated field(s) ${repair.stale.join(', ')} do not match what this tool writes`,
-        remedy: `run: ${CLI} sync --root ${root} --yes`,
+        remedy: remedyFor('manifest-stale', { root }),
         why: null,
         safe: true,
         diffs: withDiffs ? [{ path: MANIFEST_FILE, before: staleBefore, after: repair.text }] : [],
@@ -196,7 +196,7 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
           foreign !== ''
             ? `git runs hooks this tool did not write: ${foreign}`
             : `git routes hooks at ${planned.current}, not at the hooks directory`,
-        remedy: `inspect the existing hooks, then run: ${CLI} hooks install --root ${root} --yes`,
+        remedy: remedyFor('hooks-takeover', { root }),
         why: 'replacing live hooks needs a human who read them first',
         safe: false,
       });
@@ -213,7 +213,7 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
         findings.push({
           id: 'hooks-incomplete',
           detail: bits.join('; '),
-          remedy: `run: ${CLI} hooks install --root ${root} --yes`,
+          remedy: remedyFor('hooks-incomplete', { root }),
           why: null,
           safe: true,
           diffs: hooksPairs,
@@ -254,7 +254,7 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     findings.push({
       id: 'shared-copy',
       detail: shared.detail,
-      remedy: shared.state === 'absent' || shared.state === 'stale' ? `run: ${CLI} shared install --yes` : null,
+      remedy: shared.state === 'absent' || shared.state === 'stale' ? remedyFor('shared-copy') : null,
       why: 'the copy lives outside this repository, past what undo can restore',
       safe: false,
     });
@@ -264,7 +264,7 @@ async function collectFindings(root, { result, ws, shared, withDiffs = false, ct
     findings.push({
       id: 'workspace-config',
       detail: `workspace config ${ws.detail}: ${ws.error}`,
-      remedy: 'fix the JSON, or remove the file',
+      remedy: remedyFor('workspace-config'),
       why: 'only a human knows which workspace was intended',
       safe: false,
     });
@@ -287,7 +287,7 @@ async function sliceDiagnosis(root, checkPlanConfig) {
       findings.push({
         id: 'plan-config-invalid',
         detail: planFormat.error,
-        remedy: planFormat.remedy ?? `fix \`plans\` in ${MANIFEST_FILE} by hand`,
+        remedy: planFormat.remedy ?? remedyFor('plan-config-invalid'),
         why: 'only a human knows the intended tracker template or directory layout',
         safe: false,
       });
@@ -306,7 +306,7 @@ async function sliceDiagnosis(root, checkPlanConfig) {
     findings.push({
       id: 'slice-status-unreadable',
       detail: `the slice status could not be collected: ${sliceStatus.error}`,
-      remedy: `run: ${CLI} slice status`,
+      remedy: remedyFor('slice-status-unreadable'),
       why: 'no slice, worktree or lease anomaly can be reported until the status reads; the command prints the failure itself',
       safe: false,
     });
@@ -333,9 +333,7 @@ async function sliceDiagnosis(root, checkPlanConfig) {
         findings.push({
           id: 'slice-orphaned-worktree',
           detail: `${wt.path} is orphaned (${wt.ahead} unmerged, ${wt.dirtyCount} dirty, ${wt.untrackedCount} untracked)`,
-          remedy: clean
-            ? `run: ${CLI} slice gc --yes (or ${CLI} doctor --fix --yes)`
-            : `inspect ${wt.path} and commit, finish, or remove it manually`,
+          remedy: remedyFor('slice-orphaned-worktree', { clean, path: wt.path }),
           why: clean ? null : 'worktree has uncommitted, untracked, or unmerged work that must be inspected before removal',
           safe: clean,
           ...(clean
@@ -368,7 +366,7 @@ async function sliceDiagnosis(root, checkPlanConfig) {
     findings.push({
       id: 'slice-lease-expired',
       detail: `${expiredLeases} expired slice lease(s) remain in leases.json`,
-      remedy: `run: ${CLI} slice gc --yes (or ${CLI} doctor --fix --yes)`,
+      remedy: remedyFor('slice-lease-expired'),
       why: null,
       safe: true,
       apply: async (rt) => {
@@ -451,7 +449,7 @@ export async function diagnose(root, args = {}) {
     : ws.error
       ? {
           error: `workspace config ${ws.detail}: ${ws.error}`,
-          remedy: 'fix the JSON, or remove the file',
+          remedy: remedyFor('workspace-config'),
         }
       : null;
   return { result, ws, shared, decisions, findings: withFindingCauses(findings), failure, code: exitCode(findings, failure) };
@@ -564,7 +562,7 @@ export async function runDoctor(positional, flags) {
   // because naming the file without saying what is wrong with it sends the reader
   // to the file and gives them nothing to look for.
   if (ws.error) {
-    return fail(`workspace config ${ws.detail}: ${ws.error}`, EXIT.CONFIG, 'fix the JSON, or remove the file');
+    return fail(`workspace config ${ws.detail}: ${ws.error}`, EXIT.CONFIG, remedyFor('workspace-config'));
   }
   // Both diagnostics above return their own failure; every other error finding has no
   // separate stream, so its code is the one the report earned.

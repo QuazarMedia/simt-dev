@@ -22,6 +22,7 @@ import { fenceStates, opensFence } from '../text/fences.mjs';
 import { isUnder, normalisePath } from '../text/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import { ADDED_TEXT_BOUND, readChangeSet } from './change-set.mjs';
+import { remedyFor } from './finding-rows.mjs';
 import { changedNeighborhood, readCheckSources, trackedFiles } from './check-sources.mjs';
 import {
   enabledGraphPolicies, graphEdgeKinds, graphInvariantFindings, graphLimitsProblem, graphOfKinds, graphStatuses,
@@ -427,7 +428,7 @@ async function fileLines(root, manifest, gitState, scope) {
         file: rel,
         status: 'file-lines',
         detail: `${lines} lines, over the ceiling of ${policy.error}`,
-        remedy: 'split the file, or name it in limits.fileLines.exclude',
+        remedy: remedyFor('file-lines'),
       });
     } else if (verdict === 'warn') {
       findings.push({
@@ -492,7 +493,7 @@ async function forbidRegex(check, { data: { files }, seen }) {
         file: file.path,
         status: 'diff-overflow',
         detail: `the change adds more than ${ADDED_TEXT_BOUND} bytes of text, over the bound \`${CLI} check\` reads, so forbid-regex did not read this file`,
-        remedy: `commit this file's change on its own: \`${CLI} check\` reads only uncommitted changes, so a committed file leaves the diff`,
+        remedy: remedyFor('diff-overflow'),
       });
     } else if (lines.some((line) => pattern.test(line))) {
       findings.push({

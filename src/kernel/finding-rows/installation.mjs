@@ -2,15 +2,18 @@
 // packs and its plan tracker. The three gate statuses are what the `gates` slot of the
 // `status --line` record counts.
 
-import { CLI } from '../../name.mjs';
+import { CLI, MANIFEST_FILE } from '../../name.mjs';
+
+const SYNC = `run: ${CLI} sync --yes`;
 
 export const INSTALLATION_ROWS = {
   'version-mismatch': {
     weight: 'blocking',
+    remedy: () => `run: ${CLI} upgrade --yes`,
     explain: {
       what: 'The binary running the gate is not the version the manifest pins: the gate that runs is not the gate CI runs. A repository that declared `projection.follows: "source"` has no release pin, so this finding never applies to it.',
       why: 'ADR-059: the version a repository runs is the one it pinned, and a stale binary would run a different gate than the one the pin promises. The mismatch fails the gate rather than warning, because a warning is a gate that passes while disagreeing with CI. ADR-200: a repository that runs from a source checkout declares `projection.follows: "source"` and pins no release, so there is no version to mismatch.',
-      fix: `Run: ${CLI} upgrade --yes to move the pin (and the binary) forward.`,
+      fix: (remedy, sentence) => `${sentence(remedy())} to move the pin (and the binary) forward.`,
       example: 'Pin simt-dev 0.5.0 with 0.6.2 installed: VERSION-MISMATCH names both.',
     },
   },
@@ -64,10 +67,11 @@ export const INSTALLATION_ROWS = {
   },
   'pack-declared-twice': {
     weight: 'blocking',
+    remedy: () => `remove the duplicate entry, then: ${CLI} sync --yes`,
     explain: {
       what: 'The manifest declares the same pack twice: the second declaration is read as the first, so one of them is dead text.',
       why: 'ADR-065: a pack declaration is a pin, and two pins for one name cannot both be true. The resolver reads the first and reports the second rather than merging them and guessing.',
-      fix: `Remove the duplicate entry, then: ${CLI} sync --yes.`,
+      fix: (remedy, sentence) => `${sentence(remedy())}.`,
       example: 'Two { name: "house" } entries after a bad merge of simt.json.',
     },
   },
@@ -91,10 +95,11 @@ export const INSTALLATION_ROWS = {
   },
   'pack-name-invalid': {
     weight: 'blocking',
+    remedy: () => `correct or remove the entry, then: ${CLI} sync --yes`,
     explain: {
       what: 'The manifest names a pack that cannot be a directory name: it escapes the pack directory or uses characters a path cannot hold.',
       why: 'ADR-065: a pack name is built into a path the renderer reads, so a hand-edited manifest pointing outside the repository would make the region depend on bytes the reader does not have — the one failure this tool exists to prevent.',
-      fix: `Correct or remove the entry, then: ${CLI} sync --yes.`,
+      fix: (remedy, sentence) => `${sentence(remedy())}.`,
       example: '{ name: "../escape" }: PACK-NAME-INVALID, and the entry is not resolved as a pack.',
     },
   },
@@ -113,46 +118,51 @@ export const INSTALLATION_ROWS = {
   },
   reformatted: {
     weight: 'blocking',
+    remedy: () => `add ${MANIFEST_FILE} to .prettierignore (a generated file is not prose), then: ${CLI} sync --yes`,
     explain: {
       what: 'The manifest\u2019s content is what simt-dev would write, but the bytes differ: another formatter owns this file\u2019s shape.',
       why: 'ADR-050: a formatter that rewrites the file on every run and a tool that rewrites it back would fight forever, with init as the only repair — which re-runs adoption to change one file\u2019s formatting. Comparing content-to-content isolates the real question: does another tool own this file.',
-      fix: `Add simt.json to .prettierignore (a generated file is not prose), then: ${CLI} sync --yes.`,
+      fix: (remedy, sentence) => `${sentence(remedy())}.`,
       example: 'Prettier collapsing the manifest to one line: REFORMATTED, content identical.',
     },
   },
   'stale-generated-field': {
     weight: 'blocking',
+    remedy: () => SYNC,
     explain: {
       what: 'Generated manifest fields do not match what simt-dev writes: the projection SHA, the stack, or the version pin drifted without a re-run. A repository that declared `projection.follows: "source"` carries no pin, so only a leftover pin can be stale there.',
       why: 'ADR-050: sync repairs exactly this field set and nothing else, so init\u2019s re-adoption is never the repair for a stale field. check names the fields; sync rewrites them. ADR-200: a follows-source repository writes the declaration in place of the pin pair, and a pin left beside it is exactly the stale field this names.',
-      fix: `Run: ${CLI} sync --yes.`,
+      fix: (remedy, sentence) => `${sentence(remedy())}.`,
       example: 'A hand-bumped version pin with the old projection SHA still recorded.',
     },
   },
   'lock-absent': {
     weight: 'blocking',
+    remedy: () => SYNC,
     explain: {
       what: 'No lock is recorded: the projection was never locked, so there is nothing `--frozen` can compare against.',
       why: 'ADR-086: the lock is the byte-identical contract across machines, and `--frozen` without one would compare the projection against nothing and call it current. Reported only under --frozen, because a repository that never locked is not drift.',
-      fix: `Run: ${CLI} sync --yes to write the lock.`,
+      fix: (remedy, sentence) => `${sentence(remedy())} to write the lock.`,
       example: `\`${CLI} check --frozen\` on a repo adopted before the lock existed.`,
     },
   },
   'lock-stale': {
     weight: 'blocking',
+    remedy: () => SYNC,
     explain: {
       what: 'The inputs changed and the lock was not rewritten: something the projection is computed from moved without re-locking.',
       why: 'ADR-086: a stale lock is a lock describing another tree. Failing here is what makes the lock a contract rather than a souvenir — the wording says which of the two failures it was.',
-      fix: `Run: ${CLI} sync --yes to rewrite the lock from the current inputs.`,
+      fix: (remedy, sentence) => `${sentence(remedy())} to rewrite the lock from the current inputs.`,
       example: 'A rule edited after the last sync, then `check --frozen`.',
     },
   },
   'lock-unexplained': {
     weight: 'blocking',
+    remedy: () => SYNC,
     explain: {
       what: 'The projection changed and the inputs did not: the outputs moved with no input change to explain them.',
       why: 'ADR-086: this is the failure the lock exists to catch — an output no input explains is either a tool bug or a hand edit inside the region, and both must be loud rather than absorbed.',
-      fix: `Run: ${CLI} sync --yes if the change is intended; if it recurs with no edits, file it as a tool defect with the lock diff.`,
+      fix: (remedy, sentence) => `${sentence(remedy())} if the change is intended; if it recurs with no edits, file it as a tool defect with the lock diff.`,
       example: 'Hand-edited generated text with untouched rules, then `check --frozen`.',
     },
   },
@@ -178,15 +188,17 @@ export const INSTALLATION_ROWS = {
   // the version, not a broken gate.
   'manifest-unknown-key': {
     weight: 'advisory',
+    remedy: ({ key = '<key>' } = {}) => `rename it to \`x-${key}\` to keep it as an extension key, or remove it`,
     explain: {
       what: 'The manifest carries a key this build does not read.',
       why: 'The manifest is the repository\u2019s file, so a key the tool does not know says the repository and the tool are at different versions — a fact to report, not a gate to fail. It is named with its remedy in both `check` and `sync`.',
-      fix: 'Rename it to `x-<key>` to keep it as an extension key, or remove it.',
+      fix: (remedy, sentence) => `${sentence(remedy())}.`,
       example: 'A key written by a newer release, read by an older one: MANIFEST-UNKNOWN-KEY names the key.',
     },
   },
   'plan-config-invalid': {
     weight: 'blocking',
+    remedy: () => `fix \`plans\` in ${MANIFEST_FILE} by hand`,
     explain: {
       what: 'The plans configuration or configured tracker template in simt.json is malformed or resolves outside the repository.',
       why: 'ADR-082 / ADR-205: plan configuration fails closed so tracker commands and gates never guess a layout or read outside the repo.',

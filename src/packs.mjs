@@ -20,6 +20,7 @@ import { join } from 'node:path';
 
 import { readManifest } from './projection/manifest.mjs';
 import { CLI, MANIFEST_FILE } from './name.mjs';
+import { remedyFor } from './kernel/finding-rows.mjs';
 
 /** Where a pack's files live, relative to a repository root. */
 export const PACK_DIR = '.simt/packs';
@@ -145,7 +146,7 @@ export async function resolvePacks(root) {
         file: MANIFEST_FILE,
         status: 'pack-name-invalid',
         detail: problem,
-        remedy: `correct or remove the entry, then: ${CLI} sync --yes`,
+        remedy: remedyFor('pack-name-invalid'),
       });
       continue;
     }
@@ -154,7 +155,7 @@ export async function resolvePacks(root) {
         file: MANIFEST_FILE,
         status: 'pack-declared-twice',
         detail: `pack \`${name}\` is declared twice; the second declaration is read as the first`,
-        remedy: `remove the duplicate entry, then: ${CLI} sync --yes`,
+        remedy: remedyFor('pack-declared-twice'),
       });
       continue;
     }

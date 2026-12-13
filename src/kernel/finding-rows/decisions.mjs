@@ -169,10 +169,11 @@ export const DECISION_ROWS = {
   },
   'decision-authority-package-over-repository': {
     weight: 'blocking',
+    remedy: () => 'Withdraw the edge; only a repository decision may supersede a package decision, never the reverse.',
     explain: {
       what: 'A package decision claims to supersede a repository decision, so the edge is invalid and the repository decision stands.',
       why: 'ADR-269 ruling 2: package authority is an immutable baseline that a repository decision may change and never the reverse, so an upgrade cannot silently reverse a ruling the repository made.',
-      fix: 'Withdraw the edge; only a repository decision may supersede a package decision, never the reverse.',
+      fix: (remedy) => remedy(),
       example: 'A package record whose `simt-supersedes` names a repository record with `source: repo`.',
     },
   },

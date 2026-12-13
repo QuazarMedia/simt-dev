@@ -1,7 +1,7 @@
 // The decision half of `doctor`: what the configured decision sources and their authority say
 // is wrong, as findings, and the one-line summary the report prints.
 
-import { decisionSeverity } from '../kernel/finding-registry.mjs';
+import { decisionSeverity, remedyFor } from '../kernel/finding-registry.mjs';
 import { CLI } from '../name.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { refreshRepositoryIndex, repositoryIndexState } from '../decisions/index-doc.mjs';
@@ -71,7 +71,7 @@ export async function decisionDiagnosis(root, withDiffs, manifestError = null, s
     findings.push({
       id: 'decision-index-stale',
       detail: `repository decision index is stale: ${indexState.relPath}`,
-      remedy: `run: ${CLI} rules decisions --yes`,
+      remedy: remedyFor('decision-index-stale'),
       why: null,
       safe: true,
       diffs: withDiffs ? [{ path: indexState.relPath, before, after: indexState.after }] : [],

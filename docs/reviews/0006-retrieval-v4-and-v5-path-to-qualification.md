@@ -1413,3 +1413,13 @@ So RV40's reading, that gains this small move panel tasks at random, is not born
 **Files.** `src/index/training.mjs`, `src/index/ranker.mjs`.
 
 **Verify.** `node --test test/index-ranker.test.mjs test/index-training.test.mjs test/index-training-parity.test.mjs test/retrieval-v4-determinism.test.mjs`, then a cold rebuild of the internal panel with `scripts/qualify-retrieval.mjs`.
+
+**Outcome.** dev:ADR-314 takes the slice's second option: in v4, a ranker is not served once calibration is adopted. `servedRankerAdoption` (`src/index/served-refit.mjs`) records the refusal in the stored adoption state.
+
+- **The refusal.** The state gets `adopted: 0` and reason `calibrated-base-unjudged`, and keeps the guard's statistics, with the judged η as `judgedEta`.
+- **Agreement.** The receipt, `--explain` and the served order all agree.
+- **No refit.** A refused ranker is not refit on all folds.
+- **v5 is untouched.** It never swaps the calibrated list in.
+- **Version.** `LEARNING_VERSION` is now 6.
+
+Fitting the v4 ranker over the calibrated fusion was rejected: it needs a second training path for a combination no panel base reaches. On the internal panel, v4 adopts calibration on 2 bases and refuses the ranker on both. A cold rebuild is byte-identical to `main` in all three arms, with adoption unchanged.

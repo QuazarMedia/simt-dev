@@ -1486,3 +1486,11 @@ The internal panel ran at `35bca1de` with decisions frozen at `8429bb82`, the co
 **Files.** `docs/research/evidence/v3-reference-internal.json.gz`, `test/qualify-v3-reference.test.mjs`, `docs/dev-decisions/`.
 
 **Verify.** `node --test test/qualify-v3-reference.test.mjs`.
+
+**Outcome.** dev:ADR-316 rules the repin. It supersedes dev:ADR-305 ruling 2, and `5ae9ce93` lands it.
+
+- **The new reference.** It is the `full-v3` arm of the internal panel run at `35bca1de` with the package decisions frozen there: 230 records, digest `f67c66c3…`.
+- **Against the old pin.** It differs in 36 of 780 rankings: 23 `identifier-masked` and 13 `verbose-body`. Mean RR moves by at most 0.0003. Every difference is the 17 decisions filed since `8429bb82` (RV43).
+- **Acceptance.** A run from the landed commit, with `--v3-reference` and no `--package-decisions`, indexed with the reference's decisions, compared 780 rankings, moved none, and passed the gate.
+
+The same panel at `35bca1de` clears 54 of 57 gates. v5 clears all of its own. v4 fails the same three it fails on `main`: lexical-heldout RR superiority, real-composite `minSubtaskCoverage@2048` superiority, and severe-loss units (3.40%).

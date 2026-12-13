@@ -56,7 +56,7 @@ the command that fixes it, and what a reader sees.
 | `LOCK-ABSENT` | No lock is recorded: the projection was never locked, so there is nothing `--frozen` can compare against. |
 | `LOCK-STALE` | The inputs changed and the lock was not rewritten: something the projection is computed from moved without re-locking. |
 | `LOCK-UNEXPLAINED` | The projection changed and the inputs did not: the outputs moved with no input change to explain them. |
-| `LOCK-UNREADABLE` | The lock file cannot be read or parsed: --frozen has a lock it cannot verify. |
+| `LOCK-UNREADABLE` | The lock file cannot be used: it is a directory or will not open, is not valid JSON, is not a JSON object with `inputs` and `outputs`, or records a format version this build does not read. |
 | `MALFORMED` | The generated region’s markers do not parse: the begin/end lines are damaged, duplicated, or in the wrong order. |
 | `MANIFEST-INVALID` | The manifest itself is not usable: it does not parse, or a value in it has a shape the gate cannot run (a `gates.preCommit` written as a string, a `limits` that is not an object). |
 | `MANIFEST-UNKNOWN-KEY` | The manifest carries a key this build does not read. |

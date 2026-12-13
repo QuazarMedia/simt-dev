@@ -233,3 +233,4 @@ in [architecture/history.md](architecture/history.md).
 | [321](decisions/ADR-321-the-gate-answers-from-the-repository-and-a-recorded-answer-says-when-it-went-stale.md) | The gate answers from the repository, and a recorded answer says when it went stale | accepted · 2026-12-13 |
 | [323](decisions/ADR-323-graph-lint-says-what-it-measured-and-verified-means-every-declared-source.md) | `graph lint` says what it measured, and `verified` means every declared source | accepted · 2026-12-13 |
 | [324](decisions/ADR-324-a-pre-commit-skip-for-a-working-tree-gate-needs-a-pass-from-that-working-tree.md) | A pre-commit skip for a working-tree gate needs a pass from that working tree | accepted · 2026-12-13 |
+| [325](decisions/ADR-325-a-lock-that-cannot-be-used-is-a-finding-of-every-check.md) | A lock that cannot be used is a finding of every check | accepted · 2026-12-13 |

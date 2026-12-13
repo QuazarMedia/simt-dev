@@ -393,3 +393,39 @@ test('a rule that carries an inert marker fails the gate as a rule defect', asyn
   const rule = (await loadRules(root)).find((r) => r.id === 'broken-marker');
   assert.match(rule.error, /not a complete marker/);
 });
+
+// Review 0007 CL04: a path argument is a path. `vendor/` and `./vendor` mean `vendor`,
+// and a pattern is refused instead of matching nothing.
+test('forbidden-path-edit and required-file take a path, written any of the usual ways', async () => {
+  for (const spelling of ['vendor', 'vendor/', './vendor', './vendor/']) {
+    const root = await repo();
+    await mkdir(join(root, 'vendor'), { recursive: true });
+    await writeFile(join(root, 'vendor', 'v.txt'), 'a\n');
+    await git(['-C', root, 'add', 'vendor/v.txt']);
+    await git(['-C', root, 'commit', '-qm', 'vendor']);
+    await writeFile(join(root, 'vendor', 'v.txt'), 'b\n');
+    const rules = [{ id: 'paths', source: 'house.md', body: `- Hands off. <!-- simt-check: forbidden-path-edit ${spelling} -->\n` }];
+    const findings = await runDeclaredChecks(root, rules, null);
+    assert.deepEqual(findings.map((f) => `${f.status}:${f.file}`), ['forbidden-path:vendor/v.txt'], spelling);
+  }
+  const root = await repo();
+  await writeFile(join(root, 'LICENSE'), 'mit\n');
+  const required = [{ id: 'paths', source: 'house.md', body: '- Keep it. <!-- simt-check: required-file ./LICENSE -->\n' }];
+  assert.deepEqual(await runDeclaredChecks(root, required, null), []);
+  assert.match(foldChecks(required[0].body).body, /`LICENSE` must exist/);
+});
+
+test('a glob in a path argument is a defect that names the checker', () => {
+  for (const arg of ['vendor/**', 'vendor/*.js', 'src/{a,b}', 'docs/?.md']) {
+    assert.match(checkDefect(`- x <!-- simt-check: forbidden-path-edit ${arg} -->\n`), /forbidden-path-edit takes a path, not a pattern/, arg);
+  }
+  assert.match(checkDefect('- x <!-- simt-check: required-file LICENSE* -->\n'), /required-file takes a path, not a pattern/);
+  // Brackets are ordinary characters in a file name: `[id].tsx` is a Next.js route.
+  assert.equal(checkDefect('- x <!-- simt-check: forbidden-path-edit app/[id]/page.tsx -->\n'), null);
+});
+
+test('a path argument that names the repository itself is a defect', () => {
+  for (const arg of ['.', './', '/', '../x', '/etc']) {
+    assert.match(checkDefect(`- x <!-- simt-check: forbidden-path-edit ${arg} -->\n`), /path inside the repository/, arg);
+  }
+});

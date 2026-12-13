@@ -29,6 +29,8 @@ const MARKER = /<!--\s*simt-check:\s*(.*?)\s*-->/g;
 const MARKER_AT = /\s*<!--\s*simt-check:.*?-->/g;
 const HAS_MARKER = /<!--\s*simt-check:/;
 const ITEM_START = /^(\s*)(?:[-*]|\d+\.)\s+/;
+// A wildcard or a brace list. Brackets are left alone: `app/[id]/page.tsx` is a path.
+const PATTERN = /[*?]|\{[^}]*,[^}]*\}/u;
 const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
 
 /** ADR-300's two tiers, used when a repository has not named its own. */
@@ -423,8 +425,15 @@ function parseCheck(expr) {
       return { error: `${CHECK_MARKER} forbid-regex is not a regular expression (${error.message})` };
     }
   }
-  if ((name === 'forbidden-path-edit' || name === 'required-file') && (arg.startsWith('/') || arg.split('/').includes('..'))) {
-    return { error: `${CHECK_MARKER} ${name} needs a path inside the repository` };
+  if (name === 'forbidden-path-edit' || name === 'required-file') {
+    if (PATTERN.test(arg)) {
+      return { error: `${CHECK_MARKER} ${name} takes a path, not a pattern; name the file or directory itself` };
+    }
+    const path = arg.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+    if (path === '' || path === '.' || path.startsWith('/') || path.split('/').includes('..')) {
+      return { error: `${CHECK_MARKER} ${name} needs a path inside the repository` };
+    }
+    return { name, arg: path, runnable: true };
   }
   return { name, arg, runnable: true };
 }

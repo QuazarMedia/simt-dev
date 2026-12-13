@@ -1,5 +1,5 @@
 import { isMetaDocPath } from '../brief/kind.mjs';
-import { cmp } from '../util/sort.mjs';
+import { cmp, topK } from '../util/sort.mjs';
 import { commitIrQuery } from './commit-ir.mjs';
 import { loadHyperCsr } from './hyper-csr.mjs';
 import { readSqliteRows } from './persist.mjs';
@@ -576,7 +576,7 @@ export function runHyperCodeWalk(hcg, seedsInput, {
     });
   }
 
-  return hits.sort((a, b) => b.score - a.score || cmp(a.path, b.path)).slice(0, limit);
+  return topK(hits, limit, (a, b) => b.score - a.score || cmp(a.path, b.path));
 }
 
 export function applyHyperMultiFileDamp(hits, multiFileCommits) {

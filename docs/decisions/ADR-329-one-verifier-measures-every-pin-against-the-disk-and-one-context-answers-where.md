@@ -43,7 +43,7 @@ Contracts that stay as they are:
 ## Rulings
 
 1. **A pin is a claim about a body, and one function measures every pin.** `verifyPins(pins,
-   resolvers)` in `src/graph/sources.mjs` takes pins of the shape `{kind, label, in, repo, path,
+   resolvers)` in the registry-sources module takes pins of the shape `{kind, label, in, repo, path,
    bytes, digest, followLinks, remedy}` and returns, for each, one of three states: measured,
    unmeasured (the body lives somewhere this machine does not have), or unreadable (it should be
    here and could not be read). A registry source (`sourcePin`) and a `localSkills` record

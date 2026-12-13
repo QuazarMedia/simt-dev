@@ -47,7 +47,7 @@ meanings come from is the reference page above.
    parsing it; `remedy` is a command or an edit, or `null` where the sentence already carries
    it. A command may carry more keys on its findings (a line number, a slice id) and keeps
    them.
-2. **One table says when each lint fails.** `REPORT_CONTRACTS` in `src/report.mjs` maps a
+2. **One table says when each lint fails.** `REPORT_CONTRACTS` in the report module maps a
    command to the exit it answers with when a finding is an error, and `emitReport` is the
    one function that turns findings into the exit and the document. The entries are the ones
    each command already had: `graph lint` 4 (`EXIT.REGISTRY`), `plan lint` 1, `decide lint`
@@ -75,7 +75,7 @@ meanings come from is the reference page above.
    `manifest-invalid` and `plan-config-invalid`, which `explain` already describes.
 6. **A registry rule is a row.** `{code, severity, subject, check}` in `src/graph/rules.mjs`,
    and a specification rule the same way in `src/graph/spec.mjs`. `runRules` in
-   `src/report.mjs` runs a table: rows of one `subject` form a run that visits each skill once
+   the report module runs a table: rows of one `subject` form a run that visits each skill once
    and applies every row to it, so one skill's findings stay together and in the order a
    reader fixes them, and a row marked `halts` ends the run, because the rows after it assume
    what it verified. The seams are `lintRegistry(registry, vocabulary, {rules})` and

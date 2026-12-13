@@ -1,6 +1,6 @@
 # Review 0007 — Review of the check, lint and doctor commands
 
-Status: **queued**
+Status: **closed** — 26 row(s): 26 Complete · 2026-12-13
 
 Verdict: **BLOCK**. `simt check` can report a green repository that has red findings, `simt doctor` crashes on the one input it was written to explain, and `simt graph lint` (the `lint` gate) cannot say what it did not verify. Five defects turn a failing check into `CURRENT` and exit 0: git missing from `PATH`, a corrupt git index, a `diff.noprefix` git setting, a working diff over 8 MiB, and a marker whose argument contains `>`. `doctor` exits 0 on `error` findings that make `check` exit 1, and it is blind to version, drift and `gates.cwd` failures that `check` reports. `graph lint` verifies none of the eight workspace-sourced byte counts on any machine and still prints `OK`. Fix the false greens first, then the crashes, then the three places where one policy is implemented several times.
 

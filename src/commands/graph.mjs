@@ -6,12 +6,13 @@
 // Output is line-oriented and bounded. A lint failure names
 // the offending node, the file it disagrees with, and both numbers.
 
-import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
+import { EXIT, fail } from '../output/index.mjs';
 import { loadRegistry } from '../graph/load.mjs';
 import { deferredThresholdOf } from '../graph/shape.mjs';
 import { lintSpec } from '../graph/speccheck.mjs';
 import { SPEC, SPEC_SOURCE } from '../graph/spec.mjs';
 import { CLI } from '../name.mjs';
+import { detailsOf, emitReport, finding } from '../report.mjs';
 
 export async function lintCommand(positional, flags) {
   const spec = flags.spec ?? null;
@@ -24,10 +25,11 @@ export async function lintCommand(positional, flags) {
   // The resolved path comes back from the loader, because when no positional is given it
   // falls back to the member that holds the registry in this workspace (ADR-061) - and the
   // reader should see where it actually looked, not a constant that no longer exists.
-  const { ok, registry, errors, warnings, verified, workspace, path, sources } = await loadRegistry(
+  const { registry, verified, workspace, path, sources, findings: loaded } = await loadRegistry(
     positional[0] ?? null,
     flags,
   );
+  const findings = [...loaded];
 
   // The conformance pass is separate from the registry pass on purpose. The registry
   // answers "does the bookkeeping match the files"; the specification answers "would a
@@ -39,108 +41,117 @@ export async function lintCommand(positional, flags) {
   // over errors the spec pass had just found. It reads every skill whose body this machine
   // holds, whether or not the byte counts of the others were verified; the skills it could
   // not read are one warning that names them.
-  let specReport = { errors: [], warnings: [], checked: 0 };
+  let specReport = { findings: [], checked: 0 };
   if (spec !== null) {
     if (registry) {
       specReport = await lintSpec(registry, workspace.root);
     } else {
-      warnings.push('spec pass skipped: there is no registry to name the skills');
+      findings.push(
+        finding({
+          code: 'spec-unchecked',
+          severity: 'warning',
+          subject: path,
+          detail: 'spec pass skipped: there is no registry to name the skills',
+        }),
+      );
     }
   }
-  errors.push(...specReport.errors);
-  warnings.push(...specReport.warnings);
+  findings.push(...specReport.findings);
 
   // A source nobody measured is green by default (ADR-014: absence is not drift), and a
   // gate that wants the measurement asks for it, because its answer is the difference
   // between "the byte counts are right" and "nobody looked".
   if (strict) {
     for (const source of sources.unmeasured) {
-      errors.push(`${source.skill}: ${source.repo}/${source.path} was not measured: ${source.reason}`);
+      findings.push(
+        finding({
+          code: 'source-unmeasured',
+          subject: `${source.skill}: ${source.repo}/${source.path}`,
+          detail: `${source.skill}: ${source.repo}/${source.path} was not measured: ${source.reason}`,
+        }),
+      );
     }
   }
-  const finalOk = ok && errors.length === 0;
+  const errors = detailsOf(findings, 'error');
+  const warnings = detailsOf(findings, 'warning');
 
-  if (isJson(flags)) {
-    emitJson(
-      {
-        ok: finalOk,
-        registry: path,
-        capabilities: registry?.capabilities?.length ?? 0,
-        skills: registry?.skills?.length ?? 0,
-        // `verified: false` means some byte counts in the registry were NOT checked
-        // against files on disk. It is not a failure unless `--strict` is given - it is the
-        // difference between "the registry is right" and "the registry could not be
-        // checked", and an agent that cannot see the difference will trust a number nobody
-        // measured (ADR-014).
-        verified,
-        strict,
-        // What was measured and what was not, by skill and declared repository. `verified`
-        // is derived from these lists, so a reader who wants more than the boolean has the
-        // sources it counted.
-        sources,
-        workspace,
-        // Present only when asked for, so a reader of the default output is not told
-        // about a pass that never ran. `null` is the honest value; `true` would be a
-        // claim about conformance nobody checked.
-        spec: spec === null ? null : { name: SPEC, source: SPEC_SOURCE, checked: specReport.checked },
-        errors,
-        warnings,
-      },
-    );
-    return finalOk ? EXIT.OK : EXIT.REGISTRY;
-  }
+  return emitReport({
+    command: 'graph lint',
+    findings,
+    strict,
+    flags,
+    payload: {
+      registry: path,
+      capabilities: registry?.capabilities?.length ?? 0,
+      skills: registry?.skills?.length ?? 0,
+      // `verified: false` means some byte counts in the registry were NOT checked
+      // against files on disk. It is not a failure unless `--strict` is given - it is the
+      // difference between "the registry is right" and "the registry could not be
+      // checked", and an agent that cannot see the difference will trust a number nobody
+      // measured (ADR-014).
+      verified,
+      strict,
+      // What was measured and what was not, by skill and declared repository. `verified`
+      // is derived from these lists, so a reader who wants more than the boolean has the
+      // sources it counted.
+      sources,
+      workspace,
+      // Present only when asked for, so a reader of the default output is not told
+      // about a pass that never ran. `null` is the honest value; `true` would be a
+      // claim about conformance nobody checked.
+      spec: spec === null ? null : { name: SPEC, source: SPEC_SOURCE, checked: specReport.checked },
+      errors,
+      warnings,
+    },
+    render: ({ exit }) => {
+      if (!registry) {
+        // The default remedy for this exit code is `run: simt graph lint`, which from
+        // inside `graph lint` is circular: the reader just ran it and got this. Name the
+        // argument the command takes, because an explicit path is the way out (ADR-061).
+        return fail(
+          errors.length > 0 ? errors.join('\n') : `${path}: unreadable`,
+          exit,
+          `run: ${CLI} graph lint <path-to-registry>`,
+        );
+      }
 
-  if (!registry) {
-    // The default remedy for this exit code is `run: simt graph lint`, which from
-    // inside `graph lint` is circular: the reader just ran it and got this. Name the
-    // argument the command takes, because an explicit path is the way out (ADR-061).
-    return fail(
-      errors.length > 0 ? errors.join('\n') : `${path}: unreadable`,
-      EXIT.REGISTRY,
-      `run: ${CLI} graph lint <path-to-registry>`,
-    );
-  }
+      const coverage = `${sources.measured.length} of ${sources.declared} declared sources measured`;
+      const verdict = errors.length > 0
+        ? `FAIL - ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}`
+        : verified
+          ? 'OK - every declared source measured'
+          : `OK - structural checks only: ${coverage}; ${CLI} graph lint --strict fails on the rest`;
+      const lines = [
+        // The verdict leads, because the lines below it are the evidence for it and a reader
+        // who stops at the first line should have what the exit code says.
+        `verdict   ${verdict}`,
+        `registry  ${path}`,
+        `nodes     ${registry.skills.length} skills, ${registry.capabilities.length} capabilities`,
+        `verified  ${verified ? 'byte counts checked against disk' : `${coverage}; the rest are unchecked - see WARN below`}`,
+      ];
+      if (spec !== null) {
+        lines.push(
+          `spec      ${specReport.checked} skills checked against ${SPEC_SOURCE}` +
+            `${specReport.checked === 0 ? ' (none had a readable SKILL.md)' : ''}`,
+        );
+      }
 
-  const coverage = `${sources.measured.length} of ${sources.declared} declared sources measured`;
-  const verdict = errors.length > 0
-    ? `FAIL - ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}`
-    : verified
-      ? 'OK - every declared source measured'
-      : `OK - structural checks only: ${coverage}; ${CLI} graph lint --strict fails on the rest`;
-  const lines = [
-    // The verdict leads, because the lines below it are the evidence for it and a reader
-    // who stops at the first line should have what the exit code says.
-    `verdict   ${verdict}`,
-    `registry  ${path}`,
-    `nodes     ${registry.skills.length} skills, ${registry.capabilities.length} capabilities`,
-    `verified  ${verified ? 'byte counts checked against disk' : `${coverage}; the rest are unchecked - see WARN below`}`,
-  ];
-  if (spec !== null) {
-    lines.push(
-      `spec      ${specReport.checked} skills checked against ${SPEC_SOURCE}` +
-        `${specReport.checked === 0 ? ' (none had a readable SKILL.md)' : ''}`,
-    );
-  }
+      const threshold = deferredThresholdOf(registry);
+      const deferred = registry.skills.filter((s) => s.bytes > threshold);
+      lines.push(
+        `deferred  ${deferred.length} over ${threshold} bytes ` +
+          `(${deferred.map((s) => s.name).join(', ') || 'none'})`,
+      );
 
-  const threshold = deferredThresholdOf(registry);
-  const deferred = registry.skills.filter((s) => s.bytes > threshold);
-  lines.push(
-    `deferred  ${deferred.length} over ${threshold} bytes ` +
-      `(${deferred.map((s) => s.name).join(', ') || 'none'})`,
-  );
-
-  if (warnings.length > 0) {
-    lines.push('', `WARN ${warnings.length}`);
-    for (const warning of warnings) lines.push(`  ${warning}`);
-  }
-
-  if (errors.length > 0) {
-    lines.push('', `FAIL ${errors.length}`);
-    for (const error of errors) lines.push(`  ${error}`);
-    emit(lines.join('\n'));
-    return EXIT.REGISTRY;
-  }
-
-  emit(lines.join('\n'));
-  return EXIT.OK;
+      if (warnings.length > 0) {
+        lines.push('', `WARN ${warnings.length}`);
+        for (const warning of warnings) lines.push(`  ${warning}`);
+      }
+      if (errors.length > 0) {
+        lines.push('', `FAIL ${errors.length}`);
+        for (const error of errors) lines.push(`  ${error}`);
+      }
+      return lines.join('\n');
+    },
+  });
 }

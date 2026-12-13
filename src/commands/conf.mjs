@@ -18,6 +18,7 @@ import { EXIT, fail, present, writeMode } from '../output/index.mjs';
 import { PLAN_CONFIG_KEYS, planConfigProblems } from '../plan/config.mjs';
 import { loadFormat } from '../plan/template.mjs';
 import { commandRoot } from '../repo-root.mjs';
+import { emitReport, finding } from '../report.mjs';
 import { invalidateCheckCache } from '../status.mjs';
 
 const KEYS = new Set([
@@ -212,37 +213,39 @@ export async function confLintCommand(args, flags) {
   if (args.length > 0) return fail('conf lint takes no arguments', EXIT.USAGE, `run: ${CLI} conf lint`);
   const root = commandRoot(flags);
   const resolved = await resolveDecisionSources(root);
-  const problems = [...resolved.problems];
+  const problems = [];
+  for (const problem of resolved.problems) {
+    problems.push(finding({ code: 'decision-config-invalid', subject: 'decisions', detail: problem }));
+  }
   const loaded = await loadManifest(root);
   if (loaded.exists && loaded.manifest === null) {
-    for (const problem of loaded.problems) if (!problems.includes(problem)) problems.push(problem);
+    // The decision resolver reads the same manifest, so it has usually said this already.
+    for (const problem of loaded.problems) {
+      if (!problems.some((entry) => entry.detail === problem)) {
+        problems.push(finding({ code: 'manifest-invalid', subject: MANIFEST_FILE, detail: problem }));
+      }
+    }
   } else {
     const declared = loaded.manifest === null ? undefined : declaredAt(loaded.manifest, ['plans']);
     if (declared !== undefined) {
       const planProblems = planConfigProblems(declared);
-      problems.push(...planProblems);
+      for (const problem of planProblems) problems.push(finding({ code: 'plan-config-invalid', subject: 'plans', detail: problem }));
       if (planProblems.length === 0) {
         const compiled = await loadFormat(root);
-        if (compiled.error) problems.push(compiled.error);
+        if (compiled.error) problems.push(finding({ code: 'plan-config-invalid', subject: 'plans', detail: compiled.error }));
       }
     }
   }
-  const ok = problems.length === 0;
-  const payload = {
-    ok,
+  return emitReport({
     command: 'conf lint',
-    root,
-    problems,
-    resolved: resolvedFacts(resolved),
-  };
-  present(
-    payload,
-    () => ok
-      ? `ok  ${resolved.sources.length} decision source(s); configuration resolves inside the repository`
-      : ['invalid  configuration', ...problems.map((problem) => `problem  ${problem}`)].join('\n'),
+    findings: problems,
     flags,
-  );
-  return ok ? EXIT.OK : EXIT.CONFIG;
+    payload: { command: 'conf lint', root, problems: problems.map((entry) => entry.detail), resolved: resolvedFacts(resolved) },
+    render: ({ ok }) =>
+      ok
+        ? `ok  ${resolved.sources.length} decision source(s); configuration resolves inside the repository`
+        : ['invalid  configuration', ...problems.map((entry) => `problem  ${entry.detail}`)].join('\n'),
+  });
 }
 
 function parseValue(key, raw) {

@@ -17,25 +17,17 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { CLI, MANIFEST_FILE } from '../name.mjs';
-import { KNOWN_TAGS, knownTags } from '../resolve/fingerprint.mjs';
-import { matchesGlob, syntheticPathFor } from '../resolve/resolve.mjs';
-import { tokenize } from '../text/tokens.mjs';
+import { knownTags } from '../resolve/fingerprint.mjs';
+import { detailsOf, finding } from '../report.mjs';
 import { configPaths, PACKAGE_ROOT, resolveWorkspace } from '../workspace.mjs';
 import { implicitRoot } from '../repo-root.mjs';
-import {
-  DEFAULT_DEFERRED_THRESHOLD,
-  deferredThresholdOf,
-  isRepoName,
-  isThreshold,
-  registryShapeErrors,
-  staysInside,
-  versionError,
-} from './shape.mjs';
-import { nameProblems } from './spec.mjs';
+import { registryShapeErrors, versionError } from './shape.mjs';
+import { lintRegistry } from './rules.mjs';
 import { lintSourcesOnDisk } from './sources.mjs';
 
 // Re-exported because they were this module's, and `package.json` exports it by that name.
 export { digestOfFiles, measureSkill } from './sources.mjs';
+export { lintRegistry };
 
 /**
  * The registry is workspace data (ADR-061): it describes which skill bodies a particular
@@ -89,55 +81,57 @@ function repositoryRoot(flags) {
  *    workspace that was looked in.
  *
  * Every step is file existence plus the configured workspace, so the answer can be
- * explained to whoever asks (determinism). `errors` empty means a path was found.
+ * explained to whoever asks (determinism). `findings` empty means a path was found.
  *
- * @returns {Promise<{where: string|null, errors: string[], workspace: {root: string|null, source: string, detail: string}|null}>}
+ * @returns {Promise<{where: string|null, errors: string[], findings: object[],
+ *   workspace: {root: string|null, source: string, detail: string}|null}>}
  */
 async function defaultRegistry(flags) {
   const local = repoRegistryPath(flags);
-  if (existsSync(local)) return { where: local, errors: [], workspace: null };
+  if (existsSync(local)) return { where: local, errors: [], findings: [], workspace: null };
   const own = defaultRegistryPath();
-  if (existsSync(own)) return { where: own, errors: [], workspace: null };
+  if (existsSync(own)) return { where: own, errors: [], findings: [], workspace: null };
 
   const ws = await workspace(flags);
   const info = { root: ws.root, source: ws.source, detail: ws.detail };
+  const refusal = (where, entries) => ({
+    where,
+    errors: detailsOf(entries, 'error'),
+    findings: entries,
+    workspace: info,
+  });
+  const missing = (detail) => finding({ code: 'registry-not-found', subject: own, detail });
   const absent = `no skill registry at ${own}; create one there, or name it explicitly`;
   if (ws.error) {
-    return { where: own, errors: [`${ws.detail}: ${ws.error}`, absent], workspace: info };
+    return refusal(own, [
+      finding({ code: 'workspace-config-invalid', subject: ws.detail, detail: `${ws.detail}: ${ws.error}` }),
+      missing(absent),
+    ]);
   }
-  if (ws.root === null) {
-    return { where: own, errors: [absent], workspace: info };
-  }
+  if (ws.root === null) return refusal(own, [missing(absent)]);
   if (!existsSync(ws.root)) {
-    return {
-      where: own,
-      errors: [`no skill registry: the configured workspace ${ws.root} (${ws.detail}) does not exist`],
-      workspace: info,
-    };
+    return refusal(own, [missing(`no skill registry: the configured workspace ${ws.root} (${ws.detail}) does not exist`)]);
   }
 
   const members = await registryMembers(ws.root);
 
   if (members.length === 1) {
-    return { where: join(ws.root, members[0], 'graph', 'skills.graph.json'), errors: [], workspace: info };
+    return { where: join(ws.root, members[0], 'graph', 'skills.graph.json'), errors: [], findings: [], workspace: info };
   }
   if (members.length > 1) {
-    return {
-      where: null,
-      errors: [
-        `ambiguous registry: ${members.length} members of workspace ${ws.root} each hold ` +
+    return refusal(null, [
+      finding({
+        code: 'registry-ambiguous',
+        subject: ws.root,
+        detail:
+          `ambiguous registry: ${members.length} members of workspace ${ws.root} each hold ` +
           `graph/skills.graph.json (${members.join(', ')}); name one explicitly`,
-      ],
-      workspace: info,
-    };
+      }),
+    ]);
   }
-  return {
-    where: own,
-    errors: [
-      `no skill registry in workspace ${ws.root} (${ws.detail}); create one in a member, or name it explicitly`,
-    ],
-    workspace: info,
-  };
+  return refusal(own, [
+    missing(`no skill registry in workspace ${ws.root} (${ws.detail}); create one in a member, or name it explicitly`),
+  ]);
 }
 
 /**
@@ -234,8 +228,6 @@ export async function workspace(flags = {}, { repoRoot = repositoryRoot(flags) }
   return workspacePromises.get(key);
 }
 
-const VALID_ROLES = new Set(['canonical', 'variant', 'stub', 'duplicate', 'deprecated']);
-
 /**
  * Which registry the tiers select for this root, without reading or verifying it.
  *
@@ -245,6 +237,24 @@ const VALID_ROLES = new Set(['canonical', 'variant', 'stub', 'duplicate', 'depre
  */
 export async function registryLocation(flags = {}) {
   return defaultRegistry(flags);
+}
+
+/**
+ * What a registry that could not be read answers: no document, nothing counted, and the
+ * findings that say why.
+ */
+function refused(path, findings, workspaceInfo = null) {
+  return {
+    ok: false,
+    registry: null,
+    path,
+    errors: detailsOf(findings, 'error'),
+    warnings: [],
+    findings,
+    verified: false,
+    sources: noSources(),
+    workspace: workspaceInfo ?? { root: null, source: 'none', detail: 'not resolved' },
+  };
 }
 
 /**
@@ -259,8 +269,12 @@ export async function registryLocation(flags = {}) {
  * checked when some were not, so the sources it did and did not measure are returned as
  * lists and `verified` is derived from them.
  *
+ * `errors` and `warnings` are the sentences of `findings`, which carry the same text with a
+ * code, a severity and the thing each is about.
+ *
  * @returns {Promise<{ok: boolean, registry: object|null, errors: string[], warnings: string[],
- *                    verified: boolean, workspace: {root: string|null, source: string, detail: string},
+ *                    findings: object[], verified: boolean,
+ *                    workspace: {root: string|null, source: string, detail: string},
  *                    sources: {declared: number, measured: object[], unmeasured: object[], unreadable: object[]}}>}
  */
 export async function loadRegistry(path = null, flags = {}) {
@@ -275,75 +289,47 @@ export async function loadRegistry(path = null, flags = {}) {
   const explicit =
     path ?? flags?.registry ?? process.env.SIMT_REGISTRY ?? process.env.SIMT_DEV_REGISTRY ?? null;
   let where = explicit;
-  let resolveErrors = null;
-  let resolvedWorkspace = null;
   if (explicit === null) {
     const found = await defaultRegistry(flags);
     where = found.where;
-    resolveErrors = found.errors;
-    resolvedWorkspace = found.workspace;
-  }
-
-  if (resolveErrors !== null && resolveErrors.length > 0) {
-    return {
-      ok: false,
-      registry: null,
-      path: where,
-      errors: resolveErrors,
-      warnings: [],
-      verified: false,
-      sources: noSources(),
-      workspace: resolvedWorkspace ?? { root: null, source: 'none', detail: 'not resolved' },
-    };
+    if (found.findings.length > 0) return refused(where, found.findings, found.workspace);
   }
 
   let registry;
   try {
     registry = JSON.parse(await readFile(where, 'utf8'));
   } catch (error) {
-    const message =
-      explicit === null && error.code === 'ENOENT'
-        ? `no skill registry at ${where}; create one there, or name it explicitly`
-        : error.code === 'EISDIR'
-          ? `${where} is a directory; name the registry, a JSON file, not a directory of skills`
-          : error instanceof SyntaxError
-            ? `${where}: invalid JSON (${error.message})`
-            : `${where}: unreadable (${error.code ?? error.message})`;
-    return {
-      ok: false,
-      registry: null,
-      path: where,
-      errors: [message],
-      warnings: [],
-      verified: false,
-      sources: noSources(),
-      workspace: { root: null, source: 'none', detail: 'not resolved' },
-    };
+    const absent = explicit === null && error.code === 'ENOENT';
+    const message = absent
+      ? `no skill registry at ${where}; create one there, or name it explicitly`
+      : error.code === 'EISDIR'
+        ? `${where} is a directory; name the registry, a JSON file, not a directory of skills`
+        : error instanceof SyntaxError
+          ? `${where}: invalid JSON (${error.message})`
+          : `${where}: unreadable (${error.code ?? error.message})`;
+    return refused(where, [finding({ code: absent ? 'registry-not-found' : 'registry-unreadable', subject: where, detail: message })]);
   }
 
   // Before anything reads a field: a registry that is not shaped like one has no skills
   // to count, so the loader returns none, and the caller's report has nothing to dereference.
   const shape = registryShapeErrors(registry);
   if (shape.length > 0) {
-    return {
-      ok: false,
-      registry: null,
-      path: where,
-      errors: shape.map((message) => `${where}: ${message}`),
-      warnings: [],
-      verified: false,
-      sources: noSources(),
-      workspace: { root: null, source: 'none', detail: 'not resolved' },
-    };
+    const unsupported = versionError(registry);
+    return refused(
+      where,
+      shape.map((message) =>
+        finding({
+          code: message === unsupported ? 'registry-version' : 'registry-shape',
+          subject: where,
+          detail: `${where}: ${message}`,
+        }),
+      ),
+    );
   }
 
-  const errors = [];
-  const warnings = [];
+  const findings = [];
   const root = repositoryRoot(flags);
-  const lint = lintRegistry(registry, knownTags(root));
-
-  for (const error of lint.sync) errors.push(error);
-  for (const warning of lint.warnings) warnings.push(warning);
+  findings.push(...lintRegistry(registry, knownTags(root)).findings);
 
   // The migration path for a byte-only registry: the old check still runs, but the
   // reader learns that a same-size body can satisfy a declaration whose whole identity
@@ -351,41 +337,51 @@ export async function loadRegistry(path = null, flags = {}) {
   const declared = (registry.skills ?? []).flatMap((skill) => skill.sources ?? []);
   const byteOnly = declared.filter((source) => source.sha256 === undefined).length;
   if (byteOnly > 0) {
-    warnings.push(
-      `${byteOnly} of ${declared.length} declared sources carry no sha256; their identity is a byte count, so a same-size body can satisfy them; ` +
-        `${CLI} graph lint --json lists the digest of each source it measured under sources.measured, to add to the registry as "sha256"`,
+    findings.push(
+      finding({
+        code: 'sources-no-digest',
+        severity: 'warning',
+        subject: where,
+        detail:
+          `${byteOnly} of ${declared.length} declared sources carry no sha256; their identity is a byte count, so a same-size body can satisfy them; ` +
+          `${CLI} graph lint --json lists the digest of each source it measured under sources.measured, to add to the registry as "sha256"`,
+      }),
     );
   }
 
   const ws = await workspace(flags, { repoRoot: root });
+  const unverified = (code, detail) => finding({ code, severity: 'warning', subject: ws.root ?? 'workspace', detail });
 
   if (ws.error) {
     // A config file that exists and does not parse is a real mistake, and it is the
     // author's to fix - so this one IS an error. An absent config is not.
-    errors.push(`${ws.detail}: ${ws.error}`);
+    findings.push(finding({ code: 'workspace-config-invalid', subject: ws.detail, detail: `${ws.detail}: ${ws.error}` }));
   } else if (ws.root === null) {
-    warnings.push(
-      `skill sources are not available: no workspace configured, so workspace-member byte counts were not verified`,
+    findings.push(
+      unverified('workspace-unconfigured', `skill sources are not available: no workspace configured, so workspace-member byte counts were not verified`),
+      unverified('workspace-unconfigured', workspaceRemedy()),
     );
-    warnings.push(workspaceRemedy());
   } else if (!existsSync(ws.root)) {
     // A workspace that was CONFIGURED but is not there is a different fact from one
     // that was never configured: the reader named a directory that has moved. Naming
     // it is useful; turning it into 38 ENOENT lines is not, and it is the same
     // mistake as above with an extra cause (ADR-014).
-    warnings.push(
-      `workspace-member sources were not verified: the configured workspace ${ws.root} (from ${ws.detail}) does not exist`,
+    findings.push(
+      unverified('workspace-unusable', `workspace-member sources were not verified: the configured workspace ${ws.root} (from ${ws.detail}) does not exist`),
     );
   } else if (!holdsAnyRepo(registry, ws.root)) {
     // Exists, but holds none of the directories the registry names. Either the
     // reader pointed at the wrong directory or the repos are not cloned there. Both
     // are one fact with one remedy, and neither is 38 ENOENT lines.
     const named = [...new Set((registry.skills ?? []).flatMap((s) => (s.sources ?? []).map((x) => x.repo)).filter(Boolean))].sort();
-    warnings.push(
-      named.length === 0
-        ? `workspace-member sources were not verified: the registry names no repository, so there is nothing to look for in ${ws.root} (from ${ws.detail})`
-        : `workspace-member sources were not verified: ${ws.root} (from ${ws.detail}) contains none of the ` +
-            `repositories the registry names (${named.slice(0, 4).join(', ')}${named.length > 4 ? ', …' : ''})`,
+    findings.push(
+      unverified(
+        'workspace-unusable',
+        named.length === 0
+          ? `workspace-member sources were not verified: the registry names no repository, so there is nothing to look for in ${ws.root} (from ${ws.detail})`
+          : `workspace-member sources were not verified: ${ws.root} (from ${ws.detail}) contains none of the ` +
+              `repositories the registry names (${named.slice(0, 4).join(', ')}${named.length > 4 ? ', …' : ''})`,
+      ),
     );
   }
 
@@ -399,8 +395,7 @@ export async function loadRegistry(path = null, flags = {}) {
   const disk = await lintSourcesOnDisk(registry, ws.error ? null : ws.root, {
     noWorkspace: ws.error ? 'the workspace could not be resolved (see the error above)' : undefined,
   });
-  errors.push(...disk.errors);
-  warnings.push(...disk.warnings);
+  findings.push(...disk.findings);
 
   const sources = {
     declared: disk.measured.length + disk.unmeasured.length + disk.unreadable.length,
@@ -408,13 +403,15 @@ export async function loadRegistry(path = null, flags = {}) {
     unmeasured: disk.unmeasured,
     unreadable: disk.unreadable,
   };
+  const errors = detailsOf(findings, 'error');
 
   return {
     ok: errors.length === 0,
     registry,
     path: where,
     errors,
-    warnings,
+    warnings: detailsOf(findings, 'warning'),
+    findings,
     verified: sources.declared > 0 && sources.measured.length === sources.declared,
     sources,
     workspace: { root: ws.root, source: ws.source, detail: ws.detail },
@@ -455,359 +452,4 @@ function holdsAnyRepo(registry, root) {
     if (existsSync(join(root, repo))) return true;
   }
   return false;
-}
-
-/** Pure structural checks. No filesystem access. */
-export function lintRegistry(registry, vocabulary = KNOWN_TAGS) {
-  const errors = [];
-  const warnings = [];
-  const err = (message) => errors.push(message);
-  const warn = (message) => warnings.push(message);
-
-  const unsupported = versionError(registry);
-  if (unsupported !== null) {
-    err(unsupported);
-    return { sync: errors, warnings, index: new Map() };
-  }
-
-  const capabilities = new Map((registry.capabilities ?? []).map((c) => [c.id, c]));
-  const skills = registry.skills ?? [];
-  const index = new Map();
-  const threshold = deferredThresholdOf(registry);
-
-  // --- shape -----------------------------------------------------------------
-  // Every check below assumes arrays of objects. A registry that fails the shape
-  // is already fully described by the shape error; continuing past it only
-  // trades one true error for a crash (`for..of` over `undefined`) or a pile of
-  // secondary noise, so the lint stops here.
-  if (!Array.isArray(registry.capabilities) || capabilities.size === 0) {
-    err('capabilities: missing or empty');
-  }
-  if (!Array.isArray(registry.skills) || skills.length === 0) {
-    err('skills: missing or empty');
-  }
-  if (errors.length > 0) {
-    return { sync: errors, warnings, index };
-  }
-  if (registry.deferredThreshold !== undefined && !isThreshold(registry.deferredThreshold)) {
-    err(`deferredThreshold ${JSON.stringify(registry.deferredThreshold)} is not a number of bytes; set the size above which a skill is deferred, or remove it to use ${DEFAULT_DEFERRED_THRESHOLD}`);
-  }
-  for (const c of registry.capabilities ?? []) {
-    if (!c.id || !c.summary) err(`capability ${c.id ?? '<no id>'}: needs id and summary`);
-  }
-  for (const id of duplicates((registry.capabilities ?? []).map((c) => c.id).filter(Boolean))) {
-    err(`capability "${id}" is declared twice; merge the two entries or rename one`);
-  }
-
-  // --- names -------------------------------------------------------------------
-  // A skill is addressed by the name its SKILL.md declares, and a client resolves it by
-  // that name and no other, so a registry name no client could ever match is a skill
-  // nobody can reach. The rules are the ones `skills install` and `--spec` apply.
-  skills.forEach((skill, i) => {
-    if (typeof skill.name !== 'string' || skill.name === '') {
-      err(`skills[${i}]: has no name; every skill is addressed by the name its SKILL.md declares`);
-      return;
-    }
-    const broken = nameProblems(skill.name);
-    if (broken !== null) {
-      err(`skills[${i}]: name "${skill.name}" ${broken}; rename the skill and its directory`);
-    }
-    if (index.has(skill.name)) {
-      err(`duplicate skill name: ${skill.name}`);
-    } else {
-      index.set(skill.name, skill);
-    }
-  });
-
-  // --- per-skill checks ------------------------------------------------------
-  for (const [position, skill] of skills.entries()) {
-    const at = typeof skill.name === 'string' && skill.name !== '' ? skill.name : `skills[${position}]`;
-
-    if (!skill.summary) err(`${at}: missing summary`);
-    for (const source of skill.sources ?? []) {
-      if (source.sha256 === undefined) continue;
-      if (typeof source.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(source.sha256)) {
-        err(`${at}: source ${source.repo}/${source.path} sha256 must be 64 lowercase hex characters`);
-      }
-    }
-    if (!Array.isArray(skill.capabilities) || skill.capabilities.length === 0) {
-      err(`${at}: needs at least one capability`);
-    }
-    for (const cap of skill.capabilities ?? []) {
-      if (!capabilities.has(cap)) err(`${at}: unknown capability "${cap}"`);
-    }
-    if (!Array.isArray(skill.stack) || skill.stack.length === 0) {
-      err(`${at}: needs a stack array (an empty one can never be selected)`);
-    }
-    if (!Array.isArray(skill.paths)) warn(`${at}: no paths, so it can only be found by keyword or capability`);
-    if (!Array.isArray(skill.keywords) || skill.keywords.length === 0) {
-      err(`${at}: needs keywords, otherwise it is unreachable from a task description`);
-    }
-
-    checkStack(at, skill.stack, err, vocabulary);
-    checkGlobs(at, skill.paths, err);
-    checkKeywords(at, skill.keywords, err);
-
-    // `deferred` is derived. A hand-edited `deferred: false` on a 384 KB skill
-    // would let the whole Cloudflare reference land in a context window, which is
-    // the exact failure this tool exists to prevent.
-    const shouldDefer = skill.bytes > threshold;
-    if (shouldDefer && skill.deferred !== true) {
-      err(`${at}: ${skill.bytes} bytes exceeds deferredThreshold ${threshold} but deferred is not true`);
-    }
-    if (!shouldDefer && skill.deferred === true) {
-      warn(`${at}: deferred is true but ${skill.bytes} bytes is under the threshold ${threshold}`);
-    }
-
-    checkRequires(at, skill, index, err);
-    checkAlias(at, skill, index, err);
-    checkVariants(at, skill, index, err, vocabulary);
-    checkSources(at, skill, err, warn);
-  }
-
-  // --- capability coverage ---------------------------------------------------
-  const covered = new Set(skills.flatMap((s) => s.capabilities ?? []));
-  for (const cap of capabilities.keys()) {
-    if (!covered.has(cap)) err(`capability "${cap}" has no covering skill (orphan)`);
-  }
-  for (const cap of covered) {
-    if (!capabilities.has(cap)) err(`capability "${cap}" is referenced but not declared`);
-  }
-
-  // --- sibling groups --------------------------------------------------------
-  const groups = registry.siblingGroups ?? [];
-  const groupNames = new Set();
-  for (const group of groups) {
-    if (groupNames.has(group.name)) err(`duplicate siblingGroup "${group.name}"`);
-    groupNames.add(group.name);
-    if (!capabilities.has(group.capability)) {
-      err(`siblingGroup "${group.name}": unknown capability "${group.capability}"`);
-    }
-    if (group.discriminator !== 'stack') {
-      err(`siblingGroup "${group.name}": discriminator must be "stack" (only stack is deterministic)`);
-    }
-    const memberStacks = new Set();
-    for (const member of group.members ?? []) {
-      const skill = index.get(member);
-      if (!skill) {
-        err(`siblingGroup "${group.name}": unknown member "${member}"`);
-        continue;
-      }
-      if (skill.variantOf !== group.name) {
-        err(`siblingGroup "${group.name}": member "${member}" does not declare variantOf "${group.name}"`);
-      }
-      memberStacks.add(skill.stack.join(','));
-    }
-    // Siblings that resolve identically defeat the purpose of having siblings.
-    if (memberStacks.size < (group.members ?? []).length && (group.members ?? []).length > 1) {
-      err(`siblingGroup "${group.name}": members must be discriminated by stack, but two share an identical stack`);
-    }
-  }
-  for (const skill of skills) {
-    if (skill.variantOf && !groupNames.has(skill.variantOf)) {
-      err(`${skill.name}: variantOf "${skill.variantOf}" has no siblingGroup entry`);
-    }
-  }
-
-  return { sync: errors, warnings, index };
-}
-
-/**
- * A declared keyword has to be sayable.
- *
- * The existing check on this field is `needs keywords`, which is satisfied by a list of
- * words no task can produce. A keyword is only reachable if the tokenizer keeps at least
- * one of its words, so that is what this asks - the same question `checkGlobs` asks of a
- * path, and for the same reason: 13 of 232 unique keywords were unreachable and nothing
- * said so. Multi-word keywords are reachable as phrases, so only a keyword whose words
- * are ALL dropped fails here.
- */
-function checkKeywords(at, keywords, err) {
-  for (const keyword of keywords ?? []) {
-    if (tokenize(keyword).length === 0) {
-      err(`${at}: keyword "${keyword}" cannot be reached: the tokenizer keeps no word in it`);
-    }
-  }
-}
-
-/**
- * A declared glob has to match a path built from itself.
- *
- * The other per-skill checks ask whether a value is present and well-formed. This one
- * asks whether it does anything, which is the only question the resolver actually
- * cares about: a glob that matches no path can never select its skill, and it costs
- * nothing to declare, so only a check that compiles it catches one. 13 of 65 registry
- * globs matched nothing until this existed (S02).
- */
-function checkGlobs(at, paths, err) {
-  for (const glob of paths ?? []) {
-    const candidates = syntheticPathFor(glob);
-    if (candidates.length === 0) {
-      err(`${at}: path glob "${glob}" expands to no path at all`);
-      continue;
-    }
-    const missed = candidates.filter((p) => !matchesGlob(p, glob));
-    if (missed.length > 0) {
-      err(`${at}: path glob "${glob}" does not match ${missed.join(', ')}`);
-    }
-  }
-}
-
-function checkStack(at, stack, err, vocabulary) {
-  for (const tag of stack ?? []) {
-    if (!vocabulary.has(tag)) {
-      // A tag the detector cannot emit matches nothing, forever, with no error at
-      // resolution time. This is the check that turns a silent dead entry into a
-      // loud one. The vocabulary is stack tags plus emitted facts (ADR-013).
-      err(`${at}: tag "${tag}" is not emitted by fingerprint() (known: ${[...vocabulary].sort().join(', ')})`);
-    }
-  }
-  for (const duplicate of duplicates(stack)) {
-    err(`${at}: duplicate stack tag "${duplicate}"`);
-  }
-}
-
-function checkRequires(at, skill, index, err) {
-  for (const dep of skill.requires ?? []) {
-    if (!index.has(dep)) err(`${at}: requires unknown skill "${dep}"`);
-    if (dep === skill.name) err(`${at}: requires itself`);
-  }
-  // Cycle detection over `requires`, depth-first with a recursion stack. The old
-  // breadth-first walk shared one `seen` set across branches, so a diamond
-  // (a requires b and c; both require d) reported d's second visit as a cycle.
-  // Only a dependency already on the current path is a cycle; a node reached
-  // through two branches is sharing, not looping.
-  const visit = (name, path) => {
-    const stack = [...path, name];
-    for (const dep of index.get(name)?.requires ?? []) {
-      if (stack.includes(dep)) {
-        err(`requires cycle: ${[...stack, dep].join(' -> ')}`);
-        return;
-      }
-      visit(dep, stack);
-    }
-  };
-  visit(skill.name, []);
-}
-
-function checkAlias(at, skill, index, err) {
-  if (!skill.aliasOf) return;
-  const target = index.get(skill.aliasOf);
-  if (!target) {
-    err(`${at}: aliasOf unknown skill "${skill.aliasOf}"`);
-    return;
-  }
-  if (target.aliasOf) {
-    // A retired name aliasing another retired name is a chain nobody resolves.
-    err(`${at}: alias-of-alias, ${at} -> ${target.name} -> ${target.aliasOf}; collapse into one hop`);
-  }
-  if ((target.requires ?? []).includes(skill.name) || (skill.requires ?? []).includes(target.name)) {
-    err(`${at}: alias target ${target.name} and the alias require each other`);
-  }
-}
-
-function checkVariants(at, skill, index, err, vocabulary) {
-  const variants = skill.variants ?? [];
-  if (variants.length === 0) return;
-
-  const ids = new Set();
-  const parentStack = new Set(skill.stack ?? []);
-  for (const variant of variants) {
-    if (!variant.id) err(`${at}: a variant is missing its id`);
-    if (ids.has(variant.id)) err(`${at}: duplicate variant id "${variant.id}"`);
-    ids.add(variant.id);
-
-    checkStack(`${at}#${variant.id}`, variant.stack, err, vocabulary);
-
-    // A variant the parent does not admit could still be selected, because the
-    // parent stack is what gates the node.
-    for (const tag of variant.stack ?? []) {
-      if (!parentStack.has(tag)) {
-        err(`${at}#${variant.id}: stack tag "${tag}" is not in the parent node's stack`);
-      }
-    }
-    if (typeof variant.bytes !== 'number') {
-      err(`${at}#${variant.id}: missing bytes`);
-    } else if (variant.bytes > (skill.bytes ?? 0)) {
-      err(`${at}#${variant.id}: bytes ${variant.bytes} exceeds the node total ${skill.bytes}`);
-    }
-  }
-  if (variants.length > 1) {
-    const signatures = new Set(variants.map((v) => (v.stack ?? []).join(',')));
-    if (signatures.size < variants.length) {
-      err(`${at}: variants are not discriminated by stack (two have an identical stack)`);
-    }
-  }
-}
-
-function checkSources(at, skill, err, warn) {
-  const sources = skill.sources ?? [];
-  if (sources.length === 0) {
-    // The registry is a description of reality; a skill with no source is a
-    // claim with nothing behind it.
-    err(`${at}: no sources; every skill must point at the file it came from`);
-    return;
-  }
-  // Validate the shape of every source before interpreting any of them, so a
-  // typo produces one actionable error instead of a second confusing complaint.
-  let shapeOk = true;
-  for (const source of sources) {
-    // A source is `repo/path` under the workspace. A repo that is a path, or a path that
-    // climbs out of its repository, names a body in another repository's tree, and the
-    // measurement would read it without a word.
-    if (typeof source.repo === 'string' && source.repo !== '' && !isRepoName(source.repo)) {
-      err(`${at}: source repo "${source.repo}" must be one directory name in the workspace, not a path`);
-    }
-    if (typeof source.path === 'string' && source.path !== '' && !staysInside(source.path)) {
-      err(`${at}: source path "${source.path}" must stay inside its repository: relative, with no ".." segment`);
-    }
-    if (!VALID_ROLES.has(source.role)) {
-      err(`${at}: source ${source.repo}/${source.path} has invalid role "${source.role}" (expected one of ${[...VALID_ROLES].join(', ')})`);
-      shapeOk = false;
-    }
-    if (!source.repo || !source.path) {
-      err(`${at}: a source is missing repo or path`);
-      shapeOk = false;
-    }
-    if (typeof source.bytes !== 'number') {
-      err(`${at}: source ${source.repo}/${source.path} is missing bytes`);
-      shapeOk = false;
-    }
-  }
-  if (!shapeOk) return;
-  // Reject unknown roles before counting them, so a typo produces one actionable
-  // error instead of a second confusing complaint about the canonical count.
-  const roleNames = sources.map((s) => s.role).filter((r) => VALID_ROLES.has(r));
-  if (roleNames.length !== sources.length) return;
-
-  const canonical = sources.filter((s) => s.role === 'canonical');
-  if (canonical.length > 1) {
-    err(`${at}: expected at most 1 canonical source, found ${canonical.length}`);
-  }
-  // A retired alias has no canonical source of its own: it delegates to its
-  // target. Requiring one would force a fake canonical entry onto a node whose
-  // whole purpose is to point elsewhere. What it must have instead is at least
-  // one source, so the alias is traceable to the file it was retired from.
-  if (canonical.length === 0 && !skill.aliasOf) {
-    err(`${at}: no canonical source; exactly one is required unless the node is an aliasOf another skill`);
-  }
-  // The node's size is what resolution budgets with, and without variants it is the one
-  // body's size. A node that says 5 bytes over a 126-byte body budgets a context window
-  // with a number nobody measured.
-  if (canonical.length === 1 && (skill.variants ?? []).length === 0 && skill.bytes !== canonical[0].bytes) {
-    err(`${at}: bytes ${skill.bytes} is not its canonical source's ${canonical[0].bytes} bytes; a node without variants is that one body`);
-  }
-  for (const duplicate of duplicates(sources.map((s) => `${s.repo}/${s.path}`))) {
-    warn(`${at}: declares the same source path twice (${duplicate})`);
-  }
-}
-
-function duplicates(list) {
-  const seen = new Set();
-  const dupes = new Set();
-  for (const item of list) {
-    if (seen.has(item)) dupes.add(item);
-    seen.add(item);
-  }
-  return [...dupes];
 }

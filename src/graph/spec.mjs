@@ -9,6 +9,7 @@
 // error the reader cannot act on is a papercut that trains people to skip the gate, so
 // every message names the rule it broke and the fix.
 
+import { detailsOf, runRules } from '../report.mjs';
 import { readFrontmatter } from '../text/frontmatter.mjs';
 
 // The reader lives with the other frontmatter functions, so the projection can use it
@@ -66,6 +67,165 @@ export function nameProblems(name) {
   return null;
 }
 
+// --- the rules ----------------------------------------------------------------
+
+/**
+ * What every rule reads about one skill file, computed once.
+ *
+ * A field the specification types as a string is read by a client's YAML parser as whatever
+ * the text spells: `name: 123` is an integer and `description: true` a boolean, and neither
+ * is the string the specification asks for.
+ */
+function skillContext({ directoryName, fileName = 'SKILL.md', text, at }) {
+  const { meta, body, present, kinds, metadataKinds } = readFrontmatter(text);
+  const retyped = (field) => kinds[field] !== undefined && kinds[field] !== 'string' && kinds[field] !== 'null';
+  const notString = (field) => `${field} is ${KIND_NAMES[kinds[field]]}, not a string; write it as a quoted string`;
+  // Counted in code points, and without the newline a block scalar's layout ends in: the
+  // specification counts characters of text, not the units a string is stored in or the
+  // line break the file's formatting added.
+  const description = (meta.description ?? '').trim();
+  return {
+    directoryName,
+    fileName,
+    at,
+    meta,
+    body,
+    present,
+    kinds,
+    metadataKinds,
+    retyped,
+    notString,
+    descriptionLength: [...description].length,
+    compatibilityLength: [...(meta.compatibility ?? '').trim()].length,
+  };
+}
+
+const SCOPES = { skill: { each: (context) => [[context, context.at]] } };
+
+/**
+ * One row per rule the specification states, in the order a reader fixes them. A "must" is
+ * `spec-frontmatter` and an error; a recommendation is `spec-recommendation` and a warning.
+ * A second specification is a second table passed to `checkSkillFindings`.
+ */
+export const SPEC_RULES = [
+  {
+    // The layout is part of the specification, not a naming preference: a client looks
+    // for that file by name. ADR-009's flat `skills/<name>.md` form is the case here,
+    // and it is reported rather than accepted.
+    code: 'spec-frontmatter',
+    severity: 'error',
+    subject: 'skill',
+    check: ({ at, fileName }) =>
+      fileName === 'SKILL.md'
+        ? []
+        : [`${at}: the specification requires the file to be named SKILL.md; this skill is a single ${fileName}`],
+  },
+  {
+    code: 'spec-frontmatter',
+    severity: 'error',
+    subject: 'skill',
+    check: ({ at, meta, directoryName, retyped, notString }) => {
+      const name = meta.name ?? '';
+      if (retyped('name')) return [`${at}: ${notString('name')}`];
+      if (name.length === 0) return [`${at}: frontmatter has no \`name\`, which the specification requires`];
+      const problems = [];
+      const broken = nameProblems(name);
+      if (broken !== null) problems.push(`${at}: name "${name}" ${broken}`);
+      // The rule the review did not list and the one that breaks installs: a directory
+      // and a name that disagree cannot both be addressed, and the client that resolves
+      // by name never finds the directory it was given.
+      if (directoryName !== undefined && name !== directoryName) {
+        problems.push(`${at}: name "${name}" does not match its directory "${directoryName}"; the specification requires them to be equal`);
+      }
+      return problems;
+    },
+  },
+  {
+    code: 'spec-frontmatter',
+    severity: 'error',
+    subject: 'skill',
+    check: ({ at, retyped, notString, descriptionLength }) => {
+      if (retyped('description')) return [`${at}: ${notString('description')}`];
+      if (descriptionLength === 0) return [`${at}: frontmatter has no \`description\`, which the specification requires`];
+      if (descriptionLength > 1024) return [`${at}: description is ${descriptionLength} characters; the specification allows at most 1024`];
+      return [];
+    },
+  },
+  {
+    // A recommendation, not a rule: the specification asks for what the skill does and
+    // when to use it, and a client matching on keywords finds nothing in three words.
+    code: 'spec-recommendation',
+    severity: 'warning',
+    subject: 'skill',
+    check: ({ at, retyped, descriptionLength }) =>
+      !retyped('description') && descriptionLength > 0 && descriptionLength < 30
+        ? [`${at}: description is ${descriptionLength} characters; it should say what the skill does AND when to use it`]
+        : [],
+  },
+  {
+    code: 'spec-frontmatter',
+    severity: 'error',
+    subject: 'skill',
+    check: ({ at, present, retyped, notString, compatibilityLength }) => {
+      if (retyped('compatibility')) return [`${at}: ${notString('compatibility')}`];
+      if (present.includes('compatibility') && compatibilityLength === 0) {
+        return [`${at}: compatibility is empty; the specification requires 1 to 500 characters when the field is present, so write it or remove it`];
+      }
+      if (compatibilityLength > 500) return [`${at}: compatibility is ${compatibilityLength} characters; the specification allows at most 500`];
+      return [];
+    },
+  },
+  {
+    // Stated as a map from string keys to string values, but not as a hard requirement,
+    // so a value of another type is a warning. A client that reads it strictly will drop
+    // the field, and the reader deserves to know before a client does.
+    code: 'spec-recommendation',
+    severity: 'warning',
+    subject: 'skill',
+    check: ({ at, kinds, metadataKinds }) => [
+      ...(kinds.metadata !== undefined && kinds.metadata !== 'mapping' && kinds.metadata !== 'null'
+        ? [`${at}: metadata is ${KIND_NAMES[kinds.metadata]}, not a map of string keys to string values`]
+        : []),
+      ...Object.entries(metadataKinds)
+        .filter(([, kind]) => kind !== 'string')
+        .map(([key, kind]) => `${at}: metadata.${key} is ${KIND_NAMES[kind]}, not a string; the specification describes a map of string keys to string values`),
+    ],
+  },
+  {
+    code: 'spec-recommendation',
+    severity: 'warning',
+    subject: 'skill',
+    check: ({ at, present }) =>
+      present.filter((key) => !SPEC_FIELDS.includes(key)).map((key) => `${at}: frontmatter carries "${key}", which the specification does not define`),
+  },
+  {
+    // The body alone: the specification budgets what loads when the skill activates, and the
+    // frontmatter is what loads before it does.
+    code: 'spec-recommendation',
+    severity: 'warning',
+    subject: 'skill',
+    check: ({ at, body }) => {
+      const bytes = Buffer.byteLength(body);
+      const tokens = Math.ceil(bytes / BYTES_PER_TOKEN);
+      const lines = body.split('\n').length;
+      const problems = [];
+      if (tokens > BODY_TOKEN_BUDGET) {
+        problems.push(`${at}: body is ~${tokens} tokens (${bytes} bytes); the specification recommends under ${BODY_TOKEN_BUDGET}, with detail in reference files`);
+      }
+      if (lines > BODY_LINE_BUDGET) {
+        problems.push(`${at}: body is ${lines} lines; the specification recommends keeping SKILL.md under ${BODY_LINE_BUDGET}`);
+      }
+      // The three progressive-disclosure numbers, reported as one line so a reader sees
+      // the cost before the fix rather than one warning at a time.
+      if (tokens > BODY_TOKEN_BUDGET) {
+        const perHundred = Math.round(tokens / (lines / 100));
+        problems.push(`${at}: ~${perHundred} tokens per 100 lines: the agent loads all of this once the skill activates, and reference files load only when asked`);
+      }
+      return problems;
+    },
+  },
+];
+
 /**
  * Check one skill against the specification.
  *
@@ -74,112 +234,19 @@ export function nameProblems(name) {
  * @param {string} [input.fileName] the file the frontmatter came from
  * @param {string} input.text the whole SKILL.md
  * @param {string} input.at how the reader names this skill in a finding
+ * @param {{rules?: object[]}} [options] the table to run; the Agent Skills one by default
+ * @returns {{code: string, severity: string, subject: string, detail: string, remedy: string|null}[]}
+ */
+export function checkSkillFindings(input, { rules = SPEC_RULES } = {}) {
+  return runRules(rules, skillContext(input), SCOPES);
+}
+
+/**
+ * The same check as sentences: `errors` stop the exit code, `warnings` do not.
+ *
  * @returns {{errors: string[], warnings: string[]}}
  */
-export function checkSkill({ directoryName, fileName = 'SKILL.md', text, at }) {
-  const errors = [];
-  const warnings = [];
-  const fail = (detail) => errors.push(`${at}: ${detail}`);
-  const warn = (detail) => warnings.push(`${at}: ${detail}`);
-
-  if (fileName !== 'SKILL.md') {
-    // The layout is part of the specification, not a naming preference: a client looks
-    // for that file by name. ADR-009's flat `skills/<name>.md` form is the case here,
-    // and it is reported rather than accepted.
-    fail(`the specification requires the file to be named SKILL.md; this skill is a single ${fileName}`);
-  }
-
-  const { meta, body, present, kinds, metadataKinds } = readFrontmatter(text);
-
-  // A field the specification types as a string is read by a client's YAML parser as
-  // whatever the text spells: `name: 123` is an integer and `description: true` a boolean,
-  // and neither is the string the specification asks for.
-  const retyped = (field) => kinds[field] !== undefined && kinds[field] !== 'string' && kinds[field] !== 'null';
-  const notString = (field) => `${field} is ${KIND_NAMES[kinds[field]]}, not a string; write it as a quoted string`;
-
-  // --- name -------------------------------------------------------------------
-  const name = meta.name ?? '';
-  if (retyped('name')) {
-    fail(notString('name'));
-  } else if (name.length === 0) {
-    fail('frontmatter has no `name`, which the specification requires');
-  } else {
-    const broken = nameProblems(name);
-    if (broken !== null) fail(`name "${name}" ${broken}`);
-    // The rule the review did not list and the one that breaks installs: a directory
-    // and a name that disagree cannot both be addressed, and the client that resolves
-    // by name never finds the directory it was given.
-    if (directoryName !== undefined && name !== directoryName) {
-      fail(`name "${name}" does not match its directory "${directoryName}"; the specification requires them to be equal`);
-    }
-  }
-
-  // --- description ------------------------------------------------------------
-  // Counted in code points, and without the newline a block scalar's layout ends in: the
-  // specification counts characters of text, not the units a string is stored in or the
-  // line break the file's formatting added.
-  const description = (meta.description ?? '').trim();
-  const descriptionLength = [...description].length;
-  if (retyped('description')) {
-    fail(notString('description'));
-  } else if (descriptionLength === 0) {
-    fail('frontmatter has no `description`, which the specification requires');
-  } else if (descriptionLength > 1024) {
-    fail(`description is ${descriptionLength} characters; the specification allows at most 1024`);
-  } else if (descriptionLength < 30) {
-    // A recommendation, not a rule: the specification asks for what the skill does and
-    // when to use it, and a client matching on keywords finds nothing in three words.
-    warn(`description is ${descriptionLength} characters; it should say what the skill does AND when to use it`);
-  }
-
-  // --- compatibility ----------------------------------------------------------
-  const compatibilityLength = [...(meta.compatibility ?? '').trim()].length;
-  if (retyped('compatibility')) {
-    fail(notString('compatibility'));
-  } else if (present.includes('compatibility') && compatibilityLength === 0) {
-    fail('compatibility is empty; the specification requires 1 to 500 characters when the field is present, so write it or remove it');
-  } else if (compatibilityLength > 500) {
-    fail(`compatibility is ${compatibilityLength} characters; the specification allows at most 500`);
-  }
-
-  // --- metadata ---------------------------------------------------------------
-  // Stated as a map from string keys to string values, but not as a hard requirement,
-  // so a value of another type is a warning. A client that reads it strictly will drop
-  // the field, and the reader deserves to know before a client does.
-  if (kinds.metadata !== undefined && kinds.metadata !== 'mapping' && kinds.metadata !== 'null') {
-    warn(`metadata is ${KIND_NAMES[kinds.metadata]}, not a map of string keys to string values`);
-  }
-  for (const [key, kind] of Object.entries(metadataKinds)) {
-    if (kind !== 'string') {
-      warn(`metadata.${key} is ${KIND_NAMES[kind]}, not a string; the specification describes a map of string keys to string values`);
-    }
-  }
-
-  // --- unknown fields ---------------------------------------------------------
-  for (const key of present) {
-    if (!SPEC_FIELDS.includes(key)) {
-      warn(`frontmatter carries "${key}", which the specification does not define`);
-    }
-  }
-
-  // --- body -------------------------------------------------------------------
-  // The body alone: the specification budgets what loads when the skill activates, and the
-  // frontmatter is what loads before it does.
-  const bytes = Buffer.byteLength(body);
-  const tokens = Math.ceil(bytes / BYTES_PER_TOKEN);
-  if (tokens > BODY_TOKEN_BUDGET) {
-    warn(`body is ~${tokens} tokens (${bytes} bytes); the specification recommends under ${BODY_TOKEN_BUDGET}, with detail in reference files`);
-  }
-  const lines = body.split('\n').length;
-  if (lines > BODY_LINE_BUDGET) {
-    warn(`body is ${lines} lines; the specification recommends keeping SKILL.md under ${BODY_LINE_BUDGET}`);
-  }
-  // The three progressive-disclosure numbers, reported as one line so a reader sees
-  // the cost before the fix rather than one warning at a time.
-  if (tokens > BODY_TOKEN_BUDGET) {
-    const perHundred = Math.round(tokens / (lines / 100));
-    warn(`~${perHundred} tokens per 100 lines: the agent loads all of this once the skill activates, and reference files load only when asked`);
-  }
-
-  return { errors, warnings };
+export function checkSkill(input, options) {
+  const findings = checkSkillFindings(input, options);
+  return { errors: detailsOf(findings, 'error'), warnings: detailsOf(findings, 'warning') };
 }

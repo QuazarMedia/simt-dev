@@ -16,6 +16,7 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { PACKAGE_NAME } from '../name.mjs';
+import { detailsOf, finding } from '../report.mjs';
 import { readFrontmatter } from '../text/frontmatter.mjs';
 import { PACKAGE_ROOT } from '../workspace.mjs';
 
@@ -125,8 +126,7 @@ async function holdsSkillMd(dir) {
  * @param {{noWorkspace?: string}} [options]
  */
 export async function lintSourcesOnDisk(registry, workspaceRoot, { noWorkspace } = {}) {
-  const errors = [];
-  const warnings = [];
+  const findings = [];
   const measured = [];
   const unmeasured = [];
   const unreadable = [];
@@ -148,7 +148,7 @@ export async function lintSourcesOnDisk(registry, workspaceRoot, { noWorkspace }
       try {
         body = await measureSkill(found.full, { followLinks: false });
       } catch (error) {
-        errors.push(`${at}: ${await diskProblem(error, found.full)}`);
+        findings.push(finding({ code: 'source-unreadable', subject: at, detail: `${at}: ${await diskProblem(error, found.full)}` }));
         unreadable.push({ ...entry, reason: String(error.code ?? error.message) });
         continue;
       }
@@ -158,9 +158,14 @@ export async function lintSourcesOnDisk(registry, workspaceRoot, { noWorkspace }
       // may not be is a link INSIDE the body, whose bytes live somewhere the registry's
       // count and digest do not reach.
       if (body.links.length > 0) {
-        errors.push(
-          `${at}: contains ${body.links.length === 1 ? 'a symlink' : 'symlinks'} (${body.links.join(', ')}); ` +
-            'a body is counted by the files inside it and a link points at bytes outside it, so replace each with the file it points at',
+        findings.push(
+          finding({
+            code: 'source-link',
+            subject: at,
+            detail:
+              `${at}: contains ${body.links.length === 1 ? 'a symlink' : 'symlinks'} (${body.links.join(', ')}); ` +
+              'a body is counted by the files inside it and a link points at bytes outside it, so replace each with the file it points at',
+          }),
         );
       }
       const junk = body.listing.filter((file) => JUNK.test(basename(file.path)));
@@ -172,15 +177,23 @@ export async function lintSourcesOnDisk(registry, workspaceRoot, { noWorkspace }
         // The delta is computed here, not in `measureSkill`: that function measures
         // one path and knows nothing about the declaration it is being compared with.
         const delta = body.bytes - source.bytes;
-        errors.push(
-          `${at}: declared ${source.bytes} bytes, on disk ${body.bytes} (${delta > 0 ? '+' : ''}${delta})${hint}`,
+        findings.push(
+          finding({
+            code: 'source-bytes-drift',
+            subject: at,
+            detail: `${at}: declared ${source.bytes} bytes, on disk ${body.bytes} (${delta > 0 ? '+' : ''}${delta})${hint}`,
+          }),
         );
       }
       // A digest is the identity when one is declared: two bodies of the same size are
       // the case a byte count cannot separate, and this is the check that does.
       if (typeof source.sha256 === 'string' && source.sha256 !== body.sha256) {
-        errors.push(
-          `${at}: declared sha256 ${source.sha256.slice(0, 12)}…, on disk ${body.sha256.slice(0, 12)}…${hint}`,
+        findings.push(
+          finding({
+            code: 'source-digest-drift',
+            subject: at,
+            detail: `${at}: declared sha256 ${source.sha256.slice(0, 12)}…, on disk ${body.sha256.slice(0, 12)}…${hint}`,
+          }),
         );
       }
       // Only the roles that are this skill's own body: a stub or a deprecated source is
@@ -188,16 +201,21 @@ export async function lintSourcesOnDisk(registry, workspaceRoot, { noWorkspace }
       if (['canonical', 'variant', 'duplicate'].includes(source.role)) {
         const named = await bodyName(found.full, body);
         if (named !== null && named !== skill.name) {
-          errors.push(
-            `${at}: the registry calls this skill "${skill.name}" and its SKILL.md calls it "${named}"; ` +
-              'a client resolves the SKILL.md name, so make the two the same',
+          findings.push(
+            finding({
+              code: 'source-name-mismatch',
+              subject: at,
+              detail:
+                `${at}: the registry calls this skill "${skill.name}" and its SKILL.md calls it "${named}"; ` +
+                'a client resolves the SKILL.md name, so make the two the same',
+            }),
           );
         }
       }
     }
   }
 
-  errors.push(...(await unregisteredSkills(located)));
+  findings.push(...(await unregisteredSkills(located)));
 
   // What was not measured is one warning for the file, named by skill: a repository label
   // with no source attached is not something a reader can act on, and one line per source
@@ -206,12 +224,18 @@ export async function lintSourcesOnDisk(registry, workspaceRoot, { noWorkspace }
     const declared = measured.length + unmeasured.length + unreadable.length;
     const skills = [...new Set(unmeasured.map((entry) => entry.skill))].sort();
     const absent = [...new Set(unmeasured.filter((e) => e.reason.startsWith('repository ')).map((e) => e.repo))].sort();
-    warnings.push(
-      `${unmeasured.length} of ${declared} declared sources were not measured, so their byte counts are unchecked: ` +
-        `${skills.join(', ')}${absent.length > 0 ? ` (repositories not in the workspace: ${absent.join(', ')})` : ''}`,
+    findings.push(
+      finding({
+        code: 'sources-unmeasured',
+        severity: 'warning',
+        subject: skills.join(', '),
+        detail:
+          `${unmeasured.length} of ${declared} declared sources were not measured, so their byte counts are unchecked: ` +
+          `${skills.join(', ')}${absent.length > 0 ? ` (repositories not in the workspace: ${absent.join(', ')})` : ''}`,
+      }),
     );
   }
-  return { errors, warnings, measured, unmeasured, unreadable };
+  return { findings, errors: detailsOf(findings, 'error'), warnings: detailsOf(findings, 'warning'), measured, unmeasured, unreadable };
 }
 
 /**
@@ -235,7 +259,7 @@ async function unregisteredSkills(located) {
     const parent = dirname(entry.full);
     if (!parents.has(parent)) parents.set(parent, { repo: entry.repo, rel: dirname(entry.path) });
   }
-  const errors = [];
+  const findings = [];
   for (const [parent, { repo, rel }] of [...parents].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     let entries;
     try {
@@ -248,12 +272,16 @@ async function unregisteredSkills(located) {
       const full = join(parent, entry.name);
       if (!(await holdsSkillMd(full)) || named.has(await real(full))) continue;
       const where = rel === '.' ? repo : `${repo}/${rel}`;
-      errors.push(
-        `${where}/${entry.name}: it holds a SKILL.md, but no registry source names it; add it to the registry or move it out of ${where}`,
+      findings.push(
+        finding({
+          code: 'skill-unregistered',
+          subject: `${where}/${entry.name}`,
+          detail: `${where}/${entry.name}: it holds a SKILL.md, but no registry source names it; add it to the registry or move it out of ${where}`,
+        }),
       );
     }
   }
-  return errors;
+  return findings;
 }
 
 /**

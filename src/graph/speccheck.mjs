@@ -9,7 +9,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-import { checkSkill } from './spec.mjs';
+import { detailsOf, finding } from '../report.mjs';
+import { checkSkillFindings } from './spec.mjs';
 import { locateSource } from './sources.mjs';
 
 /**
@@ -28,13 +29,13 @@ import { locateSource } from './sources.mjs';
  *
  * @param {{skills: object[]}} registry
  * @param {string|null} workspaceRoot
- * @returns {Promise<{errors: string[], warnings: string[], checked: number, unchecked: string[]}>}
+ * @returns {Promise<{findings: object[], errors: string[], warnings: string[], checked: number, unchecked: string[]}>}
  */
 export async function lintSpec(registry, workspaceRoot) {
-  const errors = [];
-  const warnings = [];
+  const findings = [];
   const unchecked = [];
   let checked = 0;
+  const unreadable = (at, detail) => finding({ code: 'spec-unchecked', severity: 'warning', subject: at, detail: `${at}: ${detail}` });
 
   for (const skill of registry.skills ?? []) {
     const source = (skill.sources ?? []).find((s) => s.role === 'canonical');
@@ -51,7 +52,7 @@ export async function lintSpec(registry, workspaceRoot) {
     try {
       info = await stat(full);
     } catch {
-      warnings.push(`${at}: the conformance pass could not read it; the registry pass above reports the path`);
+      findings.push(unreadable(at, 'the conformance pass could not read it; the registry pass above reports the path'));
       continue;
     }
 
@@ -63,25 +64,32 @@ export async function lintSpec(registry, workspaceRoot) {
     try {
       text = await readFile(file, 'utf8');
     } catch {
-      warnings.push(`${at}: no SKILL.md in the directory, so there is nothing to check`);
+      findings.push(unreadable(at, 'no SKILL.md in the directory, so there is nothing to check'));
       continue;
     }
 
-    const report = checkSkill({
-      directoryName: info.isDirectory() ? basename(full) : undefined,
-      fileName: basename(file),
-      text,
-      at,
-    });
-    errors.push(...report.errors);
-    warnings.push(...report.warnings);
+    findings.push(
+      ...checkSkillFindings({
+        directoryName: info.isDirectory() ? basename(full) : undefined,
+        fileName: basename(file),
+        text,
+        at,
+      }),
+    );
     checked += 1;
   }
   if (unchecked.length > 0) {
-    warnings.push(
-      `${unchecked.length} skills were not checked against the specification, because their canonical source ` +
-        `is not on this machine: ${[...unchecked].sort().join(', ')}`,
+    const names = [...unchecked].sort().join(', ');
+    findings.push(
+      finding({
+        code: 'spec-unchecked',
+        severity: 'warning',
+        subject: names,
+        detail:
+          `${unchecked.length} skills were not checked against the specification, because their canonical source ` +
+          `is not on this machine: ${names}`,
+      }),
     );
   }
-  return { errors, warnings, checked, unchecked };
+  return { findings, errors: detailsOf(findings, 'error'), warnings: detailsOf(findings, 'warning'), checked, unchecked };
 }

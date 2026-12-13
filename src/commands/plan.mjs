@@ -19,6 +19,7 @@ import { planArchive } from '../plan/archive.mjs';
 import { diffField, emitDiffs } from '../diff.mjs';
 import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
+import { emitReport } from '../report.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
 
 // Preview unless --yes, and --dry-run wins even then. A tracker row marked done
@@ -445,24 +446,35 @@ async function runLint(root, flags) {
     strict: flags.strict === true,
   });
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
-  if (isJson(flags)) {
-    emitJson({ ok: result.ok, command: 'plan lint', ...result });
-    return result.ok ? EXIT.OK : EXIT.FAIL;
-  }
-  const lines = [
-    `repo     ${root}`,
-    `status   ${result.ok ? 'pass' : 'fail'}  errors=${result.summary.errors}  warnings=${result.summary.warnings}`,
-  ];
-  if (result.findings.length > 0) {
-    lines.push('');
-    for (const f of result.findings) {
-      const loc = f.path ? `${f.path}${f.line ? `:${f.line}` : ''}` : (f.doc ?? '');
-      lines.push(`${f.severity.toUpperCase()}  ${f.code}${loc ? `  ${loc}` : ''}  ${f.message}`);
-      if (f.remedy) lines.push(`  remedy: ${f.remedy}`);
-    }
-  }
-  emit(lines.join('\n'));
-  return result.ok ? EXIT.OK : EXIT.FAIL;
+  const { findings, summary } = result;
+  return emitReport({
+    command: 'plan lint',
+    findings,
+    strict: result.strict,
+    flags,
+    payload: {
+      command: 'plan lint',
+      root: result.root,
+      doc: result.doc,
+      includeArchived: result.includeArchived,
+      strict: result.strict,
+      summary,
+    },
+    render: ({ ok }) => {
+      const lines = [
+        `repo     ${root}`,
+        `status   ${ok ? 'pass' : 'fail'}  errors=${summary.errors}  warnings=${summary.warnings}`,
+      ];
+      if (findings.length > 0) {
+        lines.push('');
+        for (const f of findings) {
+          lines.push(`${f.severity.toUpperCase()}  ${f.code}${f.subject ? `  ${f.subject}` : ''}  ${f.detail}`);
+          if (f.remedy) lines.push(`  remedy: ${f.remedy}`);
+        }
+      }
+      return lines.join('\n');
+    },
+  });
 }
 
 async function runShow(root, id, flags) {

@@ -3,8 +3,8 @@ import { readDocuments } from './documents.mjs';
 import { linkSlices, parseDocument } from './parser.mjs';
 import { loadFormat } from './template.mjs';
 
-async function readDocs(root, fmt, limits) {
-  const result = await readDocuments(root, fmt.directories, limits);
+async function readDocs(root, fmt, config) {
+  const result = await readDocuments(root, fmt.directories, config?.limits ?? null, config?.archiveDirectory);
   if (result.error) return result;
   return {
     docs: result.docs.flatMap((doc) => {
@@ -19,7 +19,7 @@ export async function loadPlanState(root, { useCache = true } = {}) {
     loadFormat,
     useCache,
     compute: async (loaded) => {
-      const read = await readDocs(root, loaded.format, loaded.config?.limits ?? null);
+      const read = await readDocs(root, loaded.format, loaded.config);
       if (read.error) return { root, error: read.error, remedy: read.remedy };
       const { slices, diagnostics } = linkSlices(read.docs, loaded.format);
       return {

@@ -20,7 +20,7 @@ check that decides whether a value is valid.
 | `gates` | repo | the commands the dispatcher runs at each git and agent event |
 | `budget.bytes` | repo | the ceiling the always-on projection is measured against |
 | `mode` | repo | `full`, or `kernel` to defer convention and style rules |
-| `plans` | repo | the tracker-template overlay `plan` compiles |
+| `plans` | repo | the tracker-template overlay `plan` compiles, and the plan policies beside it: `archivableKinds`, `archiveDirectory` (the folder `plan archive` files closed work in, `archive` by default), `limits`, `selection` and `slice`; `simt conf show plans` prints them |
 | `substitutions` | repo | per-rule placeholders, keyed by rule id |
 | `profiles` | repo | local profile ids under `.simt/profiles/` |
 | `localSkills` | repo | skills installed from this repository |

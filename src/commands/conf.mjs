@@ -58,7 +58,7 @@ const PLAN_STRUCTURED = new Set([
 ]);
 const PLAN_NUMERIC = new Set(['depth', 'maxFiles', 'maxFileBytes', 'maxTotalBytes', 'leaseTtlSeconds', 'briefBudget']);
 const PLAN_BOOLEAN = new Set(['notes', 'includeArchived', 'reviewGate', 'cleanupBrief', 'requireAcceptance']);
-const PLAN_CONFIG_ROOTS = new Set(['template', 'archivableKinds', 'limits', 'selection', 'slice']);
+const PLAN_CONFIG_ROOTS = new Set(['template', 'archivableKinds', 'archiveDirectory', 'limits', 'selection', 'slice']);
 const isPlanKey = (key) => key === 'plans' || key.startsWith('plans.');
 const planStructured = (key) => PLAN_STRUCTURED.has(key) || key.startsWith('plans.columns.');
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);

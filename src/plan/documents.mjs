@@ -4,6 +4,7 @@ import { basename, join, relative, sep } from 'node:path';
 import { matchGlob } from '../index/govern.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { within } from '../trust/paths.mjs';
+import { DEFAULT_ARCHIVE_DIRECTORY } from './config.mjs';
 
 export function docNumber(name) {
   const digits = /^0*(\d+)(?:[-_.]|$)/.exec(String(name ?? ''));
@@ -21,7 +22,7 @@ function isIgnored(ignore, relativePath, relInDir, name) {
   return false;
 }
 
-export async function readDocuments(root, directories, limits = null) {
+export async function readDocuments(root, directories, limits = null, archiveDirectory = DEFAULT_ARCHIVE_DIRECTORY) {
   const maxFiles = limits?.maxFiles ?? Infinity;
   const maxFileBytes = limits?.maxFileBytes ?? Infinity;
   const maxTotalBytes = limits?.maxTotalBytes ?? Infinity;
@@ -92,7 +93,9 @@ export async function readDocuments(root, directories, limits = null) {
         number: docNumber(item.name),
         heading,
         title: heading.replace(/^#\s+/, '') || null,
-        archived: item.relativePath.split('/').includes('archive'),
+        // Directory segments only: a file whose own name equals the configured directory is
+        // still a live document.
+        archived: item.relativePath.split('/').slice(0, -1).includes(archiveDirectory),
         text,
       };
     } catch {

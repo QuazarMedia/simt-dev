@@ -13,7 +13,7 @@ export async function planList(root, { includeArchived = false, archivedOnly = f
   const loaded = await loadFormat(root);
   if (loaded.error) return loaded;
   const { format, config } = loaded;
-  const read = await readDocuments(root, format.directories, config?.limits ?? null);
+  const read = await readDocuments(root, format.directories, config?.limits ?? null, config?.archiveDirectory);
   if (read.error) return { root, error: read.error, remedy: read.remedy };
   const docs = read.docs;
   const archivedDocs = docs.filter((doc) => doc.archived);

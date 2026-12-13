@@ -9,6 +9,7 @@ All notable changes to this package are recorded here. The format follows
 ### Added
 
 - A Claude Code plugin, `simt`, in the `simt-dev` marketplace at this repository's root (install with `/plugin marketplace add QuazarMedia/simt-dev`). `/simt:adopt` installs the latest simt-dev, pinned exactly, through the channel the git hooks look in: a devDependency where there is a `package.json`, otherwise the checksum-verified release binary in `.simt/bin`. It then runs `simt init --harness claude`. `/simt:design` and `/simt:font` are opt-in add-ons. They pin the current SIMT Design agent skill (plus token CSS for a web project) and the newest Simt Font webfonts, and record each file's sha256 in `.simt/addons.lock`. The plugin is not part of the npm tarball.
+- `plans.archiveDirectory` (`ADR-332`): a repository that already keeps finished plans in a folder such as `docs/plans/completed/` names it with `simt conf set plans.archiveDirectory completed --yes`. `simt plan archive` then files documents there, and `plan list`, `plan status`, `plan next`, `plan lint` and `plan graph` count that folder, and no other, as closed. The value is one directory name: a separator, `.`, `..`, a dot-only name, a control or bidirectional character, an empty value or more than 64 characters is refused, and an archive destination that resolves outside the repository through a link is refused before anything is created. The default stays `archive`, so a repository that sets nothing sees no change.
 
 ### Fixed
 

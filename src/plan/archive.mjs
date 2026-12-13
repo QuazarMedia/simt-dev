@@ -13,8 +13,10 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { CLI } from '../name.mjs';
 import { commitJournal, journaledRemoveFile, journaledWriteFile } from '../journal.mjs';
 import { noteEvent } from '../state/events.mjs';
+import { within } from '../trust/paths.mjs';
 import { withWriteLock } from '../write/lock.mjs';
 import { invalidatePlanCache } from './cache.mjs';
+import { DEFAULT_ARCHIVE_DIRECTORY } from './config.mjs';
 import { loadPlanState, matchesDoc, parseSliceRef } from './index.mjs';
 import { linkSlices, parseDocument } from './parser.mjs';
 
@@ -172,6 +174,7 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
   if (loaded.error) return { root, error: loaded.error, remedy: loaded.remedy };
   const { slices, docs, format, config } = loaded;
   const archivableKinds = config?.archivableKinds ?? ['plans', 'reviews'];
+  const archiveDirectory = config?.archiveDirectory ?? DEFAULT_ARCHIVE_DIRECTORY;
 
   const hits = pickDocHits(slices, docs, id, docFilter);
   if (hits.length === 0) {
@@ -194,7 +197,7 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
       root,
       id,
       doc: targetDoc.name,
-      error: `${targetDoc.name} is already in an archive directory`,
+      error: `${targetDoc.name} is already in an archive directory (${archiveDirectory}/)`,
       remedy: 'nothing to do: an archived document is already closed',
     };
   }
@@ -233,7 +236,22 @@ export async function planArchive(root, id, { dryRun = true, force = false, doc:
   }
 
   const dir = dirname(targetDoc.path);
-  const target = join(dir, 'archive', basename(targetDoc.path));
+  const target = join(dir, archiveDirectory, basename(targetDoc.path));
+  // The name is one validated segment, so the join stays in the document's own directory;
+  // what it cannot rule out is a link already on disk (the directory, or one above it)
+  // that carries the write out of the repository. The journal refuses such a write too, but
+  // as an exception from inside the write lock and after `mkdir` has run, so a dry run
+  // would have reported a destination the apply could not reach.
+  const contained = within(root, target);
+  if (!contained.ok) {
+    return {
+      root,
+      id,
+      doc: targetDoc.name,
+      error: `cannot archive into ${rel(root, dirname(target))}: ${contained.reason}`,
+      remedy: `replace the link with a directory inside the repository, or choose another name: ${CLI} conf set plans.archiveDirectory <name> --yes`,
+    };
+  }
   if (await exists(target)) {
     return {
       root,

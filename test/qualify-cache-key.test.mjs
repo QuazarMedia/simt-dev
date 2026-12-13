@@ -54,6 +54,22 @@ test('the dense encoder code joins the digest only when dense is on', async () =
   assert.notEqual(await indexContentDigest(root, { dense: true }), dense);
 });
 
+test('live, the digest covers the working tree decisions and manifest; frozen, it ignores them and follows the frozen digest', async () => {
+  const root = await evaluatorRepo();
+  await mkdir(join(root, 'docs', 'decisions'), { recursive: true });
+  await writeFile(join(root, 'docs', 'decisions', '0001-a.md'), 'one\n');
+  await writeFile(join(root, 'simt.json'), '{"id":"x"}\n');
+  const live = await indexContentDigest(root);
+  const frozen = await indexContentDigest(root, { frozenPackageDigest: 'f'.repeat(64) });
+  await writeFile(join(root, 'docs', 'decisions', '0001-a.md'), 'two\n');
+  assert.notEqual(await indexContentDigest(root), live);
+  await writeFile(join(root, 'simt.json'), '{"id":"y"}\n');
+  await writeFile(join(root, 'docs', 'decisions', '0002-b.md'), 'new\n');
+  assert.equal(await indexContentDigest(root, { frozenPackageDigest: 'f'.repeat(64) }), frozen);
+  assert.notEqual(await indexContentDigest(root, { frozenPackageDigest: 'e'.repeat(64) }), frozen);
+  assert.notEqual(frozen, live);
+});
+
 test('the cache key follows the content digest and the encoder, not the evaluator commit', () => {
   const key = qualificationCacheKey({ evaluatorContent: 'a', encoder: null });
   assert.equal(key, qualificationCacheKey({ evaluatorContent: 'a', encoder: null }));

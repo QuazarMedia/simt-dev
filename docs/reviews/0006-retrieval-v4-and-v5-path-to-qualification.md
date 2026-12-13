@@ -1,6 +1,6 @@
 # Review 0006 — Retrieval v4 and v5 path to qualification
 
-Status: **queued**
+Status: **blocked**
 
 Verdict: **BLOCK**. v4 and v5 cannot replace v3 yet, and the S09 evidence cannot say how far each is from qualifying. S09's no-go mixes real ranking defects with measurement and learning defects. The learning layer is effectively off, the ledger misattributes its losses, the v3 reference moved, and several gates are too underpowered to pass at the effects v5 already shows. One ranking change is verified on the internal panel (RV15), and one plausible fix was tested and rejected (RV16). Fix measurement and learning first, then the ranking defects. After that, requalify on a fresh sealed panel under a power-analysed contract.
 
@@ -90,7 +90,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training.mjs` | RV10 | Complete | 51f9e54a3bba50d0b1a83d135cc593a9513dfcaf |
 | RV41 | Adopt learned state only for a gain worth serving | P1 | learning | M | `src/index/adoption-guard.mjs` | RV40 | Accepted | no change: dev:ADR-308's rule stands; see Outcome |
 | RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Complete | 6aeea55e54dc3c4cbc3adf90e175e9d606e6eb7a |
-| RV43 | Freeze the package decisions a qualification run indexes | P1 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs`, `scripts/qualify-v3-reference.mjs`, `src/decisions/source.mjs` | RV03 | Queued | — |
+| RV43 | Freeze the package decisions a qualification run indexes | P1 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs`, `scripts/qualify-v3-reference.mjs`, `src/decisions/source.mjs` | RV03 | Complete | ec42e2476ad95fa62daeb89e37a27500f1926544 |
 | RV44 | Repin the v3 reference over frozen package decisions | P1 | qualification | S | `docs/research/evidence/v3-reference-internal.json.gz`, `test/qualify-v3-reference.test.mjs`, `docs/dev-decisions/` | RV43 | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.

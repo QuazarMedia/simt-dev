@@ -39,7 +39,7 @@ export async function saveQualificationIndex(root, dest) {
   }
 }
 
-export async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { needsEmbed = false, embedModel = DEFAULT_EMBED_MODEL } = {}) {
+export async function preindexBaseShas(baselinePath, directory, simtCacheDir, bases, { needsEmbed = false, embedModel = DEFAULT_EMBED_MODEL, packageDecisionsRoot = null } = {}) {
   const unique = [...new Set(bases.filter(Boolean))].sort();
   const missing = unique.filter((sha) => !existsSync(join(simtCacheDir, sha, '.done')));
   if (!missing.length) return new Set(unique);
@@ -59,12 +59,15 @@ export async function preindexBaseShas(baselinePath, directory, simtCacheDir, ba
     .filter((b) => b.length > 0);
   const qualifierUrl = import.meta.url;
   const denseUrl = new URL('./qualify-dense.mjs', import.meta.url).href;
+  const sourceUrl = new URL('../src/decisions/source.mjs', import.meta.url).href;
   const workerScript = `
     import { rm } from 'node:fs/promises';
     import { join } from 'node:path';
     import { buildQualificationIndex, saveQualificationIndex } from ${JSON.stringify(qualifierUrl)};
     import { checkoutQualificationBase } from ${JSON.stringify(denseUrl)};
-    const [workerDir, cacheDir, workerIdx, ...shas] = process.argv.slice(1);
+    import { freezePackageDecisions } from ${JSON.stringify(sourceUrl)};
+    const [workerDir, cacheDir, workerIdx, packageRoot, ...shas] = process.argv.slice(1);
+    freezePackageDecisions(packageRoot || null);
     const embed = process.env.SIMT_PREINDEX_EMBED === '1';
     const model = process.env.SIMT_PREINDEX_EMBED_MODEL;
     for (let i = 0; i < shas.length; i += 1) {
@@ -85,7 +88,7 @@ export async function preindexBaseShas(baselinePath, directory, simtCacheDir, ba
     await Promise.all(workers.map((worker, idx) => new Promise((resolveDone, rejectDone) => {
       const child = execFile(
         process.execPath,
-        ['--input-type=module', '-e', workerScript, worker, simtCacheDir, String(idx), ...buckets[idx]],
+        ['--input-type=module', '-e', workerScript, worker, simtCacheDir, String(idx), packageDecisionsRoot ?? '', ...buckets[idx]],
         { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, SIMT_PREINDEX_EMBED: needsEmbed ? '1' : '0', SIMT_PREINDEX_EMBED_MODEL: embedModel } },
         (err) => (err ? rejectDone(err) : resolveDone()),
       );

@@ -44,6 +44,7 @@ import {
 import { commitFixture, fixtureCommit } from './qualify-fixture.mjs';
 import { DEFAULT_CACHE_KEEP, pruneCacheKeys } from './qualify-cache-prune.mjs';
 import { indexContentDigest, qualificationCacheKey } from './qualify-cache-key.mjs';
+import { preparePackageDecisions } from './qualify-package-decisions.mjs';
 import { buildQualificationIndex, preindexBaseShas, saveQualificationIndex } from './qualify-index.mjs';
 import {
   ADOPTION_KEY, buildReceipt, mergeWorkerObservations, readBaseAdoption, receiptArmFeatures, writeReceipt,
@@ -161,8 +162,10 @@ function armRetrievalMode(arm) {
   return 'v2';
 }
 
+const qualificationCacheRoot = (directory) => (process.env.SIMT_CACHE_DIR ? resolve(process.env.SIMT_CACHE_DIR) : join(directory, 'simt-cache'));
+
 async function parallelShardEvaluation({
-  baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed, embedModel,
+  baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed, embedModel, packageDecisions,
 }) {
   const workerCount = Math.min(Math.max(1, cpus().length - 2), 8, corpus.tasks.length);
   const byBase = new Map();
@@ -225,6 +228,7 @@ async function parallelShardEvaluation({
         '--task-ids-file', idsFile,
         '--observations-out', obsFile,
         ...(corpusRepo ? ['--corpus-repo', corpusRepo, '--corpus-manifest', corpusManifest] : []),
+        ...(packageDecisions.commit ? ['--package-decisions', packageDecisions.commit] : []),
       ];
       await execFileAsync(process.execPath, args, {
         env: { ...process.env, SIMT_CACHE_DIR: cacheRoot },
@@ -253,9 +257,10 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   selected, suite = 'v2', corpusRepo = null, corpusManifest = null, mode = 'quality', observationsOut = null, receipts, embedModel = DEFAULT_EMBED_MODEL,
   determinismIds = null, cacheKeep = DEFAULT_CACHE_KEEP,
 } = {}) {
+  const { packageDecisions } = receipts;
   const isV4Suite = suite === 'v4' || suite === 'v5';
   const needsEmbed = selected?.some((arm) => hasDense(retrievalArmFeatures(isV4Suite ? suite : 'v2', arm))) ?? false;
-  const cacheRoot = process.env.SIMT_CACHE_DIR ? resolve(process.env.SIMT_CACHE_DIR) : join(directory, 'simt-cache');
+  const cacheRoot = qualificationCacheRoot(directory);
   const encoder = needsEmbed ? digest(receipts.encoder) : null;
   const cacheKey = qualificationCacheKey({ evaluatorContent: receipts.evaluatorContent, encoder });
   const simtCacheDir = join(cacheRoot, cacheKey);
@@ -264,11 +269,13 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
   const pruned = observationsOut ? [] : await pruneCacheKeys(cacheRoot, cacheKey, cacheKeep);
   if (pruned.length) process.stderr.write(`cache: removed ${pruned.length} old key(s)\n`);
   const preindexedBases = corpus.tasks.some(({ base }) => base) && isV4Suite
-    ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), { needsEmbed, embedModel })
+    ? await preindexBaseShas(corpusRepo ?? baselinePath, directory, simtCacheDir, corpus.tasks.map((t) => t.base), {
+      needsEmbed, embedModel, packageDecisionsRoot: packageDecisions.root,
+    })
     : new Set();
   if (!observationsOut && isV4Suite && corpus.tasks.length >= 64) {
     return parallelShardEvaluation({
-      baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed, embedModel,
+      baselinePath, corpusRepo, corpusManifest, directory, corpus, selected, suite, cacheRoot, mode, needsEmbed, embedModel, packageDecisions,
     });
   }
   const before = join(directory, 'fixture-baseline');
@@ -602,6 +609,7 @@ async function main(argv) {
   let taskIdsFile = null;
   let observationsOut = null;
   let v3Reference = null;
+  let packageDecisionsArg = null;
   let embedModel = DEFAULT_EMBED_MODEL;
   let cacheKeep = DEFAULT_CACHE_KEEP;
   const positional = [];
@@ -642,6 +650,11 @@ async function main(argv) {
       i += 1;
     } else if (argv[i].startsWith('--v3-reference=')) {
       v3Reference = resolve(argv[i].slice('--v3-reference='.length));
+    } else if (argv[i] === '--package-decisions' && argv[i + 1]) {
+      packageDecisionsArg = argv[i + 1];
+      i += 1;
+    } else if (argv[i].startsWith('--package-decisions=')) {
+      packageDecisionsArg = argv[i].slice('--package-decisions='.length);
     } else if (argv[i] === '--embed-model' && argv[i + 1]) {
       embedModel = argv[i + 1];
       i += 1;
@@ -655,13 +668,16 @@ async function main(argv) {
   }
   const [baselinePath, directory, mode = 'all'] = positional;
   if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4', 'v5'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--v3-reference <receipt.json.gz>] [--embed-model <name>] [--cache-keep <n>]  (--cache-keep: preindexed-base cache keys retained under the cache root, most recently used first; default 2)');
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--v3-reference <receipt.json.gz>] [--package-decisions <commit>] [--embed-model <name>] [--cache-keep <n>]  (--package-decisions: index every base with the package decisions frozen at this commit of the evaluator checkout, default the commit the --v3-reference receipt records; --cache-keep: preindexed-base cache keys retained under the cache root, most recently used first; default 2)');
   }
   if (corpusManifest && (!corpusRepo || (suite !== 'v4' && suite !== 'v5'))) {
     throw new Error('--corpus-manifest requires --corpus-repo and a v4 or v5 suite');
   }
   if (v3Reference && (mode !== 'quality' || (suite !== 'v4' && suite !== 'v5'))) {
     throw new Error('--v3-reference requires quality mode and a v4 or v5 suite');
+  }
+  if (packageDecisionsArg && (mode !== 'quality' || (suite !== 'v4' && suite !== 'v5'))) {
+    throw new Error('--package-decisions requires quality mode and a v4 or v5 suite');
   }
   const pinnedV3 = v3Reference ? await readV3Reference(v3Reference) : null;
   const baselineRoot = resolve(baselinePath);
@@ -699,6 +715,12 @@ async function main(argv) {
     atBaseline('src/agenthooks/prompt.mjs'),
   ]));
   const evaluatorRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  // Before anything indexes or ranks: the parent, and every worker it spawns, must read the same decisions.
+  const packageDecisions = await preparePackageDecisions({
+    evaluatorRoot,
+    commitish: packageDecisionsArg ?? pinnedV3?.receipt.packageDecisions?.commit ?? null,
+    cacheRoot: qualificationCacheRoot(output),
+  });
   const basis = {
     baseline: await gitText(baselineRoot, ['rev-parse', 'HEAD']),
     node: process.version,
@@ -766,7 +788,9 @@ async function main(argv) {
       evaluator: basis.evaluator,
       evaluatorContent: await indexContentDigest(evaluatorRoot, {
         dense: selected?.some((arm) => hasDense(retrievalArmFeatures(isV4OrV5 ? suite : 'v2', arm))) ?? false,
+        frozenPackageDigest: packageDecisions.commit ? packageDecisions.digest : null,
       }),
+      packageDecisions: { commit: packageDecisions.commit, digest: packageDecisions.digest, root: packageDecisions.root },
       encoder: selected?.some((arm) => hasDense(retrievalArmFeatures(isV4OrV5 ? suite : 'v2', arm)))
         ? await qualificationEncoder(embedModel) : null,
     };
@@ -777,13 +801,14 @@ async function main(argv) {
       const built = evidence && buildReceipt({
         suite, tasks: corpus.tasks, gold: corpus.gold, ...evidence,
         armFeatures: receiptArmFeatures(suite),
+        packageDecisions: { commit: packageDecisions.commit, digest: packageDecisions.digest },
       });
       const receipt = built && await writeReceipt(output, built);
       const gated = { gates: evaluateRetrievalGates(report, scaleRows) };
       if (pinnedV3) Object.assign(gated, applyV3Reference(gated.gates, built, pinnedV3));
       await writeFile(join(output, 'quality.json'),
         JSON.stringify({
-          ...basis, inputs: receipts, ...report, ...gated, ...(receipt ? { receipt } : {}),
+          ...basis, inputs: { ...receipts, packageDecisions: { commit: packageDecisions.commit, digest: packageDecisions.digest } }, ...report, ...gated, ...(receipt ? { receipt } : {}),
         }, null, 2) + '\n');
     }
   }

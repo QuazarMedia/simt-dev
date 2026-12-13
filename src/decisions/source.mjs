@@ -12,7 +12,21 @@ import {
 } from './config.mjs';
 
 const PACKAGE_ROOT = resolve(fileURLToPath(new URL('../../', import.meta.url)));
-const PACKAGE_DECISIONS_DIR = join(PACKAGE_ROOT, 'docs', 'decisions');
+
+// Module state, not a parameter: indexing reaches the package decisions through half a dozen
+// call chains, and only the qualification harness (a script) ever sets it. No environment
+// variable or CLI flag exposes it, so a consumer cannot freeze its own decisions by accident.
+let frozenRoot = null;
+
+/** Make the package source read `docs/decisions` and `simt.json` from `root`; `null` restores the default. */
+export function freezePackageDecisions(root) {
+  frozenRoot = root === null ? null : resolve(String(root));
+}
+
+const packageDecisionsRoot = () => frozenRoot ?? PACKAGE_ROOT;
+
+/** The directory the package decisions are read from now. */
+export const packageDecisionsPath = () => join(packageDecisionsRoot(), 'docs', 'decisions');
 
 async function detectedDir(root) {
   for (const candidate of DECISION_DIR_CANDIDATES) {
@@ -58,14 +72,15 @@ async function fileProblem(root, path, at, required) {
 }
 
 async function packageSource() {
-  const loaded = await loadManifest(PACKAGE_ROOT);
+  const root = packageDecisionsRoot();
+  const loaded = await loadManifest(root);
   const compiled = compileDecisionConfig(loaded.manifest?.decisions);
   return {
     id: PACKAGE_SOURCE_ID,
     kind: 'package',
-    root: PACKAGE_ROOT,
+    root,
     dir: 'docs/decisions',
-    path: PACKAGE_DECISIONS_DIR,
+    path: join(root, 'docs', 'decisions'),
     profile: 'simt',
     profilePath: null,
     template: null,

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { kindPriorFor, isMetaDocPath } from '../brief/kind.mjs';
@@ -11,6 +11,7 @@ import { isUntangledCommit } from './commit-ir.mjs';
 import { buildMorphIndex, matchMorphVocabulary } from './morph.mjs';
 import { LOCAL_DIR } from '../state.mjs';
 import { jacobiSymmetricEigen, mgsQr, quantizeRows } from './svd.mjs';
+import { createStatCache } from './stat-cache.mjs';
 
 export const LATENT_SVD_FILE = join(LOCAL_DIR, 'latent.svd');
 
@@ -687,12 +688,11 @@ export async function writeCodeLsa(root, buf) {
   await rename(tmp, target);
 }
 
-export async function readCodeLsa(root) {
-  try {
-    return decodeCodeLsaBuffer(await readFile(join(root, LATENT_SVD_FILE)));
-  } catch {
-    return null;
-  }
+const LSA_CACHE = createStatCache();
+
+/** The decoded model is shared across callers and queries: treat it as read-only. */
+export function readCodeLsa(root) {
+  return LSA_CACHE.read(join(root, LATENT_SVD_FILE), decodeCodeLsaBuffer);
 }
 
 export function buildCodeLsaFromDb(db, { commitRecords = null, root = null, build = '' } = {}) {

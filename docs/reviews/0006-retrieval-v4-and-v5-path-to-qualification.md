@@ -999,6 +999,25 @@ This costs about 6 ms on this repository and grows with commits, files and edges
 
 **Verify.** `node --test test/index-hyper-walk.test.mjs test/index-code-lsa.test.mjs test/retrieval-v4-determinism.test.mjs test/retrieval-v5-determinism.test.mjs`.
 
+**Outcome.** `commit-graph.csr`, `hyper.csr` and `latent.svd` are each decoded once per file identity and reused in-process. One bounded cache helper (`src/index/stat-cache.mjs`) serves all three readers.
+
+- **Key.** The path, mtime, size, inode and ctime. The writers rename a temp file into place, so a rewrite of equal size inside one mtime tick still changes the inode. The build check after the read is unchanged, so the cache cannot bypass it.
+- **Bound.** Four files per reader, oldest evicted first.
+- **Derived arrays.** The commit walk's degree damping and commit-size step are derived once per decoded graph, in a `WeakMap` keyed on the graph.
+- **Top k.** Both walks select the top k with a stable binary insertion, instead of sorting every reached file.
+- **Not persisted at index time.** `hyper.csr` already stores its degree powers. Storing the commit walk's arrays would change its format for about a millisecond per one-shot CLI run.
+
+The cached LSA object now keeps `queryCodeLsa`'s morph index across queries, so a served query's path depends on what ran before it in the process. That is safe only while the morph index and the full vocabulary scan agree. They agreed on 6,000 calls over an 8,344-term vocabulary, and `test/index-walk-cache.test.mjs` now holds the equivalence.
+
+Measured on this repository's index:
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Read and decode on a second query, per sidecar | 0.3–1.6 ms | 0.05–0.27 ms |
+| Commit-walk search on a second query | 2.1–3.3 ms | mostly 1.5–2.0 ms |
+
+`rankMapV2` rankings over 42 prompts, on the same index, came out byte-identical in v3, v4 and v5. The gain grows with the number of commits and files. On this small index it is about a millisecond per reader.
+
 ### RV30 — Let the ranker learn when to trust commit-walk evidence
 
 **Observed.** Commit-walk is where v4's real-panel risk and gain meet.

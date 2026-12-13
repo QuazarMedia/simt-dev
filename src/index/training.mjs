@@ -18,7 +18,7 @@ export const LEARNING_STATE_DDL = `create table if not exists learning_state(
 export const MAX_TRAINING_COMMITS = 300;
 export const TRAIN_FRACTION = 0.7;
 export const REFIT_MIN_COMMITS = 25;
-export const LEARNING_VERSION = 4;
+export const LEARNING_VERSION = 6;
 export const TRAINING_POOL_LIMIT = 120;
 export const OOF_FOLD_COUNT = 5;
 

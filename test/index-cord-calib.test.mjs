@@ -8,12 +8,18 @@ import {
 import {
   cordScaleProbabilities,
   extractTop1Features,
+  expectedCalibrationError,
   fitChannelCalibration,
   predictTop1Cord,
 } from '../src/index/calibrate.mjs';
 import {
+  NonFiniteProbabilityError,
+  clampProb,
   fitPlattMarginLogistic,
   recalibrateRecentBlock,
+  recentPriorShare,
+  round4,
+  sigmoid,
 } from '../src/index/cord-calibrate.mjs';
 
 function makeRegimeShiftExamples(count = 600, seed = 29) {
@@ -196,4 +202,63 @@ test('Q04: rolling OOF L2 preserves margin slope and recent-block prior shrinks 
   }
   const recalSteep = recalibrateRecentBlock(steepRows, [-0.5, 0.8, 0, 0, 0, 0, 0]);
   assert.ok(recalSteep.meta.temp > 1.35, `expected temp > 1.35 without artificial cap, got ${recalSteep.meta.temp}`);
+});
+
+function driftRows({ recentShift }) {
+  const rows = [];
+  for (let i = 0; i < 300; i += 1) {
+    const fold = Math.min(4, Math.floor((i * 5) / 300));
+    const margin = (i % 10) * 0.35;
+    const logit = -1.2 + 0.9 * margin + (fold === 4 ? recentShift : 0);
+    const y = ((i * 37) % 100) / 100 < 1 / (1 + Math.exp(-logit)) ? 1 : 0;
+    rows.push({ sha: `d-${i}`, oofFold: fold, weight: 1, x: [margin, 0.5, 0.5, 0, 0.2, 0.5], y });
+  }
+  return rows;
+}
+
+test('RV14 the recent block keeps its prior continuously: no jump at the old 2 sigma step', () => {
+  assert.equal(recentPriorShare(0), 1);
+  assert.equal(recentPriorShare(1), 1, 'one standard error of drift is noise: the prior stays whole');
+  assert.equal(recentPriorShare(4), 1);
+  let previous = 1;
+  for (let z2 = 0; z2 <= 100; z2 += 0.001) {
+    const share = recentPriorShare(z2);
+    assert.ok(share <= previous + 1e-12, `non-increasing at ${z2}`);
+    assert.ok(previous - share < 0.005, `no step at ${z2}: ${previous} -> ${share}`);
+    previous = share;
+  }
+  assert.ok(Math.abs(recentPriorShare(3.999) - recentPriorShare(4.001)) < 1e-3);
+  assert.equal(4 * recentPriorShare(8), 1, 'the block weighs as much as its prior at z2 = 8');
+  assert.ok(4 * recentPriorShare(64) < 1 / 50, 'an eight-sigma shift sheds almost all of the prior');
+});
+
+test('RV14 drift is measured against a model that never saw the recent fold', () => {
+  const noDrift = driftRows({ recentShift: 0 });
+  const drifted = driftRows({ recentShift: 1.6 });
+  const base = (rows) => fitPlattMarginLogistic(rows, { l2: null });
+
+  const quiet = recalibrateRecentBlock(noDrift, base(noDrift));
+  const loud = recalibrateRecentBlock(drifted, base(drifted));
+  assert.ok(quiet.meta.driftZ2 < 4, `no drift stays inside noise, got z2 ${quiet.meta.driftZ2}`);
+  assert.equal(quiet.meta.priorWeight, round4(quiet.meta.recentCount * 4), 'no drift, no shed prior');
+  assert.ok(loud.meta.driftZ2 > 16, `drift is seen, got z2 ${loud.meta.driftZ2}`);
+  assert.ok(loud.meta.priorWeight < loud.meta.recentCount, 'the recent block outweighs its prior under drift');
+
+  // The base fitted on every row has absorbed the drift: the in-sample measure sees less of it.
+  const all = base(drifted);
+  const recent = drifted.filter((row) => row.oofFold === 4);
+  const hits = recent.reduce((sum, row) => sum + row.y, 0) / recent.length;
+  const inSample = recent.reduce((sum, row) => sum + predictTop1Cord(all, row.x), 0) / recent.length;
+  const sd = Math.sqrt(Math.max(0.01, inSample * (1 - inSample)) / recent.length);
+  assert.ok(((hits - inSample) / sd) ** 2 < loud.meta.driftZ2, 'the held-out measure is the larger');
+});
+
+test('RV14 a probability that is not a finite number raises a named error', () => {
+  for (const bad of [Number.NaN, Infinity, -Infinity, '0.5', null, undefined, {}]) {
+    assert.throws(() => clampProb(bad), (error) => error instanceof NonFiniteProbabilityError && error.name === 'NonFiniteProbabilityError');
+  }
+  assert.equal(clampProb(0.5), 0.5);
+  assert.equal(clampProb(2), 1 - 1e-4);
+  assert.throws(() => expectedCalibrationError([0.4, Number.NaN], [1, 0]), NonFiniteProbabilityError);
+  assert.throws(() => sigmoid(Number.NaN), NonFiniteProbabilityError);
 });

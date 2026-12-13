@@ -15,6 +15,7 @@ import { rollingOriginSplits } from './adoption-guard.mjs';
 import { causalPooledViews } from './causal-pool.mjs';
 import { evaluateCalibrationAdoption } from './calibration-adoption.mjs';
 import { assessConfidence } from './confidence-evidence.mjs';
+import { servedModels, servedRankerAdoption, servedRefitPlan } from './served-refit.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
 import {
   commitViewWeights, groupCommitViews, reachabilitySummary, reachableCandidates,
@@ -634,7 +635,10 @@ export function fitModeLearning(examples, { mode = 'v4' } = {}) {
     : { familyWeights: { ...DEFAULT_FAMILY_WEIGHTS }, alphaMix: 0, adopted: 0, reason: 'not-applicable' };
   const ranker = fitMonotoneGam(examples, calibration);
   const rankerFolds = rollingOriginSplits(examples).map((split) => ({ ...split, model: fitMonotoneGam(split.fit) }));
-  const adoption = evaluateGamAdoption(examples, ranker, calibration, { rolling: rankerFolds });
+  const adoption = servedRankerAdoption(
+    evaluateGamAdoption(examples, ranker, calibration, { rolling: rankerFolds }),
+    { mode, calibrationAdopted: calAdoption.adopted },
+  );
   const verdict = assessConfidence(causalPooledViews({
     folds: causalFolds,
     rolling: calibrationFolds,
@@ -663,7 +667,17 @@ export function fitModeLearning(examples, { mode = 'v4' } = {}) {
     conformalCalibrationCommits: conformal.sampleCount,
     conformalPooledCommits: stats.commits,
   };
-  return { calibration, calAdoption, ranker, conformal, summary, familyTune };
+  const causal = { calibration, ranker };
+  const plan = servedRefitPlan({
+    rankerAdopted: adoption.adopted,
+    calibrationAdopted: calAdoption.adopted,
+    confidenceServed: summary.conformalActive,
+  });
+  const served = servedModels(examples, causal, plan, {
+    fitCalibration: (joined) => fitChannelCalibration(joined),
+    fitRanker: (joined) => fitMonotoneGam(joined),
+  });
+  return { ...served, calAdoption, conformal, summary, familyTune, causal };
 }
 
 /**

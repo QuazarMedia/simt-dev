@@ -61,7 +61,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV11 | Select family weights on data the guard has not seen | P1 | learning | M | `src/index/ranker-guard.mjs` | RV09 | Complete | 35b7578712e4ff19d51cc56549ca5fd7d4b52451 |
 | RV12 | Remove train and serve skew from features, lists and pools | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV08 | Complete | aa75cb40cce02b24caed798e427f67ea5d4276b2 |
 | RV13 | Make the confidence evidence gates attainable | P1 | learning | M | `src/brief/conformal.mjs`, `src/index/confidence-evidence.mjs`, `src/index/causal-pool.mjs` | RV07,RV10,RV15 | Complete | 8b34ab8c52c9e0a89468957310419d2dd21a944c |
-| RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs` | RV10,RV15 | In progress | — |
+| RV14 | Smooth recent-block shrinkage and serve the newest commits | P2 | learning | S | `src/index/cord-calibrate.mjs`, `src/index/served-refit.mjs`, `src/index/ranker.mjs` | RV10,RV15 | Complete | 839b397cbac726afc5396e21429c48a2edc76827 |
 | RV15 | Pool correlated history evidence in v4 fusion | P0 | ranking | M | `src/index/qpp.mjs`, `src/index/map-v2.mjs`, `src/index/cord-calibrate.mjs` | — | Complete | 2dc648b9229c208cfda1e0639c9bc36b0eb682d4 |
 | RV16 | Guard the lexical leader on its margin alone | P1 | ranking | M | `src/index/channels.mjs`, `src/index/map-v2.mjs` | — | Complete | 06a55d617af96805c0807276c3757d5138acb81a |
 | RV17 | Seed hyper-walk from the guarded commit set | P0 | ranking | S | `src/index/map-v2.mjs`, `src/index/hyper-walk.mjs` | — | Complete | 0a38f03ec6b956bfca56b182c89b433154ef70c4 |
@@ -77,7 +77,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Complete | ab7f49038e6dc4757ccfea500163be5e24bc0f28 |
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/map-v2.mjs` | RV27 | Complete | 76412223fd349d719f7626b9553f3b8067637e93 |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Complete | fcd3988cd676668556cca61df10e043801029c14 |
-| RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Queued | — |
+| RV30 | Let the ranker learn when to trust commit-walk evidence | P1 | learning | L | `src/index/ranker.mjs`, `src/index/training-channels.mjs` | RV08,RV09,RV10,RV12 | Accepted | Measured, not landed: walk features adopted fewer rankers, added v4 severe losses and loosened the guard on noise |
 | RV31 | Finish train and serve parity for the learned channels | P1 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV12 | Complete | b6afbcf989164f944b87812bc00427bd32d3569b |
 | RV32 | Rule on the classifier kinds that moved v3 | P1 | qualification | S | `docs/dev-decisions/`, `src/brief/kind.mjs` | RV03 | Complete | 90be43f2e488def0b524104ea30d1264d0ee0998 |
 | RV33 | Make the remaining learned inputs causal | P2 | learning | L | `src/index/training-channels.mjs`, `src/index/training-context.mjs`, `src/index/calibrate.mjs`, `src/brief/conformal.mjs` | RV31 | Complete | 14a7f8fab8bc4ae2376ede4b85d23e5638df8a8b |
@@ -89,7 +89,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV39 | Diagnose the native-runtime failures under load | P2 | qualification | S | `test/finetune-loop.test.mjs`, `packages/embed/src/inference.mjs`, `src/index/embed-builtin.mjs` | — | Blocked | blocked: needs a recurrence: 103 attempts did not reproduce it; read the raw gate log when it fails |
 | RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training.mjs` | RV10 | Complete | 51f9e54a3bba50d0b1a83d135cc593a9513dfcaf |
 | RV41 | Adopt learned state only for a gain worth serving | P1 | learning | M | `src/index/adoption-guard.mjs` | RV40 | Accepted | no change: dev:ADR-308's rule stands; see Outcome |
-| RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Queued | — |
+| RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Complete | 6aeea55e54dc3c4cbc3adf90e175e9d606e6eb7a |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -555,6 +555,24 @@ No graded task changed, including the 20 of 36 real-composite tasks on bases whe
 **Files.** `src/index/cord-calibrate.mjs`, `src/index/calibrate.mjs`.
 
 **Verify.** `node --test test/index-cord-calib.test.mjs test/index-calibrate.test.mjs`.
+
+**Outcome.** dev:ADR-312 settles three changes. It supersedes the step at `z² = 4` and the in-sample drift measurement in dev:ADR-293.
+
+- **Shrinkage.** The recent block's prior weight is `4R · B`. B is 1 within two standard errors of drift, and `(4 / z²)²` beyond, so it is continuous at the edge. On the regime-shift fixture (`z² = 66.5`) the prior is 1.04 and the served holdout top-1 ECE is 0.036, against the 0.040 bar. The review's `min(1, k / z²)` could not both keep the prior whole within noise and shed it under a large shift: `k = 4` scores 0.049 on that fixture, and `k = 0.5` halves the prior at one standard error.
+- **Drift.** It is measured on a Platt fit of the prior rows alone. A non-finite probability raises `NonFiniteProbabilityError`.
+- **Serving.** An adopted ranker is refit on all folds and served at its adopted η. An adopted calibration is refit too, unless confidence is served on it, because the confidence threshold's evidence was measured on the causal model. Verdicts and evidence stay causal, and a refit model records `fittedOn: 'all-folds'`. `LEARNING_VERSION` is now 5.
+
+A cold rebuild of the internal panel, compared with RV28's:
+
+| Measure | Result |
+| --- | --- |
+| Gates | unchanged: v4 16/19, v5 19/19 |
+| Severe losses | unchanged: v4 15, v5 14 (2.97%) |
+| Real tasks moved, v4 | 3, net +0.001 |
+| Real tasks moved, v5 | 4, net +0.43 |
+| full-v3 arm | byte-identical |
+
+Adoption is unchanged except that confidence lost one base in each mode (v4 118, v5 167 of 288). The panel's 29 v4 and 78 v5 adopted rankers are now served refit on all folds.
 
 ### RV15 — Pool correlated history evidence in v4 fusion
 
@@ -1042,6 +1060,35 @@ Fit them on reachable candidates through the serving path (RV08, RV12), and let 
 
 **Verify.** `node --test test/index-ranker.test.mjs test/index-training.test.mjs test/retrieval-v4-regressions.test.mjs`.
 
+**Outcome.** Closed without a change: the measured slice failed its acceptance and weakened the adoption guard.
+
+**The baseline on `main`** (`9ca2c314`, after RV14 and RV29) measured the ranker on and off on the internal panel, on real tasks only. It removed most of RV30's premise.
+
+- **Adopted rankers barely act.** On v4 bases with an adopted ranker (71 tasks), the ranker moves 3 tasks, and severe losses are 0 with or without it. In v5 it moves 5 of 70.
+- **The losses are elsewhere.** All 18 of v4's real severe losses sit on bases where the guard refused the ranker as `no-significant-gain`.
+- **Commit-walk no longer leads them.** It displaced gold in 4 of the 18. The others came from `bm25f` (5), `translation` (2), `resolver` (2), single cases in other channels, and 2 composites with no displacing channel recorded. RV01's 11 of 20 predates RV15, RV16 and RV17.
+
+**The measured change** added two GAM features:
+
+- `walkConcentration`: the strongest commit's share of a file's walk mass.
+- `walkAgreement`: walk evidence alone, or with a lexical top-5 hit, `commit_ir`, or both.
+
+Both had a zero-pinned neutral bin. Against the baseline:
+
+| Measure | `main` | With the features |
+| --- | --- | --- |
+| Bases adopting the ranker, v4 / v5 | 29 / 78 | 16 / 70 |
+| v4 severe-loss units | 15 | 16: 2 new, none fixed |
+| v4 on adopted bases, severe losses on / off | 0 / 0 | 1 / 1 |
+| v5 real tasks moved | — | 15: 6 up, 9 down, net −0.72 |
+| Gates | v4 16/19, v5 19/19 | unchanged |
+
+**It also loosened the guard.** On `makeHeadroomNoise` the gold file is random, so no reordering can gain, and the guard should adopt at most 2.5% of series. Over 1,500 fresh seeds per mode, `main` adopted a noise ranker in 37 (2.47%). With the features it adopted 50 (3.33%, z = 2.07 above the nominal level).
+
+The likely cause: `selectArm` splits the level evenly over five strongly correlated η arms. That split is conservative, and the slack covers a percentile bootstrap bound that under-covers at the 0.5% tail. A feature that adds reordering capacity spends that slack.
+
+The measured slice relaxed the RV10 noise test's bar to fit. That bar is what catches this, so it stays. Any later feature that adds ranker capacity should be measured against the same 1,500-seed rate before it lands.
+
 ### RV31 — Finish train and serve parity for the learned channels
 
 **Observed.** RV12 added a parity test that scores one commit through training and through serving and compares every list. It made v5 run serving's feedback path, derived `directLexMatch` as serving does, numbered tier-2 entities from 1, attached the serving lists to v4 examples, and pooled v4's history families as serving does after RV15. These items from RV12 are still open:
@@ -1366,3 +1413,13 @@ So RV40's reading, that gains this small move panel tasks at random, is not born
 **Files.** `src/index/training.mjs`, `src/index/ranker.mjs`.
 
 **Verify.** `node --test test/index-ranker.test.mjs test/index-training.test.mjs test/index-training-parity.test.mjs test/retrieval-v4-determinism.test.mjs`, then a cold rebuild of the internal panel with `scripts/qualify-retrieval.mjs`.
+
+**Outcome.** dev:ADR-314 takes the slice's second option: in v4, a ranker is not served once calibration is adopted. `servedRankerAdoption` (`src/index/served-refit.mjs`) records the refusal in the stored adoption state.
+
+- **The refusal.** The state gets `adopted: 0` and reason `calibrated-base-unjudged`, and keeps the guard's statistics, with the judged η as `judgedEta`.
+- **Agreement.** The receipt, `--explain` and the served order all agree.
+- **No refit.** A refused ranker is not refit on all folds.
+- **v5 is untouched.** It never swaps the calibrated list in.
+- **Version.** `LEARNING_VERSION` is now 6.
+
+Fitting the v4 ranker over the calibrated fusion was rejected: it needs a second training path for a combination no panel base reaches. On the internal panel, v4 adopts calibration on 2 bases and refuses the ranker on both. A cold rebuild is byte-identical to `main` in all three arms, with adoption unchanged.

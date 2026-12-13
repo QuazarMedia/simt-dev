@@ -251,7 +251,8 @@ export const ENTRIES = {
   'plan add': `${CLI} plan add <doc> <id> "<title>"
                            append a validated slice row and section to a tracked document`,
   'plan archive': `${CLI} plan archive <id>       close a finished plan or review and move it to its
-                           archive/ directory (dry-run unless --yes; refuses an
+                           archive directory: archive/ unless plans.archiveDirectory
+                           names another (dry-run unless --yes; refuses an
                            unfinished document without --force)`,
   'plan batch': `${CLI} plan batch             select up to N conflict-free ready slices for parallel work`,
   'plan done': `${CLI} plan done <id> [<sha>]  mark one row; dry-run unless --yes`,
@@ -428,8 +429,9 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                         impact: emit one section (importers, tests, cochange, conceptual, governs, owners, consumers)
 --all                   skills brief: the whole packet, no byte ceiling;
                         plan list: include active and archived documents
---archived              plan list|status: select only archived documents (the default
-                        plan list counts them without naming them)
+--archived              plan list|status: select only archived documents, those under
+                        the plans.archiveDirectory folder (archive by default); the
+                        default plan list counts them without naming them
 --active                plan status: show only active (non-archived) documents
 --include-archived      plan next: include archived documents when selecting or looking up slices
 --task "<text>"         the task text used for capability resolution

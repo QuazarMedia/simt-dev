@@ -99,7 +99,11 @@ Need live flags or a newly added command? Run `simt help <group>`, `simt help <c
 3. **Author plans through the tool.** Use `simt plan new "<title>" [--kind
    plan|review|research] --yes` and `simt plan add <doc> <id> "<title>" --yes` instead of
    hand-formatting markdown tables, and archive finished plans with
-   `simt plan archive <doc> --yes`. An undeclared document directory adopts an existing
+   `simt plan archive <doc> --yes`, which files them in an `archive/` folder beside the
+   plan. A repository that already keeps finished plans in another folder of the plan
+   directory names it once with `simt conf set plans.archiveDirectory <name> --yes`, and the
+   tracker then counts that folder, not `archive/`, as closed (ADR-332). An undeclared
+   document directory adopts an existing
    `docs/<kind>` or `doc/<kind>` directory, otherwise `.simt/docs/<kind>`; a repository
    that files elsewhere declares `plans.directories` in `simt.json`, and the declared
    paths win (ADR-304). Research scaffolds milestones by default: a milestone

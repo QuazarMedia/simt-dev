@@ -6,14 +6,15 @@
 // refused by name rather than moved anyway.
 
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { planArchive } from '../src/plan/archive.mjs';
 import { planDone, planStatus } from '../src/plan/index.mjs';
-import { tempDir } from './fixture.mjs';
+import { planList } from '../src/plan/list.mjs';
+import { git, simt, tempDir } from './fixture.mjs';
 
 const TRACKER = (rows, title = '# Review 0009 — a fixture') => `${title}
 
@@ -166,3 +167,137 @@ test('planArchive supports custom archivableKinds, CRLF preservation, --force re
   }
 });
 
+
+// plans.archiveDirectory (ADR-332): the folder `plan archive` files closed work in, and the
+// folder the tracker reads as closed, are one setting. These cases use `docs/plans`, which
+// the default template adopts because it exists, and a finished plan beside a folder the
+// repository already keeps its closed plans in.
+
+const ENV = { SIMT_DEV_WORKSPACE: 'off' };
+
+async function put(root, path, body) {
+  await mkdir(dirname(join(root, path)), { recursive: true });
+  await writeFile(join(root, path), body);
+}
+
+const FINISHED = (id, title) => TRACKER([`| ${id}1 | first | Complete |`, `| ${id}2 | second | Complete |`], title);
+
+/** A repository with one live finished plan, `Q`, and plans already closed under `completed/` and `archive/`. */
+async function closedFolders(plans) {
+  const root = await tempDir('archive-dir-');
+  await put(root, 'simt.json', `${JSON.stringify({ id: 'archive-dir', ...(plans === undefined ? {} : { plans }) })}\n`);
+  await put(root, 'docs/plans/0002-done-plan.md', FINISHED('Q', '# Plan 0002 — done'));
+  await put(root, 'docs/plans/completed/0001-closed-plan.md', FINISHED('P', '# Plan 0001 — closed'));
+  await put(root, 'docs/plans/archive/0000-legacy-plan.md', FINISHED('L', '# Plan 0000 — legacy'));
+  return root;
+}
+
+const planPaths = async (root, options) => (await planList(root, options)).documents.map((doc) => doc.path);
+
+test('with archiveDirectory unset the move still goes to archive/ and completed/ is live work', async () => {
+  const root = await closedFolders();
+  assert.deepEqual(await planPaths(root, { archivedOnly: true }), ['docs/plans/archive/0000-legacy-plan.md']);
+  const result = await planArchive(root, 'Q1', { dryRun: false });
+  assert.equal(result.error, undefined);
+  assert.equal(result.to, 'docs/plans/archive/0002-done-plan.md');
+  assert.equal(existsSync(join(root, 'docs/plans/archive/0002-done-plan.md')), true);
+});
+
+test('a configured archiveDirectory moves a finished plan into the existing folder and reports it archived', async () => {
+  const root = await closedFolders({ archiveDirectory: 'completed' });
+  assert.deepEqual(await planPaths(root, { archivedOnly: true }), ['docs/plans/completed/0001-closed-plan.md']);
+  assert.equal((await planStatus(root)).archived.documents, 1);
+
+  const dry = await planArchive(root, 'Q1', { at: Date.UTC(2026, 11, 13) });
+  assert.equal(dry.error, undefined);
+  assert.equal(dry.dryRun, true);
+  assert.equal(dry.from, 'docs/plans/0002-done-plan.md');
+  assert.equal(dry.to, 'docs/plans/completed/0002-done-plan.md');
+  assert.equal(existsSync(join(root, 'docs/plans/0002-done-plan.md')), true, 'a dry run moves nothing');
+
+  const applied = await planArchive(root, 'Q1', { dryRun: false, at: Date.UTC(2026, 11, 13) });
+  assert.equal(applied.error, undefined);
+  assert.equal(applied.to, 'docs/plans/completed/0002-done-plan.md');
+  assert.equal(existsSync(join(root, 'docs/plans/0002-done-plan.md')), false, 'the live copy is gone');
+  const moved = await readFile(join(root, 'docs/plans/completed/0002-done-plan.md'), 'utf8');
+  assert.match(moved, /^Status: \*\*closed\*\* — 2 row\(s\): 2 Complete · 2026-12-13$/m);
+
+  // The move created no second folder: the plan went where the repository already files closed work.
+  assert.deepEqual((await readdir(join(root, 'docs/plans'))).sort(), ['archive', 'completed']);
+  const status = await planStatus(root);
+  assert.equal(status.archived.documents, 2);
+  assert.equal((await planList(root, { archivedOnly: true })).documents.every((doc) => doc.archived), true);
+  assert.deepEqual(await planPaths(root, { archivedOnly: true }), [
+    'docs/plans/completed/0001-closed-plan.md',
+    'docs/plans/completed/0002-done-plan.md',
+  ]);
+});
+
+test('a plan already under the configured directory is archived: the tracker counts it and archive refuses it', async () => {
+  const root = await closedFolders({ archiveDirectory: 'completed' });
+  const refused = await planArchive(root, 'P1', { dryRun: false });
+  assert.match(refused.error, /0001-closed-plan\.md is already in an archive directory \(completed\/\)/);
+  const listed = await planList(root);
+  assert.equal(listed.archived, 1);
+  assert.deepEqual(listed.archivedByKind.plans, 1);
+  assert.equal(listed.documents.some((doc) => doc.path.includes('/completed/')), false, 'active listings leave it out');
+  const status = await planStatus(root, { archived: true });
+  assert.deepEqual(status.documents.map((doc) => [doc.name, doc.archived]), [['0001-closed-plan.md', true]]);
+  assert.equal(status.ready, 0, 'a closed document offers no ready work');
+});
+
+test('the archive/ convention is not archived once another directory is configured, and the reverse', async () => {
+  const configured = await closedFolders({ archiveDirectory: 'completed' });
+  // The default name carries no special meaning any more: archive/ holds live documents here.
+  assert.deepEqual(await planPaths(configured), [
+    'docs/plans/0002-done-plan.md',
+    'docs/plans/archive/0000-legacy-plan.md',
+  ]);
+  // So archiving the document that sits in archive/ moves it into completed/ beside it.
+  const nested = await planArchive(configured, 'L1');
+  assert.equal(nested.error, undefined);
+  assert.equal(nested.to, 'docs/plans/archive/completed/0000-legacy-plan.md');
+
+  const unset = await closedFolders();
+  assert.deepEqual(await planPaths(unset), [
+    'docs/plans/0002-done-plan.md',
+    'docs/plans/completed/0001-closed-plan.md',
+  ]);
+  assert.deepEqual(await planPaths(unset, { archivedOnly: true }), ['docs/plans/archive/0000-legacy-plan.md']);
+});
+
+test('the dry-run text, the applied text and the stale-reference list all name the configured folder', async () => {
+  const root = await closedFolders({ archiveDirectory: 'completed' });
+  await put(root, 'README.md', 'The plan lives at docs/plans/0002-done-plan.md for now.\n');
+  await git(['-C', root, 'init', '-q']);
+  await git(['-C', root, 'add', '-A']);
+
+  const dry = await simt(['plan', 'archive', 'Q1', '--root', root], { env: ENV });
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.match(dry.stdout, /dry-run\s+docs\/plans\/0002-done-plan\.md -> docs\/plans\/completed\/0002-done-plan\.md/);
+  assert.equal(dry.stdout.includes('archive/'), false, dry.stdout);
+  assert.match(dry.stdout, /plan archive Q1 --yes/);
+
+  const applied = await simt(['plan', 'archive', 'Q1', '--root', root, '--yes'], { env: ENV });
+  assert.equal(applied.code, 0, applied.stderr);
+  assert.match(applied.stdout, /archived\s+docs\/plans\/0002-done-plan\.md -> docs\/plans\/completed\/0002-done-plan\.md/);
+  assert.match(applied.stdout, /README\.md:1\s+→ use docs\/plans\/completed\/0002-done-plan\.md/);
+
+  const again = await simt(['plan', 'archive', 'Q1', '--root', root, '--yes'], { env: ENV });
+  assert.notEqual(again.code, 0);
+  assert.match(again.stderr, /already in an archive directory \(completed\/\)/);
+});
+
+test('a configured directory that is a link out of the repository is refused before anything is created', async () => {
+  const root = await closedFolders({ archiveDirectory: 'shelf' });
+  const outside = await tempDir('archive-outside-');
+  await symlink(outside, join(root, 'docs/plans/shelf'));
+
+  for (const dryRun of [true, false]) {
+    const result = await planArchive(root, 'Q1', { dryRun });
+    assert.match(result.error, /cannot archive into docs\/plans\/shelf: it resolves outside the repository/, `dryRun ${dryRun}`);
+    assert.match(result.remedy, /conf set plans\.archiveDirectory/);
+  }
+  assert.deepEqual(await readdir(outside), [], 'nothing was written through the link');
+  assert.equal(existsSync(join(root, 'docs/plans/0002-done-plan.md')), true, 'the live document stayed');
+});

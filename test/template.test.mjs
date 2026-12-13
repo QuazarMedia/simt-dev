@@ -252,6 +252,42 @@ test('configuration-only keys compile to policies and never enter the template',
   assert.match((await loadFormat(await rootWith({ selection: { strategy: 'random' } }))).error, /selection.strategy must be one of/);
 });
 
+test('archiveDirectory defaults to archive, compiles when declared, and accepts one directory name only (ADR-332)', async () => {
+  assert.equal((await loadFormat(await rootWith())).config.archiveDirectory, 'archive');
+  assert.equal((await loadFormat(await rootWith({ archivableKinds: ['plans'] }))).config.archiveDirectory, 'archive');
+  for (const name of ['completed', 'archive', 'done-2026', 'terminé', '_old', '.closed', 'a b', 'x'.repeat(64)]) {
+    const { config, error } = await loadFormat(await rootWith({ archiveDirectory: name }));
+    assert.equal(error, undefined, name);
+    assert.equal(config.archiveDirectory, name);
+  }
+
+  const refused = {
+    '': /must be a non-empty directory name/,
+    '.': /must not be "\." or "\.\." or made only of dots/,
+    '..': /made only of dots/,
+    '...': /made only of dots/,
+    '../x': /must be one directory name/,
+    'a/b': /must be one directory name/,
+    'a\\b': /must be one directory name/,
+    '/etc': /must be one directory name/,
+    'completed/': /must be one directory name/,
+    ' completed': /leading or trailing whitespace/,
+    'completed ': /leading or trailing whitespace/,
+    'a\u0000b': /control characters/,
+    'a\nb': /control characters/,
+    'a\u202eb': /control characters/,
+    ['x'.repeat(65)]: /at most 64 characters/,
+  };
+  for (const [name, match] of Object.entries(refused)) {
+    const { error } = await loadFormat(await rootWith({ archiveDirectory: name }));
+    assert.match(error ?? '', match, JSON.stringify(name));
+  }
+  for (const value of [5, null, ['completed'], { name: 'completed' }, true]) {
+    const { error } = await loadFormat(await rootWith({ archiveDirectory: value }));
+    assert.match(error ?? '', /archiveDirectory must be a non-empty directory name/, JSON.stringify(value));
+  }
+});
+
 test('an x- key belongs to the repository and is carried, not compiled', async () => {
   const { error, format } = await loadFormat(await rootWith({ 'x-mine': { anything: true } }));
   assert.equal(error, undefined);

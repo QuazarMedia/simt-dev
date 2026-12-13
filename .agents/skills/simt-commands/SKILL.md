@@ -57,7 +57,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt pr-body` [mcp: `pr_body`]: the pull request body: evidence, decisions, gate state and residual risk
 - `simt undo --yes`: restore the last journaled set of writes, if untouched
 - `simt plan add --yes`: append a validated slice row and section to a tracked document
-- `simt plan archive --yes`: close a finished plan or review and move it to its archive/ directory
+- `simt plan archive --yes`: close a finished plan or review and move it to its archive directory
 - `simt plan batch` [mcp: `plan_batch`]: select up to N conflict-free ready slices for parallel work
 - `simt plan done --yes` [mcp: `plan_done`]: mark one tracker row complete, with its SHA and its evidence
 - `simt plan graph`: render the dependency DAG, critical path, waves and cycles

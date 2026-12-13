@@ -1,6 +1,10 @@
 import { isAbsolute, posix, win32 } from 'node:path';
 
 export const DEFAULT_PLAN_TEMPLATE = 'tracker';
+export const DEFAULT_ARCHIVE_DIRECTORY = 'archive';
+// One path segment, so the bound is a name a filesystem accepts (255 bytes) with room to
+// spare: 64 UTF-16 units are at most 192 UTF-8 bytes.
+export const MAX_ARCHIVE_DIRECTORY_LENGTH = 64;
 export const PLAN_SELECTION_STRATEGIES = Object.freeze(['order', 'critical-path', 'unblock', 'tier-first']);
 export const PLAN_LAND_STRATEGIES = Object.freeze(['merge', 'squash', 'ff-only', 'branch']);
 export const PLAN_COMMIT_STYLES = Object.freeze(['adr-230', 'conventional']);
@@ -29,7 +33,7 @@ export const PLAN_SLICE_KEYS = new Set([
   'cleanupBrief',
   'requireAcceptance',
 ]);
-const PLAN_KEYS = new Set([...PLAN_TEMPLATE_KEYS, 'template', 'archivableKinds', 'limits', 'selection', 'slice']);
+const PLAN_KEYS = new Set([...PLAN_TEMPLATE_KEYS, 'template', 'archivableKinds', 'archiveDirectory', 'limits', 'selection', 'slice']);
 
 export const PLAN_CONFIG_KEYS = Object.freeze([
   'plans',
@@ -52,6 +56,7 @@ export const PLAN_CONFIG_KEYS = Object.freeze([
   'plans.section',
   'plans.section.depth',
   'plans.archivableKinds',
+  'plans.archiveDirectory',
   'plans.limits',
   ...['maxFiles', 'maxFileBytes', 'maxTotalBytes', 'ignore'].map((key) => `plans.limits.${key}`),
   'plans.selection',
@@ -69,6 +74,7 @@ export function planDefaults() {
   return {
     template: DEFAULT_PLAN_TEMPLATE,
     archivableKinds: ['plans', 'reviews'],
+    archiveDirectory: DEFAULT_ARCHIVE_DIRECTORY,
     limits: {
       maxFiles: 10000,
       maxFileBytes: 1024 * 1024,
@@ -99,6 +105,7 @@ export function compilePlanConfig(value = {}) {
   return {
     template: value.template ?? defaults.template,
     archivableKinds: value.archivableKinds === undefined ? defaults.archivableKinds : [...value.archivableKinds],
+    archiveDirectory: value.archiveDirectory ?? defaults.archiveDirectory,
     limits: { ...defaults.limits, ...value.limits },
     selection: { ...defaults.selection, ...value.selection },
     slice: { ...defaults.slice, ...value.slice },
@@ -159,6 +166,26 @@ function pathProblem(at, value, { json = false, prefix = false } = {}) {
   if (normalized === '.' || (!prefix && normalized.endsWith('/'))) return `${at} must name a ${json ? 'file' : 'directory'}`;
   if (prefix && !/^[A-Za-z0-9._/-]+\/$/.test(value)) return `${at} must be a directory prefix ending in "/"`;
   if (json && !normalized.endsWith('.json')) return `${at} must name a JSON file`;
+  return null;
+}
+
+/**
+ * Why `value` cannot name the directory `plan archive` moves a document into, or null.
+ *
+ * The name is one path segment joined under the document's own directory, so anything that
+ * could address another directory is refused here rather than neutralised at the join:
+ * a separator (which also rules out an absolute path), a dot-only name (`.`, `..`, and
+ * `...`, which some filesystems read as a parent), or a character that is invisible or
+ * that renders as something it is not.
+ */
+export function archiveDirectoryProblem(value) {
+  const at = 'archiveDirectory';
+  if (typeof value !== 'string' || value.length === 0) return `${at} must be a non-empty directory name`;
+  if (value !== value.trim()) return `${at} must not have leading or trailing whitespace`;
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) return `${at} must not contain control characters`;
+  if (value.includes('/') || value.includes('\\')) return `${at} must be one directory name, not a path: no "/" or "\\"`;
+  if (/^\.+$/.test(value)) return `${at} must not be "." or ".." or made only of dots`;
+  if (value.length > MAX_ARCHIVE_DIRECTORY_LENGTH) return `${at} must be at most ${MAX_ARCHIVE_DIRECTORY_LENGTH} characters`;
   return null;
 }
 
@@ -314,6 +341,10 @@ function configProblems(value, problems) {
       if (new Set(value.archivableKinds).size !== value.archivableKinds.length) problems.push('archivableKinds must not repeat a kind');
       if (!value.archivableKinds.every(isSlug)) problems.push('archivableKinds entries must be lower-case words');
     }
+  }
+  if (hasOwn(value, 'archiveDirectory')) {
+    const problem = archiveDirectoryProblem(value.archiveDirectory);
+    if (problem) problems.push(problem);
   }
   if (hasOwn(value, 'limits')) {
     const limits = objectValue(value.limits, 'limits', PLAN_LIMIT_KEYS, problems);

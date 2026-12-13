@@ -374,6 +374,79 @@ test('conf set accepts a contained external template through the same validation
   assert.deepEqual({ value: json(shown).value, origin: json(shown).origin }, { value: 'templates/tracker.json', origin: 'manifest' });
 });
 
+test('conf shows, sets and unsets plans.archiveDirectory with a preview, a journal and undo (ADR-332)', async (t) => {
+  const root = await repo(t);
+  const shown = json(await simt(['conf', 'show', 'plans.archiveDirectory', '--root', root, '--json'], { env: ENV }));
+  assert.deepEqual({ value: shown.value, origin: shown.origin }, { value: 'archive', origin: 'default' });
+
+  const preview = await simt(['conf', 'set', 'plans.archiveDirectory', 'completed', '--root', root, '--diff'], { env: ENV });
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.match(preview.stdout, /would write one setting/);
+  assert.match(preview.stdout, /apply\s+run: simt conf set plans\.archiveDirectory completed --yes/);
+  await absent(join(root, MANIFEST));
+
+  const applied = json(await simt(['conf', 'set', 'plans.archiveDirectory', 'completed', '--root', root, '--yes', '--json'], { env: ENV }));
+  assert.equal(applied.written, true);
+  assert.deepEqual(JSON.parse(await readFile(join(root, MANIFEST), 'utf8')), { plans: { archiveDirectory: 'completed' } });
+  const after = json(await simt(['conf', 'show', 'plans.archiveDirectory', '--root', root, '--json'], { env: ENV }));
+  assert.deepEqual({ value: after.value, origin: after.origin }, { value: 'completed', origin: 'manifest' });
+  assert.equal(json(await simt(['conf', 'lint', '--root', root, '--json'], { env: ENV })).ok, true);
+
+  // A quoted JSON string is the same setting.
+  const quoted = json(await simt(['conf', 'set', 'plans.archiveDirectory', '"completed"', '--root', root, '--yes', '--json'], { env: ENV }));
+  assert.equal(quoted.changed, false);
+
+  const removed = json(await simt(['conf', 'unset', 'plans.archiveDirectory', '--root', root, '--yes', '--json'], { env: ENV }));
+  assert.equal(removed.changed, true);
+  assert.deepEqual(JSON.parse(await readFile(join(root, MANIFEST), 'utf8')), { plans: {} });
+  const back = json(await simt(['conf', 'show', 'plans.archiveDirectory', '--root', root, '--json'], { env: ENV }));
+  assert.deepEqual({ value: back.value, origin: back.origin }, { value: 'archive', origin: 'default' });
+
+  const undone = await simt(['undo', '--root', root, '--yes', '--json'], { env: ENV });
+  assert.equal(undone.code, 0, undone.stderr);
+  assert.deepEqual(JSON.parse(await readFile(join(root, MANIFEST), 'utf8')), { plans: { archiveDirectory: 'completed' } });
+});
+
+const BAD_ARCHIVE_DIRECTORIES = [
+  ['../x', /must be one directory name/],
+  ['a/b', /must be one directory name/],
+  ['', /must be a non-empty directory name/],
+  ['.', /made only of dots/],
+  ['..', /made only of dots/],
+  ['/etc/archive', /must be one directory name/],
+  ['x'.repeat(65), /at most 64 characters/],
+];
+
+test('conf set refuses an archiveDirectory that is not one directory name, and writes nothing', async (t) => {
+  const root = await repo(t);
+  for (const [value, match] of BAD_ARCHIVE_DIRECTORIES) {
+    const result = await simt(['conf', 'set', 'plans.archiveDirectory', value, '--root', root, '--yes', '--json'], { env: ENV });
+    assert.equal(result.code, 3, `${JSON.stringify(value)}: ${result.stdout} ${result.stderr}`);
+    const payload = JSON.parse(result.stdout);
+    assert.match(payload.error, match, JSON.stringify(value));
+    assert.match(payload.remedy, /nothing was written/);
+  }
+  await absent(join(root, MANIFEST));
+  await absent(join(root, '.gitignore'));
+  await absent(join(root, '.simt'));
+});
+
+test('conf lint and show report an archiveDirectory that escapes, without touching the manifest', async (t) => {
+  const root = await repo(t);
+  for (const [value, match] of BAD_ARCHIVE_DIRECTORIES) {
+    await put(root, MANIFEST, `${JSON.stringify({ plans: { archiveDirectory: value } })}\n`);
+    const before = await readFile(join(root, MANIFEST), 'utf8');
+    for (const command of [['conf', 'lint'], ['conf', 'show', 'plans.archiveDirectory']]) {
+      const result = await simt([...command, '--root', root, '--json'], { env: ENV });
+      assert.equal(result.code, 3, `${command.join(' ')} ${JSON.stringify(value)}`);
+      const payload = JSON.parse(result.stdout);
+      assert.equal(payload.ok, false);
+      assert.ok(payload.problems.some((problem) => match.test(problem)), `${JSON.stringify(value)}: ${payload.problems}`);
+    }
+    assert.equal(await readFile(join(root, MANIFEST), 'utf8'), before);
+  }
+});
+
 test('conf refuses unknown plans keys, unknown strategies and escaping templates without writing', async (t) => {
   const cases = [
     { args: ['plans.slice.nope', 'x'], code: 2, match: /unknown configuration key/ },

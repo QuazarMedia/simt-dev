@@ -67,6 +67,39 @@ export function poolsHistoryFamilies(exactAnchor, top1Margin) {
 export function reweightsQueryTerms(task, unweightedMargin) {
   return unweightedMargin < CONFIDENT_LEADER_MARGIN || fieldQueryTokenRoles(task).length > SHORT_REGIME_MAX_TERMS;
 }
+/**
+ * Per-path sets of the query terms each document's fielded rows contain. Only query-term
+ * membership is ever read, so a path's rows are split when a consumer asks for it, and only
+ * the query terms are kept: the ranked candidates, not every row of the repository.
+ */
+export function queryTermMembership(rows, fields, queryTerms) {
+  const rowsByPath = new Map();
+  for (const r of rows) {
+    const p = r.ref ?? r.path;
+    if (!p) continue;
+    const list = rowsByPath.get(p);
+    if (list) list.push(r); else rowsByPath.set(p, [r]);
+  }
+  const sets = new Map();
+  return {
+    get(path) {
+      let set = sets.get(path);
+      if (set) return set;
+      const list = rowsByPath.get(path);
+      if (!list) return undefined;
+      set = new Set();
+      for (const r of list) {
+        for (const f of fields) {
+          if (!r[f]) continue;
+          for (const t of r[f].split(' ')) if (t && queryTerms.has(t)) set.add(t);
+        }
+      }
+      sets.set(path, set);
+      return set;
+    },
+  };
+}
+
 const byScore = (a, b) => b.score - a.score || cmp(a.path, b.path);
 
 function arraysEqual(a, b) {
@@ -580,20 +613,7 @@ async function rankMapV2Scoped(root, graph, task, {
   if (useGam || useDiversify) {
     qTokenList = fieldQueryTerms(task);
     qTerms = new Set(qTokenList);
-    docTokensByPath = new Map();
-    for (const r of entityRows ?? overlayRows ?? []) {
-      const p = r.ref ?? r.path;
-      if (!p) continue;
-      let set = docTokensByPath.get(p);
-      if (!set) {
-        set = new Set();
-        docTokensByPath.set(p, set);
-      }
-      for (const f of activeBm25Fields) {
-        if (!r[f]) continue;
-        for (const t of r[f].split(' ')) if (t) set.add(t);
-      }
-    }
+    docTokensByPath = queryTermMembership(entityRows ?? overlayRows ?? [], activeBm25Fields, qTerms);
   }
   if (useGam && loadedRanker?.adopted && loadedRanker?.model) {
     const preCompletions = loadedGrammar.length > 0

@@ -100,6 +100,13 @@ Two corollaries that are easy to get wrong:
   `review` the staged diff against the estate rules. None of them replaces running the test.
 - **Commit locally and report the SHA. Push only on explicit approval** (ADR-001). Never
   push on a user's behalf unless asked for it, and never reach for `--no-verify`.
+- **Delete what you create once the task ends** (dev:ADR-313). This covers scratch clones,
+  indexes built for a check, panel caches and output, benchmark results and copied databases.
+  Keep only what an open task still reads. Run the panel at its default `--cache-keep 2`. Before
+  a job that writes gigabytes, check `df -h` and keep twice its size free: about 50 GB for a cold
+  panel rebuild. Delete only your own artefacts: report anyone else's with its path and size. A
+  `--cache-keep 20` once filled the disk with 171 GB of stale panel builds, and a rebuild died
+  mid-index.
 - **Do not refactor outside the blast radius** (ADR-002). A second real use inside the change
   extracts, and the extraction is finished; a third copy of the same logic is a defect, and so
   is an abstraction invented for a single caller.
@@ -148,7 +155,7 @@ agent, and confirm every instruction in it is one that agent can act on.
 
 <!-- simt:begin -->
 <!-- simt:generated -->
-<!-- simt:sha=34ad720355936daf88245e2c6057b4f509cb0837 -->
+<!-- simt:sha=74b16e1c5f7c279c928698464c25c88369bd1137 -->
 <!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/work/decisions.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
 <!-- Generated content. Do not edit by hand - your changes are overwritten.
      Run `simt sync --yes` to regenerate, or `simt check` to see what is stale. -->
@@ -223,7 +230,7 @@ rule; follow it for every commit and push.
 ### Code and review
 
 - No type-system escapes, no unawaited async work, no debug printing in application code.
-- Enforced: by `simt check`: more than 800 lines warns, more than 1000 fails (`limits.fileLines`)
+- Enforced: by `simt check`: a file longer than `limits.fileLines.warn` lines warns and one longer than `limits.fileLines.error` fails (both are set in `simt.json`)
 - Never weaken CSP, CORS, auth, audit, cache or validation controls to silence a test, warning
   or alert.
 - Review verdicts are exactly three: `BLOCK`, `APPROVE WITH RESIDUAL RISK` (must list what was

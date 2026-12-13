@@ -12,7 +12,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { relative, resolve, sep } from 'node:path';
 
 import { architectureProblem, graphLimitsProblem } from '../manifest/architecture.mjs';
-import { CLI } from '../name.mjs';
+import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { loadLiveGraph, readWorktreeState } from '../index/live.mjs';
 import { git, gitPaths } from '../sys/git.mjs';
 import { changedNeighborhood, readCheckSources } from './check-sources.mjs';
@@ -58,7 +58,7 @@ function checkSummary(check) {
   const arg = check.arg;
   switch (check.name) {
     case 'max-file-lines':
-      return `by \`${CLI} check\`: more than ${DEFAULT_WARN} lines warns, more than ${DEFAULT_ERROR} fails (\`limits.fileLines\`)`;
+      return `by \`${CLI} check\`: a file longer than \`limits.fileLines.warn\` lines warns and one longer than \`limits.fileLines.error\` fails (both are set in \`${MANIFEST_FILE}\`)`;
     case 'forbid-regex':
       return `added lines matching \`${arg}\` are rejected`;
     case 'forbidden-path-edit':

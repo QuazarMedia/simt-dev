@@ -19,3 +19,26 @@ export function cmp(a, b) {
 export function tierFirst(isTier1) {
   return (a, b) => (isTier1(a) ? 1 : 2) - (isTier1(b) ? 1 : 2) || b.rank - a.rank || cmp(a.path, b.path);
 }
+
+/**
+ * The first `limit` items of `items` in `compare` order, without sorting the rest.
+ * Equal items keep their input order, as a stable sort would, so the result is the
+ * same list `items.sort(compare).slice(0, limit)` returns.
+ */
+export function topK(items, limit, compare) {
+  if (!(limit >= 1) || !(limit < items.length)) return items.sort(compare).slice(0, limit);
+  const kept = [];
+  for (const item of items) {
+    if (kept.length === limit && compare(item, kept[limit - 1]) >= 0) continue;
+    let lo = 0;
+    let hi = kept.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (compare(item, kept[mid]) < 0) hi = mid;
+      else lo = mid + 1;
+    }
+    kept.splice(lo, 0, item);
+    if (kept.length > limit) kept.pop();
+  }
+  return kept;
+}

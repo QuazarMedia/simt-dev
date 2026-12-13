@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { LOCAL_DIR } from '../state.mjs';
@@ -7,6 +7,7 @@ import { cmp } from '../util/sort.mjs';
 import { isUntangledCommit } from './commit-ir.mjs';
 import { instantiateRule } from './change-grammar.mjs';
 import { readSqliteBatch, readSqliteRows } from './persist.mjs';
+import { createStatCache } from './stat-cache.mjs';
 import { enclosingSymbolName } from './translation.mjs';
 
 export const HYPER_CSR_FILE = join(LOCAL_DIR, 'hyper.csr');
@@ -687,13 +688,11 @@ export async function writeHyperCsr(root, buf) {
   await rename(tmp, target);
 }
 
-export async function readHyperCsr(root) {
-  try {
-    const buf = await readFile(join(root, HYPER_CSR_FILE));
-    return decodeHyperCsrBuffer(buf);
-  } catch {
-    return null;
-  }
+const CSR_CACHE = createStatCache();
+
+/** The decoded graph is shared across callers and queries: treat it as read-only. */
+export function readHyperCsr(root) {
+  return CSR_CACHE.read(join(root, HYPER_CSR_FILE), decodeHyperCsrBuffer);
 }
 
 export function buildHyperGraphFromDb(db, {

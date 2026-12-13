@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { LOCAL_DIR } from '../state.mjs';
-import { cmp } from '../util/sort.mjs';
+import { cmp, topK } from '../util/sort.mjs';
 import { commitIrQuery, isUntangledCommit } from './commit-ir.mjs';
 import { readSqliteRows } from './persist.mjs';
+import { createStatCache } from './stat-cache.mjs';
 
 export const COMMIT_GRAPH_DDL = `create table if not exists commit_graph(
   commit_idx integer primary key,
@@ -292,31 +293,21 @@ export async function writeCommitCsr(root, buf) {
   await rename(tmp, target);
 }
 
-export async function readCommitCsr(root) {
-  try {
-    const buf = await readFile(join(root, COMMIT_CSR_FILE));
-    return decodeCommitCsrBuffer(buf);
-  } catch {
-    return null;
-  }
+const CSR_CACHE = createStatCache();
+
+/** The decoded graph is shared across callers and queries: treat it as read-only. */
+export function readCommitCsr(root) {
+  return CSR_CACHE.read(join(root, COMMIT_CSR_FILE), decodeCommitCsrBuffer);
 }
 
-/**
- * Backward bipartite random walk with restart (`r = 0.3`, 4 power iterations)
- * over CSR arrays, returning quantised (`1e-6`) file scores and the two commits
- * on the strongest path for `--explain`.
- */
-export function runCommitWalk(csr, seeds, {
-  restart = DEFAULT_RESTART,
-  iterations = DEFAULT_ITERATIONS,
-  allowPath = null,
-  limit = 80,
-} = {}) {
-  const C = csr?.commitCount ?? 0;
-  const F = csr?.fileCount ?? 0;
-  if (C === 0 || F === 0 || !Array.isArray(seeds) || !seeds.length) return [];
+const DERIVED = new WeakMap();
 
-  const { cOffsets, cTargets, cInvDeg, fOffsets, fTargets, fWeights, commitShas, filePaths, shaToCommit } = csr;
+function derivedWalkArrays(csr) {
+  let derived = DERIVED.get(csr);
+  if (derived) return derived;
+  const { cOffsets, cInvDeg, fOffsets } = csr;
+  const C = csr.commitCount;
+  const F = csr.fileCount;
   const fDeg = new Uint32Array(F);
   const posDeg = [];
   for (let f = 0; f < F; f += 1) {
@@ -338,6 +329,28 @@ export function runCommitWalk(csr, seeds, {
     const mc = cOffsets[c + 1] - cOffsets[c];
     cSizeStep[c] = mc > 0 ? (cInvDeg[c] * (mc ** -0.25)) : 0;
   }
+  derived = { fDegDamp, cSizeStep };
+  DERIVED.set(csr, derived);
+  return derived;
+}
+
+/**
+ * Backward bipartite random walk with restart (`r = 0.3`, 4 power iterations)
+ * over CSR arrays, returning quantised (`1e-6`) file scores and the two commits
+ * on the strongest path for `--explain`.
+ */
+export function runCommitWalk(csr, seeds, {
+  restart = DEFAULT_RESTART,
+  iterations = DEFAULT_ITERATIONS,
+  allowPath = null,
+  limit = 80,
+} = {}) {
+  const C = csr?.commitCount ?? 0;
+  const F = csr?.fileCount ?? 0;
+  if (C === 0 || F === 0 || !Array.isArray(seeds) || !seeds.length) return [];
+
+  const { cOffsets, cTargets, fOffsets, fTargets, fWeights, commitShas, filePaths, shaToCommit } = csr;
+  const { fDegDamp, cSizeStep } = derivedWalkArrays(csr);
 
   const seedVec = new Float64Array(C);
   let totalSeedMass = 0;
@@ -470,7 +483,7 @@ export function runCommitWalk(csr, seeds, {
       ...(commits.length ? { commits } : {}),
     });
   }
-  return hits.sort((a, b) => b.score - a.score || cmp(a.path, b.path)).slice(0, limit);
+  return topK(hits, limit, (a, b) => b.score - a.score || cmp(a.path, b.path));
 }
 
 export async function loadCommitCsr(root, { graphRows = null, expectedBuild = null } = {}) {

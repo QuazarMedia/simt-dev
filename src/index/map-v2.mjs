@@ -288,6 +288,7 @@ async function rankMapV2Scoped(root, graph, task, {
       directLexMatch,
     })
     : null;
+  const expansionScoring = { scorer: twoStage ? 'bmw' : 'fts', expectedBuild, expectedTree };
   const feedback = useCcae
     ? { ranking, reason: 'ccae', expansion: [] }
     : (leverOn('selective-expansion')
@@ -299,6 +300,7 @@ async function rankMapV2Scoped(root, graph, task, {
           fts,
           fields: activeBm25Fields,
           expansionWeight: expansionSchedule.prfWeight,
+          ...expansionScoring,
         })
         : {
           ranking,
@@ -306,7 +308,9 @@ async function rankMapV2Scoped(root, graph, task, {
           expansion: [],
         })
       : (feedbackEnabled && !directLexMatch
-        ? await searchWithFeedback(root, task, { ranking: feedbackInput, graph, anchors: entities.anchors, fts })
+        ? await searchWithFeedback(root, task, {
+          ranking: feedbackInput, graph, anchors: entities.anchors, fts, ...expansionScoring,
+        })
         : { ranking, reason: directLexMatch ? 'direct-lexical' : 'disabled', expansion: [] }));
   const conceptEligible = !useCcae && (leverOn('selective-expansion')
     ? (conceptMap && !exactOnly && !bareSymbolQuery && !exactAnchor && expansionSchedule.conceptWeight > 0)
@@ -323,6 +327,7 @@ async function rankMapV2Scoped(root, graph, task, {
       fts,
       conceptRows,
       fields: activeBm25Fields,
+      ...expansionScoring,
       ...(leverOn('selective-expansion') ? { expansionWeight: expansionSchedule.conceptWeight } : {}),
     })
     : { ranking: feedback.ranking, conceptExpansions: [] };

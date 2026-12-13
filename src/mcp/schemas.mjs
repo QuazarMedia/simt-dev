@@ -95,7 +95,7 @@ export const output = {
         required: ['root', 'source'],
       },
       shared: { type: ['object', 'null'] },
-      decisions: { type: 'object' },
+      decisions: { type: ['object', 'null'] },
       findings: {
         type: 'array',
         items: {

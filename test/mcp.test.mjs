@@ -819,3 +819,21 @@ test('PR09: a tool called with no root answers about the repository, not the edi
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// Review 0007 CL12: the tool and the command answer from one `diagnose`, so a root that cannot
+// be read is the same answer on both doors - a payload carrying the fingerprint finding that
+// still satisfies the schema the tool advertises - not the thrown crash it used to be.
+test('CL12: the doctor tool reports an unreadable root as a payload its schema accepts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'simt-mcp-doctor-'));
+  try {
+    const missing = join(root, 'missing');
+    const r = await handle(req('tools/call', { name: 'doctor', arguments: { root: missing } }), TOOLS);
+    assert.equal(r.result.isError, false, JSON.stringify(r.result));
+    const packet = r.result.structuredContent;
+    assert.equal(packet.error, `${missing}: unreadable-root`);
+    assert.deepEqual(packet.findings.map((f) => f.id), ['fingerprint']);
+    assertValid(packet, TOOLS.find((t) => t.name === 'doctor').outputSchema, 'doctor');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

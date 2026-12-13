@@ -7,10 +7,13 @@ import { describe, it } from 'node:test';
 
 import { assembleBrief } from '../src/brief/assemble.mjs';
 import {
+  CONFORMAL_BANDS_VERSION,
   CONFORMAL_EVIDENCE_VERSION,
   CONFORMAL_STATE_KEY,
   CONFORMAL_V5_STATE_KEY,
+  conformalEvidenceFailures,
   conformalPredictionSet,
+  coverageTest,
   evaluateConformalCoverage,
   fitConformalThreshold,
   hasConformalEvidence,
@@ -248,12 +251,12 @@ it('conformal coverage excludes a gold file that retrieval did not return', () =
   assert.deepEqual(evaluateConformalCoverage(examples, 1), { covered: 0, total: 1, coverage: 0 });
 });
 
-it('requires independent calibration and coverage evidence for new conformal state', async () => {
+it('keeps the fixed bands for a state fitted under them, and refuses it when one fails', async () => {
   const root = await tempDir('conformal-evidence-');
   await mkdir(join(root, '.simt/local'), { recursive: true });
   const db = new DatabaseSync(join(root, SQLITE_FILE));
-  const qualified = {
-    version: CONFORMAL_EVIDENCE_VERSION, sampleCount: 20, top1Ece: 0.040,
+  const banded = {
+    version: CONFORMAL_BANDS_VERSION, sampleCount: 20, top1Ece: 0.040,
     candidateEce: 0.025, empirical: { total: 20, coverage: 0.9 },
   };
   try {
@@ -261,17 +264,85 @@ it('requires independent calibration and coverage evidence for new conformal sta
     for (const patch of [
       { empirical: null }, { empirical: { total: 9, coverage: 0.9 } },
       { empirical: { total: 20, coverage: 0.95 } }, { top1Ece: 0.041 },
-      { candidateEce: 0.026 },
+      // A version-3 state was fitted under dev:ADR-294, so the 0.05 allowance of a version-2 state is not for it.
+      { top1Ece: 0.045 }, { candidateEce: 0.026 },
     ]) {
-      writeLearningState(db, CONFORMAL_STATE_KEY, { ...qualified, ...patch });
-      assert.equal(await readConformalState(root), null);
+      writeLearningState(db, CONFORMAL_STATE_KEY, { ...banded, ...patch });
+      assert.equal(await readConformalState(root), null, JSON.stringify(patch));
     }
-    assert.equal(hasConformalEvidence(qualified), true);
-    writeLearningState(db, CONFORMAL_STATE_KEY, qualified);
-    assert.deepEqual(await readConformalState(root), qualified);
+    assert.equal(hasConformalEvidence(banded), true);
+    writeLearningState(db, CONFORMAL_STATE_KEY, banded);
+    assert.deepEqual(await readConformalState(root), banded);
   } finally {
     db.close();
   }
+});
+
+describe('conformal evidence is a test of the recorded statistics', () => {
+  const calibration = (debiased, pValue = 0.4) => ({ bins: 5, ece: debiased + 0.03, expected: 0.03, debiased, pValue });
+  const qualified = {
+    version: CONFORMAL_EVIDENCE_VERSION,
+    alpha: 0.1,
+    sampleCount: 129,
+    empirical: { total: 129, covered: 116, coverage: 0.8992 },
+    evidence: { pass: true, reasons: [], commits: 258, top1: calibration(0.01), candidates: { ...calibration(0.002), upper: 0.006 } },
+  };
+
+  it('passes a state whose statistics hold and names each statistic that does not', () => {
+    assert.deepEqual(conformalEvidenceFailures(qualified), []);
+    assert.equal(hasConformalEvidence(qualified), true);
+    const failing = (patch) => conformalEvidenceFailures({ ...qualified, ...patch });
+    const evidence = (patch) => ({ ...qualified.evidence, ...patch });
+    assert.deepEqual(failing({ evidence: evidence({ top1: calibration(0.01, 0.049) }) }), ['top1-ece']);
+    assert.deepEqual(failing({ evidence: evidence({ top1: calibration(0.0401) }) }), ['top1-ece']);
+    // The candidate test is of size: an upper bound within 0.02 passes whatever the p-value, one above it fails.
+    assert.deepEqual(failing({ evidence: evidence({ candidates: { ...calibration(0.002), upper: 0.0201 } }) }), ['candidate-ece']);
+    assert.deepEqual(failing({ evidence: evidence({ candidates: { ...calibration(0.002, 0.0001), upper: 0.02 } }) }), []);
+    assert.deepEqual(failing({ evidence: evidence({ commits: 209 }) }), ['pooled-commits']);
+    assert.deepEqual(failing({ empirical: { total: 129, covered: 100, coverage: 0.7752 } }), ['coverage']);
+    assert.deepEqual(failing({ empirical: { total: 9, covered: 9, coverage: 1 } }), ['empirical-total']);
+    assert.deepEqual(failing({ sampleCount: 9 }), ['sample-count']);
+  });
+
+  it('re-derives the verdict, so a state that claims a pass it does not show is refused', () => {
+    const lying = { ...qualified, evidence: { ...qualified.evidence, pass: true, candidates: { ...calibration(0.06), upper: 0.07 } } };
+    assert.equal(hasConformalEvidence(lying), false);
+    assert.equal(hasConformalEvidence({ ...qualified, evidence: undefined }), false);
+  });
+
+  it('puts the coverage test at the edges of the interval a split fit of that size has', () => {
+    const at = (coverage) => coverageTest({ covered: coverage * 129, total: 129, fitCommits: 129 });
+    assert.equal(at(0.9).pass, true);
+    // The standard error is sqrt(0.09 (1 / 129 + 1 / 131)) = 0.0372, so the interval is 0.0729 either side.
+    assert.equal(at(0.9 + 0.072).pass, true);
+    assert.equal(at(0.9 + 0.0735).pass, false);
+    assert.equal(at(0.9 - 0.072).pass, true);
+    assert.equal(at(0.9 - 0.0735).pass, false);
+    // Fewer commits to fit on widen it: 45 and 45 accept what the old window of 0.88 to 0.94 refused.
+    const small = (coverage) => coverageTest({ covered: coverage * 45, total: 45, fitCommits: 45 });
+    assert.equal(small(0.8).pass, true);
+    assert.equal(small(1).pass, true);
+  });
+
+  it('serves a passing version-4 state and refuses a failing one, whatever the old bands would say', async () => {
+    const root = await tempDir('conformal-evidence-v4-');
+    await mkdir(join(root, '.simt/local'), { recursive: true });
+    const db = new DatabaseSync(join(root, SQLITE_FILE));
+    try {
+      db.exec(`pragma user_version = ${Number(SCHEMA_V)}`);
+      // top1Ece 0.0946 is what the old gate refused for a calibrated model; here the test passes it.
+      const served = { ...qualified, top1Ece: 0.0946, candidateEce: 0.0042, coverage: 0.9 };
+      writeLearningState(db, CONFORMAL_STATE_KEY, served);
+      assert.deepEqual(await readConformalState(root), served);
+      writeLearningState(db, CONFORMAL_STATE_KEY, { ...served, evidence: { ...served.evidence, candidates: { ...calibration(0.02), upper: 0.03 } } });
+      assert.equal(await readConformalState(root), null);
+      // A version-2 state with top1Ece 0.05 or less is still read by its own branch.
+      writeLearningState(db, CONFORMAL_STATE_KEY, { version: 2, alpha: 0.1, tau: 0.3, threshold: 0.7, sampleCount: 50, top1Ece: 0.05 });
+      assert.equal((await readConformalState(root)).version, 2);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('RV33 conformal fallback reads the anchor a row carries', () => {

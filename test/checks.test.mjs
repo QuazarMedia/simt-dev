@@ -614,7 +614,7 @@ test('a graph row reads the graph once and a manifest switches it on', async () 
   assert.deepEqual(rows.map(({ status, detail }) => [status, detail]),
     [['first-policy', '2 files'], ['second-policy', '2 files'], ['plain-policy', 'ran']]);
   assert.equal(graphs.length, 2);
-  assert.equal(graphs[0], graphs[1]);
+  assert.equal(graphs[0].files, graphs[1].files, 'each row is handed a view of one graph, not a second read');
 });
 
 test('a status the checkers emit is classified once, and sync classifies it the same way', async () => {

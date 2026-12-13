@@ -11,9 +11,9 @@
 import { realpath, stat } from 'node:fs/promises';
 import { relative, resolve, sep } from 'node:path';
 
-import { architectureProblem, graphLimitsProblem } from '../manifest/architecture.mjs';
+import { architectureProblem } from '../manifest/architecture.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
-import { IMPORT_LANGUAGES } from '../index/extract.mjs';
+import { IMPORT_LANGUAGES, importsOf } from '../index/extract.mjs';
 import { loadLiveGraph, readWorktreeState } from '../index/live.mjs';
 import { SQLITE_FILE } from '../index/persist.mjs';
 import { gitErrorLine, GitError, probeRepository } from '../sys/git.mjs';
@@ -23,6 +23,9 @@ import { isUnder, normalisePath } from '../text/paths.mjs';
 import { cmp } from '../util/sort.mjs';
 import { ADDED_TEXT_BOUND, readChangeSet } from './change-set.mjs';
 import { changedNeighborhood, readCheckSources, trackedFiles } from './check-sources.mjs';
+import {
+  enabledGraphPolicies, graphEdgeKinds, graphInvariantFindings, graphLimitsProblem, graphOfKinds, graphStatuses,
+} from './graph-invariants.mjs';
 
 export const CHECK_MARKER = 'simt-check';
 
@@ -34,6 +37,8 @@ const HAS_MARKER = /<!--\s*simt-check:/;
 const ITEM_START = /^(\s*)(?:[-*]|\d+\.)\s+/;
 // A wildcard or a brace list. Brackets are left alone: `app/[id]/page.tsx` is a path.
 const PATTERN = /[*?]|\{[^}]*,[^}]*\}/u;
+
+const IMPORT_EDGES = ['import'];
 
 /**
  * Every checker is one row, and everything this module says or does with a checker name
@@ -51,6 +56,7 @@ const PATTERN = /[*?]|\{[^}]*,[^}]*\}/u;
  *   marker      false for a row no marker names, which the manifest switches on instead
  *   enabled     whether the manifest gives the row something to run; default true
  *   inert       the finding for a marked row that is not enabled, or null
+ *   edgeKinds   the index edge kinds a `graph` row reads; default `['import']`
  *   bindings    whether the row also needs the symbol graph (`graph` rows only)
  *   run         (check, {root, manifest, data, scope, seen}) => findings, where `data` is
  *               what `needs` names and `seen` is shared by one run
@@ -89,6 +95,7 @@ export const CHECKERS = Object.freeze({
   'import-direction': {
     arg: 'none',
     needs: 'graph',
+    edgeKinds: IMPORT_EDGES,
     enabled: (manifest) => manifest?.architecture !== undefined && architectureProblem(manifest.architecture) === null,
     inert: (manifest, check) => (manifest?.architecture !== undefined ? null : {
       file: check.source,
@@ -105,30 +112,24 @@ export const CHECKERS = Object.freeze({
   'limits.graph': {
     marker: false,
     needs: 'graph',
+    edgeKinds: graphEdgeKinds(),
     enabled: (manifest) => {
       const limits = manifest?.limits?.graph;
-      return limits !== undefined && graphLimitsProblem(limits) === null
-        && Boolean(limits.cycles || limits.brokenImports || limits.deadExports
-          || limits.maxFanIn !== undefined || limits.maxFanOut !== undefined);
+      return limits !== undefined && graphLimitsProblem(limits) === null && enabledGraphPolicies(limits).length > 0;
     },
-    bindings: (manifest) => manifest.limits.graph.deadExports === true,
-    run: async (check, { manifest, data }) => {
-      const { graphInvariantFindings } = await import('./graph-invariants.mjs');
-      return graphInvariantFindings(data, manifest.limits.graph);
-    },
-    statuses: {
-      'import-cycle': 'blocking',
-      'broken-relative-import': 'blocking',
-      'dead-export': 'advisory',
-      'graph-coverage-warn': 'advisory',
-      'hub-fanin-warn': 'advisory',
-      'hub-fanout-warn': 'advisory',
-    },
+    bindings: (manifest) => enabledGraphPolicies(manifest.limits.graph).some((policy) => policy.bindings === true),
+    run: (check, { manifest, data }) => graphInvariantFindings(data, manifest.limits.graph),
+    statuses: graphStatuses(),
   },
 });
 
 /** The statuses the runner emits for every row: a tree it could not read, or one it was not given. */
-const RUNNER_STATUSES = { 'check-unbuilt': 'advisory', 'git-unreadable': 'blocking', invalid: 'blocking' };
+const RUNNER_STATUSES = {
+  'check-unbuilt': 'advisory',
+  'git-unreadable': 'blocking',
+  invalid: 'blocking',
+  'graph-coverage-warn': 'advisory',
+};
 
 /**
  * Each status a registry can emit, and whether it blocks. A status two rows classify
@@ -276,12 +277,15 @@ export async function runDeclaredChecks(root, rules, manifest, { changed = false
       if (changed) scope = changedNeighborhood(gitState[1], live);
       if (!live.broken && graphChecks.length > 0) {
         const files = new Map(live.files.map(({ path, lang }) => [path, lang]));
-        const allEdges = live.edges.filter(({ kind }) => kind === 'import');
+        const kindsOf = (check) => registry[check.name].edgeKinds ?? IMPORT_EDGES;
+        const kinds = new Set(graphChecks.flatMap(kindsOf));
+        const allEdges = live.edges.filter(({ kind }) => kinds.has(kind));
         const edges = allEdges.filter(({ dst }) => files.has(dst));
         const graph = { ...live, root: await realpath(root), files, allEdges, edges, scope };
         graphFindings.push(...blindLanguages(live.files, scope));
         for (const check of graphChecks) {
-          graphFindings.push(...await registry[check.name].run(check, { ...shared, data: graph, scope }));
+          const data = graphOfKinds(graph, kindsOf(check));
+          graphFindings.push(...await registry[check.name].run(check, { ...shared, data, scope }));
         }
       }
       return graphFindings;
@@ -350,7 +354,7 @@ function unreadableGraph(error) {
 function blindLanguages(files, scope) {
   const blind = new Map();
   for (const { path, lang } of files) {
-    if (lang === '' || IMPORT_LANGUAGES.includes(lang) || (scope && !scope.has(path))) continue;
+    if (lang === '' || importsOf(lang) === 'resolved' || (scope && !scope.has(path))) continue;
     if (!blind.has(lang)) blind.set(lang, []);
     blind.get(lang).push(path);
   }

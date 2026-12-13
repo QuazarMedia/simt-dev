@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { CHECK_NON_BLOCKING } from '../src/commands/sync.mjs';
 import { EXPLAIN_CODES } from '../src/explain.mjs';
+import { languageExts } from '../src/ecosystem/records.mjs';
+import { DECLARED_LANGUAGES, IMPORT_LANGUAGES, importsOf } from '../src/index/extract.mjs';
 import { reindex, SQLITE_FILE } from '../src/index/store.mjs';
-import { runDeclaredChecks } from '../src/kernel/checks.mjs';
+import { CHECKERS, checkNonBlocking, runDeclaredChecks } from '../src/kernel/checks.mjs';
+import {
+  enabledGraphPolicies, GRAPH_POLICIES, graphEdgeKinds, graphInvariantFindings, graphLimitsProblem, graphStatuses,
+} from '../src/kernel/graph-invariants.mjs';
 import { manifestProblems } from '../src/manifest/schema.mjs';
 import { cyclicComponents } from '../src/util/components.mjs';
 import { git } from './fixture.mjs';
@@ -170,4 +175,103 @@ test('each graph remedy names the key it edits, and explain says the same thing'
     }
     assert.ok(row.remedy.includes('simt.json'), `${status} remedy names the file it edits`);
   }
+});
+
+// Review 0007 CL25: a graph limit is one row, and validation, enablement, dispatch and the
+// advisory list read it.
+const messages = [
+  [{ cycles: 'x' }, 'limits.graph.cycles must be a boolean or {exclude: repository globs}'],
+  [{ cycles: { exclude: ['../x'] } }, 'limits.graph.cycles must be a boolean or {exclude: repository globs}'],
+  [{ brokenImports: 1 }, 'limits.graph.brokenImports must be a boolean'],
+  [{ deadExports: 'yes' }, 'limits.graph.deadExports must be a boolean'],
+  [{ entrypoints: 'a.mjs' }, 'limits.graph.entrypoints must list repository globs'],
+  [{ maxFanIn: 1.5 }, 'limits.graph.maxFanIn must be a nonnegative integer'],
+  [{ maxFanOut: -1 }, 'limits.graph.maxFanOut must be a nonnegative integer'],
+  [[], 'limits.graph must be an object'],
+  [{ brokenImports: 1, maxFanIn: -1 }, 'limits.graph.brokenImports must be a boolean'],
+];
+
+test('every limits.graph refusal keeps its message', () => {
+  for (const [limits, message] of messages) assert.equal(graphLimitsProblem(limits), message, JSON.stringify(limits));
+  assert.equal(graphLimitsProblem({ cycles: { exclude: ['legacy/**'] }, maxFanOut: 0, somethingElse: 1 }), null);
+  assert.equal(manifestProblems({ limits: { graph: { maxFanIn: 1.5 } } })[0], 'limits.graph.maxFanIn must be a nonnegative integer');
+});
+
+test('a graph limit is one row: validated, enabled, dispatched and classified from it', async () => {
+  const policies = {
+    ...GRAPH_POLICIES,
+    orphans: {
+      keys: ['maxCoChanges'],
+      validate: (limits) => (limits.maxCoChanges !== undefined && !Number.isSafeInteger(limits.maxCoChanges)
+        ? 'limits.graph.maxCoChanges must be an integer' : null),
+      enabled: (limits) => limits.maxCoChanges !== undefined,
+      edgeKinds: ['cochange'],
+      statuses: { 'cochange-warn': 'advisory' },
+      run: (graph, limits) => (graph.edges.length > limits.maxCoChanges
+        ? [{ file: 'a.mjs', status: 'cochange-warn', detail: `${graph.edges.length} co-changes`, remedy: 'raise limits.graph.maxCoChanges' }]
+        : []),
+    },
+  };
+  const edge = (src, dst, kind) => ({ src, dst, kind, weight: 1 });
+  const graph = {
+    files: new Map([['a.mjs', 'javascript'], ['b.mjs', 'javascript']]),
+    allEdges: [edge('a.mjs', 'b.mjs', 'import'), edge('a.mjs', 'b.mjs', 'cochange'), edge('b.mjs', 'a.mjs', 'cochange')],
+    edges: [],
+  };
+
+  assert.equal(graphLimitsProblem({ maxCoChanges: 1.5 }, policies), 'limits.graph.maxCoChanges must be an integer');
+  assert.equal(graphLimitsProblem({ maxCoChanges: 1.5 }), null, 'the shipped table does not know the key');
+  assert.equal(graphLimitsProblem({ maxCoChanges: 1, maxFanIn: -1 }, policies), 'limits.graph.maxFanIn must be a nonnegative integer');
+
+  assert.deepEqual(enabledGraphPolicies({ maxCoChanges: 0 }, policies).map(({ keys }) => keys), [['maxCoChanges']]);
+  assert.deepEqual(enabledGraphPolicies({ maxCoChanges: 0 }), []);
+  assert.deepEqual(await graphInvariantFindings(graph, { cycles: true }, policies), [], 'a row nobody asked for does not run');
+
+  const rows = await graphInvariantFindings(graph, { maxCoChanges: 1 }, policies);
+  assert.deepEqual(rows.map(({ status, detail }) => [status, detail]), [['cochange-warn', '2 co-changes']], 'the row reads only its own edge kinds');
+  assert.deepEqual(await graphInvariantFindings(graph, { maxCoChanges: 2 }, policies), []);
+
+  assert.equal(graphStatuses(policies)['cochange-warn'], 'advisory');
+  assert.equal(graphStatuses()['cochange-warn'], undefined);
+  assert.ok(graphEdgeKinds(policies).includes('cochange'));
+  assert.deepEqual(graphEdgeKinds(), ['import']);
+  const registry = { ...CHECKERS, 'limits.graph': { ...CHECKERS['limits.graph'], statuses: graphStatuses(policies) } };
+  assert.equal(checkNonBlocking(registry).has('cochange-warn'), true);
+  assert.equal(checkNonBlocking().has('cochange-warn'), false);
+  assert.throws(() => graphStatuses({ a: { statuses: { x: 'blocking' } }, b: { statuses: { x: 'advisory' } } }), /b declares x advisory, and another row declares it blocking/);
+});
+
+test('the advisory graph statuses are the table, and sync agrees with it', async () => {
+  const { CHECK_NON_BLOCKING } = await import('../src/commands/sync.mjs');
+  const classes = graphStatuses();
+  assert.deepEqual(Object.entries(classes).filter(([, weight]) => weight === 'advisory').map(([status]) => status).sort(),
+    ['dead-export', 'graph-coverage-warn', 'hub-fanin-warn', 'hub-fanout-warn']);
+  for (const [status, weight] of Object.entries(classes)) {
+    assert.equal(CHECK_NON_BLOCKING.has(status), weight === 'advisory', status);
+    assert.ok(status in EXPLAIN_CODES, `${status} has no explain entry`);
+  }
+  assert.deepEqual(Object.keys(classes).sort(),
+    ['broken-relative-import', 'dead-export', 'graph-coverage-warn', 'hub-fanin-warn', 'hub-fanout-warn', 'import-cycle']);
+  for (const row of Object.values(GRAPH_POLICIES)) {
+    assert.ok(row.keys.length > 0 && typeof row.validate === 'function' && typeof row.enabled === 'function' && typeof row.run === 'function');
+    assert.ok(row.edgeKinds.length > 0 && Object.keys(row.statuses).length > 0);
+  }
+});
+
+test('the module the manifest schema imports loads no index code', async () => {
+  const text = await readFile(new URL('../src/kernel/graph-invariants.mjs', import.meta.url), 'utf8');
+  const loaded = [...text.matchAll(/^import .* from '([^']+)';$/gm)].map((match) => match[1]).filter((path) => path.startsWith('.'));
+  assert.deepEqual(loaded.sort(), ['../manifest/architecture.mjs', '../name.mjs', '../util/components.mjs', '../util/sort.mjs']);
+});
+
+test('every language a shipped ecosystem record names has a declaration of its imports', () => {
+  const named = Object.keys(languageExts());
+  assert.ok(named.length > 10);
+  assert.deepEqual(named.filter((lang) => !DECLARED_LANGUAGES.includes(lang)), []);
+  assert.deepEqual([...IMPORT_LANGUAGES], DECLARED_LANGUAGES.filter((lang) => importsOf(lang) === 'resolved'));
+  for (const lang of ['c', 'php', 'cpp', 'fsharp', 'erlang', 'hcl']) assert.equal(importsOf(lang), 'none', lang);
+  for (const lang of ['javascript', 'go', 'csharp', 'kotlin']) assert.equal(importsOf(lang), 'resolved', lang);
+  assert.equal(importsOf('zig'), 'none', 'a language nobody declared reads no imports');
+  assert.equal(importsOf('constructor'), 'none');
+  assert.equal(importsOf(''), 'none');
 });

@@ -30,7 +30,8 @@ import { fileLinesProblem } from '../limits/file-lines.mjs';
 import { planConfigProblems } from '../plan/config.mjs';
 import { SUPPORTED_WORK_VERSIONS, WORK_VERSION, validateWork } from '../work/config.mjs';
 import { runnerSpecProblem } from '../testing/contract.mjs';
-import { architectureProblem, graphLimitsProblem } from './architecture.mjs';
+import { graphLimitsProblem } from '../kernel/graph-invariants.mjs';
+import { architectureProblem } from './architecture.mjs';
 import {
   agentHookPoliciesProblem,
   agentHooksPostEditProblem,

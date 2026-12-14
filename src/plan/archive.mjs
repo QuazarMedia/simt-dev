@@ -19,7 +19,7 @@ import { DEFAULT_ARCHIVE_DIRECTORY } from './config.mjs';
 import { archiveDestination } from './doc-status.mjs';
 import { describeRelinks, planRelinks } from './relink.mjs';
 import { loadPlanState, matchesDoc, parseSliceRef } from './index.mjs';
-import { linkSlices, parseDocument } from './parser.mjs';
+import { docMatchRank, linkSlices, parseDocument } from './parser.mjs';
 
 function rel(root, path) {
   return relative(root, path).split(sep).join('/');
@@ -85,7 +85,8 @@ function pickDocHits(slices, docs, id, docFilter) {
   const byRow = slices.filter((slice) => slice.id === ref.id && (!ref.doc || matchesDoc(slice, ref.doc)));
   const byName = docs.filter((d) => {
     if (ref.doc && !matchesDoc(d, ref.doc)) return false;
-    return d.name === ref.id || d.name.replace(/\.md$/i, '') === ref.id || d.name.startsWith(`${ref.id}-`);
+    const rank = docMatchRank(d.name, ref.id, d.path);
+    return rank >= 0 && rank <= 2;
   });
   const activeRows = byRow.filter((slice) => !slice.archived);
   const activeDocs = byName.filter((d) => !d.archived);

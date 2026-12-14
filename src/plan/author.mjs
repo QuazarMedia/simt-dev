@@ -542,7 +542,7 @@ function pickDoc(docs, ref) {
   let best = Infinity;
   let hits = [];
   for (const d of docs) {
-    const rank = docMatchRank(d.name, ref);
+    const rank = docMatchRank(d.name, ref, d.path);
     if (rank < 0) continue;
     if (rank < best) {
       best = rank;

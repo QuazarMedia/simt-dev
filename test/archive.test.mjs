@@ -108,6 +108,20 @@ test('a document can be named directly, so a closed review with no rows left sti
   assert.equal(result.to, '.simt/docs/reviews/archive/0009-fixture-review.md');
 });
 
+test('a document is named with or without .md, bare, as a prefix, or as the path plan list prints', async () => {
+  const root = await fixture();
+  const dir = '.simt/docs/reviews/0009-fixture-review';
+  for (const name of ['0009-fixture-review', '0009-fixture-review.md', '0009', '0009.md', `${dir}`, `${dir}.md`, `./${dir}.md`, join(root, `${dir}.md`)]) {
+    const result = await planArchive(root, name);
+    assert.equal(result.error, undefined, name);
+    assert.equal(result.from, `${dir}.md`, name);
+  }
+  const wrongDir = await planArchive(root, '.simt/docs/plans/0009-fixture-review.md');
+  assert.match(wrongDir.error, /no tracked document or slice named/, 'a path into another directory is not this document');
+  const byRow = await planArchive(root, 'Q01', { doc: `${dir}.md` });
+  assert.equal(byRow.error, undefined, '--doc takes the path form too');
+});
+
 test('a document with no status line gains one under its title', async () => {
   const root = await tempDir('archive-');
   const { mkdir, writeFile } = await import('node:fs/promises');

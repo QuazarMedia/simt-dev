@@ -428,13 +428,32 @@ function pushWave(ids, doc, byKey, targets, unknown) {
   }
 }
 
-export function docMatchRank(docName, want) {
+/**
+ * How well a user's document reference names a document: 0 exact file name, 1 file name without
+ * `.md`, 2 prefix up to a `-` or `.`, 3 any prefix, -1 no match, 4 no reference at all.
+ *
+ * A reference may be written the way `plan list` prints it: with or without `.md`, and as a
+ * repository-relative or absolute path. The directory part is checked against `docPath` (which
+ * the loader sets absolute) when the caller has it, so a path into `docs/plans/` does not select
+ * a same-named file in `docs/reviews/`.
+ */
+export function docMatchRank(docName, want, docPath = null) {
   if (!want) return 4;
-  if (docName === want) return 0;
+  const slash = want.lastIndexOf('/');
+  const dir = slash >= 0 ? want.slice(0, slash).replace(/^(\.\/)+/, '').replace(/\/+$/, '') : '';
+  const base = want.slice(slash + 1);
+  if (!base) return -1;
+  if (dir && docPath != null) {
+    const docDir = docPath.includes('/') ? docPath.slice(0, docPath.lastIndexOf('/')) : '';
+    const sameDir = dir === docDir || docDir.endsWith(`/${dir}`) || (docDir !== '' && dir.endsWith(`/${docDir}`));
+    if (!sameDir) return -1;
+  }
+  if (docName === base) return 0;
   const stem = docName.replace(/\.md$/i, '');
-  if (stem === want) return 1;
-  if (docName.startsWith(`${want}-`) || docName.startsWith(`${want}.`)) return 2;
-  if (docName.startsWith(want)) return 3;
+  const wantStem = base.replace(/\.md$/i, '');
+  if (stem === wantStem) return 1;
+  if (stem.startsWith(`${wantStem}-`) || stem.startsWith(`${wantStem}.`)) return 2;
+  if (stem.startsWith(wantStem)) return 3;
   return -1;
 }
 
@@ -442,14 +461,14 @@ export function matchesDoc(sliceOrDoc, doc) {
   const want = doc == null ? '' : String(doc).trim();
   if (!want) return true;
   const name = sliceOrDoc.docName ?? sliceOrDoc.name ?? '';
-  return docMatchRank(name, want) >= 0;
+  return docMatchRank(name, want, sliceOrDoc.docPath ?? sliceOrDoc.path ?? null) >= 0;
 }
 
 function findDocsByRef(docs, ref) {
   let bestRank = Infinity;
   let hits = [];
   for (const d of docs) {
-    const rank = docMatchRank(d.name, ref);
+    const rank = docMatchRank(d.name, ref, d.path);
     if (rank < 0) continue;
     if (rank < bestRank) {
       bestRank = rank;
@@ -726,7 +745,7 @@ function filterByDoc(list, want) {
   let bestRank = Infinity;
   let hits = [];
   for (const slice of list) {
-    const rank = docMatchRank(slice.docName, want);
+    const rank = docMatchRank(slice.docName, want, slice.docPath);
     if (rank < 0) continue;
     if (rank < bestRank) {
       bestRank = rank;
@@ -757,7 +776,7 @@ export function hitsFor(slices, rawId, doc = null, { includeArchived = false } =
   const pool = includeArchived
     ? byId
     : explicitDoc
-      ? (active.some((s) => !targetDoc || docMatchRank(s.docName, targetDoc) >= 0) ? active : byId)
+      ? (active.some((s) => !targetDoc || docMatchRank(s.docName, targetDoc, s.docPath) >= 0) ? active : byId)
       : active;
   if (!targetDoc) return pool;
   return filterByDoc(pool, targetDoc);

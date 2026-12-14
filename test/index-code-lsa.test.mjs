@@ -13,7 +13,7 @@ import {
 } from '../src/index/code-lsa.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
-import { matchMorphVocabulary, scoreMorphSimilarity } from '../src/index/morph.mjs';
+import { buildMorphIndex, matchMorphVocabulary, scoreMorphSimilarity } from '../src/index/morph.mjs';
 import { reindex, searchFtsBm25FBundle } from '../src/index/store.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
 
@@ -93,6 +93,34 @@ test('Morphological subword bridge matches deserializing -> deserialize and feed
   const lsa = decodeCodeLsaBuffer(encodeCodeLsaBuffer(buildCodeLsa({ files })));
   const hits = queryCodeLsa(lsa, 'deserializing');
   assert.ok(hits.some((h) => h.path === 'src/wire.mjs'), 'expected morphological bridge to hit src/wire.mjs');
+});
+
+test('morph scan and n-gram index agree on a long repetitive term', () => {
+  const vocab = ['00000z', 'j00000000000000000000000', 'packet', 'header', 'serialize'];
+  const opts = { minSim: 0.45, topPerTerm: 3, maxTotal: 9 };
+  const scanned = matchMorphVocabulary(['000'], vocab, opts);
+  const indexed = matchMorphVocabulary(['000'], vocab, { ...opts, morphIndex: buildMorphIndex(vocab) });
+  assert.deepEqual(scanned, indexed);
+  assert.ok(scanned.some((m) => m.term === 'j00000000000000000000000'));
+});
+
+test('queryCodeLsa result does not depend on how many queries the model has served', () => {
+  const repetitive = `j${'0'.repeat(30)}`;
+  const files = [
+    { path: 'src/a.mjs', symbol_names: 'alphaOne', body: `alpha beta gamma ${repetitive} delta` },
+    { path: 'src/b.mjs', symbol_names: 'betaTwo', body: `alpha beta gamma epsilon ${repetitive}` },
+    { path: 'src/c.mjs', symbol_names: 'deltaThree', body: 'delta theta iota kappa' },
+    { path: 'src/d.mjs', symbol_names: 'epsilonFour', body: 'delta theta iota kappa' },
+    { path: 'src/e.mjs', symbol_names: 'zetaFive', body: 'zeta omega sigma lambda' },
+    { path: 'src/f.mjs', symbol_names: 'omegaSix', body: 'zeta omega sigma lambda' },
+  ];
+  const lsa = decodeCodeLsaBuffer(encodeCodeLsaBuffer(buildCodeLsa({ files })));
+  assert.ok(lsa.terms.includes(repetitive), 'vocabulary must hold the repetitive term');
+  const first = JSON.stringify(queryCodeLsa(lsa, 'x000'));
+  const second = JSON.stringify(queryCodeLsa(lsa, 'x000'));
+  assert.equal(lsa._oovCalls, 2);
+  assert.ok(first.includes('src/a.mjs'), 'the bridge must reach the repetitive term');
+  assert.equal(second, first);
 });
 
 test('CodeLSA warm query completes within <= 4 ms on 50,000-file quantized index', () => {

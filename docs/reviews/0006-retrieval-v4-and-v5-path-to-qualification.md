@@ -92,7 +92,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Complete | 6aeea55e54dc3c4cbc3adf90e175e9d606e6eb7a |
 | RV43 | Freeze the package decisions a qualification run indexes | P1 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs`, `scripts/qualify-v3-reference.mjs`, `src/decisions/source.mjs` | RV03 | Complete | ec42e2476ad95fa62daeb89e37a27500f1926544 |
 | RV44 | Repin the v3 reference over frozen package decisions | P1 | qualification | S | `docs/research/evidence/v3-reference-internal.json.gz`, `test/qualify-v3-reference.test.mjs`, `docs/dev-decisions/` | RV43 | Complete | 5ae9ce93605a1e1b138131eefe080ccfd540f35a |
-| RV45 | Make CodeLSA's word bridge independent of query history | P1 | ranking | S | `src/index/morph.mjs`, `test/index-code-lsa.test.mjs` | — | Queued | — |
+| RV45 | Make CodeLSA's word bridge independent of query history | P1 | ranking | S | `src/index/morph.mjs`, `test/index-code-lsa.test.mjs` | — | Complete | 6e4cb4bdab96473065adff49d50997f3879b5bf3 |
 
 Lanes own disjoint files, so two lanes can run at once.
 

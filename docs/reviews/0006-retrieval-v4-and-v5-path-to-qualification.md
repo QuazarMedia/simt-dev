@@ -73,7 +73,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV23 | Re-embed changed files on every reindex path | P1 | dense | S | `src/watch/runner.mjs`, `src/index/open.mjs`, `src/index/persist.mjs` | — | Complete | 1623383f5b3463ca6479c437e60a692e6cb14f15 |
 | RV24 | Load and score vectors without per-query sorting and copying | P2 | dense | M | `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-values.mjs`, `src/index/live.mjs` | RV22 | Complete | 4a299f0e5db16348050953cc4fb3138679074ddd |
 | RV25 | Bound per-query token work to ranked candidates | P1 | ranking | M | `src/index/map-v2.mjs`, `src/index/query-terms.mjs` | RV18,RV20,RV27 | Complete | ceb2828c9621a6728ddee2c20a0a9aea5e5190a3 |
-| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40,RV41,RV42,RV43,RV44 | Queued | — |
+| RV26 | Requalify v4 and v5 on a fresh sealed panel | P1 | qualification | M | `docs/research/evidence/` | RV03,RV05,RV11,RV12,RV13,RV21,RV22,RV23,RV25,RV28,RV30,RV40,RV41,RV42,RV43,RV44 | In progress | — |
 | RV27 | Make the byte-identical query-path SQL and tokenising wins | P1 | ranking | M | `src/index/lexical-store.mjs`, `src/index/translation.mjs`, `src/index/map-v2.mjs` | RV15,RV16,RV17 | Complete | ab7f49038e6dc4757ccfea500163be5e24bc0f28 |
 | RV28 | Score v4 and v5 expansion terms from the BMW sidecar | P1 | ranking | M | `src/index/prf.mjs`, `src/index/map-v2.mjs` | RV27 | Complete | 76412223fd349d719f7626b9553f3b8067637e93 |
 | RV29 | Cache build-derived walk structures by build identity | P2 | ranking | S | `src/index/commit-walk.mjs`, `src/index/hyper-walk.mjs`, `src/index/code-lsa.mjs` | RV17 | Complete | fcd3988cd676668556cca61df10e043801029c14 |
@@ -92,6 +92,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Complete | 6aeea55e54dc3c4cbc3adf90e175e9d606e6eb7a |
 | RV43 | Freeze the package decisions a qualification run indexes | P1 | qualification | M | `scripts/qualify-retrieval.mjs`, `scripts/qualify-cache-key.mjs`, `scripts/qualify-v3-reference.mjs`, `src/decisions/source.mjs` | RV03 | Complete | ec42e2476ad95fa62daeb89e37a27500f1926544 |
 | RV44 | Repin the v3 reference over frozen package decisions | P1 | qualification | S | `docs/research/evidence/v3-reference-internal.json.gz`, `test/qualify-v3-reference.test.mjs`, `docs/dev-decisions/` | RV43 | Complete | 5ae9ce93605a1e1b138131eefe080ccfd540f35a |
+| RV45 | Make CodeLSA's word bridge independent of query history | P1 | ranking | S | `src/index/morph.mjs`, `test/index-code-lsa.test.mjs` | — | Queued | — |
 
 Lanes own disjoint files, so two lanes can run at once.
 
@@ -1494,3 +1495,15 @@ The internal panel ran at `35bca1de` with decisions frozen at `8429bb82`, the co
 - **Acceptance.** A run from the landed commit, with `--v3-reference` and no `--package-decisions`, indexed with the reference's decisions, compared 780 rankings, moved none, and passed the gate.
 
 The same panel at `35bca1de` clears 54 of 57 gates. v5 clears all of its own. v4 fails the same three it fails on `main`: lexical-heldout RR superiority, real-composite `minSubtaskCoverage@2048` superiority, and severe-loss units (3.40%).
+
+### RV45 — Make CodeLSA's word bridge independent of query history
+
+**Observed.** RV26's v5 run on simt-social stopped on its determinism check: `+code-lsa` ranked `verbose-ebaac278…` differently when re-run later in the same worker. The decoded CodeLSA model is cached per process, and `queryCodeLsa` matches out-of-vocabulary words by a full scan on the model's first such query and by an n-gram index from the second on. The two disagree. The scan skips a candidate longer than a cutoff derived from the query's length, which assumes a term's distinct n-grams grow with its length. A repetitive term breaks that: `j00000000000000000000000` has four distinct 3-grams and scores 0.571 against `000`, above the 0.45 threshold, yet the scan never scores it. Over 12 simt-social bases and 10,065 out-of-vocabulary checks, the scan disagrees with the index 13 times; without the cutoff it never does, at about 1% more time per scan. CodeLSA is a v5-only lever, so v3 and v4 are untouched; every v5 result measured so far carried the defect.
+
+**Change.** Delete the scan's length cutoff in `matchMorphVocabulary`, so the scan and the index return the same matches and a CodeLSA query no longer depends on the queries before it.
+
+**Accept.** For a vocabulary holding a repetitive long term, the scan and the index return the same matches, and that match is in both. A freshly decoded CodeLSA model returns the same hits on its first and second query for a task with an out-of-vocabulary word that only the repetitive term matches.
+
+**Files.** `src/index/morph.mjs`, `test/index-code-lsa.test.mjs`.
+
+**Verify.** `node --test test/index-code-lsa.test.mjs test/index-walk-cache.test.mjs test/retrieval-lever-diagnostics.test.mjs`.

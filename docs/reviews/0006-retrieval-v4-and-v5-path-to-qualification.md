@@ -1507,3 +1507,5 @@ The same panel at `35bca1de` clears 54 of 57 gates. v5 clears all of its own. v4
 **Files.** `src/index/morph.mjs`, `test/index-code-lsa.test.mjs`.
 
 **Verify.** `node --test test/index-code-lsa.test.mjs test/index-walk-cache.test.mjs test/retrieval-lever-diagnostics.test.mjs`.
+
+**Outcome.** `6e4cb4bd` lands it: the scan's length cutoff is gone and nothing else in the scoring changed. Two tests pin it, and both failed before the fix. One checks that the scan and the index agree on a long repetitive term. The other checks that a freshly decoded model returns the same hits on its first and second query, through a bridge that only that term completes. Rechecked on the same 12 simt-social bases, the landed scan agrees with the index on all 10,065 checks. The cache key covers `src`, so RV26's v5 and v4 runs rebuild every base from `74399089`, including the learned state, whose training reads CodeLSA.

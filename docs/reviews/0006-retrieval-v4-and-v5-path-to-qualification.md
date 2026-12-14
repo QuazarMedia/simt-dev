@@ -914,6 +914,31 @@ Half of the planned change was not made: the probe still reads its rows through 
 
 **Verify.** `node scripts/qualify-retrieval.mjs <baseline> <out> quality --suite v5 --arms full-v3,full-v4,full-v5`, then `node --test test/retrieval-ablation.test.mjs`.
 
+**Outcome.** Neither v4 nor v5 qualifies, so v3 stays the default. dev:ADR-317 records the verdict and supersedes dev:ADR-291 ruling 1. `03e2f503` lands [the evidence report](../research/evidence/review-0006-rv26-requalification.md) with the panel, the gated receipt and the gates.
+
+The panel was mined once from simt-social, before any arm ran on it: 1,416 tasks from 425 commits. Its stratum sizes against what RV04 asks for:
+
+| Stratum | Tasks | Asked for |
+| --- | --- | --- |
+| `identifier-masked` | 423 | 423 |
+| `lexical-heldout` | 425 | 349 |
+| `verbose-body` | 283 | 283 |
+| `real-composite` | 285 | 1,260 |
+
+simt-social's history yields only 285 composite tasks, so that stratum's superiority gate ran at power 0.27.
+
+The v5 and v4 suites ran once each at `74399089`, with package decisions frozen at `35bca1de`. `full-v4`, `full-v5` and their dense variants each cleared 9 of 11 gates:
+
+- **Non-inferiority:** every stratum passes.
+- **Superiority:** `identifier-masked`, `verbose-body` and `real-composite` pass.
+- **Net harm:** passes.
+- **Failed:** `lexical-heldout` superiority, with gains of +0.004 to +0.007 RR.
+- **Failed:** the severe-loss cap, at 16.24% of commits for v4 and 13.18% for v5. On the internal panel the same arms were at 3.40% and 2.76%.
+
+The internal run's `full-v3` moved none of the 780 pinned rankings, and its package decisions matched the reference.
+
+The first v5 run stopped at the determinism check before computing any metric. RV45 fixed the cause, and the one run that counts used an unchanged panel file.
+
 ### RV27 — Make the byte-identical query-path SQL and tokenising wins
 
 **Observed.** These were measured on an indexed clone of this repository (1,675 files, real history), with per-statement SQL timing and CPU profiles. Machine load was high, so the ratios matter more than the absolute times.

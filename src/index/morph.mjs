@@ -116,14 +116,11 @@ export function matchMorphVocabulary(queryTerms, vocabTerms, {
       const qMid4 = [];
       for (let i = 0; i <= q.length - 4; i += 1) qMid4.push(q.slice(i, i + 4));
       const qLen = q.length;
-      const qMinDice = Math.max(0.01, minSim - 0.15);
-      const maxLenForDice = Math.floor((qLen * (2 - qMinDice)) / qMinDice) + 2;
       const matches = [];
       for (let ci = 0; ci < cleanVocab.length; ci += 1) {
         const c = cleanVocab[ci];
         if (c === q) continue;
         const cLen = c.length;
-        if (cLen > maxLenForDice && !c.startsWith(qPref3)) continue;
         const use3 = qLen <= 4 || cLen <= 4;
         let hit = false;
         if (use3) {

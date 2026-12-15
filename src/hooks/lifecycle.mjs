@@ -94,7 +94,7 @@ export async function runLifecycle(event, { root, base, manifest, values, result
     };
   }
 
-  const dir = await mkdtemp(join(tmpdir(), 'simt-hook-'));
+  const dir = await mkdtemp(join(tmpdir(), 'hook-context-'));
   try {
     const file = join(dir, 'context.json');
     await writeFile(file, `${JSON.stringify(context.document, null, 2)}\n`);

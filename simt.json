@@ -62,7 +62,7 @@
   ],
   "projection": {
     "simtDevSha": "60d4e7e571f1026e7005e201eb63942c06f8ebfc",
-    "version": "0.16.0"
+    "version": "0.17.0"
   },
   "workspace": "..",
   "decisions": {

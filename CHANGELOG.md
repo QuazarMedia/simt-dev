@@ -6,17 +6,36 @@ All notable changes to this package are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-15
+
 ### Added
 
 - Lifecycle hooks for the plan and slice commands (`ADR-336`). `simt.json` declares gate names per event, just as for `gates.preCommit`: for example `"gates": {"postSliceStart": ["deps"], "commands": {"deps": "npm ci"}}`. There are fourteen events, a `pre-` and a `post-` for `slice start`, `slice finish`, `slice abandon`, `plan new`, `plan add`, `plan done` and `plan archive`. A pre hook's exit status answers whether the command may proceed. Pre hooks run in order and the first failure refuses the action before anything is written. A post hook runs once the action is done, never rolls it back, and a failure exits 1 with a rerun command, `simt hooks run <event> --slice <id>` or `--plan <document>`. `post-slice-start` runs inside the new worktree. A hook receives its context as `{slice.id}`-style placeholders in an argv command, as `SIMT_HOOK_*` environment variables, and as a JSON file named by `SIMT_HOOK_CONTEXT`. Hooks run only on `--yes`, and a preview lists them. `simt hooks status` lists the declared events and flags names that do not resolve. `simt check` and `simt conf` report a name that cannot run on a lifecycle event, and a placeholder the event does not define. A repository that declares nothing sees no change.
 - A Claude Code plugin, `simt`, in the `simt-dev` marketplace at this repository's root (install with `/plugin marketplace add QuazarMedia/simt-dev`). `/simt:adopt` installs the latest simt-dev, pinned exactly, through the channel the git hooks look in: a devDependency where there is a `package.json`, otherwise the checksum-verified release binary in `.simt/bin`. It then runs `simt init --harness claude`. `/simt:design` and `/simt:font` are opt-in add-ons. They pin the current SIMT Design agent skill (plus token CSS for a web project) and the newest Simt Font webfonts, and record each file's sha256 in `.simt/addons.lock`. The plugin is not part of the npm tarball.
 - `plans.archiveDirectory` (`ADR-332`): a repository that already keeps finished plans in a folder such as `docs/plans/completed/` names it with `simt conf set plans.archiveDirectory completed --yes`. `simt plan archive` then files documents there, and `plan list`, `plan status`, `plan next`, `plan lint` and `plan graph` count that folder, and no other, as closed. The value is one directory name: a separator, `.`, `..`, a dot-only name, a control or bidirectional character, an empty value or more than 64 characters is refused, and an archive destination that resolves outside the repository through a link is refused before anything is created. The default stays `archive`, so a repository that sets nothing sees no change.
+- `simt plan archive` rewrites the Markdown links and exact repository paths that name the document it moves, re-bases the document's own relative links, and lists every change before `--yes` and again after it.
+- `simt plan done` keeps a plan's or review's `Status:` line in step with its slice rows, in the same locked, journaled write as the row it changes.
+- Tracker row ids may carry a dotted or dashed numeric tail (`X23.4`, `R17-11`); a leading, trailing, doubled or letter-adjacent separator is still refused.
+- `simt plan archive`, `add`, `next`, `status` and `show` take a document as `plan list` prints it: with or without `.md`, or as a path.
+- `simt doctor` reports the installation findings `simt check` fails on (version pin, region drift, gate placement, ecosystem records, packs, knowledge inputs, lock) and exits with the configuration code on any error-severity finding. It also reports a lease file or a slice status it cannot read, and `slice status` names the damaged file and how to set it aside.
+- `simt gate` records each focused run in the evidence ledger, so status, commit-message claims and a slice's acceptance fallback see a passing focused run; the pre-push skip still asks for the full suite.
 
 ### Fixed
 
-- The embed package test warms the npm cache from `packages/embed` before its `--offline` installs. The root `npm ci` does not reach that package, so a cold runner had no `onnxruntime-node` cached and the 0.16.0 tag failed with `ENOTCACHED`.
-- `publish.yml` skips `@simt-dev/embed` with a notice while the package does not exist on npm. Trusted publishing cannot create a package, so the first publish is an owner action with a token; the release no longer fails on that 404.
 - `simt doctor --fix` no longer replaces the decision index with one missing rows when a decision source cannot be read: it reports the failed fix and leaves the index as it was (`ADR-317`).
+- `simt check` reports a git failure as a blocking `git-unreadable` instead of a green pass, a directory that is not a repository as a non-blocking `check-unbuilt`, and a damaged lock as a blocking `lock-unreadable`. It reads the work-tree change set once from git's raw output, counts lines in every tracked file the exemptions skip, reads the file-length policy from one module, normalises a path argument and refuses a glob, and reads a check marker to its closing `-->`, only on a list item.
+- A graph check names each tracked language it has no import extractor for, and each graph remedy names the manifest key it edits.
+- `simt graph lint` fails a registry that contradicts itself or its skill bodies, reports a malformed registry as a registry error, counts a source as verified only when it was measured (`--strict` fails on an unmeasured one), and prints remedies that work. Skill frontmatter is read as the YAML it is.
+- A generated region is recognised and written in CRLF in a CRLF file, and a region after a code fence that never closes is refused rather than appended.
+- An unknown gate is reported under the name the manifest spells, with the nearest defined gate; profile keys are type-checked; and the workflow check no longer depends on whether `simt` is on the `PATH`.
+- A pre-commit gate that runs in the working tree reuses a recorded pass only for the same working tree.
+- `simt doctor` reports an unreadable root instead of crashing.
+- `simt hooks install`'s refusal to take over another tool's hooks names that takeover as the repository owner's decision instead of offering a flag to force it.
+- `simt slice start` lists only the unmet dependencies when it refuses, in the tracker's own spelling of each state.
+- `simt plan lint` no longer warns about two lanes sharing a file when a dependency orders the pair, and a Depends-on cell resolves ids in other documents and ranges such as `U02–U16`.
+- The file watcher treats an event that names the watched directory as that directory changing, and sweeps watches whose directory is gone.
+- Every reindex path re-embeds the files it rewrites when the index holds vectors of the configured encoder, and an incremental reindex keeps doc-expansion terms the same as a cold build.
+- The builtin embedder encodes each input alone, and the onnxruntime version is part of the encoder identity, so a change to either makes stored vectors a new generation.
 
 ### Changed
 
@@ -26,6 +45,10 @@ All notable changes to this package are recorded here. The format follows
 - Shipped decisions are tool contracts (`ADR-305`): 102 implementation records (retrieval research, qualification, the bench corpus, the release pipeline, the repository's own suite) moved to `docs/dev-decisions`, a repository source declared as `dev` that does not ship, and four whole-superseded records were deleted. The shipped set drops from 297 to 195 records, and `simt rules why dev:ADR-NNN` still reads the moved ones in the source checkout.
 - A status line states no ruling claim (`ADR-309`): the 29 status clauses that named a ruling are gone, `simt-supersedes` is the only record of a ruling-level move, and `simt rules why` no longer appends `(superseded by ADR-NNN)` to a ruling or prints a `partial` line. The per-ruling edge and the authority computation are unchanged; seven digest pins were re-pinned because the records those edges target changed.
 - `simt help --all` groups the commands under the same capability domains as `simt help --json` and the `simt-commands` skill, in workflow order. It used to list them in the order they were added. `simt --help` and a group's own page (`simt help plan`) now list subcommands alphabetically, the reference lists the finetune steps in pipeline order (export, env, train, import, evaluate), and the descriptions of `--strict` and `--base` are whole again. Their second lines had ended up under other flags.
+- `simt graph lint`, `plan lint`, `decide lint` and `conf lint` report findings in one shape (code, severity, subject, detail, remedy) with one exit table per command.
+- `simt hooks status` exits 1 when a declared lifecycle hook names a gate that does not resolve.
+- Retrieval (v4 and v5): the dense channel is weighted by its own cosine confidence; correlated history evidence is pooled by family behind a confident lexical leader; every limited ranking query has a total order and identical evidence ranks identically; `commit_ir` scores with SQLite's bm25; and the learned rankers, calibration and family weights are trained on the lists serving fuses and adopted only on pooled out-of-fold evidence. Stored learned state refits on the first run after upgrading.
+- Faster ranking: term lookups are covered by the index, document lengths are stored, one query shares one read transaction, dense vectors are read once per build with a top-k heap, walk sidecars are decoded once, and v4/v5 expansion terms are scored from the BMW sidecar.
 
 ### Removed
 
@@ -64,6 +87,8 @@ All notable changes to this package are recorded here. The format follows
 
 ### Fixed
 
+- The embed package test warms the npm cache from `packages/embed` before its `--offline` installs. The root `npm ci` does not reach that package, so a cold runner had no `onnxruntime-node` cached and the 0.16.0 tag failed with `ENOTCACHED`.
+- `publish.yml` skips `@simt-dev/embed` with a notice while the package does not exist on npm. Trusted publishing cannot create a package, so the first publish is an owner action with a token; the release no longer fails on that 404.
 - The slice brief reads the acceptance spelling the scaffolds write: `parseSliceSection` accepts `**Accept.**` and `Accept:` alongside `**Acceptance.**`, so the SLICE CONTRACT acceptance line is no longer empty for scaffolded slices (`ADR-303`).
 - Retrieval v4/v5 fixes: decoupled the GAM fallback cliff, isolated R09 preload, wired qualification suite v5, and broke a circular `V4_METADATA` initialization.
 - Git test fixtures (`test/fixture.mjs`, `test/isolate.mjs`) strip inherited `GIT_DIR`/`GIT_WORK_TREE` selectors and require `ensureGit` to create repository-local ownership rather than adopting an ancestor repository (`ADR-031`).

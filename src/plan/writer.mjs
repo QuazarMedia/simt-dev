@@ -102,7 +102,7 @@ function locate(text, slice, fmt = null) {
 export async function planDone(
   root,
   id,
-  { sha = null, test = null, note = null, state = null, doc = null, dryRun = false, includeArchived = false, verifySha = false } = {},
+  { sha = null, test = null, note = null, state = null, doc = null, dryRun = false, includeArchived = false, verifySha = false, expectLine = null } = {},
   loadPlanStateFn,
 ) {
   if (!id) return { root, error: 'plan done needs a slice id', remedy: `run: ${CLI} plan next` };
@@ -195,6 +195,14 @@ export async function planDone(
   }
 
   const original = found.lines[found.index];
+  if (expectLine !== null && original !== expectLine) {
+    return {
+      root,
+      id: slice.id,
+      error: `${slice.id} changed in ${slice.docName} since the preview; refusing to write a row the pre hook did not see`,
+      remedy: `re-read the row, then run: ${CLI} plan done ${slice.id} --yes`,
+    };
+  }
   const cells = splitRow(original);
   if (cells.length !== slice.columnCount) {
     return {

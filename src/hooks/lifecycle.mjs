@@ -140,3 +140,48 @@ export function postHookFailure(outcome, { target }) {
     remedy: `run: ${[CLI, 'hooks', 'run', outcome.event, target].join(' ')}`,
   };
 }
+
+/** The JSON form of an outcome: what ran and why it stopped, without the gate runner's internals. */
+export function outcomeSummary(outcome) {
+  return {
+    event: outcome.event,
+    proceed: outcome.proceed,
+    ran: outcome.ran,
+    failed: outcome.run?.failed ?? false,
+    reason: outcome.reason,
+    gates: (outcome.run?.gates ?? []).map((gate) => ({ name: gate.name, status: gate.status, detail: gate.detail ?? null })),
+  };
+}
+
+/**
+ * Run an action between its two events: pre, then `apply`, then post.
+ *
+ * `pre` is the context the pre event sees and `post(result)` builds the one the post event
+ * sees; neither carries the common fields' defaults, so callers pass `root` and `repo`
+ * themselves. A pre refusal returns before `apply` is called, so nothing was written; an
+ * `apply` that returns `{error}` skips the post event, because nothing happened to report.
+ * A failed post event is returned as `failure`, never thrown: the action is done.
+ *
+ * @returns {Promise<{refused: {error: string, remedy: string}|null, result: object|null,
+ *   pre: object, post: object|null, failure: {error: string, remedy: string}|null, lines: string[]}>}
+ */
+export async function hookedApply(action, { root, base = root, manifest, pre, apply, post, target }) {
+  const rows = lifecycleEvents(action);
+  if (rows === null) throw new Error(`unknown lifecycle action ${String(action)}`);
+  const preOutcome = await runLifecycle(rows.pre.event, { root, base, manifest, values: pre });
+  const preLines = lifecycleLines(preOutcome);
+  if (!preOutcome.proceed) {
+    return { refused: hookRefusal(preOutcome), result: null, pre: preOutcome, post: null, failure: null, lines: preLines };
+  }
+  const result = await apply();
+  if (result?.error) return { refused: null, result, pre: preOutcome, post: null, failure: null, lines: preLines };
+  const postOutcome = await runLifecycle(rows.post.event, { root, base, manifest, values: post(result), result });
+  return {
+    refused: null,
+    result,
+    pre: preOutcome,
+    post: postOutcome,
+    failure: postOutcome.run?.failed ? postHookFailure(postOutcome, { target: target(result) }) : null,
+    lines: [...preLines, ...lifecycleLines(postOutcome)],
+  };
+}

@@ -155,7 +155,7 @@ agent, and confirm every instruction in it is one that agent can act on.
 
 <!-- simt:begin -->
 <!-- simt:generated -->
-<!-- simt:sha=74b16e1c5f7c279c928698464c25c88369bd1137 -->
+<!-- simt:sha=f0bcb11af299765aeec48a76aa6d3a3292ab1fd8 -->
 <!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/work/decisions.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
 <!-- Generated content. Do not edit by hand - your changes are overwritten.
      Run `simt sync --yes` to regenerate, or `simt check` to see what is stale. -->
@@ -481,6 +481,12 @@ A worktree is the unit of isolation for concurrent work. The rules that keep it 
   can do so without discarding untracked work. A kept worktree and branch are named in
   its output; remove them once their contents are accounted for, and report what was
   left behind.
+- **A refusing lifecycle hook is an answer.** When a hook declared in `simt.json`
+  stops `slice start`, `slice finish` or another plan or slice command, read its report
+  and fix the cause; never remove the hook or work around it to get past it. When a hook
+  that runs after the action fails, the action is already done: fix the cause and rerun
+  the hook with the command the failure names (`simt hooks run <event> --slice <id>`).
+  `simt hooks status` lists what each event runs.
 - **Never rewrite history across worktrees.** A rebase, reset or amend in one worktree
   changes the base every other worktree branched from; coordinate it, or do not do it.
 

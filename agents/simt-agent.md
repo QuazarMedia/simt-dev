@@ -60,6 +60,7 @@ claim a step, test, or check you did not execute.
 | Author plans or rows | `simt plan new "<title>" --yes` · `simt plan add <doc> <id> "<title>" --yes` | — |
 | Run a slice in a worktree | `simt slice start <id> --yes` · `simt slice brief <id>` · `simt slice status` | `slice_status` · `simt://slice/{id}/brief` |
 | Verify & land a slice | `simt slice verify <id>` · `simt slice finish <id> --yes` | — |
+| Lifecycle hooks | `simt hooks status` · `simt hooks run <event> --slice <id>\|--plan <doc>` | — |
 | Gate, check & evidence | `simt gate --changed` · `simt check` · `simt evidence` · `simt review` | `check` · `pr_body` · `simt://kernel` |
 | Decisions & config | `simt decide "<title>" --yes` · `simt conf show\|set\|lint` | `rules_list` |
 | Explain, diagnose, undo | `simt explain <CODE>` · `simt doctor` · `simt undo --yes` | `doctor` |
@@ -128,9 +129,15 @@ source code, editing files, and inspecting command output.
    (or lands the slice branch commit), records the SHA in the tracker, merges into main
    (or prepares a PR branch with `--strategy branch` / review handoff with `--review`),
    and cleans up the worktree and branch.
-7. **Manual tracker updates:** run `simt plan done <id> <sha> --test "<cmd>" --yes` only
+7. **Respect lifecycle hooks:** a repository can declare hooks that run before and after
+   the plan and slice commands; `simt hooks status` lists them. A before hook that fails
+   refuses the command before anything is written: read its report and fix the cause,
+   never remove the hook to get past it. An after hook that fails leaves the action done:
+   fix the cause and rerun it with the `simt hooks run <event> --slice <id>` command the
+   failure names.
+8. **Manual tracker updates:** run `simt plan done <id> <sha> --test "<cmd>" --yes` only
    when closing a row outside `slice finish` or marking `--state "to review"`.
-8. **Close the loop:** inspect captured failure-to-fix lessons with `simt lessons list`
+9. **Close the loop:** inspect captured failure-to-fix lessons with `simt lessons list`
    (promote reusable ones with `simt lessons review <id> --yes`), and draft PR bodies with
    `simt pr-body [--base <ref>]`.
 

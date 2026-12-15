@@ -5,6 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative } from 'node:path';
 
 import { assembleSliceBrief } from '../plan/brief.mjs';
+import { declaredHooks, declaredLines } from '../hooks/lifecycle.mjs';
 import { DEFAULT_TTL_SECONDS } from '../lease.mjs';
 import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
@@ -19,12 +20,17 @@ import {
   emitSliceTransition,
   findSliceLeaseConflict,
   findTrackedById,
+  hooksJson,
+  loadHookManifest,
   loadSliceConfig,
   mainCheckout,
   places,
+  postHookExit,
   recordPath,
   releaseSlice,
   resolveSlice,
+  runSliceHook,
+  sliceHookValues,
   sliceLeaseRel,
   sliceSession,
   startedState,
@@ -69,6 +75,11 @@ export async function startSlice(root, id, flags, prompt) {
   const sliceConfig = await loadSliceConfig(main);
   const contained = validateContainment(main, id, sliceConfig);
   if (contained.error) return fail(contained.error, EXIT.USAGE, contained.remedy);
+
+  const hookManifest = await loadHookManifest(main);
+  if (hookManifest.error) return fail(hookManifest.error, EXIT.CONFIG, hookManifest.remedy);
+  const manifest = hookManifest.manifest;
+  const hooksDeclared = declaredHooks(manifest, 'slice.start');
 
   const ttlParsed = parseTtl(flags.ttl, sliceConfig.leaseTtlSeconds);
   if (ttlParsed.error) return fail(ttlParsed.error, EXIT.USAGE, ttlParsed.remedy);
@@ -163,6 +174,7 @@ export async function startSlice(root, id, flags, prompt) {
         lease: session === null ? null : { slice: id, path: leaseRel, session, ttl: ttlSeconds },
         leaseConflict: conflict ? { session: conflict.session, expiresAt: conflict.expiresAt } : null,
         state: stateJson,
+        hooks: { declared: hooksDeclared },
         remedy: apply,
       });
       return EXIT.OK;
@@ -175,6 +187,7 @@ export async function startSlice(root, id, flags, prompt) {
       `brief    ${relative(main, briefPath)} (assembled on apply)`,
       leaseLine,
       stateLine,
+      ...declaredLines(hooksDeclared),
       `finish   from ${main}: ${CLI} slice finish ${id}`,
       `apply    ${apply}`,
     ];
@@ -215,6 +228,27 @@ export async function startSlice(root, id, flags, prompt) {
   } else if (packet.fallback && packet.error) {
     note(`note     brief retrieval fell back to SLICE CONTRACT (${packet.error})`);
   }
+
+  const hookValues = (from, to) => sliceHookValues({
+    main,
+    manifest,
+    id,
+    slice: resolvedSlice,
+    title,
+    branch,
+    worktree,
+    base: baseRef,
+    session,
+    from,
+    to,
+  });
+  const hookContext = { root, main, manifest, flags, command: 'slice start', id };
+  const pre = await runSliceHook('pre-slice-start', {
+    ...hookContext,
+    base: main,
+    values: hookValues(promptMode ? null : preview.from, promptMode ? 'started' : preview.to),
+  });
+  if (pre.exit !== null) return pre.exit;
 
   let lease = null;
   if (session !== null) {
@@ -319,6 +353,12 @@ export async function startSlice(root, id, flags, prompt) {
     },
   });
 
+  const post = await runSliceHook('post-slice-start', {
+    ...hookContext,
+    base: worktree,
+    values: hookValues(promptMode ? null : row.from, promptMode ? 'started' : row.to),
+  });
+
   const bytes = packet.bytes;
   if (session === null) note('note     no session: the slice is not leased; a second start will not see this one');
   if (isJson(flags)) {
@@ -337,8 +377,9 @@ export async function startSlice(root, id, flags, prompt) {
         ? { row: false, record: relative(main, record) }
         : { from: row.from, to: row.to, changed: row.changed },
       ...(promptMode ? {} : { document: row.docStatus }),
+      hooks: hooksJson({ pre: pre.outcome, post: post.outcome, id }),
     });
-    return EXIT.OK;
+    return postHookExit(post.outcome, id, flags);
   }
   const lines = [
     `repo     ${root}`,
@@ -354,5 +395,5 @@ export async function startSlice(root, id, flags, prompt) {
     `finish   from ${main}: ${CLI} slice finish ${id}`,
   ];
   emit(lines.join('\n'));
-  return EXIT.OK;
+  return postHookExit(post.outcome, id, flags);
 }

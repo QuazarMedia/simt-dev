@@ -141,13 +141,24 @@ export function postHookFailure(outcome, { target }) {
   };
 }
 
+/** `hooks    <event>: names` preview lines for the events a repository declared; none otherwise. */
+export function declaredLines(declared) {
+  return [declared.pre, declared.post]
+    .filter((side) => side.names.length > 0)
+    .map((side) => `hooks    ${side.event}: ${side.names.join(', ')}`);
+}
+
+// `reason` rather than `run.failed`: the recursion guard stops an event before any gate
+// runs, so there is no run to have failed, and that is still a failure to report.
+const failed = (outcome) => outcome.reason !== null;
+
 /** The JSON form of an outcome: what ran and why it stopped, without the gate runner's internals. */
 export function outcomeSummary(outcome) {
   return {
     event: outcome.event,
     proceed: outcome.proceed,
     ran: outcome.ran,
-    failed: outcome.run?.failed ?? false,
+    failed: failed(outcome),
     reason: outcome.reason,
     gates: (outcome.run?.gates ?? []).map((gate) => ({ name: gate.name, status: gate.status, detail: gate.detail ?? null })),
   };
@@ -181,7 +192,7 @@ export async function hookedApply(action, { root, base = root, manifest, pre, ap
     result,
     pre: preOutcome,
     post: postOutcome,
-    failure: postOutcome.run?.failed ? postHookFailure(postOutcome, { target: target(result) }) : null,
+    failure: failed(postOutcome) ? postHookFailure(postOutcome, { target: target(result) }) : null,
     lines: [...preLines, ...lifecycleLines(postOutcome)],
   };
 }

@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs';
 import { relative } from 'node:path';
 
+import { declaredHooks, declaredLines } from '../hooks/lifecycle.mjs';
 import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
 import { docStatusLines, planDone } from '../plan/index.mjs';
@@ -16,15 +17,20 @@ import {
   emitSliceTransition,
   gitDetail,
   gitStatusZ,
+  hooksJson,
   isWithin,
+  loadHookManifest,
   loadSliceConfig,
   mainCheckout,
   places,
+  postHookExit,
   readSliceRecord,
   recordPath,
   releaseSlice,
   removeIfPresent,
   resolveSlice,
+  runSliceHook,
+  sliceHookValues,
   sliceSession,
   validateContainment,
   validateSliceId,
@@ -70,6 +76,10 @@ export async function abandonSlice(root, id, flags) {
   if (resolved.error && !promptMode) {
     return fail(resolved.error, EXIT.USAGE, resolved.remedy);
   }
+  const hookManifest = await loadHookManifest(main);
+  if (hookManifest.error) return fail(hookManifest.error, EXIT.CONFIG, hookManifest.remedy);
+  const hooksDeclared = declaredHooks(hookManifest.manifest, 'slice.abandon');
+  const title = promptMode ? record.title : resolved.slice.title;
   const doc = promptMode ? record.title : resolved.slice.doc;
   const recRel = relative(main, recordPath(main, id));
   const { briefPath } = briefPlace(main, id);
@@ -118,6 +128,7 @@ export async function abandonSlice(root, id, flags) {
         requiresForce: hasUnmergedWork && !force,
         brief: existsSync(briefPath) ? relative(main, briefPath) : null,
         state: stateJson,
+        hooks: { declared: hooksDeclared },
         remedy: hasUnmergedWork && !force ? `run: ${CLI} slice abandon ${id}${docOpt} --force --yes` : apply,
       });
       return EXIT.OK;
@@ -128,6 +139,7 @@ export async function abandonSlice(root, id, flags) {
       `remove   ${relative(main, worktree)} and branch ${branch} (on apply)`,
       `work     ${inspection.unmergedCount} unmerged commit(s), ${inspection.dirtyCount} dirty file(s), ${inspection.untrackedCount} untracked file(s)`,
       stateLine,
+      ...declaredLines(hooksDeclared),
       ...(hasUnmergedWork && !force ? [`refusal  unmerged or dirty work present; pass --force to discard`] : []),
       `apply    ${hasUnmergedWork && !force ? `run: ${CLI} slice abandon ${id}${docOpt} --force --yes` : apply}`,
     ];
@@ -151,6 +163,27 @@ export async function abandonSlice(root, id, flags) {
       `run: ${CLI} slice abandon ${id}${docOpt} --force --yes`,
     );
   }
+
+  const hookValues = (from, to) => sliceHookValues({
+    main,
+    manifest: hookManifest.manifest,
+    id,
+    slice: promptMode ? null : resolved.slice,
+    title,
+    branch,
+    worktree,
+    session,
+    from,
+    to,
+    extra: { 'slice.force': force },
+  });
+  const hookContext = { root, main, manifest: hookManifest.manifest, flags, command: 'slice abandon', id };
+  const pre = await runSliceHook('pre-slice-abandon', {
+    ...hookContext,
+    base: inspection.wtExists ? worktree : main,
+    values: hookValues(promptMode ? 'started' : preview.from, promptMode ? 'abandoned' : preview.to),
+  });
+  if (pre.exit !== null) return pre.exit;
 
   const removed = [];
   if (inspection.wtExists) {
@@ -213,6 +246,12 @@ export async function abandonSlice(root, id, flags) {
     },
   });
 
+  const post = await runSliceHook('post-slice-abandon', {
+    ...hookContext,
+    base: main,
+    values: hookValues(promptMode ? 'started' : row.from, promptMode ? 'abandoned' : row.to),
+  });
+
   const abandonStateJson = promptMode ? { row: false, record: recRel, removed: true } : { from: row.from, to: row.to, changed: row.changed };
   if (isJson(flags)) {
     emitJson({
@@ -225,8 +264,9 @@ export async function abandonSlice(root, id, flags) {
       lease: released.released === true ? { slice: id, session, forced: force || session === null } : null,
       state: abandonStateJson,
       ...(promptMode ? {} : { document: row.docStatus }),
+      hooks: hooksJson({ pre: pre.outcome, post: post.outcome, id }),
     });
-    return EXIT.OK;
+    return postHookExit(post.outcome, id, flags);
   }
   const lines = [
     `repo     ${root}`,
@@ -237,5 +277,5 @@ export async function abandonSlice(root, id, flags) {
     `lease    ${leaseLine}`,
   ];
   emit(lines.join('\n'));
-  return EXIT.OK;
+  return postHookExit(post.outcome, id, flags);
 }

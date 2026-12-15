@@ -11,7 +11,21 @@ import { gateNames, getGate } from '../hooks/gates.mjs';
 import { readLedgerTail } from '../ledger/index.mjs';
 import { CLI } from '../name.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
+import { LIFECYCLE_EVENTS } from '../hooks/lifecycle-events.mjs';
+import { lifecycleHookProblems } from '../manifest/lifecycle.mjs';
 import { watchStatusFacts } from '../watch/status.mjs';
+
+// One row per lifecycle event, declared or not, so a caller never has to know the table.
+// The problems come from the same check `simt check` runs, narrowed to this one key.
+function lifecycleStatus(manifest) {
+  const commands = manifest?.gates?.commands;
+  return LIFECYCLE_EVENTS.map((row) => {
+    const list = manifest?.gates?.[row.key];
+    const names = Array.isArray(list) ? list.filter((name) => typeof name === 'string') : [];
+    const problems = names.length === 0 ? [] : lifecycleHookProblems({ gates: { commands, [row.key]: names } });
+    return { event: row.event, key: row.key, action: row.action, phase: row.phase, names, problems };
+  });
+}
 
 async function hooksStatus(root, flags, ctx = repoContext(root)) {
   const { manifest, exists, error } = await ctx.manifest();
@@ -41,6 +55,8 @@ async function hooksStatus(root, flags, ctx = repoContext(root)) {
   // exited 1. Under `--json` the document IS the report, so a problem that the
   // text path lists has to be in the document and has to move the exit code.
   const problems = collectProblems({ exists, current, installed, manifest, foreign: state.foreign });
+  const lifecycle = lifecycleStatus(exists ? manifest : null);
+  problems.push(...lifecycle.flatMap((e) => e.problems));
   const code = problems.length > 0 ? EXIT.FAIL : EXIT.OK;
 
   if (isJson(flags)) {
@@ -71,6 +87,7 @@ async function hooksStatus(root, flags, ctx = repoContext(root)) {
         failingGates: watch.failingGates,
         diagnosticFiles: watch.diagnosticFiles,
       },
+      lifecycle,
       agentHooks: agentHooksSummary,
       cache: cacheSummary,
       problems,
@@ -114,9 +131,17 @@ async function hooksStatus(root, flags, ctx = repoContext(root)) {
         lines.push(`  ${key.padEnd(10)} ${name.padEnd(20)} ${shape}${known ? `  [${known.adr}]` : ''}`);
       }
     }
-    const undeclared = [...Object.keys(commands)].filter(
-      (c) => ![...(manifest?.gates?.preCommit ?? []), ...(manifest?.gates?.prePush ?? [])].includes(c),
-    );
+    const declaredEvents = lifecycle.filter((e) => e.names.length > 0);
+    if (declaredEvents.length > 0) {
+      lines.push('', 'lifecycle hooks:');
+      for (const e of declaredEvents) {
+        lines.push(`  ${e.event.padEnd(20)} ${e.names.join(', ')}${e.problems.length > 0 ? '  UNRESOLVED' : ''}`);
+        for (const p of e.problems) lines.push(`    ${p}`);
+      }
+    }
+    lines.push('', `lifecycle ${declaredEvents.length} of ${lifecycle.length} events declared`);
+    const run = [...(manifest?.gates?.preCommit ?? []), ...(manifest?.gates?.prePush ?? []), ...lifecycle.flatMap((e) => e.names)];
+    const undeclared = [...Object.keys(commands)].filter((c) => !run.includes(c));
     if (undeclared.length > 0) {
       lines.push('', `declared but never run: ${undeclared.join(', ')}`);
     }

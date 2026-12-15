@@ -31,6 +31,8 @@ import { packageVersion, hasNpm } from '../package-version.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { readIfExists } from '../util/fs.mjs';
 
+import { LIFECYCLE_EVENTS, lifecycleEvent } from '../hooks/lifecycle-events.mjs';
+import { runLifecycleHook } from './hooks-lifecycle.mjs';
 import { hooksStatus } from './hooks-status.mjs';
 import { hooksTimingCommand } from './hooks-bench.mjs';
 export async function hooksCommand(sub, args, flags, { agent = false, command = null, install = null } = {}) {
@@ -68,8 +70,9 @@ async function runHook(args, flags) {
   const event = args[0];
   const root = commandRoot(flags);
   const ctx = repoContext(root);
+  if (lifecycleEvent(event) !== null) return runLifecycleHook(event, root, flags);
   if (!EVENTS.includes(event)) {
-    return fail(`unknown hook event ${event}`, EXIT.USAGE, `known events: ${EVENTS.join(', ')}`);
+    return fail(`unknown hook event ${event}`, EXIT.USAGE, `known events: ${[...EVENTS, ...LIFECYCLE_EVENTS.map((row) => row.event)].join(', ')}`);
   }
   const { manifest, exists, error } = await ctx.manifest();
   if (error) return fail(`${MANIFEST_FILE}: ${error}`, EXIT.CONFIG);

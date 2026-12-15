@@ -17,6 +17,9 @@ import { diffField, emitDiffs, readBefore } from '../diff.mjs';
 import { EXIT, fail, present, writeMode } from '../output/index.mjs';
 import { PLAN_CONFIG_KEYS, planConfigProblems } from '../plan/config.mjs';
 import { loadFormat } from '../plan/template.mjs';
+import { LIFECYCLE_EVENTS } from '../hooks/lifecycle-events.mjs';
+import { KEYS as MANIFEST_KEYS } from '../manifest/schema.mjs';
+import { lifecycleHookProblems } from '../manifest/lifecycle.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { emitReport, finding } from '../report.mjs';
 import { invalidateCheckCache } from '../status.mjs';
@@ -32,6 +35,7 @@ const KEYS = new Set([
   'decisions.maxRecordBytes',
   'decisions.sources',
   ...PLAN_CONFIG_KEYS,
+  ...LIFECYCLE_EVENTS.map((row) => `gates.${row.key}`),
 ]);
 const STRUCTURED = new Set(['decisions', 'decisions.sources']);
 const NUMERIC = new Set(['historicalCutoff', 'maxRecordBytes']);
@@ -59,6 +63,7 @@ const PLAN_STRUCTURED = new Set([
 const PLAN_NUMERIC = new Set(['depth', 'maxFiles', 'maxFileBytes', 'maxTotalBytes', 'leaseTtlSeconds', 'briefBudget']);
 const PLAN_BOOLEAN = new Set(['notes', 'includeArchived', 'reviewGate', 'cleanupBrief', 'requireAcceptance']);
 const PLAN_CONFIG_ROOTS = new Set(['template', 'archivableKinds', 'archiveDirectory', 'limits', 'selection', 'slice']);
+const isGateKey = (key) => LIFECYCLE_EVENTS.some((row) => key === `gates.${row.key}`);
 const isPlanKey = (key) => key === 'plans' || key.startsWith('plans.');
 const planStructured = (key) => PLAN_STRUCTURED.has(key) || key.startsWith('plans.columns.');
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -187,6 +192,28 @@ async function showPlan(root, loaded, key, flags) {
   return problems.length === 0 ? EXIT.OK : EXIT.CONFIG;
 }
 
+function gateProblems(manifest, key) {
+  const entry = MANIFEST_KEYS.find((candidate) => candidate.key === key);
+  const declared = declaredAt(manifest, key.split('.'));
+  const own = declared === undefined ? null : entry.check(declared);
+  return [...(own === null ? [] : [own]), ...lifecycleHookProblems(manifest).filter((problem) => problem.startsWith(`${key} `))];
+}
+
+function showGate(loaded, key, root, flags) {
+  const problems = loaded.manifest === null ? [...loaded.problems] : gateProblems(loaded.manifest, key);
+  const declared = loaded.manifest === null ? undefined : declaredAt(loaded.manifest, key.split('.'));
+  const payload = {
+    ok: problems.length === 0,
+    command: 'conf show',
+    root,
+    key,
+    ...(declared === undefined ? { value: null, origin: 'default' } : { value: declared, origin: 'manifest' }),
+    ...(problems.length === 0 ? {} : { problems }),
+  };
+  present(payload, () => renderPlanShow(payload), flags);
+  return problems.length === 0 ? EXIT.OK : EXIT.CONFIG;
+}
+
 export async function confShowCommand(args, flags) {
   if (args.length > 1) return fail('conf show takes at most one key', EXIT.USAGE, `run: ${CLI} conf show [key]`);
   const key = args[0] ?? 'decisions';
@@ -194,6 +221,7 @@ export async function confShowCommand(args, flags) {
   const root = commandRoot(flags);
   const loaded = await loadManifest(root);
   if (isPlanKey(key)) return showPlan(root, loaded, key, flags);
+  if (isGateKey(key)) return showGate(loaded, key, root, flags);
   const resolved = await resolveDecisionSources(root);
   const shown = shownValue(loaded.manifest, resolved, key);
   const payload = {
@@ -226,6 +254,13 @@ export async function confLintCommand(args, flags) {
       }
     }
   } else {
+    if (loaded.manifest !== null) {
+      for (const row of LIFECYCLE_EVENTS) {
+        for (const problem of gateProblems(loaded.manifest, `gates.${row.key}`)) {
+          problems.push(finding({ code: 'manifest-invalid', subject: `gates.${row.key}`, detail: problem }));
+        }
+      }
+    }
     const declared = loaded.manifest === null ? undefined : declaredAt(loaded.manifest, ['plans']);
     if (declared !== undefined) {
       const planProblems = planConfigProblems(declared);
@@ -249,6 +284,13 @@ export async function confLintCommand(args, flags) {
 }
 
 function parseValue(key, raw) {
+  if (isGateKey(key)) {
+    try {
+      return { value: JSON.parse(raw) };
+    } catch (error) {
+      return { error: `${key} must be a JSON list of gate names: ${reason(error)}` };
+    }
+  }
   if (isPlanKey(key)) {
     const leaf = key.split('.').at(-1);
     if (planStructured(key) || PLAN_NUMERIC.has(leaf)) {
@@ -383,6 +425,10 @@ async function writeConfig(sub, args, flags) {
   const manifest = loaded.manifest ?? {};
   const proposal = propose(manifest, key, value, sub === 'unset');
   if (proposal.error) return fail(proposal.error, EXIT.CONFIG, `set ${key} to a valid value, or unset ${key.split('.')[0]} as a whole`);
+  if (sub === 'set' && isGateKey(key)) {
+    const problems = gateProblems(proposal.next, key);
+    if (problems.length > 0) return fail(problems.join('; '), EXIT.CONFIG, `${key} takes a JSON list of gate names, for example '["lint"]'; nothing was written`);
+  }
   if (Object.hasOwn(proposal.next, 'plans') && proposal.next.plans !== undefined) {
     const problems = planConfigProblems(proposal.next.plans);
     if (problems.length > 0) {

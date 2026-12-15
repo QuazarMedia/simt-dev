@@ -14,12 +14,15 @@ import {
   withLeaseLock,
   writeLeases,
 } from '../lease.mjs';
-import { CLI } from '../name.mjs';
+import { hookRefusal, lifecycleLines, postHookFailure, runLifecycle } from '../hooks/lifecycle.mjs';
+import { CLI, MANIFEST_FILE } from '../name.mjs';
+import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { planDefaults } from '../plan/config.mjs';
 import { buildPlanGraph } from '../plan/graph.mjs';
 import { planNext } from '../plan/index.mjs';
 import { loadPlanState } from '../plan/state.mjs';
 import { loadFormat } from '../plan/template.mjs';
+import { readManifest } from '../projection/manifest.mjs';
 import { coreIgnoreCase } from '../repo-root.mjs';
 import { LOCAL_DIR } from '../state.mjs';
 import { noteEvent } from '../state/events.mjs';
@@ -556,4 +559,103 @@ export async function landSlice(main, { branch, worktree, row, strategy = 'merge
 
 export async function removeIfPresent(filePath) {
   await unlink(filePath).catch(() => {});
+}
+
+/**
+ * The manifest every lifecycle event of one slice answers to. It is read from the main
+ * checkout, never the worktree: a slice branch can edit `simt.json`, and the hooks that
+ * guard its start must be the ones that guard its finish.
+ */
+export async function loadHookManifest(main) {
+  const loaded = await readManifest(main);
+  if (loaded.error) {
+    return { error: `${MANIFEST_FILE}: ${loaded.error}`, remedy: `fix ${MANIFEST_FILE}, or run: ${CLI} init` };
+  }
+  return { manifest: loaded.manifest };
+}
+
+/**
+ * The flat context a slice lifecycle event receives, for a tracked slice (`slice` is the
+ * resolved row) and a prompt slice (`slice` is null, so doc, lane, tier and wave are null).
+ * `extra` carries the per-action fields: strategy and type, sha and merge, or force.
+ */
+export function sliceHookValues({ main, manifest, id, slice = null, title, branch, worktree, base = null, session = null, from = null, to = null, extra = {} }) {
+  const tracked = slice !== null;
+  return {
+    root: main,
+    repo: manifest?.id ?? null,
+    session,
+    'slice.id': tracked ? slice.id : id,
+    'slice.key': tracked ? slice.key : id,
+    'slice.title': title,
+    'slice.kind': tracked ? 'tracked' : 'prompt',
+    'slice.doc': tracked ? relative(main, slice.path).split(sep).join('/') : null,
+    'slice.lane': tracked ? slice.lane || null : null,
+    'slice.tier': tracked ? slice.tier || null : null,
+    'slice.wave': tracked ? slice.waves?.[0] ?? null : null,
+    'slice.branch': branch,
+    'slice.worktree': worktree,
+    'slice.base': base,
+    'slice.from': from,
+    'slice.to': to,
+    ...extra,
+  };
+}
+
+/** `hooks <event>: names` preview lines for the events a repository declared; none otherwise. */
+export function hookPreviewLines(declared) {
+  return [declared.pre, declared.post]
+    .filter((side) => side.names.length > 0)
+    .map((side) => `hooks    ${side.event}: ${side.names.join(', ')}`);
+}
+
+function hookJson(outcome, target = null) {
+  const failedPost = target !== null && outcome.reason !== null;
+  return {
+    event: outcome.event,
+    proceed: outcome.proceed,
+    ran: outcome.ran,
+    reason: outcome.reason,
+    gates: outcome.run?.gates ?? [],
+    ...(failedPost ? postHookFailure(outcome, { target }) : {}),
+  };
+}
+
+/** The `hooks` member of an apply payload; a side that did not run is omitted. */
+export function hooksJson({ pre = null, post = null, id = null }) {
+  return {
+    ...(pre === null ? {} : { pre: hookJson(pre) }),
+    ...(post === null ? {} : { post: hookJson(post, `--slice ${id}`) }),
+  };
+}
+
+/**
+ * Run one lifecycle event of a slice command. On a pre event that does not let the action
+ * proceed, `exit` is the code the command returns, already reported; otherwise it is null.
+ * A post event never carries an exit: the action is done, so see `postHookExit`.
+ */
+export async function runSliceHook(event, { root, main, base, manifest, values, flags, command, id }) {
+  const outcome = await runLifecycle(event, { root: main, base, manifest, values });
+  if (!isJson(flags)) {
+    const lines = lifecycleLines(outcome);
+    if (lines.length > 0) emit(lines.join('\n'));
+  }
+  if (!event.startsWith('pre-') || outcome.proceed) return { outcome, exit: null };
+  const { error, remedy } = hookRefusal(outcome);
+  if (isJson(flags)) {
+    emitJson({ ok: false, command, root, id, exitCode: EXIT.FAIL, error, remedy, hooks: hooksJson({ pre: outcome }) });
+    return { outcome, exit: EXIT.FAIL };
+  }
+  return { outcome, exit: fail(error, EXIT.FAIL, remedy) };
+}
+
+/**
+ * The exit after a command's normal output when its post hook failed. JSON carries the
+ * failure and the rerun command in `hooks.post`, so only text needs the report here.
+ */
+export function postHookExit(outcome, id, flags) {
+  if (outcome.reason === null) return EXIT.OK;
+  if (isJson(flags)) return EXIT.FAIL;
+  const { error, remedy } = postHookFailure(outcome, { target: `--slice ${id}` });
+  return fail(error, EXIT.FAIL, remedy);
 }

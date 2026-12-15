@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 
 import { renderGateReport, runGates } from '../hooks/dispatcher.mjs';
+import { declaredHooks } from '../hooks/lifecycle.mjs';
 import { splitPreCommitGates } from '../hooks/precommit-skip.mjs';
 import { indexTreeId, passEntryForGate, readLedgerTail, treeId } from '../ledger/index.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
@@ -20,16 +21,22 @@ import {
   emitSliceTransition,
   extractAcceptance,
   gitStatusZ,
+  hookPreviewLines,
+  hooksJson,
   isMainCheckout,
   landSlice,
+  loadHookManifest,
   loadSliceConfig,
   mainCheckout,
   places,
+  postHookExit,
   readSliceRecord,
   recordPath,
   releaseSlice,
   removeIfPresent,
   resolveSlice,
+  runSliceHook,
+  sliceHookValues,
   sliceSession,
   subjectFor,
   validateContainment,
@@ -159,16 +166,28 @@ export async function finishSlice(root, id, flags) {
   const declared = manifest.manifest?.gates?.preCommit ?? [];
   const apply = buildFinishApplyHint(id, { docFilter, strategy, type, flags, test });
 
-  const staged = await gitPaths(work, ['diff', '--cached', '--name-only']).catch(() => []);
-  const split = await splitPreCommitGates(work, declared, manifest.manifest);
-  const committed = worktreeExists
-    ? await committedSlice(work, main, { staged: staged.length > 0 })
-    : null;
-  const committedFiles = committed?.sha
-    ? (await gitPaths(work, ['diff', '--name-only', '--diff-filter=ACMR', `${committed.mainHead}..HEAD`]).catch(() => []))
-    : null;
-  const refusal = worktreeExists ? committed?.error ?? null : noWorktree;
-  const subject = committed?.sha ? committed.subject : subjectFor(type, id, title);
+  const hookManifest = await loadHookManifest(main);
+  if (hookManifest.error) return fail(hookManifest.error, EXIT.CONFIG, hookManifest.remedy);
+  const hooksDeclared = declaredHooks(hookManifest.manifest, 'slice.finish');
+
+  const readWork = async () => {
+    const stagedNow = await gitPaths(work, ['diff', '--cached', '--name-only']).catch(() => []);
+    const splitNow = await splitPreCommitGates(work, declared, manifest.manifest);
+    const committedNow = worktreeExists
+      ? await committedSlice(work, main, { staged: stagedNow.length > 0 })
+      : null;
+    return {
+      staged: stagedNow,
+      split: splitNow,
+      committed: committedNow,
+      committedFiles: committedNow?.sha
+        ? (await gitPaths(work, ['diff', '--name-only', '--diff-filter=ACMR', `${committedNow.mainHead}..HEAD`]).catch(() => []))
+        : null,
+      refusal: worktreeExists ? committedNow?.error ?? null : noWorktree,
+      subject: committedNow?.sha ? committedNow.subject : subjectFor(type, id, title),
+    };
+  };
+  let { staged, split, committed, committedFiles, refusal, subject } = await readWork();
 
   if (!mode.apply) {
     let row = null;
@@ -198,6 +217,7 @@ export async function finishSlice(root, id, flags) {
         gates: { event: 'pre-commit', declared, skipped: split.skipped.map((s) => s.name) },
         state: stateJson,
         land: existsSync(worktree) ? { from: main, branch, strategy, merge: strategy !== 'branch', remove: strategy !== 'branch' } : null,
+        hooks: { declared: hooksDeclared },
         remedy: apply,
       });
       return EXIT.OK;
@@ -219,6 +239,7 @@ export async function finishSlice(root, id, flags) {
       `staged   ${staged.length} file(s)${committedLine ? `  (${committedLine})` : ''}`,
       `subject  ${subject}`,
       stateLine,
+      ...hookPreviewLines(hooksDeclared),
       `land     ${landDesc}`,
       `apply    ${apply}`,
     ];
@@ -249,6 +270,35 @@ export async function finishSlice(root, id, flags) {
       `commit or stash them, then rerun: ${apply}`,
     );
   }
+
+  const hookValues = (from, to, extra = {}) => sliceHookValues({
+    main,
+    manifest: hookManifest.manifest,
+    id,
+    slice: promptMode ? null : resolved.slice,
+    title,
+    branch,
+    worktree,
+    session: sliceSession(flags),
+    from,
+    to,
+    extra: { 'slice.strategy': strategy, 'slice.type': type, ...extra },
+  });
+  const hookContext = { root, main, manifest: hookManifest.manifest, flags, command: 'slice finish', id };
+  let preRow = null;
+  if (!promptMode) {
+    preRow = await planDone(main, id, { doc: resolved.slice.doc, state: targetState, sha: null, test, dryRun: true });
+    if (preRow.error) return fail(preRow.error, EXIT.USAGE, preRow.remedy ?? `run: ${CLI} plan status`);
+  }
+  const pre = await runSliceHook('pre-slice-finish', {
+    ...hookContext,
+    base: worktree,
+    values: hookValues(promptMode ? 'started' : preRow.from, promptMode ? 'complete' : preRow.to),
+  });
+  if (pre.exit !== null) return pre.exit;
+  // A hook may stage or commit in the worktree, so what the commit and the gates see is
+  // read after it, not before.
+  if (pre.outcome.ran) ({ staged, split, committed, committedFiles, refusal, subject } = await readWork());
 
   const head = await gitText(work, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => null);
   if (head !== branch) {
@@ -415,6 +465,12 @@ export async function finishSlice(root, id, flags) {
     },
   });
 
+  const post = await runSliceHook('post-slice-finish', {
+    ...hookContext,
+    base: main,
+    values: hookValues(promptMode ? 'started' : row.from, promptMode ? 'complete' : row.to, { 'slice.sha': sha, 'slice.merge': land.mergeSha }),
+  });
+
   const reviewSummary = isReview
     ? {
         reviewer: promptMode ? null : resolved.slice.reviewer,
@@ -453,8 +509,9 @@ export async function finishSlice(root, id, flags) {
             row: { file: relative(main, row.file), line: row.line, from: row.from, to: row.to, changed: row.changed },
             document: row.docStatus,
           }),
+      hooks: hooksJson({ pre: pre.outcome, post: post.outcome, id }),
     });
-    return EXIT.OK;
+    return postHookExit(post.outcome, id, flags);
   }
 
   for (const n of gates.notes ?? []) note(`note     ${n}`);
@@ -490,5 +547,5 @@ export async function finishSlice(root, id, flags) {
   );
   lines.push(land.branchDeleted ? `deleted  ${branch}` : `kept     ${branch} (${land.branchReason})`);
   emit(lines.join('\n'));
-  return EXIT.OK;
+  return postHookExit(post.outcome, id, flags);
 }

@@ -5,7 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative } from 'node:path';
 
 import { assembleSliceBrief } from '../plan/brief.mjs';
-import { declaredHooks } from '../hooks/lifecycle.mjs';
+import { declaredHooks, declaredLines } from '../hooks/lifecycle.mjs';
 import { DEFAULT_TTL_SECONDS } from '../lease.mjs';
 import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
@@ -20,7 +20,6 @@ import {
   emitSliceTransition,
   findSliceLeaseConflict,
   findTrackedById,
-  hookPreviewLines,
   hooksJson,
   loadHookManifest,
   loadSliceConfig,
@@ -188,7 +187,7 @@ export async function startSlice(root, id, flags, prompt) {
       `brief    ${relative(main, briefPath)} (assembled on apply)`,
       leaseLine,
       stateLine,
-      ...hookPreviewLines(hooksDeclared),
+      ...declaredLines(hooksDeclared),
       `finish   from ${main}: ${CLI} slice finish ${id}`,
       `apply    ${apply}`,
     ];

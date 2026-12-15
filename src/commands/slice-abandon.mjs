@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { relative } from 'node:path';
 
-import { declaredHooks } from '../hooks/lifecycle.mjs';
+import { declaredHooks, declaredLines } from '../hooks/lifecycle.mjs';
 import { CLI } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson, writeMode } from '../output/index.mjs';
 import { docStatusLines, planDone } from '../plan/index.mjs';
@@ -17,7 +17,6 @@ import {
   emitSliceTransition,
   gitDetail,
   gitStatusZ,
-  hookPreviewLines,
   hooksJson,
   isWithin,
   loadHookManifest,
@@ -140,7 +139,7 @@ export async function abandonSlice(root, id, flags) {
       `remove   ${relative(main, worktree)} and branch ${branch} (on apply)`,
       `work     ${inspection.unmergedCount} unmerged commit(s), ${inspection.dirtyCount} dirty file(s), ${inspection.untrackedCount} untracked file(s)`,
       stateLine,
-      ...hookPreviewLines(hooksDeclared),
+      ...declaredLines(hooksDeclared),
       ...(hasUnmergedWork && !force ? [`refusal  unmerged or dirty work present; pass --force to discard`] : []),
       `apply    ${hasUnmergedWork && !force ? `run: ${CLI} slice abandon ${id}${docOpt} --force --yes` : apply}`,
     ];

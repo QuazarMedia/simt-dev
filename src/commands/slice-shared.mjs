@@ -14,7 +14,7 @@ import {
   withLeaseLock,
   writeLeases,
 } from '../lease.mjs';
-import { hookRefusal, lifecycleLines, postHookFailure, runLifecycle } from '../hooks/lifecycle.mjs';
+import { hookRefusal, lifecycleLines, outcomeSummary, postHookFailure, runLifecycle } from '../hooks/lifecycle.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { planDefaults } from '../plan/config.mjs';
@@ -602,23 +602,9 @@ export function sliceHookValues({ main, manifest, id, slice = null, title, branc
   };
 }
 
-/** `hooks <event>: names` preview lines for the events a repository declared; none otherwise. */
-export function hookPreviewLines(declared) {
-  return [declared.pre, declared.post]
-    .filter((side) => side.names.length > 0)
-    .map((side) => `hooks    ${side.event}: ${side.names.join(', ')}`);
-}
-
 function hookJson(outcome, target = null) {
-  const failedPost = target !== null && outcome.reason !== null;
-  return {
-    event: outcome.event,
-    proceed: outcome.proceed,
-    ran: outcome.ran,
-    reason: outcome.reason,
-    gates: outcome.run?.gates ?? [],
-    ...(failedPost ? postHookFailure(outcome, { target }) : {}),
-  };
+  const summary = outcomeSummary(outcome);
+  return target !== null && summary.failed ? { ...summary, ...postHookFailure(outcome, { target }) } : summary;
 }
 
 /** The `hooks` member of an apply payload; a side that did not run is omitted. */

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 
 import { renderGateReport, runGates } from '../hooks/dispatcher.mjs';
-import { declaredHooks } from '../hooks/lifecycle.mjs';
+import { declaredHooks, declaredLines } from '../hooks/lifecycle.mjs';
 import { splitPreCommitGates } from '../hooks/precommit-skip.mjs';
 import { indexTreeId, passEntryForGate, readLedgerTail, treeId } from '../ledger/index.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
@@ -21,7 +21,6 @@ import {
   emitSliceTransition,
   extractAcceptance,
   gitStatusZ,
-  hookPreviewLines,
   hooksJson,
   isMainCheckout,
   landSlice,
@@ -239,7 +238,7 @@ export async function finishSlice(root, id, flags) {
       `staged   ${staged.length} file(s)${committedLine ? `  (${committedLine})` : ''}`,
       `subject  ${subject}`,
       stateLine,
-      ...hookPreviewLines(hooksDeclared),
+      ...declaredLines(hooksDeclared),
       `land     ${landDesc}`,
       `apply    ${apply}`,
     ];

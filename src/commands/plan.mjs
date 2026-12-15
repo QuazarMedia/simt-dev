@@ -23,7 +23,7 @@ import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { emitReport } from '../report.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
-import { declaredHooks, hookedApply, outcomeSummary } from '../hooks/lifecycle.mjs';
+import { declaredHooks, declaredLines, hookedApply, outcomeSummary } from '../hooks/lifecycle.mjs';
 import { readManifest } from '../projection/manifest.mjs';
 
 // Preview unless --yes, and --dry-run wins even then. A tracker row marked done
@@ -42,11 +42,11 @@ async function withPlanHooks(root, flags, action, { preview, apply, values, targ
   const valuesFor = (result) => ({ ...common, ...values(result) });
   if (!mode.apply) {
     const declared = declaredHooks(manifest, action);
-    const sides = [declared.pre, declared.post].filter((side) => side.names.length > 0);
+    const lines = declaredLines(declared);
     return {
       ...none,
-      lines: sides.map((side) => `hooks    ${side.event}: ${side.names.join(', ')}`),
-      hooks: sides.length > 0 ? { declared } : null,
+      lines,
+      hooks: lines.length > 0 ? { declared } : null,
     };
   }
   const run = await hookedApply(action, {

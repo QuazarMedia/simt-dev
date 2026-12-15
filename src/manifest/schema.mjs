@@ -32,6 +32,7 @@ import { SUPPORTED_WORK_VERSIONS, WORK_VERSION, validateWork } from '../work/con
 import { runnerSpecProblem } from '../testing/contract.mjs';
 import { graphLimitsProblem } from '../kernel/graph-invariants.mjs';
 import { architectureProblem } from './architecture.mjs';
+import { lifecycleHookProblems, lifecycleKeyEntries } from './lifecycle.mjs';
 import {
   agentHookPoliciesProblem,
   agentHooksPostEditProblem,
@@ -169,6 +170,8 @@ export const KEYS = [
   { key: 'gates.preCommit', owner: 'repo', since: '0.7.0', check: (v) => (isNameList(v) ? null : 'gates.preCommit must be a list of gate names') },
   { key: 'gates.prePush', owner: 'repo', since: '0.7.0', check: (v) => (isNameList(v) ? null : 'gates.prePush must be a list of gate names') },
   { key: 'gates.commands', owner: 'repo', since: '0.7.0', check: gateCommandsProblem },
+  // ADR-336: one list per lifecycle event, derived from the event table.
+  ...lifecycleKeyEntries(isNameList, '0.17.0'),
   { key: 'gates.cwd', owner: 'repo', since: '0.10.0', check: (v) => (isStringMap(v) ? null : 'gates.cwd must be an object of gate name to a directory') },
   { key: 'gates.concurrency', owner: 'repo', since: '0.15.0', check: (v) => (isPositiveInt(v) && v <= 64 ? null : 'gates.concurrency must be a positive integer up to 64') },
   { key: 'gates.failFast', owner: 'repo', since: '0.15.0', check: (v) => (typeof v === 'boolean' ? null : 'gates.failFast must be a boolean') },
@@ -354,6 +357,7 @@ export function manifestProblems(manifest) {
     const problem = check(value);
     if (problem !== null) problems.push(problem);
   }
+  problems.push(...lifecycleHookProblems(manifest));
   for (const [name, keys] of NAMESPACES) {
     const value = manifest[name];
     if (!isObject(value)) continue;

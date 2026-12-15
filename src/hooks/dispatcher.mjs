@@ -18,23 +18,55 @@ import {
 import { focusedThreshold, rerunFailures, resolveBaseBranch } from './focused-push.mjs';
 import { EVENT_KEYS, prepareDeclaration } from './profiles.mjs';
 import { runGatesAt } from './phases.mjs';
+import { lifecycleEvent } from './lifecycle-events.mjs';
 import { focusedConfigDigest } from '../testing/focused-ledger.mjs';
 
 export { DEFAULT_SKIP_EXTENSIONS, classifyPush, parsePushedRefs } from './push-skip.mjs';
 export { stagedFiles } from './restage.mjs';
 
 /**
- * @param {string} event 'pre-commit' | 'pre-push'
- * @param {object} ctx
+ * @param {string} event 'pre-commit', 'pre-push', or a lifecycle event
+ * @param {object} ctx `ledgerRoot`, `hookEnv` and `placeholders` apply to lifecycle events:
+ *   `root` is the directory the hooks run in, `ledgerRoot` is where evidence is recorded.
  * @returns {Promise<{event: string, gates: object[], failed: boolean}>}
  */
 export async function runGates(
   event,
-  { root, manifest, pushed, files = null, diffRange = null, profile = null, failFast = undefined },
+  {
+    root,
+    manifest,
+    pushed,
+    files = null,
+    diffRange = null,
+    profile = null,
+    failFast = undefined,
+    ledgerRoot = root,
+    hookEnv = null,
+    placeholders = null,
+  },
 ) {
   const key = EVENT_KEYS[event];
   if (key === undefined) {
     return { event, gates: [], failed: true, error: `unknown hook event ${event}` };
+  }
+  const lifecycle = lifecycleEvent(event);
+  if (lifecycle !== null) {
+    // Declared order, one at a time: a pre event stops at the first failure, a post event
+    // runs every name because the action it follows has already happened.
+    const prepared = prepareDeclaration(manifest, key, event, { profile, failFast: lifecycle.phase === 'pre' });
+    if (prepared.result) return prepared.result;
+    const run = await runGatesAt(event, {
+      root,
+      ledgerRoot,
+      manifest,
+      declared: prepared.declared,
+      key,
+      concurrency: 1,
+      failFast: lifecycle.phase === 'pre',
+      hookEnv,
+      placeholders: placeholders ?? {},
+    });
+    return { ...run, declared: prepared.declared };
   }
   if (event === 'pre-push') {
     return runPushGates({ root, manifest, pushed, profile, failFast });

@@ -154,11 +154,11 @@ export async function runBounded(argv, { cwd, env, timeoutMs = 0, signal = null,
 
 /**
  * Run a resolved gate either through `sh -c` (for repo-declared commands) or as a
- * direct argv (for binaries resolved by simt). Strips `SIMT_ALLOW` so push overrides
- * never suppress gate checks.
+ * direct argv (for binaries resolved by simt). `extraEnv` is merged over the process
+ * environment; `SIMT_ALLOW` is stripped last so neither source can suppress gate checks.
  */
-export async function runGate(resolution, cwd, timeoutMs, { signal = null } = {}) {
-  const env = { ...process.env };
+export async function runGate(resolution, cwd, timeoutMs, { signal = null, env: extraEnv = null } = {}) {
+  const env = { ...process.env, ...extraEnv };
   delete env.SIMT_ALLOW;
   if (resolution.shell === true && typeof resolution.command === 'string') {
     return await runBounded(['sh', '-c', resolution.command], { cwd, env, timeoutMs, signal });

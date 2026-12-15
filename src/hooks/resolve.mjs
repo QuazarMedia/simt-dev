@@ -9,7 +9,14 @@ import { extname, join } from 'node:path';
 
 import { ecosystemFormatters } from '../ecosystem/records.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
-import { chunkFilesForArgv, hasFilesPlaceholder, matchesGateFilter, tokenizeArgv } from './argv-template.mjs';
+import {
+  chunkFilesForArgv,
+  commandPlaceholders,
+  hasFilesPlaceholder,
+  matchesGateFilter,
+  substitutePlaceholders,
+  tokenizeArgv,
+} from './argv-template.mjs';
 import { FORMATTABLE, gateCommandSpec } from './gates.mjs';
 
 async function isExecutable(path) {
@@ -112,12 +119,22 @@ export function hasScript(pkg, script) {
   return typeof pkg.scripts[script] === 'string' && pkg.scripts[script].length > 0;
 }
 
+function unfilled(name, gate, reason) {
+  return {
+    ok: false,
+    gate: name,
+    kind: gate.kind,
+    reason: `gates.commands["${name}"]: ${reason}`,
+    remedy: `rewrite gates.commands["${name}"] as an argv template without shell operators, using only placeholders its event defines`,
+  };
+}
+
 /**
  * Build the argv or shell command for a gate, or return a structured refusal.
  */
 export async function resolveGate(
   gate,
-  { root, pkg, staged = [], commands, runner = null, fallbackRoot = null, checkOnly = false, trackedFiles = null },
+  { root, pkg, staged = [], commands, runner = null, fallbackRoot = null, checkOnly = false, trackedFiles = null, placeholders = null },
 ) {
   const name = gate.name;
   const rawDeclared = commands?.[name];
@@ -160,7 +177,9 @@ export async function resolveGate(
           remedy: `rewrite gates.commands["${name}"] as an argv template without shell operators`,
         };
       }
-      const chunks = chunkFilesForArgv(parsed.tokens, filteredTargets);
+      const filled = placeholders === null ? { ok: true, tokens: parsed.tokens } : substitutePlaceholders(parsed.tokens, placeholders);
+      if (!filled.ok) return unfilled(name, gate, filled.reason);
+      const chunks = chunkFilesForArgv(filled.tokens, filteredTargets);
       return {
         ok: true,
         kind: gate.kind,
@@ -174,6 +193,28 @@ export async function resolveGate(
         timeout: spec.timeout,
         cwd: spec.cwd,
         detail: `declared staged command (${filteredTargets.length} file(s)): ${spec.cmd}`,
+      };
+    }
+
+    if (placeholders !== null && commandPlaceholders(spec.cmd).length > 0) {
+      const parsed = tokenizeArgv(spec.cmd);
+      if (!parsed.ok) {
+        return unfilled(name, gate, parsed.reason);
+      }
+      const filled = substitutePlaceholders(parsed.tokens, placeholders);
+      if (!filled.ok) return unfilled(name, gate, filled.reason);
+      return {
+        ok: true,
+        kind: gate.kind,
+        argv: filled.tokens,
+        chunks: [filled.tokens],
+        shell: false,
+        declared: true,
+        staged: spec.staged,
+        targets: filteredTargets,
+        timeout: spec.timeout,
+        cwd: spec.cwd,
+        detail: `declared command: ${spec.cmd}`,
       };
     }
 

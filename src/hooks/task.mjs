@@ -212,7 +212,7 @@ export async function executeProcessTask(task, ctx, { signal = null } = {}) {
     gateConfigDigest: configDigest,
   });
   const started = Date.now();
-  const outcome = await runGate(resolution, cwd, timeoutMs, { signal });
+  const outcome = await runGate(resolution, cwd, timeoutMs, { signal, env: ctx.hookEnv });
   if (!resolution.checkOnly && (gate.kind === 'staged' || resolution.staged === true)) treeSnapshotter.invalidate();
 
   const cancelled = outcome.cancelled === true && !outcome.timedOut;

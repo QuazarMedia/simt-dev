@@ -4,8 +4,13 @@ import os from 'node:os';
 
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { assertVersionPin } from '../package-version.mjs';
+import { LIFECYCLE_EVENTS } from './lifecycle-events.mjs';
 
-export const EVENT_KEYS = { 'pre-commit': 'preCommit', 'pre-push': 'prePush' };
+export const EVENT_KEYS = Object.freeze({
+  'pre-commit': 'preCommit',
+  'pre-push': 'prePush',
+  ...Object.fromEntries(LIFECYCLE_EVENTS.map((row) => [row.event, row.key])),
+});
 
 export function defaultConcurrency() {
   const cpus = typeof os.availableParallelism === 'function' ? os.availableParallelism() : 4;

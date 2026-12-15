@@ -20,6 +20,7 @@ import { stagedFiles, unstagedFiles } from './restage.mjs';
 import { runPool } from './runner.mjs';
 import { defaultConcurrency } from './profiles.mjs';
 import { executeBuiltinTask, executeProcessTask } from './task.mjs';
+import { lifecycleEvent } from './lifecycle-events.mjs';
 
 async function readPkg(root) {
   try {
@@ -68,8 +69,11 @@ export async function runGatesAt(
     touchedFiles: givenTouchedFiles = undefined,
     concurrency = defaultConcurrency(),
     failFast = event === 'pre-commit',
+    hookEnv = null,
+    placeholders = null,
   },
 ) {
+  const lifecycle = lifecycleEvent(event) !== null;
   const pkg = await readPkg(root);
   const runner = await detectNodeRunner(root, pkg);
   const staged = files !== null ? files : (event === 'pre-commit' ? await stagedFiles(root) : []);
@@ -107,19 +111,28 @@ export async function runGatesAt(
   const noteFailure = (name) => {
     if (firstFailed === null) firstFailed = name;
   };
+  // A lifecycle event runs in declared order, so a failure at resolution time must not
+  // pre-empt the names before it: it takes its turn in the queue and fails there.
+  const reject = (i, name, adr, row) => {
+    if (lifecycle) {
+      phase2.push({ i, name, gate: { adr }, fixed: row, cwd: root, resolution: null, focusedKind: null });
+      return;
+    }
+    results[i] = row;
+    noteFailure(name);
+  };
 
   for (let i = 0; i < declared.length; i += 1) {
     const name = declared[i];
     const gate = getGate(name, commands);
     if (gate === null) {
-      results[i] = {
+      reject(i, name, null, {
         name,
         status: 'failed',
         detail: `unknown gate; the shared dispatcher knows: ${Object.keys(GATES).sort().join(', ')}`,
         remedy: `remove "${name}" from ${MANIFEST_FILE} gates.${key}`,
         adr: null,
-      };
-      noteFailure(name);
+      });
       continue;
     }
 
@@ -138,8 +151,7 @@ export async function runGatesAt(
     const focusedKind = name === 'test' ? (rerun !== null ? 'rerun' : focusTest !== null ? 'focus' : null) : null;
     const placement = await resolveGateCwd(root, cwds[name] ?? cmdSpec?.cwd, name);
     if (!placement.ok) {
-      results[i] = { name, status: 'failed', detail: placement.detail, remedy: placement.remedy, adr: gate.adr };
-      noteFailure(name);
+      reject(i, name, gate.adr, { name, status: 'failed', detail: placement.detail, remedy: placement.remedy, adr: gate.adr });
       continue;
     }
 
@@ -157,10 +169,20 @@ export async function runGatesAt(
       fallbackRoot: root,
       checkOnly,
       trackedFiles,
+      placeholders: lifecycle ? (placeholders ?? {}) : null,
     });
     if (!resolution.ok) {
-      results[i] = { name, status: 'failed', detail: resolution.reason, remedy: resolution.remedy, adr: gate.adr };
-      noteFailure(name);
+      reject(i, name, gate.adr, { name, status: 'failed', detail: resolution.reason, remedy: resolution.remedy, adr: gate.adr });
+      continue;
+    }
+    if (lifecycle && (resolution.builtin !== undefined || resolution.argv === null || resolution.staged === true)) {
+      reject(i, name, gate.adr, {
+        name,
+        status: 'failed',
+        detail: `${resolution.detail ?? 'gate'} cannot run on ${event}: it works on staged or tracked files, and a lifecycle event has none`,
+        remedy: `name a command in gates.commands that takes no {files}, or remove "${name}" from ${MANIFEST_FILE} gates.${key}`,
+        adr: gate.adr,
+      });
       continue;
     }
 
@@ -194,6 +216,7 @@ export async function runGatesAt(
     canUsePreCommitCache,
     getPreCommitEntries,
     concurrency,
+    hookEnv,
     failedGate: () => firstFailed,
   };
 
@@ -260,6 +283,14 @@ export async function runGatesAt(
       phase2,
       concurrency,
       async (task, _idx, signal) => {
+        if (task.fixed !== undefined) {
+          if (signal.aborted) {
+            const row = { name: task.name, status: 'skipped', detail: `skipped: fail-fast after ${firstFailed} failed`, adr: task.gate.adr, exitCode: null };
+            return { row, extra: null, failed: false };
+          }
+          noteFailure(task.name);
+          return { row: task.fixed, extra: null, failed: true };
+        }
         const out = await executeProcessTask(task, ctx, { signal });
         if (out.failed) noteFailure(task.name);
         return out;

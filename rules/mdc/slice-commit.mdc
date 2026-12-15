@@ -124,7 +124,7 @@ A worktree is the unit of isolation for concurrent work. The rules that keep it 
   can do so without discarding untracked work. A kept worktree and branch are named in
   its output; remove them once their contents are accounted for, and report what was
   left behind.
-- **A refusing lifecycle hook is an answer.** When a hook declared in `simt.json`
+- **A refusing lifecycle hook is an answer.** When a hook the repository declares
   stops `slice start`, `slice finish` or another plan or slice command, read its report
   and fix the cause; never remove the hook or work around it to get past it. When a hook
   that runs after the action fails, the action is already done: fix the cause and rerun

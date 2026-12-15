@@ -1,6 +1,6 @@
 # Plan 0024 — Lifecycle hooks for plan and slice commands
 
-Status: **queued**
+Status: **in progress**
 
 ## 1. Scope
 
@@ -198,7 +198,7 @@ is also left out, because `hooks status` answers the same question
 
 | ID | Slice | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| LH01 | package decision: lifecycle events are gate events | decisions | S | `docs/decisions/ADR-336-lifecycle-events-are-gate-events-and-a-pre-hook-exit-status-is-the-answer.md` | — | Queued | — |
+| LH01 | package decision: lifecycle events are gate events | decisions | S | `docs/decisions/ADR-336-lifecycle-events-are-gate-events-and-a-pre-hook-exit-status-is-the-answer.md` | — | Complete | 6025eb9b3d2f3eeb8ee0071c93501b1bbf044674 · test: node --test test/decisions-index.test.mjs test/shipped-decisions.test.mjs |
 | LH02 | lifecycle event table, context and dispatcher route | hooks | L | `src/hooks/lifecycle.mjs`, `src/hooks/profiles.mjs`, `src/hooks/dispatcher.mjs`, `src/hooks/phases.mjs`, `src/hooks/task.mjs`, `src/hooks/runner.mjs`, `src/hooks/argv-template.mjs`, `src/hooks/resolve.mjs`, `test/hooks-lifecycle.test.mjs` | LH01 | Queued | — |
 | LH03 | manifest keys, placeholder validation and conf | manifest | M | `src/manifest/schema.mjs`, `src/manifest/runtime.mjs`, `test/manifest-schema.test.mjs` | LH02 | Queued | — |
 | LH04 | plan new, add, done and archive run their hooks | plan | L | `src/commands/plan.mjs`, `src/plan/author.mjs`, `src/plan/archive.mjs`, `src/plan/writer.mjs`, `test/plan-lifecycle.test.mjs` | LH02 | Queued | — |

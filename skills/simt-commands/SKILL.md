@@ -95,7 +95,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt agent-hooks install --yes`: write this repository's policies into each harness hooks file
 - `simt agent-hooks status`: what each harness will run, and what is not trusted yet
 - `simt hooks install --yes`: install the shared dispatcher; --agent writes each harness hooks file
-- `simt hooks run --yes`: run one git event's gates now, as git would
+- `simt hooks run --yes`: run one event's gates now: a git event as git would, or a slice or plan lifecycle event
 - `simt hooks status`: what each git event routes to; --agent reports each harness instead
 - `simt hooks timing` [mcp: `gate_timing`]: summarise gate timings, skip hits, parallel speedup, and optimization tips
 - `simt watch start`: watch repository edits and pre-warm index, checks, and focused gates

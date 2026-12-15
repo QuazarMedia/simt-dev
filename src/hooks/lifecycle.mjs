@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLI, MANIFEST_FILE } from '../name.mjs';
+import { MANIFEST_FILE, cmd } from '../name.mjs';
 import { renderGateReport, runGates } from './dispatcher.mjs';
 import { LIFECYCLE_EVENTS, lifecycleEvent, lifecycleEvents } from './lifecycle-events.mjs';
 
@@ -137,15 +137,16 @@ export function hookRefusal(outcome) {
 export function postHookFailure(outcome, { target }) {
   return {
     error: `the action completed, but the ${outcome.event} hook failed: ${outcome.reason}`,
-    remedy: `run: ${[CLI, 'hooks', 'run', outcome.event, target].join(' ')}`,
+    remedy: `run: ${cmd('hooks', 'run', outcome.event, target)}`,
   };
 }
 
-/** `hooks    <event>: names` preview lines for the events a repository declared; none otherwise. */
+/** The preview line for one event's declared names. */
+export const declaredLine = (side) => `hooks    ${side.event}: ${side.names.join(', ')}`;
+
+/** Preview lines for the events of an action a repository declared; none otherwise. */
 export function declaredLines(declared) {
-  return [declared.pre, declared.post]
-    .filter((side) => side.names.length > 0)
-    .map((side) => `hooks    ${side.event}: ${side.names.join(', ')}`);
+  return [declared.pre, declared.post].filter((side) => side.names.length > 0).map(declaredLine);
 }
 
 // `reason` rather than `run.failed`: the recursion guard stops an event before any gate

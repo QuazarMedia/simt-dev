@@ -147,7 +147,7 @@ simt harness loaders [--table]                                                  
 
 # hooks
 simt hooks install --yes                                                                                                                        # install the shared dispatcher; --agent writes each harness hooks file
-simt hooks run <event>                                                                                                                          # run one git event's gates now, as git would
+simt hooks run <git-event|lifecycle-event> [--slice <id> | --plan <document>]                                                                   # run one event's gates now: a git event as git would, or a slice or plan lifecycle event
 simt hooks status                                                                                                                               # what each git event routes to; --agent reports each harness instead
 simt hooks timing [--run]                                                                                                                       # summarise gate timings, skip hits, parallel speedup, and optimization tips
 

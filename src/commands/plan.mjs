@@ -396,7 +396,7 @@ async function runArchive(root, id, flags) {
       'plan.unfinished': r.unfinished,
       'plan.forced': options.force,
     }),
-    target: (r) => `--plan ${r.from}`,
+    target: (r) => `--plan ${r.to}`,
   });
   if (h.refused) return refuseHooked(h, flags);
   const result = h.result;

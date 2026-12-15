@@ -13,14 +13,22 @@
 //
 // Two boundaries, both deliberate:
 //
-//   - Positional VALUES beyond subcommand words are file completion. The
-//     registry knows words, not the skill catalogue or a path's tree, and a
-//     completion that guesses is worse than one that falls back to files.
+//   - Positional VALUES beyond subcommand words are file completion, except the
+//     closed lists in POSITIONAL_WORDS. The registry knows words, not the skill
+//     catalogue or a path's tree, and a completion that guesses is worse than
+//     one that falls back to files; an event name is a closed list, not a guess.
 //   - bash's script stays 3.2-compatible: macOS ships /bin/bash 3.2, and a
 //     completion script that fails to parse there is a silent no-op.
 
 import { BOOL_FLAGS, VALUE_FLAGS } from './argv.mjs';
 import { ALIASES } from './commands/spec.mjs';
+import { LIFECYCLE_EVENTS } from './hooks/lifecycle-events.mjs';
+import { EVENTS } from './hooks/shim.mjs';
+
+/** The closed word lists a command's first positional takes: `hooks run <event>`. */
+const POSITIONAL_WORDS = [
+  { path: ['hooks', 'run'], words: [...EVENTS, ...LIFECYCLE_EVENTS.map((row) => row.event)].sort() },
+];
 
 /** The shells this command can render, sorted. */
 export const SHELLS = ['bash', 'fish', 'zsh'];
@@ -111,6 +119,10 @@ function renderBash({ top, groups }) {
     '    if [ -n "$subs" ]; then',
     '      COMPREPLY=( $(compgen -W "$subs" -- "$cur") )',
     '    fi',
+    '  elif [ "$COMP_CWORD" -eq 3 ]; then',
+    '    case "${COMP_WORDS[1]} ${COMP_WORDS[2]}" in',
+    ...POSITIONAL_WORDS.map(({ path, words }) => `      "${path.join(' ')}") COMPREPLY=( $(compgen -W '${words.join(' ')}' -- "$cur") ) ;;`),
+    '    esac',
     '  fi',
     '}',
     'complete -o bashdefault -o default -F _simt simt',
@@ -160,6 +172,10 @@ function renderZsh({ top, groups }) {
     '    compadd -- ${top}',
     '  elif (( CURRENT == 3 )) && (( ${#subs} )); then',
     '    compadd -- ${subs}',
+    ...POSITIONAL_WORDS.flatMap(({ path, words }) => [
+      `  elif (( CURRENT == 4 )) && [[ "\${words[2]} \${words[3]}" == "${path.join(' ')}" ]]; then`,
+      `    compadd -- ${words.join(' ')}`,
+    ]),
     '  else',
     '    _files',
     '  fi',
@@ -181,6 +197,10 @@ function renderFish({ top, groups }) {
       (word) => `complete -c simt -n '__fish_seen_subcommand_from ${group}' -a '${word}'`,
     ),
   );
+  const positional = POSITIONAL_WORDS.map(
+    ({ path, words }) =>
+      `complete -c simt -n '${path.map((word) => `__fish_seen_subcommand_from ${word}`).join('; and ')}' -a '${words.join(' ')}'`,
+  );
   const flagLines = FLAGS.map((flag) => {
     const name = flag.slice(2);
     return VALUE_FLAGS.has(name)
@@ -193,6 +213,8 @@ function renderFish({ top, groups }) {
     ...level1,
     '',
     ...level2,
+    '',
+    ...positional,
     '',
     ...flagLines,
     '',

@@ -368,6 +368,9 @@ export const VALUE_FLAGS = new Set([
   'reason',
   // hooks run: named gate profile under gates.profiles.
   'profile',
+  // hooks run <lifecycle-event>: the slice id or the plan document the event is rebuilt from.
+  'slice',
+  'plan',
 ]);
 
 /**

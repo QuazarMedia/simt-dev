@@ -168,7 +168,9 @@ export const ENTRIES = {
                            (dry-run unless --yes; refuses to take over routing git
                             already uses, and --yes is that consent)`,
   'hooks run': `${CLI} hooks run <event>       run one event's gates now, as git would
-                           (pre-commit, pre-push, post-merge, ...)`,
+                           (pre-commit, pre-push), or a slice or plan lifecycle event
+                           (pre-slice-start, post-plan-archive, ...) rebuilt from
+                           --slice <id> or --plan <document>`,
   'hooks status': `${CLI} hooks status            what each git event routes to, and whether it is wired`,
   'hooks timing': `${CLI} hooks timing [--run]    summarise gate timings, skip hits, parallel speedup, and tips`,
   ignore: `${CLI} ignore [--yes]         render the one .simtignore list into .cursorignore,
@@ -650,6 +652,8 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --profile <name>        hooks run: select a named gate profile from gates.profiles
 --fail-fast             hooks run: stop remaining phases and cancel siblings on first
                         failure (--no-fail-fast runs every declared gate)
+--slice <id>            hooks run: the slice a lifecycle event is rebuilt from
+--plan <document>       hooks run: the plan document a plan.new or plan.archive event is rebuilt from
 --run                   hooks timing: run declared pre-commit gates live and report wall time
 --local                 distill / review: propose the answer from the configured
                          local chat model (local.chat); off by default, which

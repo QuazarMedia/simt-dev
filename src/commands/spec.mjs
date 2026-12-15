@@ -100,7 +100,7 @@ export const SPEC = [
   { path: 'harness detect', usage: '[--user]', summary: 'which harness is installed, and what it carries', defaultFor: 'harness', flags: ['at', 'reader', 'table', 'user'] },
   { path: 'harness loaders', usage: '[--table]', summary: 'the instruction files each harness loads, and what they cost', flags: ['at', 'reader', 'table', 'user'] },
   { path: 'hooks install', usage: '--yes', summary: 'install the shared dispatcher; --agent writes each harness hooks file', writes: 'repo', flags: ['yes', 'agent', 'diff', 'dry-run'] },
-  { path: 'hooks run', usage: '<event>', summary: "run one git event's gates now, as git would", progress: 'running the gates for this event', writes: 'repo', flags: ['yes', 'diff', 'dry-run', 'agent', 'profile', 'fail-fast'] },
+  { path: 'hooks run', usage: '<git-event|lifecycle-event> [--slice <id> | --plan <document>]', summary: "run one event's gates now: a git event as git would, or a slice or plan lifecycle event", progress: 'running the gates for this event', writes: 'repo', flags: ['yes', 'diff', 'dry-run', 'agent', 'profile', 'fail-fast', 'slice', 'plan'] },
   { path: 'hooks status', summary: 'what each git event routes to; --agent reports each harness instead', defaultFor: 'hooks', flags: ['agent', 'diff', 'dry-run'] },
   { path: 'hooks timing', usage: '[--run]', summary: 'summarise gate timings, skip hits, parallel speedup, and optimization tips', aliases: ['hooks bench'], mcp: { name: 'gate_timing', flags: [] }, flags: ['run'] },
   { path: 'ignore', usage: '[--yes] [--diff]', summary: 'render the one ignore list into every harness ignore file', writes: 'repo', flags: ['diff', 'yes'] },

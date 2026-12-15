@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { archiveDestination } from '../plan/doc-status.mjs';
 import { DEFAULT_ARCHIVE_DIRECTORY } from '../plan/config.mjs';
 import { loadFormat } from '../plan/template.mjs';
-import { declaredHooks, hookRefusal, lifecycleEvent, lifecycleLines, outcomeSummary, postHookFailure, runLifecycle } from '../hooks/lifecycle.mjs';
+import { declaredHooks, declaredLine, hookRefusal, lifecycleEvent, lifecycleLines, outcomeSummary, postHookFailure, runLifecycle } from '../hooks/lifecycle.mjs';
 import { CLI, MANIFEST_FILE, cmd } from '../name.mjs';
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import {
@@ -132,9 +132,8 @@ export async function runLifecycleHook(event, root, flags) {
   if (built.error) return fail(built.error, EXIT.USAGE, built.remedy ?? `run: ${CLI} plan status`);
 
   if (flags.dryRun === true) {
-    const line = `hooks    ${row.event}: ${declared.names.join(', ')}`;
     if (isJson(flags)) emitJson({ ok: true, command: 'hooks run', event, selector, ran: false, dryRun: true, hooks: { declared } });
-    else emit(`${line}\ndry-run  nothing was run`);
+    else emit(`${declaredLine(declared)}\ndry-run  nothing was run`);
     return EXIT.OK;
   }
 

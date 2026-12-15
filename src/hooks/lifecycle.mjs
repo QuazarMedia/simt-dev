@@ -141,11 +141,12 @@ export function postHookFailure(outcome, { target }) {
   };
 }
 
-/** `hooks    <event>: names` preview lines for the events a repository declared; none otherwise. */
+/** The preview line for one event's declared names. */
+export const declaredLine = (side) => `hooks    ${side.event}: ${side.names.join(', ')}`;
+
+/** Preview lines for the events of an action a repository declared; none otherwise. */
 export function declaredLines(declared) {
-  return [declared.pre, declared.post]
-    .filter((side) => side.names.length > 0)
-    .map((side) => `hooks    ${side.event}: ${side.names.join(', ')}`);
+  return [declared.pre, declared.post].filter((side) => side.names.length > 0).map(declaredLine);
 }
 
 // `reason` rather than `run.failed`: the recursion guard stops an event before any gate

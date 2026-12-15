@@ -1,6 +1,6 @@
 # Plan 0024 — Lifecycle hooks for plan and slice commands
 
-Status: **in progress**
+Status: **complete**
 
 ## 1. Scope
 
@@ -204,7 +204,7 @@ is also left out, because `hooks status` answers the same question
 | LH04 | plan new, add, done and archive run their hooks | plan | L | `src/commands/plan.mjs`, `src/plan/author.mjs`, `src/plan/archive.mjs`, `src/plan/writer.mjs`, `test/plan-lifecycle.test.mjs` | LH02 | Complete | a55a5375a5949533005bd2de0f9ff24a55d01cc1 · test: node --test test/plan-lifecycle.test.mjs test/plan-author.test.mjs test/plan.test.mjs test/write-plan.test.mjs test/plan-list.test.mjs test/plan-lint.test.mjs test/plan-batch.test.mjs test/hooks-lifecycle.test.mjs test/archive.test.mjs test/relink.test.mjs (125/125) |
 | LH05 | slice start, finish and abandon run their hooks | slice | L | `src/commands/slice-start.mjs`, `src/commands/slice-finish.mjs`, `src/commands/slice-abandon.mjs`, `src/commands/slice-shared.mjs`, `test/slice-lifecycle.test.mjs` | LH02 | Complete | 427d08bdd13c34ae431fe54d252cad9f53f33b56 · test: node --test test/slice-lifecycle.test.mjs test/slice.test.mjs test/slice-finish.test.mjs test/slice-ops.test.mjs test/slice-continuation.test.mjs test/slice-brief.test.mjs test/hooks-lifecycle.test.mjs test/plan-lifecycle.test.mjs test/plan.test.mjs test/plan-author.test.mjs test/archive.test.mjs (144/144) |
 | LH06 | hooks run and hooks status speak lifecycle events | cli | M | `src/commands/hooks.mjs`, `src/commands/hooks-status.mjs`, `src/commands/spec.mjs`, `test/hooks-lifecycle-cli.test.mjs` | LH04, LH05 | Complete | ed467f01edaa283ef17f7aada89159fd29559fa7 · test: node --test test/hooks-lifecycle-cli.test.mjs test/hooks-install.test.mjs test/hooks-context.test.mjs test/hooks-lifecycle.test.mjs test/slice-lifecycle.test.mjs test/plan-lifecycle.test.mjs + hooks-status/spec/completions/docs/help/argv/graph tests (329/329) |
-| LH07 | guidance: slice-commit rule line, generated docs, changelog | docs | S | `rules/mdc/slice-commit.mdc`, `CHANGELOG.md`, `docs/commands/`, `docs/reference/`, `skills/simt-commands/SKILL.md` | LH03, LH06 | Queued | — |
+| LH07 | guidance: slice-commit rule line, generated docs, changelog | docs | S | `rules/mdc/slice-commit.mdc`, `CHANGELOG.md`, `docs/commands/`, `docs/reference/`, `skills/simt-commands/SKILL.md` | LH03, LH06 | Complete | 891814074b051fc15cc27ba6f6cd3619bef64b58 · test: node scripts/docs-commands.mjs --check; node --test test/rules.test.mjs test/work-release.test.mjs + projection/region/docs tests (40/40) |
 
 ### LH01 — package decision: lifecycle events are gate events
 

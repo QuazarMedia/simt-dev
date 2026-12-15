@@ -80,6 +80,37 @@ export function tokenizeArgv(cmd) {
   return { ok: true, tokens };
 }
 
+// `{files}` keeps its own meaning, and a `$` before the brace is shell expansion, not ours.
+const CONTEXT_PLACEHOLDER = /(?<!\$)\{([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*)\}/g;
+
+/** The context placeholders a command string names, in first-use order and without repeats. */
+export function commandPlaceholders(cmd) {
+  if (typeof cmd !== 'string') return [];
+  const names = [];
+  for (const match of cmd.matchAll(CONTEXT_PLACEHOLDER)) {
+    if (match[1] !== 'files' && !names.includes(match[1])) names.push(match[1]);
+  }
+  return names;
+}
+
+/**
+ * Substitute context placeholders token by token, after tokenizing, so a value is part of
+ * exactly one argv token and no shell ever parses it.
+ */
+export function substitutePlaceholders(tokens, values) {
+  for (const name of commandPlaceholders(tokens.join(' '))) {
+    if (!Object.hasOwn(values, name)) {
+      return { ok: false, reason: `placeholder {${name}} is not defined for this event` };
+    }
+  }
+  return {
+    ok: true,
+    tokens: tokens.map((tok) =>
+      tok.replace(CONTEXT_PLACEHOLDER, (whole, name) => (name === 'files' ? whole : values[name])),
+    ),
+  };
+}
+
 export function hasFilesPlaceholder(cmd) {
   return typeof cmd === 'string' && /(?:^|\s)\{files\}(?:\s|$)/.test(cmd);
 }

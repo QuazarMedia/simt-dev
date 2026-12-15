@@ -4,8 +4,8 @@ Status: **queued**
 
 ## 1. Scope
 
-- Give `slice start`, `slice finish`, `plan new` and `plan archive` optional
-  hooks that run before and after the action. Each one is declared in
+- Give `slice start`, `slice finish`, `slice abandon`, `plan new`,
+  `plan add`, `plan done` and `plan archive` optional hooks that run before and after the action. Each one is declared in
   `simt.json` by naming a command the repository already declares.
 - A **pre** hook's exit status is a boolean the command acts on: 0 means
   continue, and anything else stops the action before it changes anything.
@@ -25,8 +25,8 @@ Status: **queued**
     shell-free rules;
   - event names follow the action ids the slice and plan commands already
     emit as transition events (`slice.start`, `slice.finish`,
-    `plan.archive`).
-- Make the four commands follow one order, so a pre hook sees what will be
+    `slice.abandon`, `plan.done`, `plan.archive`).
+- Make the seven commands follow one order, so a pre hook sees what will be
   done and a post hook sees what was done: **prepare** (resolve and validate,
   pure) → **pre hooks** → **apply** (write exactly what was prepared, or
   refuse) → **transition event** → **post hooks**.
@@ -41,8 +41,14 @@ new row plus one call site.
 | `post-slice-start` | `postSliceStart` | `slice.start` | **the new worktree** | after the row transition and the transition event | no |
 | `pre-slice-finish` | `preSliceFinish` | `slice.finish` | the worktree (main checkout when there is none) | after the slice, strategy, type and state resolve; before the staged set and committed range are read, so a pre hook may stage files; before the pre-commit gates | yes |
 | `post-slice-finish` | `postSliceFinish` | `slice.finish` | main checkout | after landing, lease release and the transition event | no |
+| `pre-slice-abandon` | `preSliceAbandon` | `slice.abandon` | the worktree (main checkout when there is none) | after the slice resolves and the unmerged-work check passes; before the worktree, branch, record or lease is removed | yes |
+| `post-slice-abandon` | `postSliceAbandon` | `slice.abandon` | main checkout | after the removal, the row transition and the transition event | no |
 | `pre-plan-new` | `prePlanNew` | `plan.new` | repository root | after the title, kind, template and numbered path resolve; before the write | yes |
 | `post-plan-new` | `postPlanNew` | `plan.new` | repository root | after the file is written and the new `plan.new` transition event is emitted | no |
+| `pre-plan-add` | `prePlanAdd` | `plan.add` | repository root | after the document, id, title and cells resolve; before the row and section are written | yes |
+| `post-plan-add` | `postPlanAdd` | `plan.add` | repository root | after the row is written and the new `plan.add` transition event is emitted | no |
+| `pre-plan-done` | `prePlanDone` | `plan.done` | repository root | after the row, target state and sha resolve; before the row is rewritten | yes |
+| `post-plan-done` | `postPlanDone` | `plan.done` | repository root | after the row and document status are written and the `plan.done` transition event is emitted | no |
 | `pre-plan-archive` | `prePlanArchive` | `plan.archive` | repository root | after the document resolves and the unfinished-row check passes; before the move and relinks | yes |
 | `post-plan-archive` | `postPlanArchive` | `plan.archive` | repository root | after the move, the status line and the relinks | no |
 
@@ -88,8 +94,12 @@ finding at validation time, never a silent empty string.
 | `slice.from`, `slice.to` | slice | the row state transition |
 | `slice.strategy`, `slice.type` | `*-slice-finish` | landing strategy and commit type |
 | `slice.sha`, `slice.merge` | `post-slice-finish` | landed commit and merge commit |
+| `slice.force` | `*-slice-abandon` | `--force` was given (unmerged work is discarded) |
+| `slice.sha`, `slice.test`, `slice.note` | `*-plan-done` | the evidence the row records |
+| `slice.depends`, `slice.reviewer` | `*-plan-add` | the new row's cells (with `slice.id`, `slice.title`, `slice.lane`, `slice.tier`, `slice.wave`) |
 | `plan.title`, `plan.kind`, `plan.shape`, `plan.template` | `*-plan-new` | the `plan new` inputs as resolved |
 | `plan.path` | `plan.*` | the document path (root-relative); on archive, the source path |
+| `slice.id`, `slice.doc`, `slice.from`, `slice.to` | `*-plan-done`, `*-plan-add` | the row the command writes |
 | `plan.to`, `plan.rows`, `plan.unfinished`, `plan.forced` | `*-plan-archive` | destination, row counts, `--force` |
 
 **Semantics.**
@@ -135,15 +145,22 @@ finding at validation time, never a silent empty string.
 - `plan new` writes exactly the path it prepared, and the pre hook saw that
   path. If another writer took the number in between, the apply is refused;
   it never renumbers silently.
-- `plan new` emits a `plan.new` transition event. Today it is the only hooked
-  action without one, and the event and hook vocabularies must stay one.
+- `plan new` and `plan add` emit `plan.new` and `plan.add` transition
+  events. Today they are the only hooked actions without one, and the event
+  and hook vocabularies must stay one.
+- Hooks fire only from the command a person or agent ran. `slice start`,
+  `slice finish` and `slice abandon` write their rows through `planDone`
+  internally; that write raises their own slice events, never
+  `pre-plan-done`/`post-plan-done`. So the hook calls live in the command
+  layer, and the shared operations (`planDone`, `planAdd`, ...) stay
+  hook-free.
 - `EVENT_KEYS` becomes a view of the lifecycle table, so there is one event
   list rather than two.
 - `runGate` takes the extra env. `runBounded` is reused unchanged.
 
-**Not in this plan.** These actions get no hooks yet: `slice abandon`, `slice
-block`, `plan done` and `plan add`. Each one is a table row plus one call
-site when someone asks for it. A read-only MCP tool that lists lifecycle hooks
+**Not in this plan.** `slice block`, `slice sync`, `slice handoff/resume` and
+`plan batch` get no hooks yet. Each one is a table row plus one call site when
+someone asks for it. A read-only MCP tool that lists lifecycle hooks
 is also left out, because `hooks status` answers the same question
 (ADR-126). Neither the hooks' side effects nor `simt undo` is journaled.
 
@@ -184,8 +201,8 @@ is also left out, because `hooks status` answers the same question
 | LH01 | package decision: lifecycle events are gate events | decisions | S | `docs/decisions/ADR-336-lifecycle-events-are-gate-events-and-a-pre-hook-exit-status-is-the-answer.md` | — | Queued | — |
 | LH02 | lifecycle event table, context and dispatcher route | hooks | L | `src/hooks/lifecycle.mjs`, `src/hooks/profiles.mjs`, `src/hooks/dispatcher.mjs`, `src/hooks/phases.mjs`, `src/hooks/task.mjs`, `src/hooks/runner.mjs`, `src/hooks/argv-template.mjs`, `src/hooks/resolve.mjs`, `test/hooks-lifecycle.test.mjs` | LH01 | Queued | — |
 | LH03 | manifest keys, placeholder validation and conf | manifest | M | `src/manifest/schema.mjs`, `src/manifest/runtime.mjs`, `test/manifest-schema.test.mjs` | LH02 | Queued | — |
-| LH04 | plan new and plan archive run their hooks | plan | M | `src/commands/plan.mjs`, `src/plan/author.mjs`, `src/plan/archive.mjs`, `test/plan-lifecycle.test.mjs` | LH02 | Queued | — |
-| LH05 | slice start and slice finish run their hooks | slice | L | `src/commands/slice-start.mjs`, `src/commands/slice-finish.mjs`, `src/commands/slice-shared.mjs`, `test/slice-lifecycle.test.mjs` | LH02 | Queued | — |
+| LH04 | plan new, add, done and archive run their hooks | plan | L | `src/commands/plan.mjs`, `src/plan/author.mjs`, `src/plan/archive.mjs`, `src/plan/writer.mjs`, `test/plan-lifecycle.test.mjs` | LH02 | Queued | — |
+| LH05 | slice start, finish and abandon run their hooks | slice | L | `src/commands/slice-start.mjs`, `src/commands/slice-finish.mjs`, `src/commands/slice-abandon.mjs`, `src/commands/slice-shared.mjs`, `test/slice-lifecycle.test.mjs` | LH02 | Queued | — |
 | LH06 | hooks run and hooks status speak lifecycle events | cli | M | `src/commands/hooks.mjs`, `src/commands/hooks-status.mjs`, `src/commands/spec.mjs`, `test/hooks-lifecycle-cli.test.mjs` | LH04, LH05 | Queued | — |
 | LH07 | guidance: slice-commit rule line, generated docs, changelog | docs | S | `rules/mdc/slice-commit.mdc`, `CHANGELOG.md`, `docs/commands/`, `docs/reference/`, `skills/simt-commands/SKILL.md` | LH03, LH06 | Queued | — |
 
@@ -251,7 +268,7 @@ second use of the tokenizer, so the extraction is finished here.
 
 ### LH03 — manifest keys, placeholder validation and conf
 
-Register the eight `gates.<key>` entries in the schema table as name lists. A
+Register the fourteen `gates.<key>` entries in the schema table as name lists. A
 manifest finding is reported when:
 
 - a name resolves neither to `gates.commands` nor to a central gate;
@@ -271,14 +288,17 @@ undone.
 
 **Verify.** `node --test test/manifest-schema.test.mjs`, `node bin/simt.mjs check`
 
-### LH04 — plan new and plan archive run their hooks
+### LH04 — plan new, add, done and archive run their hooks
 
-Split `planNew` and `planArchive` into a prepared result and an apply step
-that writes exactly that result. `plan new` refuses when the prepared path has
-been taken since it was prepared. Wire both commands in this order: prepare →
-`pre-plan-*` → apply → transition event → `post-plan-*`. Add the `plan.new`
-transition event. The preview lists the declared hooks without running them.
-`--json` carries `hooks`.
+Each operation already computes its preview with `dryRun: true`. Wire the
+four commands in this order: prepare (the dry run) → `pre-plan-*` with the
+prepared context → apply → transition event → `post-plan-*` with the applied
+result. The apply writes what was prepared or refuses: `plan new` refuses when
+the prepared path was taken in between, and `plan add` and `plan done` refuse
+when the row changed in between. Add the `plan.new` and `plan.add` transition
+events. The hook calls live in `src/commands/plan.mjs` only, so the internal
+`planDone` writes from the slice commands raise no plan hook. The preview
+lists the declared hooks without running them. `--json` carries `hooks`.
 
 **Accept.** Tests run the CLI in a staged fixture repository (`test/fixture.mjs`):
 
@@ -286,14 +306,19 @@ transition event. The preview lists the declared hooks without running them.
 - `post-plan-new` sees `{plan.path}` of the written file;
 - a refusing `pre-plan-archive` leaves the document and every link untouched;
 - `post-plan-archive` sees `{plan.to}`;
+- a refusing `pre-plan-add` leaves the tracker untouched, and `post-plan-add`
+  sees `{slice.id}` and `{plan.path}`;
+- a refusing `pre-plan-done` leaves the row state, and `post-plan-done` sees
+  `{slice.to}` and `{slice.sha}`;
+- `slice start` on a fixture with `prePlanDone` declared does not run it;
 - a dry run runs nothing and lists the hooks;
 - the existing plan suites pass.
 
-**Files.** `src/commands/plan.mjs`, `src/plan/author.mjs`, `src/plan/archive.mjs`, `test/plan-lifecycle.test.mjs`
+**Files.** `src/commands/plan.mjs`, `src/plan/author.mjs`, `src/plan/archive.mjs`, `src/plan/writer.mjs`, `test/plan-lifecycle.test.mjs`
 
 **Verify.** `node --test test/plan-lifecycle.test.mjs test/plan-author.test.mjs test/plan.test.mjs test/write-plan.test.mjs`
 
-### LH05 — slice start and slice finish run their hooks
+### LH05 — slice start, finish and abandon run their hooks
 
 Add one context builder in `slice-shared.mjs` that both commands use, for
 tracked and prompt slices. Wire the commands as follows:
@@ -306,6 +331,9 @@ tracked and prompt slices. Wire the commands as follows:
   set, the committed range and the pre-commit gates are read, so a file the
   hook stages is committed. `post-slice-finish` runs in the main checkout
   after landing, under both the `merge` and `branch` strategies.
+- `slice abandon`: `pre-slice-abandon` runs in the worktree before anything
+  is removed, so a hook can save work; a refusal leaves the worktree, branch,
+  record and lease in place. `post-slice-abandon` runs in the main checkout.
 
 **Accept.** Tests run the CLI from a staged fixture repository at a path with
 no siblings:
@@ -317,9 +345,11 @@ no siblings:
 - a refusing `pre-slice-finish` leaves no commit and the row still `Started`;
 - `post-slice-finish` receives `{slice.sha}` equal to the landed commit;
 - prompt-mode slices get an empty `{slice.doc}`;
+- a refusing `pre-slice-abandon` leaves the worktree and branch, and
+  `post-slice-abandon` runs after they are gone;
 - the existing slice suites pass.
 
-**Files.** `src/commands/slice-start.mjs`, `src/commands/slice-finish.mjs`, `src/commands/slice-shared.mjs`, `test/slice-lifecycle.test.mjs`
+**Files.** `src/commands/slice-start.mjs`, `src/commands/slice-finish.mjs`, `src/commands/slice-abandon.mjs`, `src/commands/slice-shared.mjs`, `test/slice-lifecycle.test.mjs`
 
 **Verify.** `node --test test/slice-lifecycle.test.mjs test/slice.test.mjs test/slice-finish.test.mjs test/slice-ops.test.mjs test/slice-continuation.test.mjs`
 

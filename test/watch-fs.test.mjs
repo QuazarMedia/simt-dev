@@ -164,6 +164,27 @@ test('GH14: a watch does not read its own directory as a deleted child of itself
   }
 });
 
+for (const forcePerDir of [false, true]) {
+  test(`GH14: a real child named after its directory is still reported when deleted (forcePerDir: ${forcePerDir})`, async () => {
+    // A self-named event is a child only once such a child was seen to exist. The watcher must
+    // still see one that predates it, or ignoring phantoms would drop a real deletion.
+    const root = await tempDir();
+    await mkdir(join(root, 'src'), { recursive: true });
+    await writeFile(join(root, 'src', 'src'), 'pre-existing\n');
+
+    const batches = [];
+    const watcher = createWatcher({ root, debounceMs: 80, forcePerDir, onBatch: (batch) => batches.push(batch) });
+    await watcher.start();
+    try {
+      await touchUntilSeen(batches, root, 'ready.mjs');
+      await rm(join(root, 'src', 'src'));
+      await waitUntil(() => batches.some((b) => b.deleted.includes('src/src')), 'src/src to be deleted');
+    } finally {
+      watcher.close();
+    }
+  });
+}
+
 test('GH14: polling fallback detects added, modified, and deleted files', async () => {
   const root = await tempDir();
   await mkdir(join(root, 'src'), { recursive: true });

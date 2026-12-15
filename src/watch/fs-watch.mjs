@@ -64,6 +64,8 @@ export function createWatcher({
 
   const pendingChanged = new Set();
   const pendingDeleted = new Set();
+  // Children named after the directory that holds them, as seen to exist: see recordSelfNamed.
+  const selfNamedChildren = new Set();
 
   function scheduleFlush() {
     if (closed) return;
@@ -121,6 +123,9 @@ export function createWatcher({
             }
           }
         }
+        for (const known of [...selfNamedChildren]) {
+          if (known === clean || known.startsWith(`${clean}/`)) selfNamedChildren.delete(known);
+        }
         pendingChanged.delete(clean);
         pendingDeleted.add(clean);
         scheduleFlush();
@@ -145,13 +150,18 @@ export function createWatcher({
   // removed, in the recursive watch over a root and a per-directory one alike, and libuv on
   // Linux names a directory's own deletion or move the same way. Read as a child, the name is
   // a deletion that never happened (`src/src`), so it is a child only when one by that name
-  // exists or a `rename` says one went, and the directory's own deletion when it is gone.
-  async function recordSelfNamed(dirAbs, event, { scanNewDir }) {
+  // exists or was seen to exist, and the directory's own deletion when it is gone. The event
+  // type cannot decide it: trusting `rename` to mean a child went still reported the phantom
+  // on the macos-26 CI image for a directory mkdtemp had just made, where macOS 27 sent `change`.
+  async function recordSelfNamed(dirAbs, { scanNewDir }) {
     const relDir = toRel(root, dirAbs);
     const childRel = relDir ? `${relDir}/${basename(dirAbs)}` : basename(dirAbs);
-    if (await exists(join(dirAbs, basename(dirAbs)))) return recordPath(childRel, { scanNewDir });
+    if (await exists(join(dirAbs, basename(dirAbs)))) {
+      selfNamedChildren.add(childRel);
+      return recordPath(childRel, { scanNewDir });
+    }
     if (!(await exists(dirAbs))) return recordPath(relDir);
-    if (event === 'rename') return recordPath(childRel, { scanNewDir });
+    if (selfNamedChildren.has(childRel)) return recordPath(childRel, { scanNewDir });
     return undefined;
   }
 
@@ -165,7 +175,7 @@ export function createWatcher({
       watcher = watch(dirAbs, (event, filename) => {
         if (closed || typeof filename !== 'string' || filename === '') return;
         if (filename === basename(dirAbs)) {
-          void recordSelfNamed(dirAbs, event, { scanNewDir: true });
+          void recordSelfNamed(dirAbs, { scanNewDir: true });
           return;
         }
         const childRel = relDir ? `${relDir}/${filename}` : filename;
@@ -199,6 +209,7 @@ export function createWatcher({
     }
     for (const entry of entries) {
       const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entry.name === basename(dirAbs)) selfNamedChildren.add(childRel);
       if (entry.isDirectory()) {
         if (!ignore.isIgnored(childRel, true)) {
           await attachDirTree(join(dirAbs, entry.name), { recordFiles });
@@ -293,10 +304,11 @@ export function createWatcher({
     if (!forcePerDir && process.platform === 'darwin') {
       try {
         mode = 'recursive';
+        if (await exists(join(root, basename(root)))) selfNamedChildren.add(basename(root));
         recursiveWatcher = watch(root, { recursive: true }, (event, filename) => {
           if (closed || typeof filename !== 'string' || filename === '') return;
           if (filename === basename(root)) {
-            void recordSelfNamed(root, event, { scanNewDir: false });
+            void recordSelfNamed(root, { scanNewDir: false });
             return;
           }
           void recordPath(filename, { scanNewDir: false });

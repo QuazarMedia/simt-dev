@@ -5,6 +5,7 @@ import { basename, join, relative, sep } from 'node:path';
 
 import { commitJournal, journaledWriteFile, recordCreatedFile } from '../journal.mjs';
 import { CLI } from '../name.mjs';
+import { noteEvent } from '../state/events.mjs';
 import { within } from '../trust/paths.mjs';
 import { withWriteLock } from '../write/lock.mjs';
 import { invalidatePlanCache } from './cache.mjs';
@@ -317,10 +318,20 @@ function renderReviewSkeleton({ label, title, dir, format, lanes, config }) {
   return lines.join('\n');
 }
 
+function stalePath(root, expected, actual) {
+  return {
+    root,
+    error: actual === null
+      ? `${expected} was created by someone else after the preview; refusing to overwrite it`
+      : `the next free path is now ${actual}, not ${expected} that was previewed; refusing to renumber`,
+    remedy: `run: ${CLI} plan new again to preview the current path`,
+  };
+}
+
 export async function planNew(
   root,
   title,
-  { kind = null, template = null, lanes = null, shape = null, dryRun = true, at = Date.now() } = {},
+  { kind = null, template = null, lanes = null, shape = null, dryRun = true, at = Date.now(), expectPath = null } = {},
 ) {
   const cleanTitle = String(title ?? '').trim();
   if (!cleanTitle) {
@@ -403,11 +414,18 @@ export async function planNew(
     if (!within(root, file).ok) {
       return { root, error: `target path escapes repository: ${file}`, remedy: 'check plans.directories in simt.json' };
     }
+    // The path a pre hook was shown is the path that gets written: a number taken since
+    // the preview is a different document, so it is refused, never renumbered.
+    const relPath = relative(root, file).split(sep).join('/');
+    if (expectPath !== null && relPath !== expectPath) {
+      return stalePath(root, expectPath, relPath);
+    }
     const text = renderSkeleton({ label, title: cleanTitle, dir, format, lanes: laneList, config });
     let handle;
     try {
       handle = await open(file, 'wx');
     } catch (error) {
+      if (error.code === 'EEXIST' && expectPath !== null) return stalePath(root, expectPath, null);
       if (error.code === 'EEXIST') continue;
       return { root, error: `cannot create ${relative(root, file)}: ${error.code ?? error.message}`, remedy: 'check directory permissions' };
     }
@@ -420,13 +438,18 @@ export async function planNew(
     recordCreatedFile(root, journal, file, text);
     await commitJournal(root, 'plan', journal);
     invalidatePlanCache(root);
+    await noteEvent(root, {
+      kind: 'slice.transitioned',
+      subject: basename(file),
+      data: { action: 'plan.new', doc: basename(file), path: relPath, kind: dir.kind, shape: activeShape },
+    });
     return {
       root,
       kind: dir.kind,
       shape: activeShape,
       template: loaded.template.name,
       ...identity(label),
-      path: relative(root, file).split(sep).join('/'),
+      path: relPath,
       file,
       dryRun: false,
       created: true,
@@ -559,7 +582,7 @@ export async function planAdd(
   docRef,
   id,
   title,
-  { depends = null, tier = null, lane = null, reviewer = null, wave = null, force = false, dryRun = true } = {},
+  { depends = null, tier = null, lane = null, reviewer = null, wave = null, force = false, dryRun = true, expectAfter = null } = {},
 ) {
   const cleanId = String(id ?? '').trim();
   const cleanTitle = String(title ?? '').trim();
@@ -648,6 +671,12 @@ export async function planAdd(
       }
       const fresh = applyAddToText(current, format, opts);
       if (fresh.error) return { error: fresh.error, remedy: `run: ${CLI} plan status` };
+      if (expectAfter !== null && fresh.after !== expectAfter) {
+        return {
+          error: `${targetDoc.name} changed since the preview; refusing to add ${cleanId} to a document the pre hook did not see`,
+          remedy: `run: ${CLI} plan add again to preview the current document`,
+        };
+      }
       const journal = [];
       await journaledWriteFile(root, journal, targetDoc.path, fresh.after, { record: true });
       await commitJournal(root, 'plan', journal);
@@ -656,6 +685,11 @@ export async function planAdd(
       return null;
     });
     if (locked) return { root, ...locked };
+    await noteEvent(root, {
+      kind: 'slice.transitioned',
+      subject: `${targetDoc.name}:${cleanId}`,
+      data: { action: 'plan.add', id: cleanId, doc: targetDoc.name, title: cleanTitle, lane: lane ?? null, tier: tier ?? null, wave: wave ?? null },
+    });
   }
 
   const depOpt = depends ? ` --depends ${JSON.stringify(depends)}` : '';

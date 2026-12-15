@@ -23,9 +23,75 @@ import { CLI } from '../name.mjs';
 import { commandRoot } from '../repo-root.mjs';
 import { emitReport } from '../report.mjs';
 import { MANIFEST_FILE } from '../name.mjs';
+import { declaredHooks, hookedApply, outcomeSummary } from '../hooks/lifecycle.mjs';
+import { readManifest } from '../projection/manifest.mjs';
 
 // Preview unless --yes, and --dry-run wins even then. A tracker row marked done
 // for a commit that was never written is a claim the next reader will believe.
+
+// The one place the four authoring commands meet the lifecycle events (ADR-336): prepare
+// with a dry run, run the pre event against what was prepared, apply exactly that, report
+// the transition, run the post event. A preview runs no hook and only names the declared ones.
+async function withPlanHooks(root, flags, action, { preview, apply, values, target }) {
+  const mode = writeMode(flags);
+  const { manifest } = await readManifest(root);
+  const prepared = await preview();
+  const none = { result: prepared, refused: null, failure: null, lines: [], hooks: null, pre: null };
+  if (prepared.error) return none;
+  const common = { root, repo: manifest?.id ?? null };
+  const valuesFor = (result) => ({ ...common, ...values(result) });
+  if (!mode.apply) {
+    const declared = declaredHooks(manifest, action);
+    const sides = [declared.pre, declared.post].filter((side) => side.names.length > 0);
+    return {
+      ...none,
+      lines: sides.map((side) => `hooks    ${side.event}: ${side.names.join(', ')}`),
+      hooks: sides.length > 0 ? { declared } : null,
+    };
+  }
+  const run = await hookedApply(action, {
+    root,
+    base: root,
+    manifest,
+    pre: valuesFor(prepared),
+    apply: () => apply(prepared),
+    post: valuesFor,
+    target,
+  });
+  const ran = run.pre.ran || run.post?.ran === true;
+  return {
+    result: run.result,
+    refused: run.refused,
+    failure: run.failure,
+    lines: run.lines,
+    pre: run.pre,
+    hooks: ran ? { pre: outcomeSummary(run.pre), ...(run.post ? { post: outcomeSummary(run.post) } : {}) } : null,
+  };
+}
+
+function refuseHooked(h, flags) {
+  if (isJson(flags)) {
+    emitJson({ ok: false, error: h.refused.error, remedy: h.refused.remedy, exitCode: EXIT.FAIL, hooks: h.hooks });
+    return EXIT.FAIL;
+  }
+  if (h.lines.length > 0) emit(h.lines.join('\n'));
+  return fail(h.refused.error, EXIT.FAIL, h.refused.remedy);
+}
+
+// A failed post hook is reported after the action's own output, because the action is done:
+// one JSON document carries both the result and the failure, never two.
+function emitHookedJson(h, command, body) {
+  emitJson({
+    ok: h.failure === null,
+    command,
+    ...body,
+    ...(h.failure ? { error: h.failure.error, remedy: h.failure.remedy, exitCode: EXIT.FAIL } : {}),
+    ...(h.hooks ? { hooks: h.hooks } : {}),
+  });
+  return h.failure ? EXIT.FAIL : EXIT.OK;
+}
+
+const hookedExit = (h) => (h.failure ? fail(h.failure.error, EXIT.FAIL, h.failure.remedy) : EXIT.OK);
 
 export async function planCommand(sub, args, flags) {
   const root = commandRoot(flags);
@@ -319,38 +385,60 @@ async function runBatch(root, flags) {
 }
 
 async function runArchive(root, id, flags) {
-  const mode = writeMode(flags);
-  const result = await planArchive(root, id, {
-    dryRun: !mode.apply,
-    force: Boolean(flags.force),
-    doc: flags.doc ?? null,
+  const options = { force: Boolean(flags.force), doc: flags.doc ?? null };
+  const h = await withPlanHooks(root, flags, 'plan.archive', {
+    preview: () => planArchive(root, id, { ...options, dryRun: true }),
+    apply: () => planArchive(root, id, { ...options, dryRun: false }),
+    values: (r) => ({
+      'plan.path': r.from,
+      'plan.to': r.to,
+      'plan.rows': r.rows,
+      'plan.unfinished': r.unfinished,
+      'plan.forced': options.force,
+    }),
+    target: (r) => `--plan ${r.from}`,
   });
+  if (h.refused) return refuseHooked(h, flags);
+  const result = h.result;
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
-  if (isJson(flags)) {
-    emitJson({ ok: true, command: 'plan archive', ...result });
-    return EXIT.OK;
-  }
+  if (isJson(flags)) return emitHookedJson(h, 'plan archive', result);
   const lines = [`repo     ${root}`, `document ${result.doc}  (${result.rows} row(s))`];
   lines.push(result.dryRun ? `dry-run  ${result.from} -> ${result.to}` : `archived ${result.from} -> ${result.to}`);
   lines.push(`status   ${result.status}`);
   if (result.dryRun && result.unfinished > 0) lines.push(`forced   ${result.unfinished} unfinished row(s) would be archived`);
   lines.push(...relinkLines(result.links, !result.dryRun));
   if (result.remedy) lines.push(`apply    ${result.remedy}`);
+  lines.push(...h.lines);
   emit(lines.join('\n'));
-  return EXIT.OK;
+  return hookedExit(h);
 }
 
 async function runDone(root, id, sha, flags) {
-  const mode = writeMode(flags);
-  const result = await planDone(root, id, {
+  const options = {
     sha,
     test: flags.test ?? null,
     note: flags.note ?? null,
     state: flags.state ?? null,
     doc: flags.doc ?? null,
     verifySha: flags.verifySha === true,
-    dryRun: !mode.apply,
+  };
+  const h = await withPlanHooks(root, flags, 'plan.done', {
+    preview: () => planDone(root, id, { ...options, dryRun: true }),
+    apply: (prepared) => planDone(root, id, { ...options, dryRun: false, expectLine: prepared.beforeLine }),
+    values: (r) => ({
+      'plan.path': relative(root, r.file),
+      'slice.id': r.id,
+      'slice.doc': r.doc,
+      'slice.from': r.from,
+      'slice.to': r.to,
+      'slice.sha': r.sha,
+      'slice.test': r.test,
+      'slice.note': r.note,
+    }),
+    target: (r) => `--slice ${r.id}`,
   });
+  if (h.refused) return refuseHooked(h, flags);
+  const result = h.result;
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
   // The `--diff` pair: the one changed tracker row . The sides ride on the
   // result from `planDone`, captured pre-write, so the diff is true in preview
@@ -360,10 +448,7 @@ async function runDone(root, id, sha, flags) {
     flags.diff === true && result.beforeLine !== undefined
       ? [{ path: relative(root, result.file), before: result.beforeLine, after: result.afterLine }]
       : [];
-  if (isJson(flags)) {
-    emitJson({ ok: true, command: 'plan done', ...result, ...diffField(diffs, flags) });
-    return EXIT.OK;
-  }
+  if (isJson(flags)) return emitHookedJson(h, 'plan done', { ...result, ...diffField(diffs, flags) });
   const lines = [`repo     ${root}`];
   if (result.dryRun) {
     lines.push(`dry-run  ${result.id}  ${result.doc}  line ${result.line}`);
@@ -378,10 +463,11 @@ async function runDone(root, id, sha, flags) {
     const parts = [result.sha, result.test ? `test: ${result.test}` : null, result.note].filter(Boolean);
     lines.push(`evidence ${parts.join('  ')}`);
   } else if (result.evidenceNote) lines.push(`note     ${result.evidenceNote}`);
+  lines.push(...h.lines);
   emit(lines.join('\n'));
   // After the report: the report says what, the diff shows it .
   emitDiffs(diffs, flags);
-  return EXIT.OK;
+  return hookedExit(h);
 }
 
 async function runGraph(root, flags) {
@@ -507,7 +593,6 @@ async function runShow(root, id, flags) {
 }
 
 async function runNew(root, title, flags) {
-  const mode = writeMode(flags);
   if (flags.milestones === true && flags.slices === true) {
     return fail(
       'plan new takes --milestones or --slices, not both',
@@ -516,55 +601,75 @@ async function runNew(root, title, flags) {
     );
   }
   const shape = flags.milestones === true ? 'milestones' : flags.slices === true ? 'slices' : null;
-  const result = await planNew(root, title, {
-    kind: flags.kind ?? null,
-    template: flags.template ?? null,
-    lanes: flags.lanes ?? null,
-    shape,
-    dryRun: !mode.apply,
+  const options = { kind: flags.kind ?? null, template: flags.template ?? null, lanes: flags.lanes ?? null, shape };
+  const h = await withPlanHooks(root, flags, 'plan.new', {
+    preview: () => planNew(root, title, { ...options, dryRun: true }),
+    apply: (prepared) => planNew(root, title, { ...options, dryRun: false, expectPath: prepared.path }),
+    values: (r) => ({
+      'plan.title': title,
+      'plan.kind': r.kind,
+      'plan.shape': r.shape,
+      'plan.template': r.template,
+      'plan.path': r.path,
+    }),
+    target: (r) => `--plan ${r.path}`,
   });
+  if (h.refused) return refuseHooked(h, flags);
+  const result = h.result;
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
   const diffs = flags.diff === true ? [{ path: result.path, before: null, after: result.text }] : [];
-  if (isJson(flags)) {
-    emitJson({ ok: true, command: 'plan new', ...result, ...diffField(diffs, flags) });
-    return EXIT.OK;
-  }
+  if (isJson(flags)) return emitHookedJson(h, 'plan new', { ...result, ...diffField(diffs, flags) });
   const lines = [
     `repo     ${root}`,
     `${result.dryRun ? 'dry-run' : 'created'}  ${result.path}  (kind=${result.kind}, shape=${result.shape}, template=${result.template})`,
     ...(result.remedy ? [`apply    ${result.remedy}`] : []),
+    ...h.lines,
   ];
   emit(lines.join('\n'));
   emitDiffs(diffs, flags);
-  return EXIT.OK;
+  return hookedExit(h);
 }
 
 async function runAdd(root, docRef, id, title, flags) {
-  const mode = writeMode(flags);
-  const result = await planAdd(root, docRef, id, title, {
+  const options = {
     depends: flags.depends ?? null,
     tier: flags.tier ?? null,
     lane: flags.lane ?? null,
     reviewer: flags.reviewer ?? null,
     wave: flags.wave ?? null,
     force: Boolean(flags.force),
-    dryRun: !mode.apply,
+  };
+  const h = await withPlanHooks(root, flags, 'plan.add', {
+    preview: () => planAdd(root, docRef, id, title, { ...options, dryRun: true }),
+    apply: (prepared) => planAdd(root, docRef, id, title, { ...options, dryRun: false, expectAfter: prepared.after }),
+    values: (r) => ({
+      'plan.path': r.path,
+      'slice.id': r.id,
+      'slice.title': title,
+      'slice.lane': options.lane,
+      'slice.tier': options.tier,
+      'slice.wave': options.wave,
+      'slice.depends': options.depends,
+      'slice.reviewer': options.reviewer,
+      'slice.doc': r.doc,
+    }),
+    target: (r) => `--slice ${r.id}`,
   });
+  if (h.refused) return refuseHooked(h, flags);
+  const result = h.result;
   if (result.error) return fail(result.error, EXIT.USAGE, result.remedy);
   const diffs = flags.diff === true && result.before !== undefined
     ? [{ path: result.path, before: result.before, after: result.after }]
     : [];
-  if (isJson(flags)) {
-    emitJson({ ok: true, command: 'plan add', ...result, ...diffField(diffs, flags) });
-    return EXIT.OK;
-  }
+  if (isJson(flags)) return emitHookedJson(h, 'plan add', { ...result, ...diffField(diffs, flags) });
   const lines = [
     `repo     ${root}`,
     `${result.dryRun ? 'dry-run' : 'added'}    ${result.id}  ${result.doc}  line ${result.rowLine}`,
     `row      ${result.rowText}`,
     ...(result.remedy ? [`apply    ${result.remedy}`] : []),
+    ...h.lines,
   ];
   emit(lines.join('\n'));
   emitDiffs(diffs, flags);
-  return EXIT.OK;
+  return hookedExit(h);
 }

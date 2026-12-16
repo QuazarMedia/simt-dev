@@ -653,7 +653,9 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --fail-fast             hooks run: stop remaining phases and cancel siblings on first
                         failure (--no-fail-fast runs every declared gate)
 --slice <id>            hooks run: the slice a lifecycle event is rebuilt from
---plan <document>       hooks run: the plan document a plan.new or plan.archive event is rebuilt from
+--plan <document>       hooks run: the plan document a plan.new or plan.archive event is rebuilt from;
+                        plan done --state planned: the plan that carries the row, recorded
+                        as its evidence
 --run                   hooks timing: run declared pre-commit gates live and report wall time
 --local                 distill / review: propose the answer from the configured
                          local chat model (local.chat); off by default, which

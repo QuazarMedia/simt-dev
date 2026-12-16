@@ -215,6 +215,9 @@ function renderMilestoneSkeleton({ label, title, dir, format, lanes }) {
   const idHeader = format.idHeaders.find((header) => header === 'milestone') ?? format.idHeaders[0] ?? 'ID';
   const titleHeader = format.titleHeaders.find((header) => header === 'title') ?? format.titleHeaders[0] ?? 'Title';
   const planKind = format.directories[0]?.kind ?? 'plans';
+  // Named only when the template has a planned state this directory may use (ADR-337).
+  const plannedId = format.roleIds.get('planned') ?? null;
+  const plannedWrite = plannedId !== null && format.allowsState(plannedId, dir.kind) ? format.canonical(plannedId) : null;
 
   const columns = trackerColumns({
     format,
@@ -248,6 +251,13 @@ function renderMilestoneSkeleton({ label, title, dir, format, lanes }) {
     `its own plan: \`${CLI} plan new "<milestone title>" --kind ${planKind} --yes\`. Record the`,
     'plan in the Plan column; the plan breaks the milestone into slices. A small',
     'milestone may stay a slice row in this document instead.',
+    ...(plannedWrite
+      ? [
+          '',
+          `Once the plan exists, the milestone is ${plannedWrite}, which counts as complete, and the plan`,
+          `file is its evidence: \`${CLI} plan done ${id} --state ${plannedWrite.toLowerCase()} --plan <document> --yes\`.`,
+        ]
+      : []),
     '',
     `| ${columns.map((c) => c.header).join(' | ')} |`,
     `| ${columns.map(() => '---').join(' | ')} |`,

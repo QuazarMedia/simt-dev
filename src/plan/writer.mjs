@@ -10,7 +10,7 @@ import { withWriteLock } from '../write/lock.mjs';
 import { invalidatePlanCache } from './cache.mjs';
 import { DEFAULT_ARCHIVE_DIRECTORY } from './config.mjs';
 import { archiveHint, syncDocStatus } from './doc-status.mjs';
-import { clean, cleanToken, escapeRegExp, hitsFor, parseDocument, parseSliceRef, splitRow } from './parser.mjs';
+import { clean, cleanToken, escapeRegExp, hitsFor, parseDocument, parseSliceRef, resolveDocumentRef, splitRow } from './parser.mjs';
 
 export function replaceState(cell, display, fmt = null) {
   const trimmed = String(cell ?? '').trim();
@@ -72,6 +72,70 @@ export function evidenceValue(fmt, existing, sha, test, note = null) {
   return { value: blank ? addition : `${existing} — ${addition}`, recorded: true, note: null };
 }
 
+function blankCell(fmt, value) {
+  const plain = clean(value ?? '').toLowerCase();
+  return plain === '' || fmt.empty.has(plain);
+}
+
+/**
+ * The checks a state's own template data asks of a row before it may be written (ADR-337):
+ * a state scoped by `kinds` is refused in a directory of another kind, and the state with the
+ * `planned` role needs the tracked document that now carries the row's work.
+ *
+ * @returns {{doc: object|null}|{error: string, remedy: string}}
+ */
+function plannedEvidence(docs, format, slice, display, plan) {
+  const stateId = format.readState(display);
+  const kind = slice.doc.kind;
+  if (!format.allowsState(stateId, kind)) {
+    const allowed = format.stateNames.filter((_, i) => format.allowsState(format.order[i], kind));
+    return {
+      error: `${display} is a state of ${[...format.stateKinds.get(stateId)].join(', ')} documents, and ${slice.docName} is in ${kind}`,
+      remedy: `use a state of ${kind} documents: ${allowed.join(', ')}`,
+    };
+  }
+  const plannedId = format.roleIds.get('planned') ?? null;
+  const plannedDisplay = plannedId === null ? null : format.canonical(plannedId);
+  if (plannedId === null || stateId !== plannedId) {
+    if (!plan) return { doc: null };
+    return {
+      error: plannedDisplay
+        ? `--plan records the plan behind the ${plannedDisplay} state, and the target state is ${display}`
+        : '--plan records the plan behind a planned state, and this template has no state with the planned role',
+      remedy: plannedDisplay
+        ? `run: ${CLI} plan done ${slice.id} --state ${JSON.stringify(plannedDisplay)} --plan ${JSON.stringify(plan)} --yes`
+        : `run: ${CLI} plan done ${slice.id} --yes`,
+    };
+  }
+  const retry = (ref) => `${CLI} plan done ${slice.id} --doc ${JSON.stringify(slice.docName)} --state ${JSON.stringify(plannedDisplay)} --plan ${ref} --yes`;
+  if (!plan) {
+    return {
+      error: `${slice.key} is ${plannedDisplay} only with the plan that carries it, and no --plan was given`,
+      remedy: `run: ${retry('<document>')}, naming the plan as plan list prints it`,
+    };
+  }
+  if (slice.evidenceIdx < 0 && slice.planIdx < 0) {
+    return {
+      error: `${slice.docName} has neither an evidence nor a Plan column, so the plan behind ${slice.id} cannot be recorded`,
+      remedy: `add a ${format.evidenceHeaders[0] ?? 'evidence'} column to the tracker in ${slice.docName}`,
+    };
+  }
+  const resolved = resolveDocumentRef(format, docs, plan);
+  if (resolved.error) {
+    return {
+      error: resolved.error,
+      remedy: resolved.candidates ? `run: ${retry(`<one of ${resolved.candidates.join(', ')}>`)}` : `run: ${CLI} plan list, then ${retry('<document>')}`,
+    };
+  }
+  if (resolved.doc.path === slice.docPath) {
+    return {
+      error: `${slice.key} cannot be planned by the document it sits in`,
+      remedy: `run: ${retry('<document>')}, naming the plan that implements ${slice.id}`,
+    };
+  }
+  return { doc: resolved.doc };
+}
+
 function badCell(value, name) {
   if (value == null || value === '') return null;
   if (/[|\n\r]/.test(value)) return `${name} cannot contain a pipe or a newline`;
@@ -102,7 +166,7 @@ function locate(text, slice, fmt = null) {
 export async function planDone(
   root,
   id,
-  { sha = null, test = null, note = null, state = null, doc = null, dryRun = false, includeArchived = false, verifySha = false, expectLine = null } = {},
+  { sha = null, test = null, note = null, plan = null, state = null, doc = null, dryRun = false, includeArchived = false, verifySha = false, expectLine = null } = {},
   loadPlanStateFn,
 ) {
   if (!id) return { root, error: 'plan done needs a slice id', remedy: `run: ${CLI} plan next` };
@@ -112,6 +176,8 @@ export async function planDone(
   if (testError) return { root, id, error: testError, remedy: `run: ${CLI} plan done ${id} --yes` };
   const noteError = badCell(note, 'note');
   if (noteError) return { root, id, error: noteError, remedy: `run: ${CLI} plan done ${id} --yes` };
+  const planError = badCell(plan, 'plan');
+  if (planError) return { root, id, error: planError, remedy: `run: ${CLI} plan done ${id} --yes` };
 
   if (sha && !/^[0-9a-f]{7,64}$/i.test(sha)) {
     return {
@@ -189,6 +255,9 @@ export async function planDone(
       remedy: `remove or rename the duplicate row in ${slice.docName} before writing`,
     };
   }
+  const planned = plannedEvidence(loaded.docs, format, slice, display, plan);
+  if (planned.error) return { root, id: slice.id, doc: slice.docName, error: planned.error, remedy: planned.remedy };
+  const planDoc = planned.doc;
   const found = locate(slice.doc.text, slice, format);
   if (!found) {
     return { root, id: slice.id, error: `${slice.id} is no longer on line ${slice.line} of ${slice.docName}`, remedy: `run: ${CLI} plan status` };
@@ -215,10 +284,16 @@ export async function planDone(
   const from = cells[slice.stateIdx] ?? '';
   cells[slice.stateIdx] = replaceState(from, display, format);
 
+  // A planned row's evidence is the plan file itself (ADR-337): its path goes in the evidence
+  // cell, where `plan archive` keeps it true when the plan moves, and in a blank Plan cell.
+  const planPath = planDoc?.relativePath ?? null;
+  if (planPath && slice.planIdx >= 0 && blankCell(format, cells[slice.planIdx])) cells[slice.planIdx] = planPath;
+  const recordNote = [planPath, note].filter(Boolean).join(' · ') || null;
+
   let evidenceRecorded = false;
   let evidenceNote = null;
-  if ((sha || test || note) && slice.evidenceIdx >= 0) {
-    const next = evidenceValue(format, cells[slice.evidenceIdx] ?? '', sha, test, note);
+  if ((sha || test || recordNote) && slice.evidenceIdx >= 0) {
+    const next = evidenceValue(format, cells[slice.evidenceIdx] ?? '', sha, test, recordNote);
     cells[slice.evidenceIdx] = next.value;
     evidenceRecorded = next.recorded;
     evidenceNote = next.note;
@@ -301,8 +376,9 @@ export async function planDone(
   const stateOpt = display === format.doneWrite && (state == null || state === '') ? '' : ` --state ${JSON.stringify(display)}`;
   const testOpt = test ? ` --test ${JSON.stringify(test)}` : '';
   const noteOpt = note ? ` --note ${JSON.stringify(note)}` : '';
+  const planOpt = planPath ? ` --plan ${JSON.stringify(planPath)}` : '';
   const verifyOpt = verifySha ? ' --verify-sha' : '';
-  const apply = `run: ${CLI} plan done ${slice.id}${sha ? ` ${sha}` : ''}${docOpt}${stateOpt}${testOpt}${noteOpt}${verifyOpt} --yes`;
+  const apply = `run: ${CLI} plan done ${slice.id}${sha ? ` ${sha}` : ''}${docOpt}${stateOpt}${planOpt}${testOpt}${noteOpt}${verifyOpt} --yes`;
   return {
     root,
     key: slice.key,
@@ -323,6 +399,7 @@ export async function planDone(
     sha: sha || null,
     test: test || null,
     note: note || null,
+    plan: planPath,
     docStatus,
     remedy: wouldChange && dryRun ? apply : null,
   };

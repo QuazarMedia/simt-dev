@@ -6,6 +6,10 @@ All notable changes to this package are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A `Planned` tracker state for research rows (`ADR-337`). `simt plan done M1 --state planned --plan "plan 7" --yes` closes a research milestone whose plan now exists: the row counts as complete (dependents become ready, progress counts it done), and the plan's repository path is written as its evidence, which `simt plan archive` keeps current when the plan moves. `--plan` takes `<word> <number>`, a name as `plan list` prints it, or a path. `simt plan lint` reports a Planned row that names no other tracked document (`planned-without-plan`) and a state used outside the kinds it is scoped to (`state-outside-kind`); `plan done` refuses Planned in a document that is not research. A state may carry an optional `kinds` list in the tracker template. A repository that sets nothing gets the state in research documents only; one that declares its own `states` list adds it itself.
+
 ## [0.17.0] — 2026-12-15
 
 ### Added

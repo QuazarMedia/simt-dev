@@ -196,6 +196,10 @@ function compileStates(source, value) {
   const roleIds = new Map();
   const order = [];
   const stateNames = [];
+  // The directory kinds a state may be written in. A kind no directory declares is not an
+  // error: a repository that replaces the directories keeps the delivered states, and a
+  // state scoped to a kind it dropped is simply one it never uses.
+  const kinds = new Map();
   for (let i = 0; i < value.length; i += 1) {
     const entry = value[i];
     const where = `states[${i}]`;
@@ -234,9 +238,15 @@ function compileStates(source, value) {
     stateNames.push(display);
     if (entry.satisfies === true) satisfies.add(entry.id);
     else if (entry.satisfies != null && entry.satisfies !== false) return bad(source, `${where}.satisfies must be true or false`);
+    if (entry.kinds !== undefined) {
+      if (!Array.isArray(entry.kinds) || entry.kinds.length === 0 || !entry.kinds.every((kind) => typeof kind === 'string' && /^[a-z][a-z0-9-]*$/.test(kind))) {
+        return bad(source, `${where}.kinds must list directory kinds as lower-case words`);
+      }
+      kinds.set(entry.id, new Set(entry.kinds));
+    }
   }
   if (satisfies.size === 0) return bad(source, 'one state must have satisfies true, or nothing can ever be ready');
-  return { read, write, known, satisfies, roles, roleIds, order, stateNames };
+  return { read, write, known, satisfies, roles, roleIds, order, stateNames, kinds };
 }
 
 function compile(body, source, root) {
@@ -351,6 +361,12 @@ function compile(body, source, root) {
       startedWrite: roles.get('started') ?? null,
       blockedWrite: roles.get('blocked') ?? null,
       roleIds,
+      stateKinds: states.kinds,
+      // Whether a state may be written in a directory of this kind (ADR-337).
+      allowsState(id, kind) {
+        const only = states.kinds.get(id);
+        return !only || only.has(kind);
+      },
       stateNames: states.stateNames,
       satisfies: states.satisfies,
       known: states.known,

@@ -8,7 +8,7 @@ import { CLI } from '../name.mjs';
 import { verdict, widen } from '../report.mjs';
 import { LOCAL_DIR } from '../state.mjs';
 import { buildPlanGraph, extractSliceFiles, pathsOverlap } from './graph.mjs';
-import { cleanToken, hitsFor, matchesDoc, sectionFor, sliceKey } from './parser.mjs';
+import { cleanToken, hitsFor, matchesDoc, namedDocument, sectionFor, sliceKey } from './parser.mjs';
 import { loadPlanState } from './state.mjs';
 
 const SPEC_PATH_SET = new Set(SPEC_PATHS);
@@ -103,6 +103,7 @@ export async function planLint(
   const worktreeDir = config?.slice?.worktreeDir ?? `${LOCAL_DIR}/worktrees`;
   const worktrees = await listWorktreeSlugs(root, worktreeDir);
   const startedState = format.roleIds.get('started') ?? null;
+  const plannedState = format.roleIds.get('planned') ?? null;
 
   const findings = [];
   const push = (entry) => findings.push(entry);
@@ -241,7 +242,33 @@ export async function planLint(
         remedy: `add an **Acceptance.** block to ${slice.id} in ${slice.doc.relativePath}`,
       });
     }
-    if (format.satisfies.has(slice.state) && slice.evidenceIdx >= 0 && !slice.evidence) {
+    // A state the template scopes to other kinds of document is a claim this one cannot make,
+    // and a planned row is complete only while the plan it names exists (ADR-337).
+    if (!format.allowsState(slice.state, slice.doc.kind)) {
+      push({
+        code: 'state-outside-kind',
+        severity: 'error',
+        doc: slice.docName,
+        path: slice.doc.relativePath,
+        line: slice.line,
+        id: slice.id,
+        message: `${slice.key} is ${slice.stateRaw}, a state of ${[...format.stateKinds.get(slice.state)].join(', ')} documents, in a ${slice.doc.kind} document`,
+        remedy: `run: ${CLI} plan done ${slice.id} --doc ${slice.docName} --state <a state of ${slice.doc.kind} documents> --yes`,
+      });
+    } else if (plannedState !== null && slice.state === plannedState) {
+      if (!namedDocument(format, docs, [slice.plan, slice.evidence], slice.docPath)) {
+        push({
+          code: 'planned-without-plan',
+          severity: 'error',
+          doc: slice.docName,
+          path: slice.doc.relativePath,
+          line: slice.line,
+          id: slice.id,
+          message: `${slice.key} is ${slice.stateRaw} but names no tracked plan that carries it`,
+          remedy: `run: ${CLI} plan done ${slice.id} --doc ${slice.docName} --state ${JSON.stringify(format.canonical(plannedState))} --plan <document> --yes`,
+        });
+      }
+    } else if (format.satisfies.has(slice.state) && slice.evidenceIdx >= 0 && !slice.evidence) {
       push({
         code: 'missing-evidence',
         severity: 'warning',

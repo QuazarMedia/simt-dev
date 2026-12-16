@@ -16,7 +16,7 @@ export const PLAN_DIRECTORY_KEYS = new Set(['kind', 'word', 'path', 'naming', 's
 export const PLAN_DIRECTORY_NAMING = Object.freeze(['number', 'date']);
 export const PLAN_DIRECTORY_SHAPES = Object.freeze(['slices', 'milestones']);
 export const PLAN_DIRECTORY_SKELETONS = Object.freeze(['plan', 'review']);
-export const PLAN_STATE_KEYS = new Set(['id', 'write', 'read', 'satisfies', 'role']);
+export const PLAN_STATE_KEYS = new Set(['id', 'write', 'read', 'satisfies', 'role', 'kinds']);
 export const PLAN_DEPENDENCY_KEYS = new Set(['empty', 'separators', 'notes', 'group']);
 export const PLAN_WAVE_KEYS = new Set(['label', 'members']);
 export const PLAN_SECTION_KEYS = new Set(['depth']);
@@ -271,6 +271,11 @@ function stateProblems(value, problems) {
     }
     if (entry.satisfies !== undefined && typeof entry.satisfies !== 'boolean') problems.push(`${at}.satisfies must be true or false`);
     if (entry.satisfies === true) satisfies = true;
+    if (entry.kinds !== undefined) {
+      if (!Array.isArray(entry.kinds) || entry.kinds.length === 0 || !entry.kinds.every(isSlug)) {
+        problems.push(`${at}.kinds must list directory kinds as lower-case words`);
+      }
+    }
   });
   if (!satisfies) problems.push('one state must have satisfies true, or nothing can ever be ready');
 }

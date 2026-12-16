@@ -418,6 +418,7 @@ async function runDone(root, id, sha, flags) {
     sha,
     test: flags.test ?? null,
     note: flags.note ?? null,
+    plan: flags.plan ?? null,
     state: flags.state ?? null,
     doc: flags.doc ?? null,
     verifySha: flags.verifySha === true,
@@ -460,7 +461,7 @@ async function runDone(root, id, sha, flags) {
   }
   lines.push(...docStatusLines(result.docStatus));
   if (result.evidenceRecorded) {
-    const parts = [result.sha, result.test ? `test: ${result.test}` : null, result.note].filter(Boolean);
+    const parts = [result.sha, result.plan, result.test ? `test: ${result.test}` : null, result.note].filter(Boolean);
     lines.push(`evidence ${parts.join('  ')}`);
   } else if (result.evidenceNote) lines.push(`note     ${result.evidenceNote}`);
   lines.push(...h.lines);

@@ -483,6 +483,55 @@ function findDocsByRef(docs, ref) {
 const targetOf = (slice) => ({ id: slice.id, doc: slice.docName, path: slice.docPath, key: slice.key });
 
 /**
+ * The tracked document a `--plan` argument names: `<word> <number>` as a dependency writes it
+ * (`plan 24`), or the document the way `plan list` prints it, with or without `.md` or as a path.
+ *
+ * @returns {{doc: object}|{error: string, candidates?: string[]}}
+ */
+export function resolveDocumentRef(fmt, docs, ref) {
+  const want = String(ref ?? '').trim();
+  if (want === '') return { error: 'no document named' };
+  const numbered = /^([a-z][a-z0-9-]*?)s?\s+0*(\d+)$/i.exec(want);
+  if (numbered && fmt.byWord.has(numbered[1].toLowerCase())) {
+    const doc = findDoc(docs, numbered[1], Number(numbered[2]), fmt);
+    return doc ? { doc } : { error: `no single tracked document is ${want}` };
+  }
+  const hits = findDocsByRef(docs, want);
+  if (hits.length === 1) return { doc: hits[0] };
+  if (hits.length === 0) return { error: `no tracked document is ${want}` };
+  return { error: `${want} names ${hits.length} documents`, candidates: hits.map((doc) => doc.relativePath ?? doc.name) };
+}
+
+/**
+ * The tracked document a row's cells name as its plan (ADR-337): its repository path, its file
+ * name, or `<word> <number>`. The row's own document never counts, so a research row cannot
+ * prove itself planned by naming the research it sits in.
+ *
+ * @returns {object|null} the first document named, or null
+ */
+export function namedDocument(fmt, docs, cells, own) {
+  const text = cells.filter(Boolean).join(' ');
+  if (text === '') return null;
+  for (const doc of docs) {
+    if (doc.path === own) continue;
+    if (doc.relativePath && containsWhole(text, doc.relativePath)) return doc;
+    // The bare file name may follow any directory, so a relative Markdown link still names it.
+    if (containsWhole(text, doc.name, true)) return doc;
+    if (doc.number != null) {
+      const word = fmt.directories.find((dir) => dir.kind === doc.kind)?.word;
+      if (word && new RegExp(`(?:^|[^A-Za-z0-9-])${escapeRegExp(word)}s?\\s+0*${doc.number}(?![0-9])`, 'i').test(text)) return doc;
+    }
+  }
+  return null;
+}
+
+// A path names a file only as a whole: `0024-x.md` inside `old-0024-x.md` is another file.
+function containsWhole(text, needle, afterDirectory = false) {
+  const before = afterDirectory ? '[^A-Za-z0-9._-]' : '[^A-Za-z0-9._/-]';
+  return new RegExp(`(?:^|${before})${escapeRegExp(needle)}(?![A-Za-z0-9._/-])`).test(text);
+}
+
+/**
  * The lookups a dependency cell is resolved against, built once per set of slices.
  *
  * `byKey` holds the first row of each `<document, id>`; `byId` groups those rows by id across
@@ -670,6 +719,7 @@ export function linkSlices(docs, fmt) {
         idIdx: row.idIdx,
         stateIdx: row.stateIdx,
         evidenceIdx: row.evidenceIdx,
+        planIdx: row.planIdx,
         columnCount: row.columnCount,
         prefix: (row.id.match(/^[A-Za-z]+/) ?? [''])[0],
         number: Number((row.id.match(/\d+/) ?? ['0'])[0]),

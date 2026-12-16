@@ -328,6 +328,7 @@ export const TOOLS_FACTS = [
         sha: { type: 'string', description: 'commit sha that closed the slice' },
         test: { type: 'string', description: 'test command that closed it' },
         state: { type: 'string', description: 'target state; omitted means the completed state of the repository template (Complete for tracker)' },
+        plan: { type: 'string', description: 'for the planned state: the tracked document that carries the row, recorded as its evidence' },
         doc: { type: 'string', description: 'optional document name or prefix to disambiguate shared ids' },
       },
       required: ['id'],
@@ -337,6 +338,7 @@ export const TOOLS_FACTS = [
       const result = await planDone(root, args?.id, {
         sha: args?.sha ?? null,
         test: args?.test ?? null,
+        plan: typeof args?.plan === 'string' && args.plan.length > 0 ? args.plan : null,
         state: args?.state ?? null,
         doc: typeof args?.doc === 'string' && args.doc.length > 0 ? args.doc : null,
         dryRun: true,

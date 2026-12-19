@@ -7,6 +7,8 @@ import { readFileSync } from "node:fs";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
+const simtxUrl = "https://simtx.cc";
+
 const links = {
   github: "https://github.com/QuazarMedia/simt-dev",
   docs: "https://github.com/QuazarMedia/simt-dev#readme",
@@ -42,10 +44,10 @@ export const site = {
    */
   organization: {
     name: "SimtX",
-    url: "https://simtx.saidelimam.com",
-    sameAs: ["https://github.com/QuazarMedia", "https://simtx.saidelimam.com"],
+    url: simtxUrl,
+    sameAs: ["https://github.com/QuazarMedia", simtxUrl],
   },
-  space: { name: "SimtX", url: "https://simtx.saidelimam.com" },
+  space: { name: "SimtX", url: simtxUrl },
   author: { name: "Said Elimam", url: "https://saidelimam.com", email: "said@saidelimam.com" },
   /**
    * ISO 8601 date of the last landing copy change, published as `<lastmod>` in sitemap.xml.

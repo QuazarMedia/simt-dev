@@ -208,6 +208,7 @@ describe("landing page per-locale rendering", () => {
       expect(parentOrg).toBeDefined();
       expect(simtX).toBeDefined();
       expect(simtX.parentOrganization).toEqual({ "@id": parentOrg["@id"] });
+      expect(simtX.url).toBe("https://simtx.cc");
       expect(simtX.sameAs).toEqual(site.organization.sameAs);
       expect(simtX.logo?.url).toBe(absoluteUrl(site.logo));
 
@@ -351,7 +352,7 @@ describe("landing page per-locale rendering", () => {
       );
       expect(footerBottomMatch).not.toBeNull();
       const companyLink = matchTags(footerBottomMatch[1], "a").find(
-        (tag) => getAttr(tag, "href") === site.space.url,
+        (tag) => getAttr(tag, "href") === "https://simtx.cc",
       );
       expect(companyLink).toBeDefined();
       expect(footerBottomMatch[1]).toContain(site.space.name);

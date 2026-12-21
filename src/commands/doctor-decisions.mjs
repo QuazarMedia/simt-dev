@@ -7,7 +7,7 @@ import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { refreshRepositoryIndex, repositoryIndexState } from '../decisions/index-doc.mjs';
 import { resolveDecisionSources } from '../decisions/source.mjs';
 import { BASIS_SQL, governanceBasis, governanceInputState } from '../index/governance-store.mjs';
-import { candidatePaths } from '../index/live.mjs';
+import { candidatePaths } from '../index/overlay.mjs';
 import { sourceRoots } from '../index/govern.mjs';
 import { readSqliteRows } from '../index/persist.mjs';
 import { gitPaths } from '../sys/git.mjs';

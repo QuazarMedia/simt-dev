@@ -32,7 +32,8 @@ import {
 } from '../index/govern.mjs';
 import { listPromotedLessons } from '../memory/lessons.mjs';
 import { commandRoot } from '../repo-root.mjs';
-import { candidatePaths, livePaths } from '../index/live.mjs';
+import { livePaths } from '../index/live.mjs';
+import { candidatePaths } from '../index/overlay.mjs';
 import { lsFiles } from '../index/store.mjs';
 import { gitIndexStamp, readHeadShaFast, readSqliteBatch, signalsStat, treeDigest } from '../index/persist.mjs';
 import { STAGED_IMPORTS_SQL } from '../index/graph-read.mjs';

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { loadLiveGraph } from '../src/index/live.mjs';
+import { indexFreshness } from '../src/index/freshness.mjs';
 import { runDeclaredChecks } from '../src/kernel/checks.mjs';
 import { SQLITE_FILE, reindex } from '../src/index/store.mjs';
 import { ensureGit, git, simt, tempDir } from './fixture.mjs';
@@ -162,4 +163,36 @@ test('brief reads tracked documents under .simt/docs and still never runtime sta
   const { text } = JSON.parse(brief.stdout);
   assert.match(text, /\.simt\/docs\/plans\/0001-zebra-migration\.md/);
   assert.doesNotMatch(text, /\.simt\/local/);
+});
+
+test('a built index holds the same paths a cold read may see, and drops refused rows on the next build', async () => {
+  const root = await tempDir('index-build-scope-');
+  await writeFile(join(root, 'auth.mjs'), 'export function login() {}\n');
+  await ensureGit(root);
+  const refused = ['.simt/local/zebra.md', 'pkg/.simt/local/zebra.md', 'node_modules/z/zebra.md', '.env'];
+  const plan = '.simt/docs/plans/0001-zebra.md';
+  for (const path of [...refused, plan]) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), '# zebra\n');
+  }
+  await git(['-C', root, 'add', '-f', ...refused, plan]);
+  await git(['-C', root, 'commit', '-qm', 'tracked state']);
+  await reindex(root);
+  assert.equal((await indexFreshness(root)).state, 'current');
+
+  const { DatabaseSync } = await import('node:sqlite');
+  const indexed = () => {
+    const db = new DatabaseSync(join(root, SQLITE_FILE));
+    try { return db.prepare("SELECT path FROM sources WHERE kind = 'blob' ORDER BY path").all().map(({ path }) => path); } finally { db.close(); }
+  };
+  assert.deepEqual(indexed(), [plan, 'auth.mjs']);
+
+  // The row an earlier build stored for a path this one refuses.
+  const db = new DatabaseSync(join(root, SQLITE_FILE));
+  db.exec("INSERT INTO sources (kind, path, revision) VALUES ('blob', '.simt/local/zebra.md', 'old')");
+  db.close();
+  const rebuilt = await reindex(root);
+  assert.deepEqual(indexed(), [plan, 'auth.mjs']);
+  assert.equal(rebuilt.removed, 1);
+  assert.equal(rebuilt.updated, 0);
 });

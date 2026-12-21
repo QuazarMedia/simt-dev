@@ -2,7 +2,8 @@ import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { sourceRoots } from '../index/govern.mjs';
-import { candidatePaths, loadLiveGraph } from '../index/live.mjs';
+import { loadLiveGraph } from '../index/live.mjs';
+import { candidatePaths } from '../index/overlay.mjs';
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { readChanges } from '../sys/changes.mjs';
 import { cmp } from '../util/sort.mjs';

@@ -245,3 +245,4 @@ in [architecture/history.md](architecture/history.md).
 | [336](decisions/ADR-336-lifecycle-events-are-gate-events-and-a-pre-hook-exit-status-is-the-answer.md) | Lifecycle events are gate events, and a pre hook's exit status is the answer | accepted · 2026-12-15 |
 | [337](decisions/ADR-337-a-planned-research-row-is-complete-and-its-evidence-is-the-plan.md) | A Planned research row is complete, and its evidence is the plan | accepted · 2026-12-16 |
 | [338](decisions/ADR-338-a-postponed-slice-is-owed-but-nothing-waits-on-it.md) | A postponed slice is owed, but nothing waits on it | accepted · 2026-12-22 |
+| [339](decisions/ADR-339-the-index-holds-only-paths-a-live-read-may-see.md) | The index holds only paths a live read may see | accepted · 2026-12-22 |

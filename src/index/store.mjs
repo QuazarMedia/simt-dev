@@ -26,6 +26,7 @@ import { CITATIONS_BASIS_SQL, prepareCitations } from './commit-citations.mjs';
 import { extractMarkdownLinks } from './doc-expansion.mjs';
 import { readCochangeBasis, readFts, withReadError } from './graph-read.mjs';
 export { readEdges, readFiles, readFts, readGraph, readSymbolGraph, readSymbols } from './graph-read.mjs';
+import { candidatePaths } from './overlay.mjs';
 import { createImportResolver, extract, extractSymbolEvidence, resolveImports } from './extract.mjs';
 import { LEXICAL_LAYOUT } from './lexical-store.mjs';
 export { nativeConceptualPartners, readFileSignatures, readLexicalStats } from './lexical-store.mjs';
@@ -73,9 +74,10 @@ export const BLOB_CAP = 16 * 1024 * 1024;
 // older reading is then re-extracted, which a schema migration is not for.
 const INDEX_INPUT_REVISION = 5;
 
-// The index's file scope. `git ls-files -s` is the whole tracked tree; a build
-// that restricted it would be a second meaning of the cache, and the stamp says
-// which one this is.
+// The index's file scope: the tracked tree, less the paths `candidatePaths` refuses.
+// The stamp kept its value when that filter arrived, because a row that stays reads the
+// same under either scope: `resolution` covers the path set, so the next build drops the
+// refused rows without re-extracting every other file and losing its vectors.
 const INDEX_SCOPE = 'tracked-tree';
 
 // Per root, because a repository may declare its own language in `.simt/ecosystems/`.
@@ -280,7 +282,8 @@ export function ftsQueryTerms(task) {
 export async function reindex(root, opts = {}) {
   const started = Date.now();
   await ensureIndexSupport();
-  const [indexStamp, sigStat, listed] = await Promise.all([gitIndexStamp(root), signalsStat(root), lsFiles(root)]);
+  const [indexStamp, sigStat, tracked] = await Promise.all([gitIndexStamp(root), signalsStat(root), lsFiles(root)]);
+  const listed = candidatePaths(tracked);
   const version = await readSchema(root);
   // A cache written before symbols existed has the right blobs and the wrong
   // tables. Re-extract once, then an unchanged blob stays untouched.
@@ -395,8 +398,9 @@ export async function reindex(root, opts = {}) {
     fetchImpl: opts.fetchImpl,
   });
   // The tree this build vouches for, stored beside the rows so a later read
-  // can compare digests instead of re-reading blobs.
-  const tree = treeDigest(listed);
+  // can compare digests instead of re-reading blobs. It covers the whole listing, which
+  // is what every freshness check digests.
+  const tree = treeDigest(tracked);
   const { prepareGovernance } = await import('./governance-store.mjs');
   const [cochange, governance, citations] = await Promise.all([
     readCochangeBasis(root).then((basis) => buildCochange(
@@ -405,7 +409,7 @@ export async function reindex(root, opts = {}) {
       paths,
       { refresh: force || resolutionChanged || stored.meta.commit_fts !== '1' || stored.meta.commit_graph !== '1' || stored.meta.change_grammar !== '1' || stored.meta.translation_model !== '1' || !Array.isArray(basis?.commitRecords) },
     )),
-    prepareGovernance(root, listed),
+    prepareGovernance(root, tracked),
     readSqliteRows(root, CITATIONS_BASIS_SQL).then(({ rows }) => prepareCitations(root, rows[0]?.value)),
   ]);
   const build = digestOfParts(['index-build-v1', tree, inputs, resolution]);

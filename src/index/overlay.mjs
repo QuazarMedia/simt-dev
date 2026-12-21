@@ -187,6 +187,20 @@ export function filterAllowed(changes = [], { deny = [], ignore = [] } = {}) {
   return { allowed, denied: denied.sort() };
 }
 
+const FAST_UNSAFE = /(?:^|\/)(?:\.|\.\.|\.env(?:\.[^/]*)?)(?:\/|$)/u;
+export function safePath(path) {
+  return path.length > 0 && !path.startsWith('/') && !path.endsWith('/') && !path.includes('//') && !FAST_UNSAFE.test(path);
+}
+
+/**
+ * The paths the index may hold. The builder and the live reader both ask here: while only the
+ * reader did, a built index answered with committed runtime state, vendored packages and
+ * `.env` files that the same question on a cold index refused.
+ */
+export function candidatePaths(changes, policy) {
+  return filterAllowed(changes.filter(({ path }) => safePath(path) && (policy?.allows?.(path) ?? true)), policy).allowed;
+}
+
 /** Read a regular file below a canonical repository root without following symlinks. */
 export async function readWorktreeFile(root, path, maxBytes = Infinity) {
   const parts = path.split('/');

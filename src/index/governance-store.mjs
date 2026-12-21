@@ -14,7 +14,7 @@ import { fingerprint } from '../resolve/fingerprint.mjs';
 import { cmp } from '../util/sort.mjs';
 import { eligibleSkillScopes, resolveToken, scopeHits, sourceRoots } from './govern.mjs';
 import { CODEOWNERS_PATHS, ownersOf } from './impact.mjs';
-import { candidatePaths } from './live.mjs';
+import { candidatePaths } from './overlay.mjs';
 import { readSqliteBatch, readSqliteRows } from './persist.mjs';
 import { decisionGovernanceInput } from './decision-store.mjs';
 

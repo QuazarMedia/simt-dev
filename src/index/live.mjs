@@ -8,17 +8,12 @@ import { createOverlayCsrView } from './csr-overlay.mjs';
 import { readCsrSnapshot } from './csr-snapshot.mjs';
 import { createImportResolver, extract, resolveImports } from './extract.mjs';
 import { readCochange, readLiveSnapshot, readNarrowBindings } from './graph-read.mjs';
-import { buildOverlay, filterAllowed, readWorktreeFile, revisionOf } from './overlay.mjs';
+import { buildOverlay, candidatePaths, readWorktreeFile, revisionOf, safePath } from './overlay.mjs';
 import { gitIndexStamp, readSqliteRows, treeDigest } from './persist.mjs';
 import {
   BLOB_CAP, blobSizes, blobTexts, buildFieldedFtsBodies, buildFtsBodies,
   langOf, lsFiles, packageOf, readEmbeddings,
 } from './store.mjs';
-
-const FAST_UNSAFE = /(?:^|\/)(?:\.|\.\.|\.env(?:\.[^/]*)?)(?:\/|$)/u;
-function safePath(path) {
-  return path.length > 0 && !path.startsWith('/') && !path.endsWith('/') && !path.includes('//') && !FAST_UNSAFE.test(path);
-}
 
 // `status --porcelain` names a path from the repository's top level whatever the working
 // directory, where `ls-files` names it from the directory. With a root below the top, the
@@ -50,10 +45,6 @@ async function worktreeChanges(root) {
  */
 export function countablePaths(changes) {
   return changes.filter(({ path }) => safePath(path));
-}
-
-export function candidatePaths(changes, policy) {
-  return filterAllowed(changes.filter(({ path }) => safePath(path) && (policy?.allows?.(path) ?? true)), policy).allowed;
 }
 
 export function readWorktreeState(root) {
@@ -234,7 +225,7 @@ export async function loadLiveGraph(root, options = {}) {
       let hasUnsafe = false;
       const csrView = csr.csrView;
       for (const path of csrOverlayNodes.keys()) {
-        if (FAST_UNSAFE.test(path)) { hasUnsafe = true; break; }
+        if (!safePath(path)) { hasUnsafe = true; break; }
       }
       const addedCode = [...csrOverlayNodes.keys()].some((path) => csrView.fileId(path) < 0 && langOf(path, root) !== '');
       if (!hasUnsafe && !addedCode) {
@@ -512,7 +503,7 @@ export async function loadLiveGraph(root, options = {}) {
     let hasUnsafe = false;
     const matchedDirty = new Map();
     for (const row of snapshot.files) {
-      if (FAST_UNSAFE.test(row.path)) { hasUnsafe = true; break; }
+      if (!safePath(row.path)) { hasUnsafe = true; break; }
       if (overlayNodes.has(row.path)) matchedDirty.set(row.path, row);
     }
     const addedPaths = [...overlayNodes.keys()].filter((path) => !matchedDirty.has(path));

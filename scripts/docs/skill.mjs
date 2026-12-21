@@ -149,7 +149,7 @@ export function renderCommandsSkill() {
     '## Trackers, slices & exit codes',
     '',
     '- **Canonical slice identity:** Address a slice across documents as `<doc>:<id>` or pass `--doc <name>`. Filter queues with `--tier <name>`, `--wave <name>`, `--lane <name>`, and `--strategy order|critical-path|unblock|tier-first`. A filter matching nothing says so instead of falling back.',
-    '- **Parallel lanes & lifecycle:** Lanes own disjoint file sets; use `simt plan batch [--capacity <n>]` to select conflict-free parallel slices. `To review` and `Blocked` slices are excluded from ready work; run `simt slice finish <id> --yes` from the main checkout (never inside the worktree).',
+    '- **Parallel lanes & lifecycle:** Lanes own disjoint file sets; use `simt plan batch [--capacity <n>]` to select conflict-free parallel slices. `To review`, `Blocked` and `Postponed` slices are excluded from ready work, and nothing waits on a `Postponed` one; run `simt slice finish <id> --yes` from the main checkout (never inside the worktree).',
     '- **Doors (`--input <file>` or `--scope <id>`):** `knowledge`, `verify`, `work`, `action`, `adapter`, `lessons discover`, `index overlay`, and `evidence validate` accept JSON (`-` for stdin) or declared scopes and return deterministic facts.',
     `- **Exit codes:** ${exitLine}.`,
     '',

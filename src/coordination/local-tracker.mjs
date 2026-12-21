@@ -55,11 +55,14 @@ async function readRows(root, tracker, tracked, problems) {
     if (await read(tracker.path) === null) throw new Error('the plan tracker is unavailable');
     const loaded = await loadPlanState(root);
     if (loaded.error) throw new Error(loaded.error);
-    return loaded.slices.filter((slice) => relative(root, slice.docPath) === tracker.path).map((slice) => {
+    // A postponed row is not work to dispatch, and nothing waits on it (ADR-338).
+    const postponed = loaded.format.roleIds.get('postponed');
+    const skipped = new Set(loaded.slices.filter((slice) => slice.state === postponed).map((slice) => slice.key));
+    return loaded.slices.filter((slice) => relative(root, slice.docPath) === tracker.path && !skipped.has(slice.key)).map((slice) => {
       const cells = slice.doc.rows.find((row) => row.line === slice.line)?.cells ?? [];
       const state = loaded.format.satisfies.has(slice.state) ? 'complete' : loaded.format.ready === slice.state ? 'queued' : slice.state;
       const dependsOn = [
-        ...slice.resolvedDeps.map((dep) => (dep.path === slice.docPath ? dep.id : dep.key)),
+        ...slice.resolvedDeps.filter((dep) => !skipped.has(dep.key)).map((dep) => (dep.path === slice.docPath ? dep.id : dep.key)),
         ...slice.unknownDeps,
       ];
       const commitCandidates = [...String(cells[slice.evidenceIdx] ?? '').matchAll(/\b[0-9a-f]{7,64}\b/g)].map((m) => m[0]);

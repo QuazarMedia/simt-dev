@@ -244,3 +244,4 @@ in [architecture/history.md](architecture/history.md).
 | [335](decisions/ADR-335-plan-archive-rewrites-the-references-it-can-prove-and-reports-the-rest.md) | `plan archive` rewrites the references it can prove and reports the rest | accepted · 2026-12-13 |
 | [336](decisions/ADR-336-lifecycle-events-are-gate-events-and-a-pre-hook-exit-status-is-the-answer.md) | Lifecycle events are gate events, and a pre hook's exit status is the answer | accepted · 2026-12-15 |
 | [337](decisions/ADR-337-a-planned-research-row-is-complete-and-its-evidence-is-the-plan.md) | A Planned research row is complete, and its evidence is the plan | accepted · 2026-12-16 |
+| [338](decisions/ADR-338-a-postponed-slice-is-owed-but-nothing-waits-on-it.md) | A postponed slice is owed, but nothing waits on it | accepted · 2026-12-22 |

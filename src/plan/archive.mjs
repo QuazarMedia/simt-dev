@@ -34,9 +34,7 @@ function today(at) {
 }
 
 function unfinishedRows(rows, format) {
-  const from = format.order.findIndex((id) => format.satisfies.has(id));
-  if (from < 0) return rows;
-  return rows.filter((row) => format.order.indexOf(format.readState(row.stateRaw)) < from);
+  return rows.filter((row) => !format.isDone(format.readState(row.stateRaw)));
 }
 
 function countsOf(rows, format) {

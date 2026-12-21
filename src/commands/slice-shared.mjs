@@ -427,7 +427,7 @@ export async function checkStartEligibility(main, slice, { reopen = false, force
       ...full.unknownDeps.map((dep) => `${dep} (unknown)`),
       ...full.resolvedDeps
         .map((dep) => ({ dep, target: slices.find((s) => s.key === dep.key) }))
-        .filter(({ target }) => !format.satisfies.has(target?.state))
+        .filter(({ target }) => !format.releases.has(target?.state))
         .map(({ dep, target }) => `${dep.id} (${target?.stateRaw ?? target?.state})`),
     ];
     return {

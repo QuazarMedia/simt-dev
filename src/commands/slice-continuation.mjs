@@ -528,7 +528,7 @@ export async function resumeSlice(root, id, flags) {
     return {
       id: dep.id,
       state: depSlice.state,
-      current: format ? format.satisfies.has(depSlice.state) : true,
+      current: format ? format.releases.has(depSlice.state) : true,
     };
   });
 

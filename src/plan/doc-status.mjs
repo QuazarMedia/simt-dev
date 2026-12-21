@@ -23,8 +23,9 @@ export function archiveDestination(docPath, archiveDirectory) {
  * The state a document is in, from the states of its rows.
  *
  * Blocked wins over everything, so a document stays blocked until its last blocked row
- * leaves that state. Complete needs every row to satisfy; any row past the ready state
- * (started, in review, or complete beside rows still to do) makes it in progress.
+ * leaves that state. Complete needs every row to satisfy, and postponed means every row
+ * still owed is postponed. Otherwise any row past the ready state (started, in review, or
+ * complete beside rows still to do) makes it in progress; a postponed row alone does not.
  *
  * @returns {string|null} a state id, or null when the template cannot name the state
  */
@@ -33,7 +34,9 @@ export function deriveDocState(format, states) {
   const blocked = format.roleIds.get('blocked');
   if (blocked && states.includes(blocked)) return blocked;
   if (states.every((state) => format.satisfies.has(state))) return format.order.find((id) => format.satisfies.has(id)) ?? null;
-  if (states.some((state) => state !== format.ready && format.known.has(state))) return format.roleIds.get('started') ?? null;
+  const postponed = format.roleIds.get('postponed');
+  if (postponed && states.every((state) => state === postponed || format.satisfies.has(state))) return postponed;
+  if (states.some((state) => state !== format.ready && state !== postponed && format.known.has(state))) return format.roleIds.get('started') ?? null;
   return format.ready;
 }
 

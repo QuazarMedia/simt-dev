@@ -759,7 +759,7 @@ export function linkSlices(docs, fmt) {
     const { targets, unknown } = resolveDependencies(fmt, slice.doc, slice.dependsOn, docs, index);
     slice.resolvedDeps = targets;
     slice.unknownDeps = unknown;
-    slice.depsComplete = unknown.length === 0 && targets.every((dep) => fmt.satisfies.has(index.byKey.get(sliceKey(dep.path, dep.id))?.state));
+    slice.depsComplete = unknown.length === 0 && targets.every((dep) => fmt.releases.has(index.byKey.get(sliceKey(dep.path, dep.id))?.state));
     slice.ready = !slice.duplicate && slice.state === fmt.ready && slice.depsComplete;
   }
   return { slices, diagnostics };

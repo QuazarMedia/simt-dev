@@ -131,10 +131,9 @@ export async function planLabels(root) {
 
 function progressOf(counts, format) {
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  const from = format.order.findIndex((id) => format.satisfies.has(id));
   let done = 0;
   for (const [state, count] of Object.entries(counts)) {
-    if (from >= 0 && format.order.indexOf(state) >= from) done += count;
+    if (format.isDone(state)) done += count;
   }
   return {
     total,

@@ -98,18 +98,20 @@ export function buildPlanGraph(slices, format) {
     .sort((a, b) => (a.keys[0] ?? '').localeCompare(b.keys[0] ?? ''));
 
   const isComplete = (uid) => format.satisfies.has(byUid.get(uid)?.state);
+  // What nothing waits on: the complete and the postponed.
+  const isReleased = (uid) => format.releases.has(byUid.get(uid)?.state);
   const depthMemo = new Map();
   const layerMemo = new Map();
 
   function computeCriticalDepth(uid) {
     if (depthMemo.has(uid)) return depthMemo.get(uid);
-    if (isComplete(uid) || inCycle.has(uid)) {
+    if (isReleased(uid) || inCycle.has(uid)) {
       depthMemo.set(uid, 0);
       return 0;
     }
     let best = 0;
     for (const dep of dependentsOf.get(uid) ?? []) {
-      if (isComplete(dep) || inCycle.has(dep)) continue;
+      if (isReleased(dep) || inCycle.has(dep)) continue;
       const candidate = 1 + computeCriticalDepth(dep);
       if (candidate > best) best = candidate;
     }
@@ -119,13 +121,13 @@ export function buildPlanGraph(slices, format) {
 
   function computeLayer(uid) {
     if (layerMemo.has(uid)) return layerMemo.get(uid);
-    if (isComplete(uid) || inCycle.has(uid)) {
+    if (isReleased(uid) || inCycle.has(uid)) {
       layerMemo.set(uid, 0);
       return 0;
     }
     let best = 0;
     for (const dep of depsOf.get(uid) ?? []) {
-      if (isComplete(dep) || inCycle.has(dep)) continue;
+      if (isReleased(dep) || inCycle.has(dep)) continue;
       const candidate = 1 + computeLayer(dep);
       if (candidate > best) best = candidate;
     }
@@ -134,13 +136,13 @@ export function buildPlanGraph(slices, format) {
   }
 
   function countTransitiveUnblocks(rootUid) {
-    if (isComplete(rootUid)) return 0;
+    if (isReleased(rootUid)) return 0;
     const seen = new Set();
     const queue = [rootUid];
     while (queue.length > 0) {
       const cur = queue.shift();
       for (const next of dependentsOf.get(cur) ?? []) {
-        if (next === rootUid || isComplete(next) || seen.has(next)) continue;
+        if (next === rootUid || isReleased(next) || seen.has(next)) continue;
         seen.add(next);
         queue.push(next);
       }
@@ -152,13 +154,13 @@ export function buildPlanGraph(slices, format) {
   for (const [uid, slice] of byUid) {
     const complete = isComplete(uid);
     const cyclic = inCycle.has(uid);
-    const directDependents = complete
+    const directDependents = isReleased(uid)
       ? []
-      : (dependentsOf.get(uid) ?? []).filter((depUid) => !isComplete(depUid) && depUid !== uid);
+      : (dependentsOf.get(uid) ?? []).filter((depUid) => !isReleased(depUid) && depUid !== uid);
     const blockers = [];
     if (!complete) {
       for (const depUid of depsOf.get(uid) ?? []) {
-        if (isComplete(depUid)) continue;
+        if (isReleased(depUid)) continue;
         const depSlice = byUid.get(depUid);
         blockers.push({
           key: depSlice.key,
@@ -607,7 +609,7 @@ export async function planGraph(root, { doc = null, includeArchived = false } = 
   }
 
   // Reconstruct longest critical path among incomplete non-cyclic nodes in scope.
-  const incompleteNodes = nodes.filter((n) => !format.satisfies.has(format.readState(n.state)) && !n.inCycle);
+  const incompleteNodes = nodes.filter((n) => !format.releases.has(format.readState(n.state)) && !n.inCycle);
   let criticalPath = [];
   if (incompleteNodes.length > 0) {
     const startNode = [...incompleteNodes].sort(
@@ -619,7 +621,7 @@ export async function planGraph(root, { doc = null, includeArchived = false } = 
     while (cur) {
       const curUid = sliceKey(cur.docPath, cur.id);
       const nextUids = (graph.dependentsOf.get(curUid) ?? [])
-        .filter((uid) => scopedUids.has(uid) && !graph.inCycle.has(uid) && !format.satisfies.has(graph.byUid.get(uid)?.state))
+        .filter((uid) => scopedUids.has(uid) && !graph.inCycle.has(uid) && !format.releases.has(graph.byUid.get(uid)?.state))
         .filter((uid) => !visited.has(graph.byUid.get(uid)?.key));
       if (nextUids.length === 0) break;
       nextUids.sort((a, b) => {

@@ -343,6 +343,8 @@ function compile(body, source, root) {
   const byWord = new Map(directories.directories.map((dir) => [dir.word, dir.kind]));
   const doneWrite = body.states.find((entry) => entry.satisfies === true).write.trim();
   const { read, write, roles, roleIds } = states;
+  const releases = new Set(states.satisfies);
+  if (roleIds.has('postponed')) releases.add(roleIds.get('postponed'));
 
   return {
     format: {
@@ -369,6 +371,15 @@ function compile(body, source, root) {
       },
       stateNames: states.stateNames,
       satisfies: states.satisfies,
+      // A dependency on a state in `releases` holds nothing back. It is wider than
+      // `satisfies` by the postponed role, whose work is still owed (ADR-338).
+      releases,
+      // Whether a row counts as finished: at or past the first satisfying state in the
+      // template's order, and never postponed, wherever a template lists it.
+      isDone(id) {
+        const from = states.order.findIndex((state) => states.satisfies.has(state));
+        return from >= 0 && states.order.indexOf(id) >= from && id !== roleIds.get('postponed');
+      },
       known: states.known,
       empty,
       separators: body.dependency.separators,

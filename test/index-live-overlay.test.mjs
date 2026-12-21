@@ -143,3 +143,23 @@ test('worktree changes are named from the root, whatever the repository top leve
     { path: 'src/tracked.mjs', status: 'modified' },
   ]);
 });
+
+test('brief reads tracked documents under .simt/docs and still never runtime state under .simt', async () => {
+  const root = await tempDir('index-live-documents-');
+  await writeFile(join(root, 'package.json'), '{"scripts":{"test":"node --test"}}');
+  await writeFile(join(root, 'auth.mjs'), 'export function login() {}\n');
+  await ensureGit(root);
+  await mkdir(join(root, '.simt', 'docs', 'plans'), { recursive: true });
+  await mkdir(join(root, '.simt', 'local'), { recursive: true });
+  await writeFile(join(root, '.simt', 'docs', 'plans', '0001-zebra-migration.md'), '# Zebra ledger migration\n\nMove the zebra ledger to the giraffe store.\n');
+  await writeFile(join(root, '.simt', 'local', 'zebra-notes.md'), '# Zebra ledger notes\n\nThe zebra ledger giraffe store.\n');
+  // Committed on purpose: the runtime file must stay out because of where it lives, not
+  // because git happens not to list it.
+  await git(['-C', root, 'add', '-f', '.simt/docs', '.simt/local/zebra-notes.md']);
+  await git(['-C', root, 'commit', '-qm', 'tracked plan']);
+  const brief = await simt(['brief', 'zebra ledger migration to the giraffe store', '--budget', '8000', '--json'], { cwd: root });
+  assert.equal(brief.code, 0, brief.stderr);
+  const { text } = JSON.parse(brief.stdout);
+  assert.match(text, /\.simt\/docs\/plans\/0001-zebra-migration\.md/);
+  assert.doesNotMatch(text, /\.simt\/local/);
+});

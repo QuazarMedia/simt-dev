@@ -17,6 +17,7 @@
 // it. Redaction reuses the repository's secret scanner rather than a second pattern list.
 
 import { redactText } from '../secrets.mjs';
+import { isDocumentUnderStateDenial } from '../state.mjs';
 
 const TRUST_LABELS = Object.freeze(['control', 'contract', 'evidence']);
 
@@ -110,7 +111,8 @@ export function redactDiagnostics(text) {
  */
 export function mayIndex({ path = null, deniedPaths = [] } = {}) {
   if (typeof path !== 'string') return { indexed: false, reason: 'no path was given' };
-  const denied = (Array.isArray(deniedPaths) ? deniedPaths : []).some((prefix) => path === prefix || path.startsWith(`${prefix.replace(/\/$/, '')}/`));
+  const denied = (Array.isArray(deniedPaths) ? deniedPaths : []).some((prefix) =>
+    (path === prefix || path.startsWith(`${prefix.replace(/\/$/, '')}/`)) && !isDocumentUnderStateDenial(prefix, path));
   return denied ? { indexed: false, reason: `${path} is under a denied path; its content is not indexed, summarised or quoted` } : { indexed: true, reason: null };
 }
 

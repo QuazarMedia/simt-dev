@@ -81,6 +81,13 @@ test('a denied path is not indexed, summarised or quoted', () => {
   assert.equal(mayIndex({}).indexed, false);
 });
 
+test('a .simt denial covers runtime state, not the documents the tracker files under .simt/docs', () => {
+  assert.equal(mayIndex({ path: '.simt/docs/plans/0001-plan.md', deniedPaths: ['.simt'] }).indexed, true);
+  assert.equal(mayIndex({ path: '.simt/docs/plans/0001-plan.md', deniedPaths: ['.simt/'] }).indexed, true);
+  assert.equal(mayIndex({ path: '.simt/local/journal.md', deniedPaths: ['.simt'] }).indexed, false);
+  assert.equal(mayIndex({ path: '.simt/docs/plans/0001-plan.md', deniedPaths: ['.simt', '.simt/docs/plans'] }).indexed, false);
+});
+
 test('a hostile source cannot invoke another adapter or widen the effect set', () => {
   const hostile = labelSource({ origin: 'tool-result' });
   assert.equal(hostile, 'evidence');

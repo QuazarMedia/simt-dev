@@ -26,6 +26,7 @@ import { mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
 import { digestOf } from '../knowledge/observations.mjs';
+import { isDocumentUnderStateDenial } from '../state.mjs';
 import { resolveScope } from '../work/artifacts.mjs';
 
 export const OVERLAY_SCHEMA_VERSION = 1;
@@ -180,7 +181,7 @@ export function filterAllowed(changes = [], { deny = [], ignore = [] } = {}) {
     const path = change?.path;
     if (!isText(path) || seen.has(path)) continue;
     seen.add(path);
-    if (prefixes.some((prefix) => under(path, prefix))) denied.push(path);
+    if (prefixes.some((prefix) => under(path, prefix) && !isDocumentUnderStateDenial(prefix, path))) denied.push(path);
     else allowed.push(change);
   }
   return { allowed, denied: denied.sort() };

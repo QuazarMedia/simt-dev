@@ -354,8 +354,22 @@ export async function finishSlice(root, id, flags) {
   }
 
   const byName = new Map(freshGates.gates.map((g) => [g.name, g]));
-  const combined = declared.map((name) => byName.get(name) ?? cachedResult(skipped.find((s) => s.name === name)));
-  const gates = { ...freshGates, gates: combined };
+  const declaredSet = new Set(declared);
+  // Early refusals from prepareDeclaration (version pin, unknown profile, invalid config) return
+  // synthetic gate rows instead of the declared list; keep them and never pass undefined to cachedResult.
+  const synthetic = freshGates.gates.filter((g) => !declaredSet.has(g.name));
+  const combined = [
+    ...synthetic,
+    ...declared.flatMap((name) => {
+      const hit = byName.get(name);
+      if (hit) return [hit];
+      const cached = skipped.find((s) => s.name === name);
+      if (cached) return [cachedResult(cached)];
+      if (synthetic.length > 0) return [];
+      return [{ name, status: 'failed', detail: 'gate produced no result', adr: null }];
+    }),
+  ];
+  const gates = { ...freshGates, gates: combined, failed: freshGates.failed || combined.some((g) => g.status === 'failed') };
 
   if (gates.failed) {
     const failed = gates.gates.filter((g) => g.status === 'failed').map((g) => g.name).join(', ');

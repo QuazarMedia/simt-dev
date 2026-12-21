@@ -277,3 +277,60 @@ test('GH05: slice finish with installed pre-commit hook runs each gate once inst
   const worktreeRuns = lines.filter((l) => l.endsWith('/s1') || l.endsWith('\\s1'));
   assert.equal(worktreeRuns.length, 1, `expected lint to run once in worktree across slice finish + git commit, got ${lines.join(', ')}`);
 });
+
+test('slice finish surfaces synthetic gate failures instead of crashing when cachedResult has no match', async () => {
+  // 1. Version pin mismatch: prepareDeclaration returns { name: 'version', status: 'failed' }
+  //    instead of running declared gates; slice finish must report the mismatch, not throw TypeError.
+  const mismatchRoot = await setupPlanRepo({
+    manifestExtra: {
+      gates: {
+        preCommit: ['custom'],
+        prePush: [],
+        commands: { custom: 'node -e "process.exit(0)"' },
+      },
+      projection: { version: '99.99.99' },
+    },
+  });
+  const s1 = await capture(() => sliceCommand('start', ['S1'], { root: mismatchRoot, yes: true }));
+  assert.equal(s1.code, 0, s1.stderr);
+  const wt1 = join(mismatchRoot, '.simt', 'local', 'worktrees', 's1');
+  await writeFile(join(wt1, 'a.mjs'), 'export const a = 7;\n');
+  await git(['-C', wt1, 'add', 'a.mjs']);
+
+  const mismatchRes = await capture(() => sliceCommand('finish', ['S1'], { root: mismatchRoot, yes: true, json: true }));
+  assert.equal(mismatchRes.code, EXIT.FAIL);
+  const mismatchPayload = JSON.parse(mismatchRes.stdout);
+  assert.equal(mismatchPayload.ok, false);
+  assert.match(mismatchPayload.error, /pre-commit gates failed: version/);
+  assert.match(mismatchPayload.gates[0].detail, /version mismatch/);
+
+  // 2. Unknown SIMT_GATE_PROFILE: prepareDeclaration returns { name: 'profile', status: 'failed' }.
+  const profileRoot = await setupPlanRepo({
+    manifestExtra: {
+      gates: {
+        preCommit: ['custom'],
+        prePush: [],
+        commands: { custom: 'node -e "process.exit(0)"' },
+      },
+    },
+  });
+  const s2 = await capture(() => sliceCommand('start', ['S1'], { root: profileRoot, yes: true }));
+  assert.equal(s2.code, 0, s2.stderr);
+  const wt2 = join(profileRoot, '.simt', 'local', 'worktrees', 's1');
+  await writeFile(join(wt2, 'a.mjs'), 'export const a = 8;\n');
+  await git(['-C', wt2, 'add', 'a.mjs']);
+
+  const prevProfile = process.env.SIMT_GATE_PROFILE;
+  process.env.SIMT_GATE_PROFILE = 'missing-profile';
+  try {
+    const profileRes = await capture(() => sliceCommand('finish', ['S1'], { root: profileRoot, yes: true, json: true }));
+    assert.equal(profileRes.code, EXIT.FAIL);
+    const profilePayload = JSON.parse(profileRes.stdout);
+    assert.equal(profilePayload.ok, false);
+    assert.match(profilePayload.error, /pre-commit gates failed: profile/);
+    assert.match(profilePayload.gates[0].detail, /unknown gate profile "missing-profile"/);
+  } finally {
+    if (prevProfile === undefined) delete process.env.SIMT_GATE_PROFILE;
+    else process.env.SIMT_GATE_PROFILE = prevProfile;
+  }
+});

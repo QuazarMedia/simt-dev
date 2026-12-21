@@ -82,6 +82,21 @@ export const TREE_EXCLUDES = [
  * kind cannot shadow the other.
  */
 export function isRuntimePath(relPath) {
-  if (relPath === DOCUMENTS_DIR || relPath.startsWith(`${DOCUMENTS_DIR}/`)) return false;
+  if (isDocumentPath(relPath)) return false;
   return relPath === STATE_DIR || relPath.startsWith(`${STATE_DIR}/`);
+}
+
+/** Whether a repository-relative path is in the DOCUMENTS_DIR content namespace. */
+export function isDocumentPath(relPath) {
+  return relPath === DOCUMENTS_DIR || relPath.startsWith(`${DOCUMENTS_DIR}/`);
+}
+
+/**
+ * Whether a deny prefix leaves this path readable because the prefix is the state
+ * directory and the path is a document under it. Every reader that always denies
+ * STATE_DIR denied the default tracker's plans and reviews with it, so a repository on
+ * the derived default had none of its tracked work in a brief (ADR-304).
+ */
+export function isDocumentUnderStateDenial(prefix, relPath) {
+  return prefix.replace(/\/$/u, '') === STATE_DIR && isDocumentPath(relPath);
 }

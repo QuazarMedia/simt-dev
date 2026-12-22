@@ -14,7 +14,7 @@ All notable changes to this package are recorded here. The format follows
 ### Fixed
 
 - Plans, reviews and research filed in the default `.simt/docs/` directories are found by `simt brief` when no index has been built, as they already were with one.
-- `simt index` no longer stores tracked files the live reader refuses: `.env` files, `node_modules`, and everything under `.simt/` outside `.simt/docs/` (`ADR-339`). The text of a committed `.env` file was in the local search table. An index built by an earlier version keeps those rows until `simt index` runs again, which removes them and keeps the rest.
+- `simt index` no longer stores tracked files the live reader refuses: `.env` files, `node_modules`, and everything under `.simt/` outside `.simt/docs/` (`ADR-339`). The text of a committed `.env` file was in the local search table. An index built by an earlier version keeps those rows until `simt index` runs again, which removes them. If a removed path held a package manifest, that run re-extracts every file, and stored vectors need `simt index --embed` again.
 
 ## [0.17.0] — 2026-12-15
 

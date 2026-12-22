@@ -77,7 +77,8 @@ const INDEX_INPUT_REVISION = 5;
 // The index's file scope: the tracked tree, less the paths `candidatePaths` refuses.
 // The stamp kept its value when that filter arrived, because a row that stays reads the
 // same under either scope: `resolution` covers the path set, so the next build drops the
-// refused rows without re-extracting every other file and losing its vectors.
+// refused rows without re-extracting every other file and losing its vectors. A refused
+// package manifest is the exception: it moves the package layout, which `inputs` covers.
 const INDEX_SCOPE = 'tracked-tree';
 
 // Per root, because a repository may declare its own language in `.simt/ecosystems/`.

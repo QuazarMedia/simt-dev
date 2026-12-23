@@ -32,6 +32,8 @@ import { parseFrontmatter } from '../text/frontmatter.mjs';
 import { affectsTokens } from '../index/govern.mjs';
 import { PACKAGE_SOURCE_ID } from './config.mjs';
 import { builtinDecisionProfile, decisionFileId, decisionHeading } from './profile.mjs';
+import { canonicalId } from './record-id.mjs';
+import { readStatus } from './status.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DECISIONS_DIR = resolve(HERE, '..', '..', 'docs', 'decisions');
@@ -87,12 +89,12 @@ const ADR_IN_TEXT = /\b(?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})\b/gi;
 const DECISION_KEY = /^([a-z][a-z0-9-]{0,63}):(ADR-\d{3,})$/i;
 
 export function decisionKey(source, localId) {
-  return `${String(source).toLowerCase()}:${String(localId).toUpperCase()}`;
+  return `${String(source).toLowerCase()}:${canonicalId(localId)}`;
 }
 
 export function parseDecisionKey(value) {
   const match = DECISION_KEY.exec(String(value ?? '').trim());
-  return match ? { source: match[1].toLowerCase(), localId: match[2].toUpperCase() } : null;
+  return match ? { source: match[1].toLowerCase(), localId: canonicalId(match[2]) } : null;
 }
 
 /** Numeric sort for record ids: ADR-1000 follows ADR-999, not ADR-100. */
@@ -101,41 +103,9 @@ function compareAdrIds(a, b) {
   return number(a) - number(b) || (a < b ? -1 : a > b ? 1 : 0);
 }
 
-/**
- * A line that begins one of the record's other front-matter fields.
- *
- * The status is a paragraph, and its continuation lines are prose that happens to
- * start with a lower-case word or a `[` - the link that carries the ADR it names. A
- * sibling field starts with a capitalised label and a colon, which no continuation
- * line in the corpus does. Getting this wrong is not cosmetic in either direction:
- * stopping early truncates the sentence that says which ruling was overturned (the
- * defect this module was filed for), and reading on swallows `Affects:`, whose value
- * is a list of paths - and `rules why` output is read inside a repository that owns
- * none of them.
- */
-const SIBLING_FIELD = /^\*{0,2}[A-Z][\w]*(?:[ \t]+[\w]+){0,3}:\*{0,2}(?:[ \t]|$)/;
-
 /** How a record says a ruling was numbered, when it did not use a digit. */
 const ORDINALS = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 const ORDINAL_NUMBER = new Map(ORDINALS.map((w, i) => [w, i + 1]));
-
-/**
- * The `Status:` field, whole.
- *
- * @returns {string|null} the paragraph, flattened, or null when there is no such field.
- */
-function statusParagraph(text, label = 'Status') {
-  const lines = text.split('\n');
-  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const start = lines.findIndex((line) => new RegExp(`^\\*{0,2}${escaped}:\\*{0,2}(?:[ \\t]|$)`).test(line));
-  if (start === -1) return null;
-  const parts = [lines[start].replace(new RegExp(`^\\*{0,2}${escaped}:\\*{0,2}[ \\t]*`), '')];
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (lines[i].trim() === '' || SIBLING_FIELD.test(lines[i])) break;
-    parts.push(lines[i]);
-  }
-  return parts.join(' ').replace(/\s+/g, ' ').trim();
-}
 
 /** Parse passive and active supersession prose without granting it authority. */
 export function proseSupersessionClaims(status) {
@@ -174,7 +144,7 @@ export function proseSupersessionClaims(status) {
   let lastNamed = null;
   for (const match of clean.matchAll(passive)) {
     const [raw, list, kind, owner, ref] = match;
-    const named = /^ADR-/i.test(ref) ? { adr: ref.toUpperCase(), source: owner?.toLowerCase() ?? null } : lastNamed;
+    const named = /^ADR-/i.test(ref) ? { adr: canonicalId(ref), source: owner?.toLowerCase() ?? null } : lastNamed;
     if (/^ADR-/i.test(ref)) lastNamed = named;
     const rulings = list ? list.split(/\D+/).filter(Boolean).map(Number) : [null];
     for (const ruling of rulings) {
@@ -190,17 +160,17 @@ export function proseSupersessionClaims(status) {
   for (const match of clean.matchAll(activeAfter)) {
     const [raw, verb, owner, adr, list] = match;
     for (const ruling of list.split(/\D+/).filter(Boolean).map(Number)) {
-      claims.push({ direction: 'active', adr: adr.toUpperCase(), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
+      claims.push({ direction: 'active', adr: canonicalId(adr), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
     }
   }
   for (const match of clean.matchAll(activeWhole)) {
     const [raw, verb, owner, adr] = match;
-    claims.push({ direction: 'active', adr: adr.toUpperCase(), source: owner?.toLowerCase() ?? null, ruling: null, kind: verb.toLowerCase(), raw });
+    claims.push({ direction: 'active', adr: canonicalId(adr), source: owner?.toLowerCase() ?? null, ruling: null, kind: verb.toLowerCase(), raw });
   }
   for (const match of clean.matchAll(activeBefore)) {
     const [raw, verb, list, owner, adr] = match;
     for (const ruling of list.split(/\D+/).filter(Boolean).map(Number)) {
-      claims.push({ direction: 'active', adr: adr.toUpperCase(), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
+      claims.push({ direction: 'active', adr: canonicalId(adr), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
     }
   }
   return claims;
@@ -212,7 +182,7 @@ export function citations(text, source = null) {
   const bound = typeof source === 'string' ? source.toLowerCase() : null;
   for (const match of String(text ?? '').matchAll(ADR_IN_TEXT)) {
     const owner = match[1]?.toLowerCase() ?? bound;
-    const id = `ADR-${match[2]}`;
+    const id = canonicalId(`ADR-${match[2]}`);
     found.add(owner ? decisionKey(owner, id) : id);
   }
   return [...found].sort(compareAdrIds);
@@ -228,26 +198,24 @@ export function parseDecision(file, text, { all = false, profile = null, source 
   const { body } = parseFrontmatter(raw);
   const fileIdentity = decisionFileId(activeProfile, file);
   if (!fileIdentity.ok) return { ok: false, error: `${file}: filename does not match the ${activeProfile.id ?? 'custom'} decision profile` };
-  const head = decisionHeading(activeProfile, body);
+  const head = decisionHeading(activeProfile, body, fileIdentity.localId);
   if (!head.ok) return { ok: false, error: `${file}: ${head.error}` };
   const id = fileIdentity.localId;
   if (head.localId !== null && head.localId !== id) {
     return { ok: false, error: `${file}: filename identifies ${id}, heading identifies ${head.localId}` };
   }
-  const rawStatus = statusParagraph(body, activeProfile.status.label);
-  if (rawStatus === null) {
-    return { ok: false, error: `${file}: no ${activeProfile.status.label}: line, so currency cannot be reported` };
-  }
-  const status = stripMarkdown(rawStatus);
+  const stated = readStatus(raw, body, activeProfile.status.label);
+  if (!stated.ok) return { ok: false, error: `${file}: ${stated.error}` };
+  const { status } = stated;
   const proseSupersedes = [...status.matchAll(/\bsupersedes\s+(?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})(?!\s+[Ss]?rulings?\b)/gi)]
-    .map((match) => match[1] ? decisionKey(match[1], `ADR-${match[2]}`) : `ADR-${match[2]}`);
+    .map((match) => match[1] ? decisionKey(match[1], `ADR-${match[2]}`) : canonicalId(`ADR-${match[2]}`));
   const structuredSupersedes = fm.supersedes
     .filter((entry) => entry.ruling === null)
     .map((entry) => entry.source ? decisionKey(entry.source, entry.adr) : entry.adr);
   const supersedes = [...new Set([...structuredSupersedes, ...proseSupersedes])];
   const supersededMatch = /^superseded by (?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})/i.exec(status);
   const supersededBy = supersededMatch
-    ? (supersededMatch[1] ? decisionKey(supersededMatch[1], `ADR-${supersededMatch[2]}`) : `ADR-${supersededMatch[2]}`)
+    ? (supersededMatch[1] ? decisionKey(supersededMatch[1], `ADR-${supersededMatch[2]}`) : canonicalId(`ADR-${supersededMatch[2]}`))
     : null;
 
   return {
@@ -442,8 +410,11 @@ function summarise(text, partial = [], { all = false, file = null, sections = nu
 // length, and the test that asks whether every record yields a ruling asked only that.
 const section = (names) => {
   const lines = text.split('\n');
-  for (const name of names) {
-    const start = lines.findIndex((l) => l.startsWith(`## ${name}`));
+  // Exact headings first: `Decision` is also the start of MADR's `Decision Drivers`,
+  // and the first name of a list is what a scaffold writes, so order cannot settle it.
+  const starts = [(line, name) => line.trimEnd() === `## ${name}`, (line, name) => line.startsWith(`## ${name}`)]
+    .flatMap((matches) => names.map((name) => lines.findIndex((line) => matches(line, name))));
+  for (const start of starts) {
     if (start === -1) continue;
     const out = [];
     let fence = false;
@@ -706,15 +677,4 @@ function sentence(text, limit = 260) {
   if (stop > limit * 0.4) return cut.slice(0, stop + 1);
   const word = cut.lastIndexOf(' ');
   return `${cut.slice(0, word).replace(/[,;:]$/, '')}...`;
-}
-
-function stripMarkdown(text) {
-  // Links are flattened to their label and emphasis markers are dropped: this
-  // output is read by agents, and `[ADR-012](ADR-012-windows-support.md)` is a
-  // fact an agent cannot use without re-parsing markdown.
-  return text
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*`]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
 }

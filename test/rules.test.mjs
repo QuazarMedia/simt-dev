@@ -47,9 +47,10 @@ test('citations: a body with no decision yields an empty list, not a guess', () 
 
 test('citations: a four-digit number is one record, never a three-digit prefix', () => {
   // Review 0003 Q55: record numbers run past 999, so ADR-0100 is a record of its
-  // own. Matching its `010` prefix as ADR-010 would invent provenance; matching
-  // two digits at all would do the same for ADR-01.
-  assert.deepEqual(citations('ADR-0100 and ADR-01'), ['ADR-0100']);
+  // own, and a padded `0100` is record 100. Matching its `010` prefix as ADR-010
+  // would invent provenance; matching two digits at all would do the same for ADR-01.
+  assert.deepEqual(citations('ADR-0100 and ADR-01'), ['ADR-100']);
+  assert.deepEqual(citations('ADR-1234'), ['ADR-1234']);
 });
 
 // --- decision index -----------------------------------------------------------

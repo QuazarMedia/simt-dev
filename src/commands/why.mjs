@@ -21,6 +21,7 @@ import { FORMATTABLE, GATES } from '../hooks/gates.mjs';
 import { loadManifest } from '../manifest/schema.mjs';
 import { decisionRecords } from '../decisions/catalog.mjs';
 import { decisionKey, parseDecisionKey } from '../decisions/index.mjs';
+import { canonicalId } from '../decisions/record-id.mjs';
 import { incompleteLines, repositoryReadState } from '../decisions/read-errors.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { registryLocation } from '../graph/load.mjs';
@@ -83,7 +84,7 @@ export function classifySubject(raw, { ruleIds = new Set(), skillNames = new Set
   }
   if (DECISION_SHAPE.test(token)) {
     const parsed = parseDecisionKey(token);
-    return { kind: 'adr', value: parsed ? decisionKey(parsed.source, parsed.localId) : token.toUpperCase() };
+    return { kind: 'adr', value: parsed ? decisionKey(parsed.source, parsed.localId) : canonicalId(token) };
   }
   if (FINDING_SHAPE.test(token)) return { kind: 'finding', value: token };
   if (files.has(token)) return { kind: 'path', value: token };

@@ -21,6 +21,7 @@ import { readCheckState } from './status.mjs';
 import { readManifest } from './projection/manifest.mjs';
 import { parseFrontmatter } from './text/frontmatter.mjs';
 import { loadDecisionAuthority } from './decisions/authority.mjs';
+import { canonicalId } from './decisions/record-id.mjs';
 import { resolveDecisionSources } from './decisions/source.mjs';
 import { clean, optionalOf, parseDocument } from './plan/parser.mjs';
 import { loadPlanState } from './plan/state.mjs';
@@ -130,7 +131,8 @@ async function changedDecisions(root, paths) {
       continue;
     }
     for (const name of names.sort()) {
-      const id = /^ADR-\d{3,}/i.exec(name.slice(relDir.length + 1))?.[0].toUpperCase() ?? name;
+      const named = /^ADR-\d{3,}/i.exec(name.slice(relDir.length + 1))?.[0];
+      const id = named ? canonicalId(named) : name;
       let title = id;
       let status = 'unknown';
       try {

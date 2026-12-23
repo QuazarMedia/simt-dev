@@ -1,8 +1,10 @@
+import { canonicalId } from '../decisions/record-id.mjs';
 import { git, gitText } from '../sys/git.mjs';
 import { GIT_SHA, parseNameLog } from '../sys/git-history.mjs';
 
 const HISTORY_LIMIT = 500;
-const META = 'last_commit_citations_sha';
+// Renamed when the stored ids change shape, so that rows an older build wrote are read again.
+const META = 'commit_citations_head';
 
 export const CITATIONS_BASIS_SQL = `select value from meta where key = '${META}'`;
 export const CITATIONS_PATH_SQL = `select path, adr_id as adr, sha from commit_citations
@@ -13,7 +15,7 @@ async function citedLog(root, revision) {
     '--format=%x00%H%x00%B%x00', '--name-only', '-z', `--max-count=${HISTORY_LIMIT + 1}`, revision, '--'];
   return parseNameLog(await git(root, actual), ['message']).map(({ sha, paths: files, message }) => ({
     sha, paths: files,
-    ids: [...new Set(message.match(/\bADR-\d{3,}\b/giu)?.map((id) => id.toUpperCase()) ?? [])].sort(),
+    ids: [...new Set(message.match(/\bADR-\d{3,}\b/giu)?.map(canonicalId) ?? [])].sort(),
   }));
 }
 

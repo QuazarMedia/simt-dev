@@ -69,7 +69,7 @@ export async function governanceBasis(root, ctx, inputState) {
   const state = inputState ?? await governanceInputState(root);
   const { dir, revisions, signals, decisions } = state;
   const files = ctx.filesList ?? (ctx.filesSorted ? [...ctx.files] : [...ctx.files].sort(cmp));
-  const basis = digestOf(JSON.stringify([3, packageVersion(), new Date().toISOString().slice(0, 10), dir,
+  const basis = digestOf(JSON.stringify([4, packageVersion(), new Date().toISOString().slice(0, 10), dir,
     decisions, revisions, files, [...ctx.commands].sort(cmp), [...signals].sort(cmp)]));
   return { basis, dir, signals };
 }

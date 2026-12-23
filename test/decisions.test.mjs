@@ -15,6 +15,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
+import { loadDecisionCatalog } from '../src/decisions/catalog.mjs';
 import { decisionsCutoff, decisionsDir } from '../src/decisions/dir.mjs';
 import {
   citations,
@@ -23,7 +24,9 @@ import {
   loadDecisionsCached,
   parseDecision,
 } from '../src/decisions/index.mjs';
-import { lintDecisions, lintDecision, scaffoldDecision } from '../src/memory/decide.mjs';
+import { builtinDecisionProfile } from '../src/decisions/profile.mjs';
+import { builtinDecisionTemplate, renderDecisionTemplate } from '../src/decisions/template.mjs';
+import { lintDecisions, lintDecision, parseSupersedesSpec, scaffoldDecision } from '../src/memory/decide.mjs';
 import { COMMANDS } from '../src/commands/index.mjs';
 
 async function scratch(files = {}) {
@@ -264,4 +267,138 @@ test('loadDecisionsCached: a second load hits the cache, an edit misses it', asy
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// The forms real corpora use (ADR-340 ruling 4).
+
+const RULING = '1. **Only ruling.** This ruling states a constraint clearly enough to be cited by number.';
+
+const lines = (...rows) => `${rows.join('\n')}\n`;
+
+function read(text, { profile = 'numbered', file = '005-x.md' } = {}) {
+  const name = profile === 'simt' ? `ADR-${file}` : file;
+  return parseDecision(name, text, { profile: builtinDecisionProfile(profile), source: 'repo' });
+}
+
+const record = (...status) => lines('# ADR 005: Title', '', ...status, '', '## Decision', '', RULING);
+
+test('status: each of the four forms reads as accepted', () => {
+  const forms = {
+    line: record('Status: accepted'),
+    bold: record('**Status:** Accepted (2026-08-07)'),
+    section: record('## Status', '', 'Accepted'),
+    frontmatter: lines('---', 'status: accepted', '---', '', record()),
+  };
+  for (const [form, text] of Object.entries(forms)) {
+    const parsed = read(text);
+    assert.equal(parsed.ok, true, `${form}: ${parsed.error}`);
+    assert.equal(parsed.decision.accepted, true, form);
+  }
+});
+
+test('status: the first form present gives the status, and agreeing forms are one status', () => {
+  const parsed = read(lines('---', 'status: accepted', '---', '', record('**Status:** accepted · 2026-01-01', '', '## Status', '', '**Accepted**')));
+  assert.equal(parsed.ok, true, parsed.error);
+  assert.equal(parsed.decision.status, 'accepted · 2026-01-01');
+  const labelled = read(record('## Status', '', 'Status: accepted'));
+  assert.equal(labelled.ok, true, labelled.error);
+  assert.equal(labelled.decision.status, 'accepted');
+  const superseded = read(record('## Status', '', 'Superseded by [2. X](0002-x.md)'));
+  assert.equal(superseded.ok, true, superseded.error);
+  assert.equal(superseded.decision.accepted, false);
+});
+
+test('status: two forms that disagree are a finding', () => {
+  const rejected = ['## Status', '', 'Rejected'];
+  const cases = [
+    record('Status: accepted', '', ...rejected),
+    record(...rejected, '', 'Status: accepted'),
+    record('Status: accepted', '**Status:** Rejected'),
+    lines('---', 'status: rejected', '---', '', record('Status: accepted')),
+  ];
+  for (const text of cases) {
+    const parsed = read(text);
+    assert.equal(parsed.ok, false, text);
+    assert.match(parsed.error, /disagree.*accepted.*rejected|disagree.*rejected.*accepted/i);
+  }
+});
+
+test('status: fenced examples and lines inside later sections do not contradict the header', () => {
+  const fenced = record('## Status', '', 'Accepted', '', '````md', '```', 'Status: proposed', '```', '````');
+  const prose = lines('# ADR 005: Title', '', '## Status', '', 'Accepted', '', '## Context', '', 'Status: the old system reported nothing.', '', '## Decision', '', RULING);
+  for (const text of [fenced, prose]) {
+    const parsed = read(text);
+    assert.equal(parsed.ok, true, parsed.error);
+    assert.equal(parsed.decision.status, 'Accepted');
+  }
+  const only = read(lines('# ADR 005: Title', '', '## Meta', '', 'Status: accepted', '', '## Decision', '', RULING));
+  assert.equal(only.ok, true, 'a line in a section still states the status when nothing else does');
+  const example = read(lines('# ADR 005: Title', '', '```', 'Status: proposed', '```'));
+  assert.equal(example.ok, false, 'a fenced line states nothing');
+});
+
+test('status: a record with no form names every place it can go', () => {
+  const parsed = read(lines('# ADR 005: Title'));
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.error, /Status: line.*## Status.*status:/);
+});
+
+test('headings: both styles take any of the four separators', () => {
+  for (const separator of [':', ' —', ' –', ' -']) {
+    for (const [profile, lead] of [['simt', 'ADR-005'], ['numbered', 'ADR 005']]) {
+      const parsed = read(lines(`# ${lead}${separator} A title`, '', 'Status: accepted'), { profile });
+      assert.equal(parsed.ok, true, `${lead}${separator}: ${parsed.error}`);
+      assert.equal(parsed.decision.title, 'A title');
+    }
+  }
+  const mismatch = read(lines('# ADR 006 — Other', '', 'Status: accepted'));
+  assert.match(mismatch.error, /heading identifies ADR-006/);
+});
+
+test('headings: N. Title loses its number only when it is the file number', () => {
+  const title = (heading) => read(lines(heading, '', 'Status: accepted'), { file: '0012-x.md' }).decision.title;
+  assert.equal(title('# 12. Use queues'), 'Use queues');
+  assert.equal(title('# 3. Laws of robotics'), '3. Laws of robotics');
+});
+
+test('adr-tools and MADR records are read without a declaration', async () => {
+  const adrTools = await scratch({
+    'doc/adr/0001-record-architecture-decisions.md': lines('# 1. Record architecture decisions', '', 'Date: 2026-01-01', '', '## Status', '', 'Accepted', '', '## Context', '', 'We need to record decisions.', '', '## Decision', '', 'We will use Architecture Decision Records, as described by the author.'),
+  });
+  const madr = await scratch({
+    'docs/decisions/0001-use-queues.md': lines('---', 'status: accepted', 'date: 2026-01-01', '---', '', '# Use a queue between the two services', '', '## Decision Drivers', '', '* The second service is slower than the first one by a wide margin.', '', '## Decision Outcome', '', 'Chosen option: "a queue", because it absorbs the bursts of the first service.'),
+  });
+  try {
+    for (const [root, title, ruled] of [
+      [adrTools, 'Record architecture decisions', /Architecture Decision Records/],
+      [madr, 'Use a queue between the two services', /absorbs the bursts/],
+    ]) {
+      const catalog = await loadDecisionCatalog(root, { repositoryOnly: true });
+      assert.deepEqual(catalog.findings, []);
+      const [found] = catalog.records;
+      assert.deepEqual([found.key, found.title, found.accepted], ['repo:ADR-001', title, true]);
+      assert.match(found.summary.ruled.join(' '), ruled);
+    }
+  } finally {
+    await rm(adrTools, { recursive: true, force: true });
+    await rm(madr, { recursive: true, force: true });
+  }
+});
+
+test('the numbered scaffold keeps its Decision heading, and a template may state status any way', () => {
+  const profile = builtinDecisionProfile('numbered');
+  assert.match(builtinDecisionTemplate(profile), /^## Decision$/m);
+  const rendered = renderDecisionTemplate({
+    template: lines('{{frontmatter}}', '# ADR {{id}}: {{title}}', '', '## Status', '', '{{status}}'),
+    profile,
+    id: 'ADR-005',
+    title: 'x',
+  });
+  assert.deepEqual(rendered.problems, []);
+});
+
+test('lint and --supersedes read a zero-padded id as the record it names', () => {
+  assert.deepEqual(parseSupersedesSpec(['ADR-0001', 'ADR-0002:1']).entries.map((entry) => entry.adr), ['ADR-001', 'ADR-002']);
+  const text = lines('---', 'simt-supersedes: [{ adr: "ADR-001", ruling: 1 }]', '---', '', '# ADR-005 — x', '', 'Status: accepted; supersedes ADR-0001 ruling 1');
+  assert.deepEqual(lintDecision(text, { file: 'ADR-0005-x.md' }).findings, []);
 });

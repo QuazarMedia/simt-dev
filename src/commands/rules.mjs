@@ -25,6 +25,7 @@ import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
 import { select, shadowRules } from '../projection/project.mjs';
 import { loadMdcRules } from '../projection/mdc.mjs';
 import { citations, decisionKey, DECISIONS_DIR, parseDecisionKey, redactEstate } from '../decisions/index.mjs';
+import { canonicalId } from '../decisions/record-id.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { resolveDecisionSources } from '../decisions/source.mjs';
 import { DEFAULT_SOURCE_ID, PACKAGE_SOURCE_ID } from '../decisions/config.mjs';
@@ -414,7 +415,7 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
   const { effective: rules } = shadowRules((await load(root, ctx ?? repoContext(root))).rules);
   const qualified = parseDecisionKey(what);
   if (qualified || /^ADR-\d{3,}$/i.test(what)) {
-    const localId = qualified?.localId ?? what.toUpperCase();
+    const localId = qualified?.localId ?? canonicalId(what);
     const key = qualified ? decisionKey(qualified.source, localId) : null;
     const { decisions, refusal, incomplete, origins, byKey, authority } = await loadDecisionsFor(root, all);
     requirePackageOnly(refusal, [key ?? localId]);

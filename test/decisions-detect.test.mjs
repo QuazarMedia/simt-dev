@@ -280,3 +280,48 @@ test('a warm cache does not hide a new unrecognized file', async () => {
   await put(root, 'docs/adr/12-x.md', numbered('012', 'x'));
   assert.equal((await json(root, ['doctor'])).payload.decisions.cache, 'stale');
 });
+
+// A record is one number, however many zeros its filename, heading or a citation writes.
+
+const zeroPadded = [
+  ['ADR-NNNN filenames', (n) => `docs/decisions/ADR-${n}-r.md`, (n) => `# ADR-${n} — r${n}`, 'Ruling'],
+  ['NNNN filenames', (n) => `doc/adr/${n}-r.md`, (n) => `# ADR ${n}: r${n}`, 'Decision'],
+];
+
+for (const [name, path, heading, section] of zeroPadded) {
+  const written = (n, { status = 'accepted', front = '' } = {}) =>
+    `${front}${heading(n)}\n\nStatus: ${status}\n\n## ${section}\n\n1. This ruling is long enough to be read and cited by its number.\n`;
+
+  test(`every spelling of an id reaches its record: ${name}`, async () => {
+    const root = await consumer({
+      [path('0001')]: written('0001'),
+      [path('0002')]: written('0002', { front: '---\nsimt-supersedes: [{ adr: "ADR-0001", ruling: null }]\n---\n\n' }),
+      [path('0003')]: written('0003', { status: 'superseded by ADR-0002' }),
+      '.simt/profiles/a-rule.md': '---\nsimt-id: a-rule\nsimt-title: Local\nsimt-applies: always\n---\n\nDo it (ADR-0001).\n',
+    });
+    for (const id of ['ADR-001', 'ADR-0001', 'repo:ADR-001', 'repo:ADR-0001']) {
+      const rules = await json(root, ['rules', 'why', id]);
+      assert.equal(rules.code, 0, `rules why ${id}: ${rules.stderr}`);
+      assert.equal(rules.payload.key, 'repo:ADR-001', id);
+      assert.equal(rules.payload.adr.supersededBy, 'repo:ADR-002', id);
+      const why = await run(root, ['why', id]);
+      assert.equal(why.code, 0, `why ${id}: ${why.stderr}`);
+      assert.match(why.stdout, /repo:ADR-001\b/, id);
+    }
+    const rule = await json(root, ['rules', 'why', 'a-rule']);
+    assert.deepEqual(rule.payload.adrs.map((adr) => [adr.key, adr.title]), [['repo:ADR-001', 'r0001']]);
+    // A status line alone grants no authority, so it binds here and not as an edge.
+    const { records } = await loadDecisionCatalog(root, { repositoryOnly: true });
+    assert.equal(records.find((record) => record.key === 'repo:ADR-003').supersededBy, 'repo:ADR-002');
+  });
+}
+
+test('one number written two ways in one source is a duplicate key', async () => {
+  const root = await consumer({
+    'docs/adr/001-a.md': numbered('001', 'a'),
+    'docs/adr/0001-b.md': numbered('0001', 'b'),
+  });
+  const read = await loadDecisionCatalog(root, { repositoryOnly: true });
+  assert.deepEqual(read.findings.map((finding) => [finding.code, finding.key]), [['decision-duplicate-key', 'repo:ADR-001']]);
+  assert.equal(read.records.length, 2);
+});

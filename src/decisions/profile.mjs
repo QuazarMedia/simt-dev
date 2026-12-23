@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 
 import { within } from '../trust/paths.mjs';
 import { readBoundedFile, rawDecisionDigest } from './bytes.mjs';
+import { canonicalId } from './record-id.mjs';
 
 export const MAX_DECISION_PROFILE_BYTES = 64 * 1024;
 
@@ -9,7 +10,9 @@ const FILE_STYLES = Object.freeze({
   'adr-dashed': Object.freeze({ pattern: /^ADR-(\d{3,})-(.+)\.md$/i, form: 'ADR-NNN-title.md' }),
   'numbered-dashed': Object.freeze({ pattern: /^(\d{3,})-(.+)\.md$/i, form: 'NNN-title.md' }),
 });
-const HEADING_STYLES = new Set(['adr-dash', 'adr-space-colon']);
+// What joins the prefix to the number in each heading style; the title separator is shared.
+const HEADING_STYLES = Object.freeze({ 'adr-dash': '-', 'adr-space-colon': '\\s+' });
+const TITLE_SEPARATOR = '\\s*[:—–-]\\s*';
 const SECTION_KINDS = ['rulings', 'rejected', 'consequences'];
 const PROFILE_KEYS = new Set(['version', 'file', 'heading', 'status', 'sections']);
 const CONTROL = /[\u0000-\u001f\u007f]/u;
@@ -35,7 +38,7 @@ export const BUILTIN_DECISION_PROFILES = Object.freeze({
     heading: Object.freeze({ style: 'adr-space-colon', prefix: 'ADR' }),
     status: Object.freeze({ label: 'Status' }),
     sections: Object.freeze({
-      rulings: Object.freeze(['Decision', 'Rulings']),
+      rulings: Object.freeze(['Decision', 'Rulings', 'Decision Outcome']),
       rejected: Object.freeze(['Rejected']),
       consequences: Object.freeze(['Consequences']),
     }),
@@ -87,7 +90,7 @@ export function validateDecisionProfile(value) {
   if (!isObject(value.heading)) problems.push('profile.heading must be an object');
   else {
     unknownKeys(value.heading, new Set(['style', 'prefix']), 'profile.heading', problems);
-    if (!HEADING_STYLES.has(value.heading.style)) problems.push(`unknown profile.heading.style "${value.heading.style}"`);
+    if (!Object.hasOwn(HEADING_STYLES, value.heading.style)) problems.push(`unknown profile.heading.style "${value.heading.style}"`);
     if (value.heading.prefix !== undefined) {
       if (typeof value.heading.prefix !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(value.heading.prefix)) {
         problems.push('profile.heading.prefix must be a short identifier');
@@ -164,7 +167,7 @@ export async function loadDecisionProfile(source) {
 export function decisionFileId(profile, file) {
   const name = String(file).split('/').pop();
   const match = FILE_STYLES[profile.file.style].pattern.exec(name);
-  return match ? { ok: true, localId: `ADR-${match[1]}`, slug: match[2] } : { ok: false, localId: null };
+  return match ? { ok: true, localId: canonicalId(`ADR-${match[1]}`), slug: match[2] } : { ok: false, localId: null };
 }
 
 /** The filename a profile reads, as a reader would write it. */
@@ -172,22 +175,22 @@ export function decisionFileForm(profile) {
   return FILE_STYLES[profile.file.style].form;
 }
 
-export function decisionHeading(profile, body) {
+export function decisionHeading(profile, body, fileId = null) {
   const heading = /^#\s+(.+?)\s*$/m.exec(String(body ?? ''))?.[1] ?? null;
   if (heading === null) return { ok: false, localId: null, title: null, error: 'no level-1 heading' };
   const prefix = profile.heading.prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = profile.heading.style === 'adr-space-colon'
-    ? new RegExp(`^${prefix}\\s+(\\d{3,})\\s*:\\s*(.+)$`, 'i')
-    : new RegExp(`^${prefix}-(\\d{3,})\\s*[—–-]\\s*(.+)$`, 'i');
+  const pattern = new RegExp(`^${prefix}${HEADING_STYLES[profile.heading.style]}(\\d{3,})${TITLE_SEPARATOR}(.+)$`, 'i');
   const match = pattern.exec(heading);
   if (!match) {
     // Shipped records predate the heading convention and carry only their title.
     if (['simt', 'numbered'].includes(profile.id) && !new RegExp(`^${prefix}[-\\s]\\d`, 'i').test(heading)) {
-      return { ok: true, localId: null, title: heading.trim(), error: null };
+      const counted = /^(\d+)\.\s+(.+)$/.exec(heading);
+      const isFileNumber = counted !== null && Number(counted[1]) === Number(fileId?.replace(/^ADR-/, ''));
+      return { ok: true, localId: null, title: (isFileNumber ? counted[2] : heading).trim(), error: null };
     }
     return { ok: false, localId: null, title: null, error: 'heading does not match the decision profile' };
   }
   const title = match[2].trim();
   if (title === '') return { ok: false, localId: null, title: null, error: 'heading has no title' };
-  return { ok: true, localId: `ADR-${match[1]}`, title, error: null };
+  return { ok: true, localId: canonicalId(`ADR-${match[1]}`), title, error: null };
 }

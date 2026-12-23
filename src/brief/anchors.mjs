@@ -1,4 +1,5 @@
 import { createEntityResolver } from '../index/entities.mjs';
+import { canonicalId } from '../decisions/record-id.mjs';
 import { cmp } from '../util/sort.mjs';
 import { excludedPaths, extractConstraints } from './constraints.mjs';
 
@@ -68,7 +69,7 @@ export function bindSubtaskAnchors(subtasks, graph, { paths = null, scopes = [] 
           anchors.set(key, found);
         }
       }
-      decisions.push(...[...current.query.matchAll(ADR)].map(([id]) => id.toUpperCase()));
+      decisions.push(...[...current.query.matchAll(ADR)].map(([id]) => canonicalId(id)));
       scopes.push(...namedScopes(current.query, scopeIds));
     }
 

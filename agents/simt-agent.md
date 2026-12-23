@@ -45,7 +45,7 @@ claim a step, test, or check you did not execute.
    governing decisions, rules, skills, gates, and lessons, and `simt impact <file|symbol>`
    (or `simt impact --changed`) for direct and transitive blast radius.
 5. **Rules and skills on demand:** read deferred rules with `simt rules show <id>`, read
-   ADR rulings with `simt rules why <ADR-NNN>`, and load skills progressively
+   ADR rulings with `simt rules why <source:ADR-NNN>`, and load skills progressively
    (`simt skills index` -> `simt brief "<task>" --only skills` -> `simt skills show <name>`).
 
 ## Command precedence

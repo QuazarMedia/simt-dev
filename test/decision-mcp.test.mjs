@@ -74,6 +74,17 @@ test('MCP rules_why is repository-aware, supports source:ADR-NNN, and matches CL
   assert.equal(mcpLocal.key, cliDoc.key);
   assert.equal(mcpLocal.effective, cliDoc.effective);
 
+  const before = process.cwd();
+  t.after(() => process.chdir(before));
+  process.chdir(root);
+  const mcpImplicit = await rulesWhyTool.run({ what: 'repo:ADR-001' });
+  const cliImplicit = await simtCli(['rules', 'why', 'repo:ADR-001', '--json'], { cwd: root });
+  assert.equal(cliImplicit.code, 0, cliImplicit.stderr);
+  const implicitDoc = JSON.parse(cliImplicit.stdout);
+  assert.equal(mcpImplicit.key, implicitDoc.key);
+  assert.equal(mcpImplicit.adr.effective, implicitDoc.adr.effective);
+  assert.deepEqual(mcpImplicit.matches, implicitDoc.matches);
+
   const mcpPkg = await rulesWhyTool.run({ root, what: 'simt:ADR-001' });
   assert.equal(mcpPkg.key, 'simt:ADR-001');
   assert.equal(existsSync(join(root, '.simt', 'index.sqlite')), false, 'MCP rules_why never writes a cache');

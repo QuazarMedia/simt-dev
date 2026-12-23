@@ -21,7 +21,7 @@ import { decisionReadErrors, renderDecisionsIndex, renderRepositoryDecisionsInde
 import { applyPlan, change } from '../write/plan.mjs';
 import { readBefore } from '../diff.mjs';
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
-import { select } from '../projection/project.mjs';
+import { select, shadowRules } from '../projection/project.mjs';
 import { loadMdcRules } from '../projection/mdc.mjs';
 import { citations, decisionKey, DECISIONS_DIR, parseDecisionKey, redactEstate } from '../decisions/index.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
@@ -325,6 +325,22 @@ function decisionFacts(record, view, decisions) {
   };
 }
 
+/** A bare id means the repository's record; the package's answers only where it has none. */
+function repositoryFirst(records) {
+  const repository = records.filter((decision) => decision.origin === 'repo');
+  return repository.length > 0 ? repository : records;
+}
+
+function unknownSource(source, sources, existing) {
+  rulesFailure(
+    `no decision source "${source}"; this repository's sources are ${sources.join(', ')}`,
+    existing.length > 0
+      ? `run: ${existing.map((decision) => `${CLI} rules why ${decision.key}`).join(' or ')}`
+      : `list the known decisions with: ${CLI} rules decisions`,
+    EXIT.USAGE,
+  );
+}
+
 /** The canonical decision index, with legacy bare-ID provenance kept alongside it. */
 async function loadDecisionsFor(root, all) {
   const view = await loadDecisionAuthority(root ?? PACKAGE_ROOT, { all });
@@ -384,7 +400,7 @@ export async function rulesCatalogue(root, { selectFor = null, ctx = null } = {}
  * JSON documents carry. Text renders from the same facts; nothing re-derives.
  */
 export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}) {
-  const { rules } = await load(root, ctx ?? repoContext(root));
+  const { effective: rules } = shadowRules((await load(root, ctx ?? repoContext(root))).rules);
   const qualified = parseDecisionKey(what);
   if (qualified || /^ADR-\d{3,}$/i.test(what)) {
     const localId = qualified?.localId ?? what.toUpperCase();
@@ -393,15 +409,13 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
     if (!ok) {
       rulesFailure(errors[0], 'the decision records must be readable for provenance to work', EXIT.CONFIG);
     }
-    const candidates = key
-      ? decisions.filter((decision) => decision.key === key)
-      : decisions.filter((decision) => decision.localId === localId);
-    const repository = candidates.filter((decision) => decision.origin === 'repo');
-    const packageRows = candidates.filter((decision) => decision.origin === 'package');
-    const record = key
-      ? (candidates.length === 1 ? candidates[0] : null)
-      : (repository.length === 1 ? repository[0] : repository.length > 1 ? null : packageRows.length === 1 ? packageRows[0] : null);
+    const numbered = decisions.filter((decision) => decision.localId === localId);
+    const candidates = key ? decisions.filter((decision) => decision.key === key) : numbered;
+    const answers = key ? candidates : repositoryFirst(candidates);
+    const record = answers.length === 1 ? answers[0] : null;
     if (!record) {
+      const sources = authority.sources.map((source) => source.id);
+      if (qualified && !sources.includes(qualified.source)) unknownSource(qualified.source, sources, repositoryFirst(numbered));
       const reason = candidates.length > 1
         ? `${localId} is ambiguous across decision sources; use ${candidates.map((decision) => decision.key).join(' or ')}`
         : `no decision record ${key ?? localId}`;
@@ -467,7 +481,8 @@ export async function showCommand(args, flags) {
   const id = args[0];
   if (!id) return fail('rules show needs a rule id', EXIT.USAGE, `usage: ${CLI} rules show <id>`);
 
-  const { rules } = await load(flags.root ?? null);
+  const root = commandRoot(flags);
+  const { effective: rules, shadowed } = shadowRules((await load(root)).rules);
   const rule = rules.find((r) => r.id === id);
   if (!rule) {
     const near = nearMatches(id, rules.map((r) => r.id));
@@ -478,11 +493,12 @@ export async function showCommand(args, flags) {
     );
   }
 
-  const resolved = await resolveDecisionSources(commandRoot(flags));
+  const shadows = shadowed.filter((s) => s.ok && s.id === id).map((s) => s.replaced);
+  const resolved = await resolveDecisionSources(root);
   const decisionKeys = citations(rule.body, ruleDecisionSource(rule, resolved));
   const adrs = decisionKeys.map((key) => parseDecisionKey(key)?.localId ?? key);
   if (isJson(flags)) {
-    emitJson({ ok: !rule.error, ...rule, adrs, decisionKeys });
+    emitJson({ ok: !rule.error, ...rule, shadows, adrs, decisionKeys });
     return rule.error ? EXIT.FAIL : EXIT.OK;
   }
 
@@ -494,6 +510,7 @@ export async function showCommand(args, flags) {
       `applies     ${appliesLabel(rule)}${rule.fallback ? ' (fallback)' : ''}`,
       `origin      ${rule.origin}`,
       `source      ${rule.source}`,
+      ...shadows.map((replaced) => `shadows     ${replaced}`),
       `bytes       ${rule.bytes}`,
       `adrs        ${decisionKeys.length > 0 ? decisionKeys.join(', ') : 'NONE - no decision is cited by this rule'}`,
       '',
@@ -516,7 +533,7 @@ export async function whyCommand(args, flags) {
 
   let facts;
   try {
-    facts = await rulesWhyFacts(flags.root ?? null, what, { all: flags.all === true });
+    facts = await rulesWhyFacts(commandRoot(flags), what, { all: flags.all === true });
   } catch (error) {
     return fail(error.message, error.exitCode ?? EXIT.FAIL, error.remedy);
   }

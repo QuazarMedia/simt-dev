@@ -104,7 +104,7 @@ async function workflowResolvable(root, workflowText) {
   };
 }
 import { computeLock } from './lock.mjs';
-import { desiredRegion, provenanceDigest, isEligible, loadRules, packageRegions, LOCAL_PROFILE_DIR, mdcTargets, readDeclared, render, select, SUBSTITUTIONS_KEY } from './rules.mjs';
+import { desiredRegion, provenanceDigest, isEligible, loadRules, packageRegions, LOCAL_PROFILE_DIR, mdcTargets, readDeclared, render, select, shadowRules, SUBSTITUTIONS_KEY } from './rules.mjs';
 
 /** The one file every repo gets. Chosen deliberately: AGENTS.md is read by the
  *  most agents, including ones that ignore .cursor/ entirely. */
@@ -687,4 +687,4 @@ export { BEGIN, END };
 // Re-exported so callers import the projection surface from one place; the pointer
 // helpers now live in targets.mjs and two commands already reach for them here.
 export { pointerTargets, pointerState };
-export { provenanceDigest, LOCAL_PROFILE_DIR, loadRules, render, select, SUBSTITUTIONS_KEY };
+export { provenanceDigest, LOCAL_PROFILE_DIR, loadRules, render, select, shadowRules, SUBSTITUTIONS_KEY };

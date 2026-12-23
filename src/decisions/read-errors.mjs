@@ -29,7 +29,7 @@ function readErrorFindings(view) {
 
 /** The details of every blocking finding that says the record set is incomplete; empty when it is whole. */
 export function decisionReadErrors(view) {
-  return readErrorFindings(view).map((finding) => finding.detail);
+  return readErrorFindings(view).map((finding) => (finding.remedy ? `${finding.detail}; ${finding.remedy}` : finding.detail));
 }
 
 async function incompleteRecord(view, finding) {

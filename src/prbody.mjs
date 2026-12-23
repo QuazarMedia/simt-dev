@@ -21,7 +21,6 @@ import { readCheckState } from './status.mjs';
 import { readManifest } from './projection/manifest.mjs';
 import { parseFrontmatter } from './text/frontmatter.mjs';
 import { loadDecisionAuthority } from './decisions/authority.mjs';
-import { decisionsDir } from './decisions/dir.mjs';
 import { resolveDecisionSources } from './decisions/source.mjs';
 import { clean, optionalOf, parseDocument } from './plan/parser.mjs';
 import { loadPlanState } from './plan/state.mjs';
@@ -120,9 +119,7 @@ async function changedDecisions(root, paths) {
     }
   }
   const resolved = await resolveDecisionSources(root).catch(() => null);
-  const dirs = resolved?.ok
-    ? resolved.sources.filter((s) => s.kind === 'repository').map((s) => s.dir)
-    : [await decisionsDir(root)];
+  const dirs = resolved?.ok ? resolved.sources.filter((s) => s.kind === 'repository').map((s) => s.dir) : [];
   for (const relDir of dirs) {
     const absDir = join(root, relDir);
     const names = paths.filter((p) => !seenPaths.has(p) && p.startsWith(`${relDir}/`) && p.toLowerCase().endsWith('.md'));

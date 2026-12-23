@@ -10,7 +10,15 @@ export const MAX_MAX_RECORD_BYTES = 1024 * 1024;
 export const MAX_DECISION_SOURCES = 8;
 export const MAX_DECISION_RECORDS = 10000;
 export const MAX_DECISION_TEXT_BYTES = 64 * 1024 * 1024;
-export const DECISION_DIR_CANDIDATES = Object.freeze(['docs/decisions', 'docs/adr', 'docs/adrs', 'adr']);
+export const DECISION_DIR_CANDIDATES = Object.freeze([
+  'docs/decisions',
+  'docs/adr',
+  'docs/adrs',
+  'adr',
+  'doc/decisions',
+  'doc/adr',
+  'doc/adrs',
+]);
 export const BUILTIN_DECISION_PROFILES = Object.freeze(['simt', 'numbered']);
 
 const TOP_KEYS = new Set(['dir', 'sourceId', 'profile', 'template', 'index', 'historicalCutoff', 'maxRecordBytes', 'sources']);

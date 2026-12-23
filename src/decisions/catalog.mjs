@@ -1,6 +1,7 @@
-import { readdir, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 
+import { remedyFor } from '../kernel/finding-rows.mjs';
 import { within } from '../trust/paths.mjs';
 import {
   DEFAULT_MAX_RECORD_BYTES,
@@ -9,14 +10,15 @@ import {
   PACKAGE_SOURCE_ID,
 } from './config.mjs';
 import { decisionKey, parseDecision, parseDecisionKey } from './index.mjs';
-import { decisionFileId, loadDecisionProfile } from './profile.mjs';
+import { loadDecisionProfile } from './profile.mjs';
+import { recordFiles } from './records.mjs';
 import { resolveDecisionSources } from './source.mjs';
 import { readBoundedFile, rawDecisionDigest } from './bytes.mjs';
 
 const parseCache = new Map();
 
-function finding(code, detail, { source = null, path = null, key = null, blocking = true } = {}) {
-  return { code, status: code, severity: blocking ? 'error' : 'warning', blocking, source, path, key, detail };
+function finding(code, detail, { source = null, path = null, key = null, blocking = true, remedy } = {}) {
+  return { code, status: code, severity: blocking ? 'error' : 'warning', blocking, source, path, key, detail, ...(remedy && { remedy }) };
 }
 
 function compareRecords(a, b) {
@@ -62,30 +64,33 @@ export async function readDecisionSource(source, {
     return { records, findings, bytes, readCount, truncated };
   }
 
-  let entries;
+  let files;
   try {
-    entries = await readdir(source.path, { withFileTypes: true });
+    files = await recordFiles(source.path, activeProfile.profile);
   } catch (error) {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return { records, findings, bytes, readCount, truncated };
     findings.push(finding('decision-config-invalid', `decision source \`${source.id}\` could not be read: ${error.message}`, { source: source.id }));
     return { records, findings, bytes, readCount, truncated };
   }
 
-  const candidates = entries
-    .map((entry) => ({ entry, identity: decisionFileId(activeProfile.profile, entry.name) }))
-    .filter(({ identity }) => identity.ok)
-    .sort((a, b) => {
-      const number = (item) => Number(item.identity.localId.replace(/^ADR-/i, ''));
-      return number(a) - number(b) || (a.entry.name < b.entry.name ? -1 : a.entry.name > b.entry.name ? 1 : 0);
-    });
+  for (const file of files.filter((entry) => !entry.ok).slice(0, Math.max(0, maxRecords))) {
+    const path = posix.join(source.dir, file.name);
+    findings.push(finding('decision-file-unrecognized', `${path} is not read: ${file.reason}`, {
+      source: source.id,
+      path,
+      blocking: false,
+      remedy: remedyFor('decision-file-unrecognized', { source: source.registry ? source.id : null }),
+    }));
+  }
+  const candidates = files.filter((entry) => entry.ok);
   if (candidates.length > maxRecords) {
     truncated = true;
     findings.push(finding('decision-read-bound-exceeded', `decision source \`${source.id}\` has ${candidates.length} records; the catalog reads at most ${maxRecords}`, { source: source.id }));
   }
 
-  for (const { entry } of candidates.slice(0, Math.max(0, maxRecords))) {
-    const fullPath = join(source.path, entry.name);
-    const path = posix.join(source.dir, entry.name);
+  for (const { name } of candidates.slice(0, Math.max(0, maxRecords))) {
+    const fullPath = join(source.path, name);
+    const path = posix.join(source.dir, name);
     const contained = within(source.root, fullPath);
     if (!contained.ok) {
       findings.push(finding('decision-source-escape', `decision record must stay inside the repository: ${contained.reason}`, { source: source.id, path }));
@@ -111,8 +116,8 @@ export async function readDecisionSource(source, {
 
     const digest = rawDecisionDigest(read.bytes);
     const profileIdentity = activeProfile.profile.digest ?? activeProfile.profile.id ?? JSON.stringify(activeProfile.profile);
-    const cacheKey = JSON.stringify([source.id, source.kind, profileIdentity, entry.name, digest, all]);
-    const parsed = cachedParse(cacheKey, entry.name, read.text, {
+    const cacheKey = JSON.stringify([source.id, source.kind, profileIdentity, name, digest, all]);
+    const parsed = cachedParse(cacheKey, name, read.text, {
       all,
       profile: activeProfile.profile,
       source: source.id,
@@ -183,9 +188,9 @@ export function byKey(records) {
 
 export async function loadDecisionCatalog(inputRoot, options = {}) {
   const resolved = options.sources
-    ? { ok: true, problems: [], sources: options.sources, index: null, indexPath: null, maxRecordBytes: options.maxRecordBytes ?? DEFAULT_MAX_RECORD_BYTES }
+    ? { ok: true, findings: [], sources: options.sources, index: null, indexPath: null, maxRecordBytes: options.maxRecordBytes ?? DEFAULT_MAX_RECORD_BYTES }
     : await resolveDecisionSources(inputRoot);
-  const findings = resolved.problems.map((problem) => finding('decision-config-invalid', problem));
+  const findings = resolved.findings.map((entry) => finding(entry.code, entry.detail, entry));
   const records = [];
   let bytes = 0;
   let remainingRecords = options.maxRecords ?? MAX_DECISION_RECORDS;

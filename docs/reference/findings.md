@@ -32,13 +32,16 @@ the command that fixes it, and what a reader sees.
 | `DECISION-AUTHORITY-WARNING` | An advisory decision-authority finding (such as an unpinned legacy edge, proposal, or stale generated index). |
 | `DECISION-CONFIG-INVALID` | The repository `decisions` configuration in `simt.json` is malformed or names an unknown key. |
 | `DECISION-DUPLICATE-KEY` | Multiple files in one source claim the same `<source>:ADR-NNN` key. |
+| `DECISION-FILE-UNRECOGNIZED` | A file named like a decision record does not match the active profile’s filename form, so it is not read. |
 | `DECISION-ID-MISMATCH` | A decision record’s filename ID and heading ID disagree. |
 | `DECISION-INACTIVE-EDGE` | A record that is not accepted carries a supersession edge. Only an accepted record asserts one, so the edge is ignored. |
 | `DECISION-INCOMPARABLE-REPLACEMENTS` | Multiple accepted records supersede the same target or ruling without an ordering edge between them. |
 | `DECISION-INDEX-STALE` | The generated repository decision index, the file configured under decisions in the manifest, no longer matches the records it lists. |
+| `DECISION-PROFILE-AMBIGUOUS` | A decision directory with no declared profile holds both `ADR-NNN-*.md` and `NNN-*.md` files, so none of its records are read. |
 | `DECISION-PROFILE-INVALID` | A decision parser profile is missing, malformed, or uses an unsupported vocabulary. |
 | `DECISION-PROPOSAL-EDGE` | A proposed record names a supersession. The edge is held until the record is accepted and selects no authority meanwhile. |
 | `DECISION-READ-BOUND-EXCEEDED` | A decision record or corpus exceeds the configured byte or record count limit. |
+| `DECISION-SOURCE-AMBIGUOUS` | More than one conventional decision directory holds records and none is declared, so no repository record is read. |
 | `DECISION-SOURCE-ESCAPE` | A configured decision directory, profile, template, or index resolves outside the repository root. |
 | `DECISION-TARGET-DRIFT` | A decision record declares a `digest` in its frontmatter and its raw bytes hash to a different value: the record changed after the digest was written. |
 | `DECISION-TEMPLATE-INVALID` | A decision scaffold template is missing, unreadable, or contains unknown placeholders. |

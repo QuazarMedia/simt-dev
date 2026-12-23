@@ -5,8 +5,8 @@ import { MANIFEST_FILE } from '../name.mjs';
 import { resolveDecisionSources } from './source.mjs';
 
 function configurationFailure(resolved) {
-  return Object.assign(new Error(`invalid decision configuration: ${resolved.problems.join('; ')}`), {
-    remedy: `repair the decisions keys in ${MANIFEST_FILE}`,
+  return Object.assign(new Error(`invalid decision configuration: ${resolved.findings.map((entry) => entry.detail).join('; ')}`), {
+    remedy: resolved.findings.find((entry) => entry.remedy)?.remedy ?? `repair the decisions keys in ${MANIFEST_FILE}`,
     exitCode: 3,
   });
 }

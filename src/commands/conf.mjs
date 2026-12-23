@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { CLI, MANIFEST_FILE, MANIFEST_LEGACY } from '../name.mjs';
 import { loadManifest, manifestPath } from '../manifest/schema.mjs';
 import { manifestText, writeManifest } from '../projection/manifest.mjs';
+import { loadDecisionCatalog } from '../decisions/catalog.mjs';
 import { resolveDecisionDeclaration, resolveDecisionSources } from '../decisions/source.mjs';
 import {
   BUILTIN_DECISION_PROFILES,
@@ -21,7 +22,7 @@ import { LIFECYCLE_EVENTS } from '../hooks/lifecycle-events.mjs';
 import { KEYS as MANIFEST_KEYS } from '../manifest/schema.mjs';
 import { lifecycleHookProblems } from '../manifest/lifecycle.mjs';
 import { commandRoot } from '../repo-root.mjs';
-import { emitReport, finding } from '../report.mjs';
+import { detailsOf, emitReport, finding } from '../report.mjs';
 import { invalidateCheckCache } from '../status.mjs';
 
 const KEYS = new Set([
@@ -36,6 +37,13 @@ const KEYS = new Set([
   'decisions.sources',
   ...PLAN_CONFIG_KEYS,
   ...LIFECYCLE_EVENTS.map((row) => `gates.${row.key}`),
+]);
+// What `conf lint` reports from the decision sources; a record's own defects are `decide lint`'s.
+const SOURCE_FINDINGS = new Set([
+  'decision-config-invalid',
+  'decision-source-ambiguous',
+  'decision-profile-ambiguous',
+  'decision-file-unrecognized',
 ]);
 const STRUCTURED = new Set(['decisions', 'decisions.sources']);
 const NUMERIC = new Set(['historicalCutoff', 'maxRecordBytes']);
@@ -110,12 +118,9 @@ function shownValue(manifest, resolved, key) {
   }
 
   const source = resolved.sources.find((entry) => entry.kind === 'repository');
-  if (field === 'dir') {
-    const value = source?.dir ?? DEFAULT_DECISIONS_DIR;
-    return { value, origin: source !== undefined && value !== DEFAULT_DECISIONS_DIR ? 'detected' : 'default' };
-  }
+  if (field === 'dir') return { value: source?.dir ?? DEFAULT_DECISIONS_DIR, origin: source?.dirOrigin ?? 'default' };
   if (field === 'sourceId') return { value: source?.id ?? DEFAULT_SOURCE_ID, origin: 'default' };
-  if (field === 'profile') return { value: source?.profile ?? BUILTIN_DECISION_PROFILES[0], origin: 'default' };
+  if (field === 'profile') return { value: source?.profile ?? BUILTIN_DECISION_PROFILES[0], origin: source?.profileOrigin ?? 'default' };
   if (field === 'template') return { value: source?.template ?? null, origin: 'default' };
   if (field === 'historicalCutoff') return { value: source?.historicalCutoff ?? 0, origin: 'default' };
   return { value: null, origin: 'default' };
@@ -126,8 +131,10 @@ function renderShow(payload) {
     `key        ${payload.key}`,
     `value      ${JSON.stringify(payload.value)}`,
     `origin     ${payload.origin}`,
-    ...payload.resolved.sources.map((source) =>
-      `source     ${source.id}  ${source.kind}  ${source.dir}  profile=${source.profile}`),
+    ...payload.resolved.sources.map((source) => {
+      const origin = (value) => (value === undefined ? '' : ` (${value})`);
+      return `source     ${source.id}  ${source.kind}  ${source.dir}${origin(source.dirOrigin)}  profile=${source.profile}${origin(source.profileOrigin)}`;
+    }),
     `index      ${payload.resolved.index === null ? 'disabled' : payload.resolved.index}`,
     `max bytes  ${payload.resolved.maxRecordBytes}`,
   ];
@@ -240,11 +247,16 @@ export async function confShowCommand(args, flags) {
 export async function confLintCommand(args, flags) {
   if (args.length > 0) return fail('conf lint takes no arguments', EXIT.USAGE, `run: ${CLI} conf lint`);
   const root = commandRoot(flags);
-  const resolved = await resolveDecisionSources(root);
-  const problems = [];
-  for (const problem of resolved.problems) {
-    problems.push(finding({ code: 'decision-config-invalid', subject: 'decisions', detail: problem }));
-  }
+  const catalog = await loadDecisionCatalog(root);
+  const problems = catalog.findings
+    .filter((entry) => SOURCE_FINDINGS.has(entry.code))
+    .map((entry) => finding({
+      code: entry.code,
+      severity: entry.severity,
+      subject: entry.path ?? 'decisions',
+      detail: entry.detail,
+      remedy: entry.remedy,
+    }));
   const loaded = await loadManifest(root);
   if (loaded.exists && loaded.manifest === null) {
     // The decision resolver reads the same manifest, so it has usually said this already.
@@ -275,11 +287,16 @@ export async function confLintCommand(args, flags) {
     command: 'conf lint',
     findings: problems,
     flags,
-    payload: { command: 'conf lint', root, problems: problems.map((entry) => entry.detail), resolved: resolvedFacts(resolved) },
-    render: ({ ok }) =>
+    payload: { command: 'conf lint', root, problems: detailsOf(problems, 'error'), resolved: resolvedFacts(catalog) },
+    render: ({ ok }) => [
       ok
-        ? `ok  ${resolved.sources.length} decision source(s); configuration resolves inside the repository`
-        : ['invalid  configuration', ...problems.map((entry) => `problem  ${entry.detail}`)].join('\n'),
+        ? `ok  ${catalog.sources.length} decision source(s); configuration resolves inside the repository`
+        : 'invalid  configuration',
+      ...problems.flatMap((entry) => [
+        `${entry.severity === 'error' ? 'problem' : 'warning'}  ${entry.detail}`,
+        ...(entry.remedy ? [`  remedy: ${entry.remedy}`] : []),
+      ]),
+    ].join('\n'),
   });
 }
 
@@ -439,7 +456,9 @@ async function writeConfig(sub, args, flags) {
   }
   const changed = JSON.stringify(manifest) !== JSON.stringify(proposal.next);
   const resolved = await resolveDecisionDeclaration(root, proposal.next.decisions);
-  if (!resolved.ok) {
+  // An ambiguous repository is no defect of the proposal: refusing on it would refuse the
+  // very writes that resolve it, and every unrelated setting until then.
+  if (resolved.findings.some((entry) => entry.code === 'decision-config-invalid')) {
     return fail(resolved.problems.join('; '), EXIT.CONFIG, `repair the proposed decision configuration; nothing was written`);
   }
 

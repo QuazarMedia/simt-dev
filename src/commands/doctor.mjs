@@ -472,6 +472,10 @@ export function serialisedFindings(findings) {
   }));
 }
 
+const sourceLabel = (s) => (s.unrecognized === undefined
+  ? `${s.id}(${s.profile}:${s.dir})`
+  : `${s.id}(${s.profile} (${s.profileOrigin}):${s.dir} (${s.dirOrigin}), ${s.unrecognized} unrecognized)`);
+
 export async function runDoctor(positional, flags) {
   const root = commandRoot(flags, positional);
   const { result, ws, shared, decisions, findings, failure } = await diagnose(root, flags);
@@ -542,7 +546,7 @@ export async function runDoctor(positional, flags) {
       // nothing to install is not served by one (ADR-084).
       ...(shared.declared ? [`shared    ${shared.state}  ${shared.detail}`] : []),
       ...(decisions ? [
-        `decisions sources=${decisions.sources.map((s) => `${s.id}(${s.profile}:${s.dir})`).join(', ')}  cache=${decisions.cache}${decisions.index ? `  index=${decisions.index.path}(${decisions.index.state})` : ''}`,
+        `decisions sources=${decisions.sources.map(sourceLabel).join(', ')}  cache=${decisions.cache}${decisions.index ? `  index=${decisions.index.path}(${decisions.index.state})` : ''}`,
       ] : []),
       ...findingLines(findings, { fixMode, applying: mode.apply }),
     ].join('\n'),

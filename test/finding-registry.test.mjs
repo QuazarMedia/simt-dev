@@ -153,12 +153,17 @@ test('a decision finding never exceeds the weight its code is held to', () => {
   }
 });
 
-/** The text of the `report(...)` call that opens before `index`, string-aware so a parenthesis in a message does not end it. */
+/** Where the producer call enclosing `index` opens: the authority's `report(` or the catalogue's `finding(`. */
+function producerBefore(text, index) {
+  return Math.max(text.lastIndexOf('report(', index), text.lastIndexOf('finding(', index));
+}
+
+/** The text of the producer call that opens before `index`, string-aware so a parenthesis in a message does not end it. */
 function callAround(text, index) {
-  const open = text.lastIndexOf('report(', index);
+  const open = producerBefore(text, index);
   let depth = 0;
   let quote = null;
-  for (let at = open + 'report'.length; at < text.length; at += 1) {
+  for (let at = text.indexOf('(', open); at < text.length; at += 1) {
     const char = text[at];
     if (quote !== null) {
       if (char === '\\') at += 1;
@@ -167,7 +172,7 @@ function callAround(text, index) {
     else if (char === '(') depth += 1;
     else if (char === ')' && (depth -= 1) === 0) return text.slice(open, at + 1);
   }
-  throw new Error(`no end of the report call at ${index}`);
+  throw new Error(`no end of the producer call at ${index}`);
 }
 
 test('every site that reports an advisory decision code says it does not block', async () => {
@@ -178,7 +183,7 @@ test('every site that reports an advisory decision code says it does not block',
     const text = await readFile(resolve(ROOT, file), 'utf8');
     for (const code of advisoryCodes) {
       for (let at = text.indexOf(`'${code}'`); at !== -1; at = text.indexOf(`'${code}'`, at + 1)) {
-        if (text.lastIndexOf('report(', at) === -1 || at - text.lastIndexOf('report(', at) > 400) continue;
+        if (producerBefore(text, at) === -1 || at - producerBefore(text, at) > 400) continue;
         sites.get(code).push(callAround(text, at));
       }
     }

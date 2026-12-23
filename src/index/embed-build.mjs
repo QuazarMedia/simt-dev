@@ -43,6 +43,7 @@ export async function buildEmbeddings(root, listed, changedFts, { force, changed
   const build = async (entries) => {
     const rows = [];
     let basis = null;
+    let warning = null;
     for (let i = 0; i < entries.length; i += EMBED_BATCH_SIZE) {
       const batch = entries.slice(i, i + EMBED_BATCH_SIZE);
       const inputs = batch.map(({ path }) => embeddingInput(path, ftsByPath.get(path)));
@@ -58,6 +59,7 @@ export async function buildEmbeddings(root, listed, changedFts, { force, changed
           vectors = result.embeddings;
           responseModel = result.model;
           basis = result.basis ?? basis;
+          warning = result.warning ?? warning;
         }
       } catch (error) {
         return failed(error.message);
@@ -77,7 +79,7 @@ export async function buildEmbeddings(root, listed, changedFts, { force, changed
         rows.push({ ...batch[index], model: encoder.model, dims, vec: blob, encoder: identity, encoderKey: encoder.key });
       }
     }
-    return { state: 'embedded', rows, basis, replace: entries.length === listed.length };
+    return { state: 'embedded', rows, basis, warning, replace: entries.length === listed.length };
   };
   const result = await build(missing);
   if (refresh) {

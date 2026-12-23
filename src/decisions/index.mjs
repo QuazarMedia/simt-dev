@@ -32,6 +32,7 @@ import { parseFrontmatter } from '../text/frontmatter.mjs';
 import { affectsTokens } from '../index/govern.mjs';
 import { PACKAGE_SOURCE_ID } from './config.mjs';
 import { builtinDecisionProfile, decisionFileId, decisionHeading } from './profile.mjs';
+import { canonicalId } from './record-id.mjs';
 import { readStatus } from './status.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -88,12 +89,12 @@ const ADR_IN_TEXT = /\b(?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})\b/gi;
 const DECISION_KEY = /^([a-z][a-z0-9-]{0,63}):(ADR-\d{3,})$/i;
 
 export function decisionKey(source, localId) {
-  return `${String(source).toLowerCase()}:${String(localId).toUpperCase()}`;
+  return `${String(source).toLowerCase()}:${canonicalId(localId)}`;
 }
 
 export function parseDecisionKey(value) {
   const match = DECISION_KEY.exec(String(value ?? '').trim());
-  return match ? { source: match[1].toLowerCase(), localId: match[2].toUpperCase() } : null;
+  return match ? { source: match[1].toLowerCase(), localId: canonicalId(match[2]) } : null;
 }
 
 /** Numeric sort for record ids: ADR-1000 follows ADR-999, not ADR-100. */
@@ -143,7 +144,7 @@ export function proseSupersessionClaims(status) {
   let lastNamed = null;
   for (const match of clean.matchAll(passive)) {
     const [raw, list, kind, owner, ref] = match;
-    const named = /^ADR-/i.test(ref) ? { adr: ref.toUpperCase(), source: owner?.toLowerCase() ?? null } : lastNamed;
+    const named = /^ADR-/i.test(ref) ? { adr: canonicalId(ref), source: owner?.toLowerCase() ?? null } : lastNamed;
     if (/^ADR-/i.test(ref)) lastNamed = named;
     const rulings = list ? list.split(/\D+/).filter(Boolean).map(Number) : [null];
     for (const ruling of rulings) {
@@ -159,17 +160,17 @@ export function proseSupersessionClaims(status) {
   for (const match of clean.matchAll(activeAfter)) {
     const [raw, verb, owner, adr, list] = match;
     for (const ruling of list.split(/\D+/).filter(Boolean).map(Number)) {
-      claims.push({ direction: 'active', adr: adr.toUpperCase(), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
+      claims.push({ direction: 'active', adr: canonicalId(adr), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
     }
   }
   for (const match of clean.matchAll(activeWhole)) {
     const [raw, verb, owner, adr] = match;
-    claims.push({ direction: 'active', adr: adr.toUpperCase(), source: owner?.toLowerCase() ?? null, ruling: null, kind: verb.toLowerCase(), raw });
+    claims.push({ direction: 'active', adr: canonicalId(adr), source: owner?.toLowerCase() ?? null, ruling: null, kind: verb.toLowerCase(), raw });
   }
   for (const match of clean.matchAll(activeBefore)) {
     const [raw, verb, list, owner, adr] = match;
     for (const ruling of list.split(/\D+/).filter(Boolean).map(Number)) {
-      claims.push({ direction: 'active', adr: adr.toUpperCase(), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
+      claims.push({ direction: 'active', adr: canonicalId(adr), source: owner?.toLowerCase() ?? null, ruling, kind: verb.toLowerCase(), raw });
     }
   }
   return claims;
@@ -181,7 +182,7 @@ export function citations(text, source = null) {
   const bound = typeof source === 'string' ? source.toLowerCase() : null;
   for (const match of String(text ?? '').matchAll(ADR_IN_TEXT)) {
     const owner = match[1]?.toLowerCase() ?? bound;
-    const id = `ADR-${match[2]}`;
+    const id = canonicalId(`ADR-${match[2]}`);
     found.add(owner ? decisionKey(owner, id) : id);
   }
   return [...found].sort(compareAdrIds);
@@ -207,14 +208,14 @@ export function parseDecision(file, text, { all = false, profile = null, source 
   if (!stated.ok) return { ok: false, error: `${file}: ${stated.error}` };
   const { status } = stated;
   const proseSupersedes = [...status.matchAll(/\bsupersedes\s+(?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})(?!\s+[Ss]?rulings?\b)/gi)]
-    .map((match) => match[1] ? decisionKey(match[1], `ADR-${match[2]}`) : `ADR-${match[2]}`);
+    .map((match) => match[1] ? decisionKey(match[1], `ADR-${match[2]}`) : canonicalId(`ADR-${match[2]}`));
   const structuredSupersedes = fm.supersedes
     .filter((entry) => entry.ruling === null)
     .map((entry) => entry.source ? decisionKey(entry.source, entry.adr) : entry.adr);
   const supersedes = [...new Set([...structuredSupersedes, ...proseSupersedes])];
   const supersededMatch = /^superseded by (?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})/i.exec(status);
   const supersededBy = supersededMatch
-    ? (supersededMatch[1] ? decisionKey(supersededMatch[1], `ADR-${supersededMatch[2]}`) : `ADR-${supersededMatch[2]}`)
+    ? (supersededMatch[1] ? decisionKey(supersededMatch[1], `ADR-${supersededMatch[2]}`) : canonicalId(`ADR-${supersededMatch[2]}`))
     : null;
 
   return {

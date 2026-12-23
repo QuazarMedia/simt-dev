@@ -3,6 +3,7 @@
 // the parser can be tested without scaffolding a record.
 
 import { parseFrontmatter } from '../text/frontmatter.mjs';
+import { canonicalId } from '../decisions/record-id.mjs';
 
 const SOURCE_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -73,7 +74,7 @@ function normaliseSupersedesEntry(obj, errors) {
     errors.push('simt-supersedes entry must be an object {adr, ruling}');
     return null;
   }
-  const rawAdr = obj.adr !== undefined && obj.adr !== null ? String(obj.adr).trim().toUpperCase() : '';
+  const rawAdr = obj.adr !== undefined && obj.adr !== null ? canonicalId(obj.adr) : '';
   if (!/^ADR-\d{3,}$/.test(rawAdr)) {
     errors.push(`simt-supersedes entry has invalid adr "${obj.adr ?? ''}" (expected ADR-NNN)`);
     return null;

@@ -26,7 +26,7 @@ import {
 } from '../src/decisions/index.mjs';
 import { builtinDecisionProfile } from '../src/decisions/profile.mjs';
 import { builtinDecisionTemplate, renderDecisionTemplate } from '../src/decisions/template.mjs';
-import { lintDecisions, lintDecision, scaffoldDecision } from '../src/memory/decide.mjs';
+import { lintDecisions, lintDecision, parseSupersedesSpec, scaffoldDecision } from '../src/memory/decide.mjs';
 import { COMMANDS } from '../src/commands/index.mjs';
 
 async function scratch(files = {}) {
@@ -395,4 +395,10 @@ test('the numbered scaffold keeps its Decision heading, and a template may state
     title: 'x',
   });
   assert.deepEqual(rendered.problems, []);
+});
+
+test('lint and --supersedes read a zero-padded id as the record it names', () => {
+  assert.deepEqual(parseSupersedesSpec(['ADR-0001', 'ADR-0002:1']).entries.map((entry) => entry.adr), ['ADR-001', 'ADR-002']);
+  const text = lines('---', 'simt-supersedes: [{ adr: "ADR-001", ruling: 1 }]', '---', '', '# ADR-005 — x', '', 'Status: accepted; supersedes ADR-0001 ruling 1');
+  assert.deepEqual(lintDecision(text, { file: 'ADR-0005-x.md' }).findings, []);
 });

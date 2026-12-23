@@ -7,6 +7,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { recordCreatedFile } from '../journal.mjs';
 import { isRuntimePath } from '../state.mjs';
+import { canonicalId } from '../decisions/record-id.mjs';
 import { decisionFileId, loadDecisionProfile } from '../decisions/profile.mjs';
 import { resolveDecisionSources } from '../decisions/source.mjs';
 import {
@@ -54,7 +55,7 @@ export function parseSupersedesSpec(input) {
         const qualified = colonMatch[1];
         const split = qualified.indexOf(':');
         entries.push({
-          adr: (split === -1 ? qualified : qualified.slice(split + 1)).toUpperCase(),
+          adr: canonicalId(split === -1 ? qualified : qualified.slice(split + 1)),
           ...(split === -1 ? {} : { source: qualified.slice(0, split).toLowerCase() }),
           ruling: colonMatch[2] ? Number(colonMatch[2]) : null,
           kind: colonMatch[3] ? colonMatch[3].toLowerCase() : 'superseded',
@@ -66,7 +67,7 @@ export function parseSupersedesSpec(input) {
         const qualified = proseMatch[1];
         const split = qualified.indexOf(':');
         entries.push({
-          adr: (split === -1 ? qualified : qualified.slice(split + 1)).toUpperCase(),
+          adr: canonicalId(split === -1 ? qualified : qualified.slice(split + 1)),
           ...(split === -1 ? {} : { source: qualified.slice(0, split).toLowerCase() }),
           ruling: Number(proseMatch[2]),
           kind: proseMatch[3] ? proseMatch[3].toLowerCase() : 'superseded',
@@ -310,8 +311,8 @@ function prosePartialSupersessions(body) {
   let lastNamed = null;
   for (const m of clean.matchAll(PARTIAL_CLAUSE)) {
     const [raw, list, kind, ref] = m;
-    const adr = /^ADR-/i.test(ref) ? ref.toUpperCase() : lastNamed;
-    if (/^ADR-/i.test(ref)) lastNamed = ref.toUpperCase();
+    const adr = /^ADR-/i.test(ref) ? canonicalId(ref) : lastNamed;
+    if (/^ADR-/i.test(ref)) lastNamed = adr;
     const rulings = list ? list.split(/\D+/).filter(Boolean).map(Number) : [null];
     // `passive` is the direction, and the only thing a reader of another file can
     // satisfy: this record's ruling is the one replaced, and the declaration lives on
@@ -322,13 +323,13 @@ function prosePartialSupersessions(body) {
   for (const m of clean.matchAll(ACTIVE_PARTIAL_AFTER_RE)) {
     const [raw, verb, adrRaw, list] = m;
     for (const ruling of list.split(/\D+/).filter(Boolean).map(Number)) {
-      claims.push({ adr: adrRaw.toUpperCase(), ruling, kind: normaliseKind(verb), passive: false, raw });
+      claims.push({ adr: canonicalId(adrRaw), ruling, kind: normaliseKind(verb), passive: false, raw });
     }
   }
   for (const m of clean.matchAll(ACTIVE_PARTIAL_BEFORE_RE)) {
     const [raw, verb, list, adrRaw] = m;
     for (const ruling of list.split(/\D+/).filter(Boolean).map(Number)) {
-      claims.push({ adr: adrRaw.toUpperCase(), ruling, kind: normaliseKind(verb), passive: false, raw });
+      claims.push({ adr: canonicalId(adrRaw), ruling, kind: normaliseKind(verb), passive: false, raw });
     }
   }
   return claims;
@@ -345,7 +346,7 @@ function prosePartialSupersessions(body) {
 export function lintDecision(text, { file = 'ADR-000.md', historicalCutoff = 0, declarationsByAdr = null } = {}) {
   const fileMatch = file !== 'ADR-000.md' ? /^(ADR-\d{3,})/i.exec(file) : null;
   const headMatch = /^#\s+(ADR-\d{3,})\b/m.exec(String(text ?? ''));
-  const id = (fileMatch?.[1] ?? headMatch?.[1] ?? /^(ADR-\d{3,})/i.exec(file)?.[1] ?? '').toUpperCase() || null;
+  const id = canonicalId(fileMatch?.[1] ?? headMatch?.[1] ?? /^(ADR-\d{3,})/i.exec(file)?.[1] ?? '') || null;
   const num = id ? Number(id.replace(/^ADR-/, '')) : null;
 
   const fm = parseDecisionFrontmatter(text);
@@ -417,13 +418,14 @@ export async function lintDecisions(decisionsDir, { historicalCutoff = 0 } = {})
   for (const file of names) {
     const text = await readFile(join(decisionsDir, file), 'utf8').catch(() => '');
     texts.set(file, text);
-    const id = /^(ADR-\d{3,})/i.exec(file)?.[1]?.toUpperCase();
+    const id = /^(ADR-\d{3,})/i.exec(file)?.[1];
     if (id === undefined) continue;
     const entries = parseDecisionFrontmatter(text).supersedes.filter((e) => e.adr !== null);
-    if (entries.length > 0) declarationsByAdr.set(id, entries);
+    if (entries.length > 0) declarationsByAdr.set(canonicalId(id), entries);
   }
   for (const file of names) {
-    const id = /^(ADR-\d{3,})/i.exec(file)?.[1]?.toUpperCase() ?? null;
+    const named = /^(ADR-\d{3,})/i.exec(file)?.[1];
+    const id = named === undefined ? null : canonicalId(named);
     if (id !== null) {
       if (seen.has(id)) {
         findings.push({

@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import { assembleBrief } from '../brief/assemble.mjs';
+import { canonicalId } from '../decisions/record-id.mjs';
 import { CLI } from '../name.mjs';
 import { loadPlanState } from './state.mjs';
 
@@ -50,7 +51,7 @@ export function parseSliceSection(sectionText) {
   const adrSeen = new Set();
   for (const match of text.matchAll(ADR_RE)) {
     const source = match[1] ? `${match[1].toLowerCase()}:` : '';
-    const num = match[2].toUpperCase();
+    const num = canonicalId(match[2]);
     const key = `${source}${num}`;
     if (!adrSeen.has(key)) {
       adrSeen.add(key);

@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 
 import { within } from '../trust/paths.mjs';
 import { readBoundedFile, rawDecisionDigest } from './bytes.mjs';
+import { canonicalId } from './record-id.mjs';
 
 export const MAX_DECISION_PROFILE_BYTES = 64 * 1024;
 
@@ -15,8 +16,6 @@ const TITLE_SEPARATOR = '\\s*[:—–-]\\s*';
 const SECTION_KINDS = ['rulings', 'rejected', 'consequences'];
 const PROFILE_KEYS = new Set(['version', 'file', 'heading', 'status', 'sections']);
 const CONTROL = /[\u0000-\u001f\u007f]/u;
-/** A record id from the digits a filename or heading writes: adr-tools' `0001` is ADR-001. */
-const recordId = (digits) => `ADR-${String(Number(digits)).padStart(3, '0')}`;
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export const BUILTIN_DECISION_PROFILES = Object.freeze({
@@ -168,7 +167,7 @@ export async function loadDecisionProfile(source) {
 export function decisionFileId(profile, file) {
   const name = String(file).split('/').pop();
   const match = FILE_STYLES[profile.file.style].pattern.exec(name);
-  return match ? { ok: true, localId: recordId(match[1]), slug: match[2] } : { ok: false, localId: null };
+  return match ? { ok: true, localId: canonicalId(`ADR-${match[1]}`), slug: match[2] } : { ok: false, localId: null };
 }
 
 /** The filename a profile reads, as a reader would write it. */
@@ -193,5 +192,5 @@ export function decisionHeading(profile, body, fileId = null) {
   }
   const title = match[2].trim();
   if (title === '') return { ok: false, localId: null, title: null, error: 'heading has no title' };
-  return { ok: true, localId: recordId(match[1]), title, error: null };
+  return { ok: true, localId: canonicalId(`ADR-${match[1]}`), title, error: null };
 }

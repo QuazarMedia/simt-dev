@@ -141,10 +141,13 @@ export async function indexCommand(args, flags) {
     ...(result.embedCoverage
       ? [`vectors  ${result.embedCoverage.vectors}/${result.embedCoverage.files} files (${Math.round(result.embedCoverage.ratio * 100)}%)`]
       : []),
+    ...(result.commitEmbedCoverage
+      ? [`vectors  ${result.commitEmbedCoverage.vectors}/${result.commitEmbedCoverage.commits} commits (${Math.round(result.commitEmbedCoverage.ratio * 100)}%)`]
+      : []),
     `ms       ${result.ms}`,
   ];
   if (flags.embed !== true && (result.embedState === 'failed' || result.embedState === 'unavailable')) {
-    lines.push(`note     changed files were not re-embedded (${result.embedError ?? 'unknown error'}); rerun: ${CLI} index --embed`);
+    lines.push(`note     changed files or new commits were not embedded (${result.embedError ?? 'unknown error'}); rerun: ${CLI} index --embed`);
   }
   if (result.parsers === 'missing') lines.push('note     index.parsers did not load, so the built-in extractors ran');
   if (result.parsers === 'refused') {

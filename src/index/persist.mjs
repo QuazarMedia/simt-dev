@@ -12,7 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parse as parseRegion } from '../projection/markers.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { cmp } from '../util/sort.mjs';
-import { writeEmbeddingRows } from './vector-store.mjs';
+import { pruneCommitEmbeddings, writeCommitEmbeddingRows, writeEmbeddingRows } from './vector-store.mjs';
 export { decodeVectorBlob, encodeVectorBlob, hasVectorSignal } from './vector-values.mjs';
 import {
   asIndexError, BUSY_TIMEOUT_MS, canonicalForWrite, countSqlite,
@@ -438,6 +438,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   let symEdgesChanged = false;
   let hitsChanged = true;
   let embedCommitted = false;
+  let commitEmbedCommitted = false;
   try {
     db.exec('pragma journal_mode = WAL');
     db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT_MS}`);
@@ -714,7 +715,13 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
         persistFileHits(db);
       }
     }
-    if (meta.cochange) writeCochange(db, meta.cochange);
+    if (meta.cochange) {
+      writeCochange(db, meta.cochange);
+      pruneCommitEmbeddings(db);
+    }
+    if (meta.commitEmbeddings?.rows.length) {
+      commitEmbedCommitted = writeCommitEmbeddingRows(db, meta.commitEmbeddings.rows, meta.commitEmbeddings.replace);
+    }
     if (meta.governance) writeGovernance(db, meta.governance);
     if (meta.citations) writeCitations(db, meta.citations);
     if (meta.conceptRows?.length) writeConceptSources(db, meta.conceptRows, ids);
@@ -803,7 +810,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
     // The embedding exchange's basis, as JSON, or empty when this build did not embed.
     // Read back by `readBuildMeta`: the model, the endpoint and byte counts - never a
     // credential and never the content that was embedded (ADR-204).
-    upsertMeta.run('embed_basis', embedCommitted && meta.embedBasis ? JSON.stringify(meta.embedBasis) : '');
+    upsertMeta.run('embed_basis', (embedCommitted || commitEmbedCommitted) && meta.embedBasis ? JSON.stringify(meta.embedBasis) : '');
     db.exec('commit');
   } catch (error) {
     try { db.exec('rollback'); } catch { /* a failed begin has nothing to undo */ }
@@ -927,7 +934,7 @@ export async function writeSqlite(root, next, removed, symbols, edges, fts, embe
   if (hyperCsrBuffer) await writeHyperCsr(root, hyperCsrBuffer);
   if (codeLsaBuffer) await writeCodeLsa(root, codeLsaBuffer);
   if (bmwPlan) await flushBmwSync(root, bmwPlan);
-  return { learning, embedCommitted };
+  return { learning, embedCommitted, commitEmbedCommitted };
 }
 
 /** One digest spelling for an index input: JSON of the canonical value. */

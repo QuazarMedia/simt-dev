@@ -144,7 +144,7 @@ const GOLD = {
   'src/commands/help.mjs': ['test/naming.test.mjs', 'test/help.test.mjs', 'test/spec.test.mjs'],
   'src/commands/hooks.mjs': ['test/ledger.test.mjs', 'test/hooks-context.test.mjs'],
   'src/commands/map.mjs': ['test/map.test.mjs'],
-  'src/commands/repoindex.mjs': ['test/index.test.mjs'],
+  'src/commands/repoindex.mjs': ['test/index.test.mjs', 'test/index-commit-vectors.test.mjs'],
   'src/commands/skills.mjs': ['test/help.test.mjs', 'test/skills-context.test.mjs'],
   'src/commands/skillsinstall.mjs': ['test/install.test.mjs'],
   'src/commands/tokens.mjs': ['test/tokens.test.mjs'],

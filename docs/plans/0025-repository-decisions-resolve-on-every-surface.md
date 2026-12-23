@@ -1,6 +1,6 @@
 # Plan 0025 — Repository decisions resolve on every surface
 
-Status: **queued**
+Status: **in progress**
 
 ## 1. Scope
 
@@ -119,9 +119,9 @@ mean the package record.
 
 | ID | Slice | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RD01 | package decision: repository decisions are found, read and cited without configuration | decisions | S | `docs/decisions/`, `docs/decisions-index.md` | — | Queued | — |
-| RD02 | rules why and rules show read the repository they run in | rules | M | `src/commands/rules.mjs`, `test/rules-why-root.test.mjs`, `test/decision-mcp.test.mjs` | — | Queued | — |
-| RD03 | shipped rule text cites only shipped records | content | S | `rules/work/decisions.md`, `test/shipped-decisions.test.mjs` | — | Queued | — |
+| RD01 | package decision: repository decisions are found, read and cited without configuration | decisions | S | `docs/decisions/`, `docs/decisions-index.md` | — | In progress | — |
+| RD02 | rules why and rules show read the repository they run in | rules | M | `src/commands/rules.mjs`, `test/rules-why-root.test.mjs`, `test/decision-mcp.test.mjs` | — | In progress | — |
+| RD03 | shipped rule text cites only shipped records | content | S | `rules/work/decisions.md`, `test/shipped-decisions.test.mjs` | — | Complete | 7a50b71b479ec83ae944d0911e439029c31b28ea · test: node --test test/shipped-decisions.test.mjs test/rules.test.mjs (32/32) |
 | RD04 | an undeclared source is found and read with the profile its files match | catalog | L | `src/decisions/records.mjs`, `src/decisions/source.mjs`, `src/decisions/config.mjs`, `src/decisions/catalog.mjs`, `src/index/decision-store.mjs`, `src/kernel/finding-rows/decisions.mjs`, `src/commands/conf.mjs`, `src/commands/doctor-decisions.mjs`, `test/decisions-detect.test.mjs` | RD01 | Queued | — |
 | RD05 | built-in profiles read the status and heading forms real corpora use | catalog | M | `src/decisions/profile.mjs`, `src/decisions/index.mjs`, `test/decisions.test.mjs` | RD01, RD04 | Queued | — |
 | RD06 | an unreadable record is a finding against itself, not a refusal of the corpus | rules | M | `src/commands/rules.mjs`, `src/commands/why.mjs`, `src/commands/why-subjects.mjs`, `src/mcp/schemas.mjs`, `test/decision-incomplete.test.mjs` | RD01, RD02 | Queued | — |

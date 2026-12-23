@@ -17,8 +17,8 @@ along with its effective status and replacement chain (ADR-269, ADR-270).
   as the ecosystem baseline.
 - Follow explicit supersession chains (`simt-supersedes`); never rely on same-number
   shadowing, file order, or recency.
-- Cite `<source>:ADR-NNN` (for example `repo:ADR-001` or `simt:ADR-151`) when
-  provenance matters.
+- Cite `<source>:ADR-NNN` when provenance matters: `simt` for a package decision,
+  and the id `simt conf show decisions` lists for one of this repository's own.
 - Surface authority conflicts instead of choosing a winner by recency or retrieval rank.
 
 ## Authoring and configuring

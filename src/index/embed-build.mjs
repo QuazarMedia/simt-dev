@@ -10,43 +10,35 @@ import { SQLITE_FILE_LEGACY } from './sqlite-read.mjs';
 import { sameEncoder, validEmbeddingIdentity } from './vector-store.mjs';
 import { registerEmbeddingMatrix, vectorNorm } from './vector-values.mjs';
 
-export async function buildEmbeddings(root, listed, changedFts, { force, changedPaths, embed, refresh = null, allowRemote, fetchImpl }) {
-  if (!embed) return { state: 'off', rows: [], basis: null };
-  const { embed: endpoint } = await readLocalConfig(root, { allowRemote });
-  if (!endpoint) return { state: 'off', rows: [], basis: null };
-  if (endpoint.blocked) return { state: 'refused-remote', rows: [], basis: null };
+const idle = (state, extra = {}) => ({ state, rows: [], basis: null, ...extra });
+const unavailable = () => idle('unavailable', builtinEmbedFailure());
 
+/** The configured encoder as `{ endpoint, encoder }`, or the build result that says why there is none. */
+export async function openEncoder(root, { allowRemote, refresh = null }) {
+  const { embed: endpoint } = await readLocalConfig(root, { allowRemote });
+  if (!endpoint) return idle('off');
+  if (endpoint.blocked) return idle('refused-remote');
   const encoder = await describeEncoder(endpoint, { root });
-  const unavailable = () => ({ state: 'unavailable', rows: [], basis: null, ...builtinEmbedFailure() });
   if (!encoder) return unavailable();
   // A refresh never re-embeds the repository because the encoder moved; that is `--embed`'s call.
-  if (refresh && refresh.encoderKey !== encoder.key) return { state: 'off', rows: [], basis: null };
-  const prior = force || refresh ? [] : await readEmbeddings(root, { fresh: true });
-  const compatible = prior[0]?.encoderKey === encoder.key ? prior : [];
-  const byPath = new Map(compatible.map((row) => [row.path, row.blob]));
-  const missing = listed.filter((entry) => changedPaths.has(entry.path) || (!refresh && byPath.get(entry.path) !== entry.blob));
-  if (!missing.length) return { state: 'cached', rows: [], basis: null };
+  if (refresh && refresh.encoderKey !== encoder.key) return idle('off');
+  return { endpoint, encoder };
+}
 
-  // Sections share a ref; only the first section enters the embedding text.
-  const ftsByPath = new Map();
-  for (const row of changedFts) {
-    if (!ftsByPath.has(row.ref)) ftsByPath.set(row.ref, row.body);
-  }
-  const fillStoredSummaries = async () => {
-    for (const row of await readFts(root)) {
-      if (!ftsByPath.has(row.ref)) ftsByPath.set(row.ref, row.body);
-    }
-  };
-  if (missing.some((entry) => !ftsByPath.has(entry.path))) await fillStoredSummaries();
-
-  const failed = (error) => ({ state: 'failed', rows: [], basis: null, error });
-  const build = async (entries) => {
+/**
+ * Encode `missing`, a subset of `entries`, into the stored generation that `prior` is a row of. An
+ * encoder that answers as another generation replaces every entry, or fails under `refresh`.
+ */
+export async function embedGeneration({ endpoint, encoder }, { entries, missing, prior, refresh, inputsFor, allowRemote, fetchImpl }) {
+  const failed = (error) => idle('failed', { error });
+  const build = async (wanted) => {
+    const texts = await inputsFor(wanted);
     const rows = [];
     let basis = null;
     let warning = null;
-    for (let i = 0; i < entries.length; i += EMBED_BATCH_SIZE) {
-      const batch = entries.slice(i, i + EMBED_BATCH_SIZE);
-      const inputs = batch.map(({ path }) => embeddingInput(path, ftsByPath.get(path)));
+    for (let i = 0; i < wanted.length; i += EMBED_BATCH_SIZE) {
+      const batch = wanted.slice(i, i + EMBED_BATCH_SIZE);
+      const inputs = texts.slice(i, i + EMBED_BATCH_SIZE);
       let vectors;
       let responseModel = encoder.model;
       try {
@@ -79,7 +71,7 @@ export async function buildEmbeddings(root, listed, changedFts, { force, changed
         rows.push({ ...batch[index], model: encoder.model, dims, vec: blob, encoder: identity, encoderKey: encoder.key });
       }
     }
-    return { state: 'embedded', rows, basis, warning, replace: entries.length === listed.length };
+    return { state: 'embedded', rows, basis, warning, replace: wanted.length === entries.length };
   };
   const result = await build(missing);
   if (refresh) {
@@ -87,11 +79,36 @@ export async function buildEmbeddings(root, listed, changedFts, { force, changed
       ? failed('the embedding adapter changed its model or dimensions; run an index with --embed')
       : result;
   }
-  if (!result.rows.length || result.replace || sameEncoder(result.rows[0], compatible[0])) return result;
+  if (!result.rows.length || result.replace || sameEncoder(result.rows[0], prior)) return result;
 
   // A server can change its reported model or dimensions under the same endpoint.
-  await fillStoredSummaries();
-  return build(listed);
+  return build(entries);
+}
+
+export async function buildEmbeddings(root, listed, changedFts, { force, changedPaths, embed, refresh = null, allowRemote, fetchImpl }) {
+  if (!embed) return idle('off');
+  const opened = await openEncoder(root, { allowRemote, refresh });
+  if (opened.state) return opened;
+  const prior = force || refresh ? [] : await readEmbeddings(root, { fresh: true });
+  const compatible = prior[0]?.encoderKey === opened.encoder.key ? prior : [];
+  const byPath = new Map(compatible.map((row) => [row.path, row.blob]));
+  const missing = listed.filter((entry) => changedPaths.has(entry.path) || (!refresh && byPath.get(entry.path) !== entry.blob));
+  if (!missing.length) return idle('cached');
+
+  // Sections share a ref; only the first section enters the embedding text.
+  const ftsByPath = new Map();
+  for (const row of changedFts) {
+    if (!ftsByPath.has(row.ref)) ftsByPath.set(row.ref, row.body);
+  }
+  const inputsFor = async (entries) => {
+    if (entries.some((entry) => !ftsByPath.has(entry.path))) {
+      for (const row of await readFts(root)) {
+        if (!ftsByPath.has(row.ref)) ftsByPath.set(row.ref, row.body);
+      }
+    }
+    return entries.map(({ path }) => embeddingInput(path, ftsByPath.get(path)));
+  };
+  return embedGeneration(opened, { entries: listed, missing, prior: compatible[0], refresh, inputsFor, allowRemote, fetchImpl });
 }
 
 // One entry per root: a long-lived process (watch, the MCP server) asks for the same build's
@@ -131,23 +148,32 @@ export function readEmbeddingsFromDb(db) {
   }
 }
 
-export async function readEmbeddings(root, { fresh = false } = {}) {
+export function readEmbeddings(root, { fresh = false } = {}) {
+  return readStoredVectors(root, STORED_EMBEDDINGS_SQL, { fresh });
+}
+
+/**
+ * The vectors `sql` selects, decoded into one matrix keyed by each row's `field` and cached until
+ * the index file changes. An index that predates the columns or the table holds none.
+ */
+export async function readStoredVectors(root, sql, { fresh = false, field = 'path', shape = (rows) => rows } = {}) {
   const identity = fresh ? null : await indexIdentity(root);
-  const hit = identity && readCache.get(root);
+  const key = `${root}\0${field}`;
+  const hit = identity && readCache.get(key);
   if (hit?.identity === identity) return hit.rows;
-  const { rows, error } = await readSqliteRows(root, STORED_EMBEDDINGS_SQL);
-  if (error && /no such column: v\.encoder/.test(error.message)) return [];
+  const { rows, error } = await readSqliteRows(root, sql);
+  if (error && /no such column: v\.encoder|no such table: commit_/.test(error.message)) return [];
   if (error) return withReadError([], error);
-  const decoded = decodeStoredRows(rows);
+  const decoded = decodeStoredRows(shape(rows), field);
   if (identity) {
-    readCache.delete(root);
+    readCache.delete(key);
     if (readCache.size >= 8) readCache.delete(readCache.keys().next().value);
-    readCache.set(root, { identity, rows: decoded });
+    readCache.set(key, { identity, rows: decoded });
   }
   return decoded;
 }
 
-function decodeStoredRows(rows) {
+function decodeStoredRows(rows, field = 'path') {
   if (!rows.length) return [];
   const dims = rows[0].dims;
   if (!Number.isInteger(dims) || dims <= 0) return [];
@@ -166,6 +192,6 @@ function decodeStoredRows(rows) {
     if (norms[i] === 0) return [];
     decoded[i] = { ...row, vec };
   }
-  registerEmbeddingMatrix(decoded, { dims, data, norms, paths: decoded.map(({ path }) => path) });
+  registerEmbeddingMatrix(decoded, { dims, data, norms, paths: decoded.map((row) => row[field]), field });
   return decoded;
 }

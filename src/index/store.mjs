@@ -16,6 +16,7 @@ import { executionAllowed, trustPolicy } from '../trust/policy.mjs';
 import { buildEmbeddings, readEmbeddings } from './embed-build.mjs';
 export { readEmbeddings };
 import { readVectorGeneration, vectorCoverage } from './vector-refresh.mjs';
+import { buildCommitEmbeddings, commitVectorCoverage } from './commit-vectors.mjs';
 import { foldIdentifierText } from '../text/identifiers.mjs';
 import { sourceLineFacts } from './source-lines.mjs';
 import { blobSizes, blobTexts } from './blobs.mjs';
@@ -389,7 +390,10 @@ export async function reindex(root, opts = {}) {
   // A rewritten file loses its vectors, so a build that does not embed leaves the
   // recently edited files invisible to dense. With a vector generation already stored
   // the changed files are re-embedded into it; without one nothing is embedded.
-  const refresh = opts.embed !== true && next.length > 0 && !force ? await readVectorGeneration(root) : null;
+  const generation = opts.embed === true ? null : await readVectorGeneration(root);
+  const refresh = next.length > 0 && !force ? generation : null;
+  // A commit can arrive with no file left to re-extract, so its refresh does not wait for one.
+  const commitRefresh = opts.embed === true ? null : generation ?? await readVectorGeneration(root, 'commit_vectors');
   const embedBuild = await buildEmbeddings(root, listed, fts, {
     force,
     changedPaths: opts.embed === true || refresh ? new Set(next.map((entry) => entry.path)) : null,
@@ -403,8 +407,9 @@ export async function reindex(root, opts = {}) {
   // is what every freshness check digests.
   const tree = treeDigest(tracked);
   const { prepareGovernance } = await import('./governance-store.mjs');
+  const cochangeBasis = readCochangeBasis(root);
   const [cochange, governance, citations] = await Promise.all([
-    readCochangeBasis(root).then((basis) => buildCochange(
+    cochangeBasis.then((basis) => buildCochange(
       root,
       basis,
       paths,
@@ -413,6 +418,18 @@ export async function reindex(root, opts = {}) {
     prepareGovernance(root, tracked),
     readSqliteRows(root, CITATIONS_BASIS_SQL).then(({ rows }) => prepareCitations(root, rows[0]?.value)),
   ]);
+  // A file build that could not embed would only fail the same way again for commits.
+  const commitBuild = ['unavailable', 'failed', 'refused-remote'].includes(embedBuild.state)
+    ? { state: 'off', rows: [], basis: null }
+    : await buildCommitEmbeddings(root, {
+      cochange,
+      basis: await cochangeBasis,
+      embed: opts.embed === true,
+      refresh: commitRefresh,
+      allowRemote: opts.allowRemote === true,
+      fetchImpl: opts.fetchImpl,
+    });
+  const embedded = combineEmbedBuilds(embedBuild, commitBuild);
   const build = digestOfParts(['index-build-v1', tree, inputs, resolution]);
   const persistResult = await writeSqlite(root, next, removed, symbols, edges, fts, embedBuild.rows, tree, {
     inputs,
@@ -432,11 +449,15 @@ export async function reindex(root, opts = {}) {
     gitIndexStat: indexStamp?.stamp ?? null,
     signalsStat: sigStat ?? null,
     governanceSignals: governance?.signals ?? null,
-    embedBasis: embedBuild.basis ?? null,
+    embedBasis: embedded.basis,
     replaceEmbeddings: embedBuild.replace,
+    commitEmbeddings: commitBuild,
   });
   const counts = await countSqlite(root);
-  const embeddingConflict = embedBuild.rows.length > 0 && !persistResult.embedCommitted;
+  const embeddingConflict = (embedBuild.rows.length > 0 && !persistResult.embedCommitted)
+    || (commitBuild.rows.length > 0 && !persistResult.commitEmbedCommitted);
+  const embedCoverage = vectorCoverage(counts.embeddings > 0 ? await readVectorGeneration(root) : null, listed.length);
+  const commitEmbedCoverage = opts.embed === true || commitRefresh ? await commitVectorCoverage(root, embedCoverage) : null;
   return {
     files: listed.length,
     updated: next.length,
@@ -445,12 +466,13 @@ export async function reindex(root, opts = {}) {
     symbols: counts.symbols,
     edges: counts.edges,
     embeddings: counts.embeddings ?? 0,
-    embedCoverage: vectorCoverage(counts.embeddings > 0 ? await readVectorGeneration(root) : null, listed.length),
-    embedState: embeddingConflict ? 'failed' : embedBuild.state,
-    embedError: embeddingConflict ? 'the index changed during embedding; retry the build' : embedBuild.error ?? null,
-    embedCause: embedBuild.cause ?? null,
-    embedWarning: embedBuild.warning ?? null,
-    embedBasis: persistResult.embedCommitted ? embedBuild.basis ?? null : null,
+    embedCoverage,
+    commitEmbedCoverage,
+    embedState: embeddingConflict ? 'failed' : embedded.state,
+    embedError: embeddingConflict ? 'the index changed during embedding; retry the build' : embedded.error ?? null,
+    embedCause: embedded.cause ?? null,
+    embedWarning: embedded.warning,
+    embedBasis: persistResult.embedCommitted || persistResult.commitEmbedCommitted ? embedded.basis : null,
     ...(persistResult?.learning ? { learning: persistResult.learning } : {}),
     parsers: adapter.state,
     inputs,
@@ -458,6 +480,21 @@ export async function reindex(root, opts = {}) {
     build,
     skipped,
     ms: Date.now() - started,
+  };
+}
+
+/** One state for the file and commit builds: any failure wins, then any work done. */
+function combineEmbedBuilds(files, commits) {
+  const builds = [files, commits];
+  const found = ['unavailable', 'failed', 'refused-remote', 'embedded', 'cached']
+    .map((state) => builds.find((build) => build.state === state))
+    .find(Boolean) ?? files;
+  return {
+    state: found.state,
+    error: found.error,
+    cause: found.cause,
+    warning: files.warning ?? commits.warning ?? null,
+    basis: files.basis ?? commits.basis ?? null,
   };
 }
 

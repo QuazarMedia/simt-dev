@@ -50,7 +50,8 @@ data (ADR-013).
    finding against the record. Both heading styles, `ADR-NNN` and `ADR NNN`, accept `:`,
    `—`, `–` or `-` before the title. A heading `N. Title` whose `N` is the file's number
    reads as `Title`. `Decision Outcome` is a ruling section of `numbered`. A heading id that
-   disagrees with the filename id stays `decision-id-mismatch`.
+   disagrees with the filename id stays `decision-id-mismatch`. A record number padded
+   beyond three digits names the same record, so `0001-*.md` and `ADR-0001` are `ADR-001`.
 5. **One unreadable record does not refuse the corpus.** A record that cannot be read
    (`decision-profile-invalid`, `decision-id-mismatch` or a per-record
    `decision-read-bound-exceeded`) counts against that record only. `rules why` and `why`

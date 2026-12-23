@@ -8,11 +8,23 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- A repository's decision records are found without a `decisions` declaration (`ADR-340`). The directory is the one conventional `docs/` or `doc/` path that holds records, and the profile follows the filenames: `ADR-NNN-title.md` reads as `simt`, `NNN-title.md` as `numbered`. A declared directory or profile is used as written. `simt conf show decisions` and `simt doctor` say whether each was declared, detected or defaulted.
+- Three findings: `decision-source-ambiguous` and `decision-profile-ambiguous` (blocking), and `decision-file-unrecognized` (warning), for a file that looks like a record but that the profile cannot read.
 - A `Postponed` tracker state (`ADR-338`), for a slice that still has to be done but has been deprioritized: `simt plan done <id> --state postponed --yes`. It is never returned as ready work, a slice that depends on it does not wait for it, it does not count as done in progress, and `simt plan archive` treats it as unfinished. A document whose unfinished rows are all postponed reads `postponed`. A repository that declares its own `states` list adds it itself, with `"role": "postponed"`.
 - A `Planned` tracker state for research rows (`ADR-337`). `simt plan done M1 --state planned --plan "plan 7" --yes` closes a research milestone whose plan now exists: the row counts as complete (dependents become ready, progress counts it done), and the plan's repository path is written as its evidence, which `simt plan archive` keeps current when the plan moves. `--plan` takes `<word> <number>`, a name as `plan list` prints it, or a path. `simt plan lint` reports a Planned row that names no other tracked document (`planned-without-plan`) and a state used outside the kinds it is scoped to (`state-outside-kind`); `plan done` refuses Planned in a document that is not research. A state may carry an optional `kinds` list in the tracker template. A repository that sets nothing gets the state in research documents only; one that declares its own `states` list adds it itself.
 
+### Changed
+
+- Upgrading can raise findings where records were silently ignored before. A repository with records in two conventional directories now gets a blocking finding until `simt conf set decisions.dir <path> --yes` names one. One with both filename styles gets a blocking finding until `simt conf set decisions.profile <id> --yes` names one. Until then none of the ambiguous records are read.
+- The built-in profiles read status from a `Status:` or `**Status:**` line, a `## Status` section or frontmatter, and accept `:`, `—`, `–` or `-` in a heading. Two status forms that disagree are a finding. A number padded past three digits is the same record, so `0001-title.md` is `ADR-001` (`ADR-340`).
+- One unreadable record no longer refuses the others. `simt rules why`, `simt why` and the MCP `rules_why` tool answer and list the unread files in `incomplete`; `simt decide lint` and `simt check` still fail.
+- `simt why <path>` exits 3 when the decision configuration is invalid or ambiguous. It used to leave the repository's records out without saying so.
+- Shipped rule and agent instructions for reading a citation name the package source, `simt:`. No behaviour is invalidated. Adopted rule regions report stale until `simt sync --yes`.
+
 ### Fixed
 
+- `simt rules why` and `simt rules show` read the repository they run in, from any of its directories, without `--root`. A local rule with a shipped rule's id is the one both answer with.
+- Shipped rule text cites only records the package ships, so a repository's own record is no longer reported as restated by a shipped rule.
 - Plans, reviews and research filed in the default `.simt/docs/` directories are found by `simt brief` when no index has been built, as they already were with one.
 - `simt index` no longer stores tracked files the live reader refuses: `.env` files, `node_modules`, and everything under `.simt/` outside `.simt/docs/` (`ADR-339`). The text of a committed `.env` file was in the local search table. An index built by an earlier version keeps those rows until `simt index` runs again, which removes them. If a removed path held a package manifest, that run re-extracts every file, and stored vectors need `simt index --embed` again.
 

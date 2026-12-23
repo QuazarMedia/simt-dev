@@ -141,6 +141,7 @@ test('mixed filename styles are ambiguous until a profile is declared', async ()
   assert.deepEqual(read.codes, ['decision-profile-ambiguous']);
   assert.deepEqual(read.repository, []);
   assert.ok(read.package.length > 0);
+  assert.match((await run(root, ['decide', 'lint'])).stdout, /^DECISION-PROFILE-AMBIGUOUS  repo  /m);
 
   for (const args of [['conf', 'lint'], ['decide', 'lint'], ['check'], ['doctor'], ['rules', 'decisions']]) {
     const result = await run(root, args);

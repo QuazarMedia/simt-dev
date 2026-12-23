@@ -119,7 +119,7 @@ mean the package record.
 
 | ID | Slice | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| RD01 | package decision: repository decisions are found, read and cited without configuration | decisions | S | `docs/decisions/`, `docs/decisions-index.md` | — | In progress | — |
+| RD01 | package decision: repository decisions are found, read and cited without configuration | decisions | S | `docs/decisions/`, `docs/decisions-index.md` | — | Complete | 5eaf6d363d74b22509f2574baec8ef5fedbf4fdb · test: node --test test/decisions-index.test.mjs test/shipped-decisions.test.mjs test/rules.test.mjs (33/33) |
 | RD02 | rules why and rules show read the repository they run in | rules | M | `src/commands/rules.mjs`, `test/rules-why-root.test.mjs`, `test/decision-mcp.test.mjs` | — | Complete | 2ef554717ed19f30d2b92fc477cb84ff06931fbd · test: node --test test/rules-why-root.test.mjs test/decision-mcp.test.mjs test/rules-catalogue.test.mjs test/rules.test.mjs (47/47) |
 | RD03 | shipped rule text cites only shipped records | content | S | `rules/work/decisions.md`, `test/shipped-decisions.test.mjs` | — | Complete | 7a50b71b479ec83ae944d0911e439029c31b28ea · test: node --test test/shipped-decisions.test.mjs test/rules.test.mjs (32/32) |
 | RD04 | an undeclared source is found and read with the profile its files match | catalog | L | `src/decisions/records.mjs`, `src/decisions/source.mjs`, `src/decisions/config.mjs`, `src/decisions/catalog.mjs`, `src/index/decision-store.mjs`, `src/kernel/finding-rows/decisions.mjs`, `src/commands/conf.mjs`, `src/commands/doctor-decisions.mjs`, `test/decisions-detect.test.mjs` | RD01 | Queued | — |

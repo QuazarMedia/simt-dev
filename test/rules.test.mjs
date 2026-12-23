@@ -274,6 +274,9 @@ assert.deepEqual(leaking, [
     // ADR-307 names the record and the guard file its ruling is about, so it leaks like
     // the others.
     'ADR-307',
+    // ADR-340 names the directories detection looks in. They are the reader's own, and
+    // one of them also exists in this package.
+    'ADR-340',
   ]);
 });
 

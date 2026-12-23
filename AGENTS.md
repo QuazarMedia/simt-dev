@@ -51,13 +51,13 @@ Two corollaries that are easy to get wrong:
   `docs/decisions/` as a numbered record with a `Status:` line. Supersede by writing a new
   record and editing the old one's status, never by rewriting history in place.
 - **Two homes, two ways to file.** This repository is the author of the library, so it has
-  two decision sources (ADR-305). A ruling a consumer can rely on (a tool contract) is a
+  two decision sources (simt:ADR-305). A ruling a consumer can rely on (a tool contract) is a
   *package* decision: write it by hand in `docs/decisions/` under the next shipped number,
   because `simt decide` files into the repository's own source (`docs/dev-decisions`, `dev`) and
   numbers it there, which would collide with a shipped number. A ruling about this repository's
   own code, release or suite is a *repository* decision: file it with `simt decide`. Authority
   runs one way: a repository decision may supersede a package decision, never the reverse
-  (ADR-310).
+  (simt:ADR-310).
 - **Content is data; the engine is code.** A new ecosystem must arrive as a new profile file
   and, where detection cannot see it, a new `has-*` fact. If you are editing
   `src/projection/project.mjs` or `src/resolve/fingerprint.mjs` to make a *product* work, the
@@ -136,7 +136,7 @@ Two corollaries that are easy to get wrong:
 | `src/mcp/` | A read-only JSON-RPC surface over the same logic the commands use |
 | `test/fixture.mjs` | The staged workspace and the identity-carrying `git`. Nothing in `test/` reads outside this checkout (ADR-031) |
 | `docs/decisions/` | Numbered rulings that ship with the package: tool contracts a consumer can rely on. Read these before changing what the tool believes |
-| `docs/dev-decisions/` | Rulings about this repository's own code, release and suite; not shipped. Declared as the `dev` source in `simt.json` and read as `dev:ADR-NNN` (ADR-305) |
+| `docs/dev-decisions/` | Rulings about this repository's own code, release and suite; not shipped. Declared as the `dev` source in `simt.json` and read as `dev:ADR-NNN` (simt:ADR-305) |
 | `docs/plans/` | The four plans this was built from, with a state column per step; finished ones live in `docs/plans/archive/` |
 | `docs/reviews/` | The numbered reviews and the tracker each one leaves behind; a finished one moves to `docs/reviews/archive/` with `simt plan archive` |
 | `src/commands/` | One module per command, the spec that names them, and the dispatch table |

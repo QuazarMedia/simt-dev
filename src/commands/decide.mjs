@@ -17,9 +17,8 @@ export async function decideCommand(args, flags) {
 
   if (flags.check === true) {
     const res = await lintDecisionCorpus(root);
-    // `file` is absent for a finding about a key rather than a file, which the text report
-    // has always printed as `null`; `subject` is the one place a reader finds what the
-    // finding is about.
+    // `file` is absent for a finding about a key or a source, so both reports name the
+    // subject rather than the file.
     const findings = res.findings.map((f) => widen(f, { subject: f.file ?? f.key ?? f.source ?? null, detail: f.detail }));
 
     return emitReport({
@@ -32,7 +31,7 @@ export async function decideCommand(args, flags) {
           ? 'decisions  ok'
           : findings
               .flatMap((f) => [
-                `${f.status.toUpperCase()}  ${f.file}  ${f.detail}`,
+                `${f.status.toUpperCase()}  ${f.subject}  ${f.detail}`,
                 ...(f.remedy ? [`  remedy: ${f.remedy}`] : []),
               ])
               .join('\n'),

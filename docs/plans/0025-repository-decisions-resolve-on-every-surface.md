@@ -1,6 +1,6 @@
 # Plan 0025 — Repository decisions resolve on every surface
 
-Status: **in progress**
+Status: **complete**
 
 ## 1. Scope
 
@@ -126,7 +126,7 @@ mean the package record.
 | RD05 | built-in profiles read the status and heading forms real corpora use | catalog | M | `src/decisions/profile.mjs`, `src/decisions/index.mjs`, `test/decisions.test.mjs` | RD01, RD04 | Complete | c42a7b0734bb6aae45008407e3bbcd4045d4a514 · test: node --test on 113 decision, rules, why, index, brief, mcp, commit and template test files (820/820) |
 | RD06 | an unreadable record is a finding against itself, not a refusal of the corpus | rules | M | `src/commands/rules.mjs`, `src/commands/why.mjs`, `src/commands/why-subjects.mjs`, `src/mcp/schemas.mjs`, `test/decision-incomplete.test.mjs` | RD01, RD02 | Complete | bdaedb9e83472d3e267cdc7937aa58421dcae83e · test: node --test on the 43 why, rules, decision, mcp, spec, docs and retrieval-baseline test files (452/452) |
 | RD07 | a citation reaches the record its author meant | rules | M | `src/commands/rules.mjs`, `src/commands/why-subjects.mjs`, `rules/core.md`, `agents/simt-agent.md`, `AGENTS.md`, `test/decision-context.test.mjs` | RD01, RD03, RD06 | Complete | 60a54496fb40f912390133432ed926a48c018607 · test: simt gate --changed over 363 test files (3756 pass, 0 fail, 1 skipped) |
-| RD08 | guidance, this repository's own citations, and consumer acceptance | docs | S | `CHANGELOG.md`, `AGENTS.md`, `docs/commands/`, `docs/reference/`, `skills/simt-commands/SKILL.md` | RD04, RD05, RD06, RD07 | Queued | — |
+| RD08 | guidance, this repository's own citations, and consumer acceptance | docs | S | `CHANGELOG.md`, `AGENTS.md`, `docs/commands/`, `docs/reference/`, `skills/simt-commands/SKILL.md` | RD04, RD05, RD06, RD07 | Complete | 209bd0b88f7af667695756106a7258a582aec9f8 · test: node --test on the rules, docs, decide, detect and shipped-decisions test files (91/91); consumer acceptance, 8 of 8 records undeclared |
 
 ### RD01 — package decision: repository decisions are found, read and cited without configuration
 

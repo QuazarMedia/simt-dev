@@ -400,7 +400,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
       }
 
       if (['lexical', 'lexical-legacy-30', 'lexical-120', 'lexical-heldout', 'identifier-masked', 'verbose-body',
-        'vocabulary-gap', 'zero-overlap-symptom', 'error-literal', 'scale-50k'].includes(task.stratum)) {
+        'plain-words', 'vocabulary-gap', 'zero-overlap-symptom', 'error-literal', 'scale-50k'].includes(task.stratum)) {
         const legacy = task.base ? lexicalBefore : before;
         const fresh = task.base ? lexicalAfter : after;
         const options = rankingOptionsForArm(arm, features);

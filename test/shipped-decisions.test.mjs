@@ -13,7 +13,8 @@
 
 import assert from 'node:assert/strict';
 import { CLI } from '../src/name.mjs';
-import { loadDecisions } from '../src/decisions/index.mjs';
+import { PACKAGE_SOURCE_ID } from '../src/decisions/config.mjs';
+import { citations, decisionKey, loadDecisions } from '../src/decisions/index.mjs';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -114,6 +115,23 @@ test('a decision record names the repositories it was written about, so the read
     assert.ok(Array.isArray(d.summary.writtenAgainst));
     assert.deepEqual([...d.summary.writtenAgainst].sort(), d.summary.writtenAgainst);
   }
+});
+
+test('every decision a shipped rule body cites is a record the package ships', async () => {
+  // A receiving repository numbers its own records, so an id in another source, or one the
+  // package does not ship, resolves to nothing or to the wrong record there. Binding bare ids
+  // to the package source makes both failures one: a key the package does not hold.
+  const { decisions } = await loadDecisions();
+  const shipped = new Set(decisions.map((d) => decisionKey(PACKAGE_SOURCE_ID, d.id)));
+  const files = [...(await collect(join(ROOT, 'rules'), [''])), join(ROOT, 'agents', 'simt-agent.md')];
+
+  const offenders = [];
+  for (const file of files) {
+    for (const key of citations(await readFile(file, 'utf8'), PACKAGE_SOURCE_ID)) {
+      if (!shipped.has(key)) offenders.push(`${file.replace(`${ROOT}/`, '')}  ${key}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
 });
 
 // --- 10. Who owns a key ---------------------------------------------------------------

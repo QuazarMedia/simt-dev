@@ -155,7 +155,7 @@ agent, and confirm every instruction in it is one that agent can act on.
 
 <!-- simt:begin -->
 <!-- simt:generated -->
-<!-- simt:sha=60d4e7e571f1026e7005e201eb63942c06f8ebfc -->
+<!-- simt:sha=bdafed3a91aa3b2c176c389345905b59cf258adc -->
 <!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/work/decisions.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
 <!-- Generated content. Do not edit by hand - your changes are overwritten.
      Run `simt sync --yes` to regenerate, or `simt check` to see what is stale. -->
@@ -302,8 +302,8 @@ along with its effective status and replacement chain (ADR-269, ADR-270).
   as the ecosystem baseline.
 - Follow explicit supersession chains (`simt-supersedes`); never rely on same-number
   shadowing, file order, or recency.
-- Cite `<source>:ADR-NNN` (for example `repo:ADR-001` or `simt:ADR-151`) when
-  provenance matters.
+- Cite `<source>:ADR-NNN` when provenance matters: `simt` for a package decision,
+  and the id `simt conf show decisions` lists for one of this repository's own.
 - Surface authority conflicts instead of choosing a winner by recency or retrieval rank.
 
 ### Authoring and configuring

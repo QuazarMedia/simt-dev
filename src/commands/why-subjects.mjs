@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
+import { incompleteLines, repositoryReadState } from '../decisions/read-errors.mjs';
 import { sourceRoots } from '../index/govern.mjs';
 import { loadLiveGraph } from '../index/live.mjs';
 import { candidatePaths } from '../index/overlay.mjs';
@@ -68,15 +69,17 @@ function subjectFiles(token, root, files, symbols) {
 }
 
 export async function reportSubjects(args, flags, { root, commands }, unavailable = null) {
+  const { refusal, incomplete } = await repositoryReadState(root);
+  if (refusal) return fail(refusal.detail, EXIT.CONFIG, refusal.remedy);
   let graph;
   let changed = [];
   try {
     if (flags.changed === true) changed = candidatePaths((await readChanges(root)).files.map((path) => ({ path }))).map(({ path }) => path);
     if (flags.changed === true && changed.length === 0) {
       const payload = { ok: true, command: 'why', root, subjects: [], files: [], items: [], historical: [], conflicts: [], witnesses: {},
-        counts: [], truncated: false };
+        counts: [], truncated: false, incomplete };
       if (isJson(flags)) emitJson(payload);
-      else emit('no changed files');
+      else emit(['no changed files', ...incompleteLines(incomplete)].join('\n'));
       return EXIT.OK;
     }
     graph = await loadLiveGraph(root, { retainTargets: changed });
@@ -123,11 +126,11 @@ export async function reportSubjects(args, flags, { root, commands }, unavailabl
   const historical = [...historicalCounted.values()].sort((a, b) => b.fileCount - a.fileCount || cmp(a.id, b.id));
   const { basis, graphBasis, witnesses, truncated } = facts;
   const payload = { ok: true, command: 'why', root, subjects, files: paths, counts, historical,
-    conflicts: [...conflicts.values()].sort((a, b) => cmp(a.id, b.id)), witnesses, basis, graphBasis, truncated };
+    conflicts: [...conflicts.values()].sort((a, b) => cmp(a.id, b.id)), witnesses, basis, graphBasis, truncated, incomplete };
   if (isJson(flags)) emitJson(payload);
   else emit([`files     ${paths.length}`, ...counts.map(({ kind, id, fileCount }) => `${kind.padEnd(10)}${id}  ${fileCount} file(s)`),
     ...historical.map(({ id, fileCount, supersededBy }) => `historical ${id}  ${fileCount} file(s)${supersededBy ? `  superseded by ${supersededBy}` : ''}`),
     ...[...conflicts.values()].sort((a, b) => cmp(a.id, b.id)).map(({ id, conflicts: codes }) => `conflict   ${id}  ${codes.join(', ')}`),
-    ...witnessLines(payload)].join('\n'));
+    ...witnessLines(payload), ...incompleteLines(incomplete)].join('\n'));
   return EXIT.OK;
 }

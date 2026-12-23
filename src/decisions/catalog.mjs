@@ -104,7 +104,8 @@ export async function readDecisionSource(source, {
     bytes += read.bytes.length;
     if (bytes > maxTextBytes) {
       truncated = true;
-      findings.push(finding('decision-read-bound-exceeded', `decision corpus exceeds ${maxTextBytes} bytes at ${path}`, { source: source.id, path }));
+      // No `path`: the bound is over the whole corpus, not the record where it was crossed.
+      findings.push(finding('decision-read-bound-exceeded', `decision corpus exceeds ${maxTextBytes} bytes at ${path}`, { source: source.id }));
       continue;
     }
 
@@ -191,7 +192,8 @@ export async function loadDecisionCatalog(inputRoot, options = {}) {
   let remainingBytes = options.maxTextBytes ?? MAX_DECISION_TEXT_BYTES;
   let exhausted = false;
 
-  for (const source of resolved.sources) {
+  const read = options.repositoryOnly ? resolved.sources.filter((source) => source.kind === 'repository') : resolved.sources;
+  for (const source of read) {
     if (exhausted) break;
     const result = await readDecisionSource(source, {
       all: options.all ?? false,

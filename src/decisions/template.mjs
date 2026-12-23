@@ -5,6 +5,7 @@ import { parseFrontmatter } from '../text/frontmatter.mjs';
 import { parseDecisionFrontmatter } from '../memory/decision-frontmatter.mjs';
 import { readBoundedFile, rawDecisionDigest } from './bytes.mjs';
 import { decisionFileId, decisionHeading } from './profile.mjs';
+import { readStatus } from './status.mjs';
 
 export const MAX_DECISION_TEMPLATE_BYTES = 64 * 1024;
 
@@ -216,11 +217,8 @@ export function renderDecisionTemplate({
   if (!frontmatter.hasFrontmatter) problems.push('rendered decision must begin with generated frontmatter');
   problems.push(...frontmatter.errors.map((error) => `invalid rendered decision frontmatter: ${error}`));
   if (problems.length === 0) {
-    const label = profile.status.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const statusLine = new RegExp(`^\\*{0,2}${label}:\\*{0,2}(?:[ \\t]|$)`, 'm');
-    if (!statusLine.test(parseFrontmatter(text).body)) {
-      problems.push(`rendered decision is not parseable: no ${profile.status.label}: line`);
-    }
+    const stated = readStatus(text, parseFrontmatter(text).body, profile.status.label);
+    if (!stated.ok) problems.push(`rendered decision is not parseable: ${stated.error}`);
   }
   return { ok: problems.length === 0, text: problems.length === 0 ? text : null, problems };
 }

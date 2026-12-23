@@ -32,6 +32,7 @@ import { parseFrontmatter } from '../text/frontmatter.mjs';
 import { affectsTokens } from '../index/govern.mjs';
 import { PACKAGE_SOURCE_ID } from './config.mjs';
 import { builtinDecisionProfile, decisionFileId, decisionHeading } from './profile.mjs';
+import { readStatus } from './status.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DECISIONS_DIR = resolve(HERE, '..', '..', 'docs', 'decisions');
@@ -101,41 +102,9 @@ function compareAdrIds(a, b) {
   return number(a) - number(b) || (a < b ? -1 : a > b ? 1 : 0);
 }
 
-/**
- * A line that begins one of the record's other front-matter fields.
- *
- * The status is a paragraph, and its continuation lines are prose that happens to
- * start with a lower-case word or a `[` - the link that carries the ADR it names. A
- * sibling field starts with a capitalised label and a colon, which no continuation
- * line in the corpus does. Getting this wrong is not cosmetic in either direction:
- * stopping early truncates the sentence that says which ruling was overturned (the
- * defect this module was filed for), and reading on swallows `Affects:`, whose value
- * is a list of paths - and `rules why` output is read inside a repository that owns
- * none of them.
- */
-const SIBLING_FIELD = /^\*{0,2}[A-Z][\w]*(?:[ \t]+[\w]+){0,3}:\*{0,2}(?:[ \t]|$)/;
-
 /** How a record says a ruling was numbered, when it did not use a digit. */
 const ORDINALS = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 const ORDINAL_NUMBER = new Map(ORDINALS.map((w, i) => [w, i + 1]));
-
-/**
- * The `Status:` field, whole.
- *
- * @returns {string|null} the paragraph, flattened, or null when there is no such field.
- */
-function statusParagraph(text, label = 'Status') {
-  const lines = text.split('\n');
-  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const start = lines.findIndex((line) => new RegExp(`^\\*{0,2}${escaped}:\\*{0,2}(?:[ \\t]|$)`).test(line));
-  if (start === -1) return null;
-  const parts = [lines[start].replace(new RegExp(`^\\*{0,2}${escaped}:\\*{0,2}[ \\t]*`), '')];
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (lines[i].trim() === '' || SIBLING_FIELD.test(lines[i])) break;
-    parts.push(lines[i]);
-  }
-  return parts.join(' ').replace(/\s+/g, ' ').trim();
-}
 
 /** Parse passive and active supersession prose without granting it authority. */
 export function proseSupersessionClaims(status) {
@@ -228,17 +197,15 @@ export function parseDecision(file, text, { all = false, profile = null, source 
   const { body } = parseFrontmatter(raw);
   const fileIdentity = decisionFileId(activeProfile, file);
   if (!fileIdentity.ok) return { ok: false, error: `${file}: filename does not match the ${activeProfile.id ?? 'custom'} decision profile` };
-  const head = decisionHeading(activeProfile, body);
+  const head = decisionHeading(activeProfile, body, fileIdentity.localId);
   if (!head.ok) return { ok: false, error: `${file}: ${head.error}` };
   const id = fileIdentity.localId;
   if (head.localId !== null && head.localId !== id) {
     return { ok: false, error: `${file}: filename identifies ${id}, heading identifies ${head.localId}` };
   }
-  const rawStatus = statusParagraph(body, activeProfile.status.label);
-  if (rawStatus === null) {
-    return { ok: false, error: `${file}: no ${activeProfile.status.label}: line, so currency cannot be reported` };
-  }
-  const status = stripMarkdown(rawStatus);
+  const stated = readStatus(raw, body, activeProfile.status.label);
+  if (!stated.ok) return { ok: false, error: `${file}: ${stated.error}` };
+  const { status } = stated;
   const proseSupersedes = [...status.matchAll(/\bsupersedes\s+(?:([a-z][a-z0-9-]{0,63}):)?ADR-(\d{3,})(?!\s+[Ss]?rulings?\b)/gi)]
     .map((match) => match[1] ? decisionKey(match[1], `ADR-${match[2]}`) : `ADR-${match[2]}`);
   const structuredSupersedes = fm.supersedes
@@ -442,8 +409,11 @@ function summarise(text, partial = [], { all = false, file = null, sections = nu
 // length, and the test that asks whether every record yields a ruling asked only that.
 const section = (names) => {
   const lines = text.split('\n');
-  for (const name of names) {
-    const start = lines.findIndex((l) => l.startsWith(`## ${name}`));
+  // Exact headings first: `Decision` is also the start of MADR's `Decision Drivers`,
+  // and the first name of a list is what a scaffold writes, so order cannot settle it.
+  const starts = [(line, name) => line.trimEnd() === `## ${name}`, (line, name) => line.startsWith(`## ${name}`)]
+    .flatMap((matches) => names.map((name) => lines.findIndex((line) => matches(line, name))));
+  for (const start of starts) {
     if (start === -1) continue;
     const out = [];
     let fence = false;
@@ -706,15 +676,4 @@ function sentence(text, limit = 260) {
   if (stop > limit * 0.4) return cut.slice(0, stop + 1);
   const word = cut.lastIndexOf(' ');
   return `${cut.slice(0, word).replace(/[,;:]$/, '')}...`;
-}
-
-function stripMarkdown(text) {
-  // Links are flattened to their label and emphasis markers are dropped: this
-  // output is read by agents, and `[ADR-012](ADR-012-windows-support.md)` is a
-  // fact an agent cannot use without re-parsing markdown.
-  return text
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*`]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
 }

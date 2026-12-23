@@ -24,7 +24,7 @@ const DEFAULT_FTS_LIMIT = 3;
 const PACKAGE_ROOT = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const DECISIONS_CACHE_FILE = join(LOCAL_DIR, 'decisions-authority.json');
 const BASIS_CACHE_FILE = join(LOCAL_DIR, 'governance-basis-cache.json');
-const DECISIONS_CACHE_VERSION = 1;
+const DECISIONS_CACHE_VERSION = 2;
 
 function isProposalStatus(status) {
   return /^(?:draft|proposed|proposal)\b/iu.test(String(status ?? ''));

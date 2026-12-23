@@ -1,6 +1,6 @@
 # Plan 0025 — Repository decisions resolve on every surface
 
-Status: **complete**
+Status: **closed** — 8 row(s): 8 Complete · 2026-12-23
 
 ## 1. Scope
 

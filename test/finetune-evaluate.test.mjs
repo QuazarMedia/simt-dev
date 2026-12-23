@@ -1,6 +1,6 @@
 // The holdout evaluator (plan 0018 FT06).
 //
-// The claim the command reports is a paired, temporal delta against the ADR-224 bar, so
+// The claim the command reports is a paired, temporal delta so
 // the tests pin the three things that make the number readable: the pairing drops a task
 // neither arm measured rather than scoring it as zero, the bootstrap interval is
 // deterministic, and the receipt carries the cutoff and the export's leakage report.
@@ -98,7 +98,7 @@ const fakeLoader = async (name) => ({
   embedOne: async () => (name === 'ft-model' ? [1, 0] : [0, 1]),
 });
 
-test('the evaluator reports the paired delta, the CI and the bar as a finding', async () => {
+test('the evaluator reports the paired delta and the CI as a finding', async () => {
   const root = await stageRepo();
   const rows = [
     { query: 'fix module a', positives: ['src/a.mjs'], sourceCommit: 'b'.repeat(40), authorDate: 2 },
@@ -122,13 +122,9 @@ test('the evaluator reports the paired delta, the CI and the bar as a finding', 
   assert.equal(receipt.recall.model, 1);
   assert.equal(receipt.recall.delta, 1);
   assert.ok(receipt.ci.low <= 1 && receipt.ci.high >= 1, 'a one-task interval is the point, not an accident');
-  assert.equal(receipt.bar.value, 0.1);
-  assert.equal(receipt.bar.verdict, 'clears');
-  assert.equal(receipt.bar.mode, 'report-only');
   assert.equal(receipt.dataset.leakage.leakFree, true, 'the export’s leakage report travels with the number');
   assert.equal(receipt.dataset.cutoff.value, '2026-01-01');
   assert.match(result.text, /delta      \+1\.0000/);
-  assert.match(result.text, /report-only, the shipped default is untouched/);
 });
 
 test('the receipt is deterministic: two runs serialise identically', async () => {
@@ -143,13 +139,13 @@ test('the receipt is deterministic: two runs serialise identically', async () =>
   assert.equal(first.text, second.text);
 });
 
-test('a below-bar delta is reported, not treated as a failure', async () => {
+test('a zero delta is reported, not treated as a failure', async () => {
   const root = await stageRepo();
   const rows = [{ query: 'fix module a', positives: ['src/a.mjs'], sourceCommit: 'b'.repeat(40), authorDate: 2 }];
   const dir = await writeDataset(root, rows);
 
-  // Both arms answer the same vector: the delta is zero, below the bar, and the command
-  // still returns a receipt (report-only).
+  // Both arms answer the same vector: the delta is zero and the command still returns a
+  // receipt (report-only).
   const flat = async (name) => ({
     name,
     dimensions: 2,
@@ -160,7 +156,6 @@ test('a below-bar delta is reported, not treated as a failure', async () => {
 
   assert.equal(result.ok, true);
   assert.equal(result.receipt.recall.delta, 0);
-  assert.equal(result.receipt.bar.verdict, 'below');
 });
 
 test('a missing export is a usage-shaped failure with the command that writes it', async () => {

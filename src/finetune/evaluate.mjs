@@ -1,8 +1,8 @@
 // `simt finetune evaluate` — the holdout evaluator, reported as a gate finding (FT06).
 //
-// The delta this command prints is the one ADR-224 asks about: does serving the
-// fine-tuned model raise gold-file recall@10 on tasks the model did not train on, by at
-// least the bar? The answer is a finding, never a switch. The command embeds the
+// The delta this command prints answers one question: does serving the fine-tuned model
+// raise gold-file recall@10 on tasks the model did not train on? The answer is a finding,
+// never a switch. The command embeds the
 // repository's tracked files at the dataset's cutoff with each model in turn, ranks them
 // for every holdout query, and reports the paired mean difference with a bootstrap CI.
 //
@@ -22,7 +22,7 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { EMBED_RECALL_GAIN_BAR, recallAt10 } from '../index/map.mjs';
+import { recallAt10 } from '../index/map.mjs';
 import { embeddingInput } from '../index/encoder.mjs';
 import { cosineSimilarity } from '../index/vectors.mjs';
 import { DEFAULT_OUT_DIR, FINETUNE_SCHEMA_VERSION } from './dataset.mjs';
@@ -299,7 +299,6 @@ export async function evaluateHoldout({
 
   const paired = pairedDeltas(baselineArm.recalls, candidateArm.recalls);
   const ci = bootstrapCi(paired.deltas);
-  const verdict = paired.delta !== null && paired.delta + 1e-9 >= EMBED_RECALL_GAIN_BAR ? 'clears' : 'below';
   const head = await gitText(root, ['rev-parse', 'HEAD'], { allowFailure: true });
 
   const receipt = {
@@ -313,7 +312,6 @@ export async function evaluateHoldout({
     tasks: { total: tasks.length, evaluated: paired.tasks, unmeasured: tasks.length - paired.tasks },
     recall: { baseline: paired.baseline, model: paired.candidate, delta: paired.delta },
     ci,
-    bar: { value: EMBED_RECALL_GAIN_BAR, verdict, mode: 'report-only' },
   };
 
   return { ok: true, receipt, text: formatReceipt(receipt) };
@@ -338,7 +336,6 @@ export function formatReceipt(receipt) {
     `tasks      ${receipt.tasks.evaluated} evaluated, ${receipt.tasks.unmeasured} unmeasured (of ${receipt.tasks.total})`,
     `recall@10  baseline ${format(receipt.recall.baseline)}  model ${format(receipt.recall.model)}`,
     `delta      ${signed} (${interval})`,
-    `bar        +${Math.round(receipt.bar.value * 100)}-point (ADR-224): ${receipt.bar.verdict} — report-only, the shipped default is untouched`,
     `leakage    ${receipt.dataset.leakage?.leakFree === true ? 'leak-free' : 'not proven leak-free'}; panel leaked ${receipt.dataset.leakage?.panel?.leaked?.length ?? 0}, clean ${receipt.dataset.leakage?.panel?.clean?.length ?? 0}, unresolved ${receipt.dataset.leakage?.panel?.unresolved?.length ?? 0}`,
   ].join('\n');
 }

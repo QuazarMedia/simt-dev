@@ -4,8 +4,7 @@
 // socket. Everything here is called only when a caller passes
 // `embed: true` - a `map`, `brief` or `slice` without the flag opens no socket, reads no
 // stored vector and sends no embedding request, and the graph read never carries a
-// vector. The acceptance bar lives beside the measurement in `map.mjs`
-// (`EMBED_RECALL_GAIN_BAR`), because that is where recall@10 is computed; this module
+// vector. The acceptance bar lives beside the measurement in `recall.mjs`; this module
 // only supplies the vectors that measurement scores.
 
 import { readLocalConfig } from '../local/config.mjs';

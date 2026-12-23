@@ -3,18 +3,10 @@
 
 import { EXIT, emit, emitJson, fail, isJson, present } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
-import { loadLiveGraph } from '../index/live.mjs';
-import { BM25F_FIELDS, V3_BM25F_FIELDS } from '../index/bm25f.mjs';
-import { isModernRetrieval, isV3OrHigher, isV4OrHigher, retrievalMode } from '../index/retrieval-mode.mjs';
-import { searchFtsBm25, searchFtsBm25FBundle } from '../index/store.mjs';
-import {
-  DEFAULT_BUDGET,
-  formatRecall,
-  measureRecall,
-  rankFiles,
-  renderMap,
-} from '../index/map.mjs';
-import { embedTaskQuery } from '../index/vectors.mjs';
+import { isModernRetrieval, retrievalMode } from '../index/retrieval-mode.mjs';
+import { DEFAULT_BUDGET, renderMap } from '../index/map.mjs';
+import { formatRecall, measureRecall } from '../index/recall.mjs';
+import { rankServedMap } from '../index/served-map.mjs';
 import { commandRoot } from '../repo-root.mjs';
 
 const LEVELS = new Set(['outline', 'names', 'signatures']);
@@ -22,7 +14,11 @@ const LEVELS = new Set(['outline', 'names', 'signatures']);
 export async function mapCommand(args, flags) {
   if (args.length > 0) return fail(`unknown map argument ${args[0]}`, EXIT.USAGE, `run: ${CLI} map`);
   const root = commandRoot(flags);
-  if (flags.recall === true) return recall(root, flags);
+  const retrieval = retrievalMode(flags.retrieval);
+  if (retrieval === null) {
+    return fail(`unknown retrieval version ${flags.retrieval}`, EXIT.USAGE, 'use --retrieval v1, v2, v3, v4 or v5');
+  }
+  if (flags.recall === true) return recall(root, retrieval, flags);
   const level = flags.level ?? 'outline';
   if (!LEVELS.has(level)) {
     return fail(`unknown level ${level}`, EXIT.USAGE, 'use outline, names or signatures');
@@ -32,50 +28,19 @@ export async function mapCommand(args, flags) {
     return fail(`budget must be a non-negative integer`, EXIT.USAGE, `run: ${CLI} map --budget 2048`);
   }
   const task = typeof flags.task === 'string' ? flags.task : '';
-  const retrieval = retrievalMode(flags.retrieval);
-  if (retrieval === null) {
-    return fail(`unknown retrieval version ${flags.retrieval}`, EXIT.USAGE, 'use --retrieval v1, v2, v3, v4 or v5');
-  }
   const experimental = isModernRetrieval(retrieval);
-  const isV3 = isV3OrHigher(retrieval);
-  const searching = task.trim().length > 0;
-  let loaded;
-  let preloadedBundle = null;
+  let served;
   try {
-    [loaded, preloadedBundle] = await Promise.all([
-      loadLiveGraph(root, {
-        text: !experimental && searching,
-        fielded: experimental && searching,
-        nativeLexical: experimental && searching,
-        binding: experimental && searching,
-        cochange: experimental && searching,
-        embed: flags.embed === true,
-      }),
-      experimental && searching ? searchFtsBm25FBundle(root, task, {
-        fields: isV4OrHigher(retrieval) ? BM25F_FIELDS : V3_BM25F_FIELDS,
-      }).catch(() => null) : null,
-    ]);
-    if (loaded.broken) throw new Error(loaded.indexError?.message ?? 'the index cannot be read');
+    served = await rankServedMap(root, task, {
+      retrieval,
+      embed: flags.embed === true,
+      allowRemote: flags.allowRemote === true,
+      explain: flags.explain === true,
+    });
   } catch (error) {
     return fail(`could not map this repository (${error.message})`, EXIT.UNSUPPORTED, 'run this inside a git repository');
   }
-  const bm25 = !experimental && searching ? await searchFtsBm25(root, task, { fts: loaded.fts }) : [];
-  const queryVector =
-    flags.embed === true && loaded.embeddings.length > 0
-      ? await embedTaskQuery(root, task, {
-          embed: true,
-          allowRemote: flags.allowRemote === true,
-        })
-      : null;
-  const result = experimental
-    ? await (await import('../index/map-v2.mjs')).rankMapV2(root, loaded, task, {
-      explain: flags.explain === true,
-      queryVector,
-      preloadedBundle: loaded.nativeLexical && preloadedBundle && !preloadedBundle.error ? preloadedBundle : null,
-      ...(isV3 ? { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval } : {}),
-    })
-    : null;
-  const ranked = result?.ranked ?? rankFiles({ ...loaded, bm25, queryVector, task });
+  const { loaded, result, ranked } = served;
   const symbolSource = loaded.csrView && (loaded.csrView.overlayAware || !loaded._dirtySymbols) ? loaded.csrView : loaded.symbols;
   const rendered = renderMap(ranked, symbolSource, { level, budget });
   // What the ranking is an answer to. `unmatched` says no path or symbol mentioned the
@@ -149,10 +114,11 @@ export async function mapCommand(args, flags) {
   return EXIT.OK;
 }
 
-async function recall(root, flags) {
+async function recall(root, retrieval, flags) {
   let result;
   try {
     result = await measureRecall(root, {
+      retrieval,
       embed: flags.embed === true,
       allowRemote: flags.allowRemote === true,
     });

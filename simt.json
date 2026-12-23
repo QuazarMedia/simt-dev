@@ -50,8 +50,8 @@
       "name": "simt-commands",
       "from": "simt-dev/skills/simt-commands",
       "variant": null,
-      "bytes": 18657,
-      "sha": "23791273f384"
+      "bytes": 18665,
+      "sha": "b3ec3bb00fe5"
     }
   ],
   "profiles": [],

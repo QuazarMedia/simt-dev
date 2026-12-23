@@ -24,6 +24,8 @@ export const V4_MINED_STRATA = Object.freeze([
   'verbose-body',
   'real-composite',
 ]);
+/** Rewordings of commit messages (dev:ADR-318). Only a plain-words panel holds it, so it is not a mined v4 stratum. */
+export const PLAIN_WORDS_STRATUM = 'plain-words';
 export const V4_TASK_MANIFEST_URL = new URL('../data/v4-tasks.json', import.meta.url);
 const EXT_TO_LANG = new Map();
 for (const [lang, exts] of Object.entries(languageExts())) {
@@ -481,20 +483,21 @@ export function naiveRetrieval(prompt, paths, { limit = 10 } = {}) {
     .slice(0, limit).map(({ path }) => path);
 }
 
+/** Declared symbol names of the gold files whose language the extractor reads. */
+export function goldSymbolNames(goldFiles, fileTexts = {}) {
+  return goldFiles.flatMap((path) => {
+    const lang = EXT_TO_LANG.get(extname(path));
+    const text = fileTexts[path];
+    return lang && typeof text === 'string' ? extract(path, text, lang).symbols.map(({ name }) => name) : [];
+  });
+}
+
 /** Collect lowercase path and symbol tokens for gold files at a baseline tree. */
 export function collectGoldIdentifierTokens(goldFiles, fileTexts = {}) {
   const tokens = new Set();
-  for (const path of goldFiles) {
-    for (const tok of tokenize(path)) tokens.add(tok);
-    for (const { token } of tokenizeIdentifiers(path)) tokens.add(token);
-    const lang = EXT_TO_LANG.get(extname(path));
-    const text = fileTexts[path];
-    if (!lang || typeof text !== 'string') continue;
-    const { symbols } = extract(path, text, lang);
-    for (const sym of symbols) {
-      for (const tok of tokenize(sym.name)) tokens.add(tok);
-      for (const { token } of tokenizeIdentifiers(sym.name)) tokens.add(token);
-    }
+  for (const name of [...goldFiles, ...goldSymbolNames(goldFiles, fileTexts)]) {
+    for (const tok of tokenize(name)) tokens.add(tok);
+    for (const { token } of tokenizeIdentifiers(name)) tokens.add(token);
   }
   return tokens;
 }
@@ -595,7 +598,7 @@ export async function buildRealCompositeTasks(root, commits, { count = 40 } = {}
   return { tasks, gold };
 }
 
-async function readGoldTextsAtBase(root, base, files) {
+export async function readGoldTextsAtBase(root, base, files) {
   const texts = {};
   await Promise.all(files.map(async (file) => {
     if (!EXT_TO_LANG.has(extname(file))) return;
@@ -603,6 +606,41 @@ async function readGoldTextsAtBase(root, base, files) {
     if (typeof text === 'string') texts[file] = text;
   }));
   return texts;
+}
+
+/** The `lexical-heldout`, `identifier-masked` and `verbose-body` tasks of mined commits. */
+export async function mineCommitStrata(root, commits, { maskedCount = Infinity, verboseCount = Infinity } = {}) {
+  const tasks = [];
+  const gold = {};
+  let maskedAdded = 0;
+  let verboseAdded = 0;
+  for (const commit of commits) {
+    const heldId = `heldout-${commit.sha}`;
+    tasks.push({ id: heldId, stratum: 'lexical-heldout', prompt: commit.subject, base: commit.base, sha: commit.sha, split: 'heldout' });
+    gold[heldId] = { files: [...commit.files] };
+
+    if (maskedAdded < maskedCount) {
+      const fileTexts = await readGoldTextsAtBase(root, commit.base, commit.files);
+      const masked = maskGoldIdentifiers(commit.subject, commit.files, fileTexts);
+      if (masked.tokenCount >= 2) {
+        const maskId = `masked-${commit.sha}`;
+        tasks.push({ id: maskId, stratum: 'identifier-masked', prompt: masked.prompt, base: commit.base, sha: commit.sha, split: 'heldout' });
+        gold[maskId] = { files: [...commit.files] };
+        maskedAdded += 1;
+      }
+    }
+
+    if (verboseAdded < verboseCount && commit.body.trim().length >= 30) {
+      const prompt = truncateUtf8(commit.body.trim(), 512).trim();
+      if (tokenize(prompt).length >= 6) {
+        const verbId = `verbose-${commit.sha}`;
+        tasks.push({ id: verbId, stratum: 'verbose-body', prompt, base: commit.base, sha: commit.sha, split: 'heldout' });
+        gold[verbId] = { files: [...commit.files] };
+        verboseAdded += 1;
+      }
+    }
+  }
+  return { tasks, gold };
 }
 
 /**
@@ -649,48 +687,29 @@ export async function mineV4Corpus(root, {
     }
   }
 
-  let maskedAdded = 0;
-  let verboseAdded = 0;
-  for (const commit of heldout) {
-    const heldId = `heldout-${commit.sha}`;
-    tasks.push({ id: heldId, stratum: 'lexical-heldout', prompt: commit.subject, base: commit.base, sha: commit.sha, split: 'heldout' });
-    gold[heldId] = { files: [...commit.files] };
-
-    if (maskedAdded < maskedCount) {
-      const fileTexts = await readGoldTextsAtBase(root, commit.base, commit.files);
-      const masked = maskGoldIdentifiers(commit.subject, commit.files, fileTexts);
-      if (masked.tokenCount >= 2) {
-        const maskId = `masked-${commit.sha}`;
-        tasks.push({ id: maskId, stratum: 'identifier-masked', prompt: masked.prompt, base: commit.base, sha: commit.sha, split: 'heldout' });
-        gold[maskId] = { files: [...commit.files] };
-        maskedAdded += 1;
-      }
-    }
-
-    if (verboseAdded < verboseCount && commit.body.trim().length >= 30) {
-      const prompt = truncateUtf8(commit.body.trim(), 512).trim();
-      if (tokenize(prompt).length >= 6) {
-        const verbId = `verbose-${commit.sha}`;
-        tasks.push({ id: verbId, stratum: 'verbose-body', prompt, base: commit.base, sha: commit.sha, split: 'heldout' });
-        gold[verbId] = { files: [...commit.files] };
-        verboseAdded += 1;
-      }
-    }
-  }
+  const commitStrata = await mineCommitStrata(root, heldout, { maskedCount, verboseCount });
+  tasks.push(...commitStrata.tasks);
+  Object.assign(gold, commitStrata.gold);
 
   const composite = await buildRealCompositeTasks(root, heldout, { count: compositeCount });
   tasks.push(...composite.tasks);
   Object.assign(gold, composite.gold);
 
+  return assembleV4Manifest(root, {
+    ref, trainingCutSha, tasks, gold, requireLegacy: Boolean(legacyRef && failureRef),
+  });
+}
+
+export async function assembleV4Manifest(root, { ref, trainingCutSha, tasks, gold, requireLegacy = false }) {
   const baseline = await gitText(root, ['rev-parse', ref]);
   const manifest = {
     schemaVersion: 1,
     baseline,
     trainingCutSha,
-    tasks: tasks.sort((a, b) => cmp(a.stratum, b.stratum) || cmp(a.id, b.id)),
+    tasks: [...tasks].sort((a, b) => cmp(a.stratum, b.stratum) || cmp(a.id, b.id)),
     gold,
   };
-  validateV4Corpus(manifest, { requireLegacy: Boolean(legacyRef && failureRef) });
+  validateV4Corpus(manifest, { requireLegacy });
   return manifest;
 }
 
@@ -702,7 +721,10 @@ export function validateV4Corpus(corpus, { requireLegacy = false } = {}) {
   if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(trainingCutSha ?? '')) {
     throw new Error('v4 corpus requires trainingCutSha');
   }
-  const counts = new Map(V4_MINED_STRATA.map((s) => [s, 0]));
+  // A plain-words panel is sized by its own power figure (dev:ADR-318), not by the v4 minimums.
+  const plainPanel = tasks.some((task) => task.stratum === PLAIN_WORDS_STRATUM);
+  const strata = plainPanel ? [...V4_MINED_STRATA, PLAIN_WORDS_STRATUM] : V4_MINED_STRATA;
+  const counts = new Map(strata.map((s) => [s, 0]));
   const seen = new Set();
   for (const task of tasks) {
     if (!counts.has(task.stratum) || seen.has(task.id) || typeof task.prompt !== 'string' || !task.prompt.trim()) {
@@ -726,6 +748,7 @@ export function validateV4Corpus(corpus, { requireLegacy = false } = {}) {
     seen.add(task.id);
     counts.set(task.stratum, counts.get(task.stratum) + 1);
   }
+  if (plainPanel) return Object.fromEntries(counts);
   if (counts.get('lexical-heldout') < 200) throw new Error(`lexical-heldout undersized: ${counts.get('lexical-heldout')}`);
   if (counts.get('identifier-masked') < 50) throw new Error(`identifier-masked undersized: ${counts.get('identifier-masked')}`);
   if (counts.get('verbose-body') < 50) throw new Error(`verbose-body undersized: ${counts.get('verbose-body')}`);

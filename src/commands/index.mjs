@@ -14,13 +14,12 @@ import {
   emitJson,
   fail,
   clearWarnings,
-  note,
-  warn,
   isJson,
   jsonFailMode,
   jsonIndentDefault,
   maxBytesExceeded,
   maxBytesLimit,
+  warnAndNote,
   withOutputState,
 } from '../output/index.mjs';
 import { help } from './help.mjs';
@@ -498,16 +497,14 @@ async function dispatchInState(argv) {
       return fail(`--${name} is not a flag of \`${path}\`; it was tolerated until ${DEPRECATION_RELEASE} and is refused now`, EXIT.USAGE);
     }
     const message = `--${name} is not a flag of \`${path}\`; it was ignored, and naming one this command does not take is a usage error from ${DEPRECATION_RELEASE}`;
-    warn(message);
-    if (!isJson(flags)) note(message);
+    warnAndNote(message, { json: isJson(flags) });
   }
   // A superseded flag is declared, so the loop above is silent about it; the note belongs
   // here, where the path it belongs to is known.
   const renamed = deprecatedFlags(path, flags);
   for (const [flag, use] of renamed) {
     const message = `--${flag} is deprecated for \`${path}\`; \`${use}\` already answers it`;
-    warn(message);
-    if (!isJson(flags)) note(message);
+    warnAndNote(message, { json: isJson(flags) });
   }
   const load = IMPLEMENTED[path];
   if (!load) return fail(`unknown command \`${path}\``, EXIT.USAGE);

@@ -6,9 +6,11 @@ import { readdir } from 'node:fs/promises';
 
 import { decisionFileId, decisionFileForm } from './profile.mjs';
 
-const RECORD_NAME = /^(?:adr[-_ ]?)?(\d+).*\.md$/i;
+// A name that opens with a date numbers nothing: the year would make every record of one year
+// a duplicate of the others.
+const RECORD_NAME = /^(?!\d{4}-\d{2}-\d{2}(?!\d))(?:adr[-_ ]?)?(\d+).*\.md$/i;
 
-/** The number a record-shaped name carries; 0 for a template and for any other file. */
+/** The number a record-shaped name carries; 0 for a template, a dated note and any other file. */
 function recordNumber(name) {
   return Number(RECORD_NAME.exec(name)?.[1] ?? 0);
 }

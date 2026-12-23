@@ -41,8 +41,9 @@ data (ADR-013).
    the first existing candidate is the default, or `docs/decisions` when none exists,
    because `decide` needs a directory to create in. A declared directory is used as written.
 3. **A record-shaped file is a `.md` file whose name begins with a number, or with `ADR`
-   and a number.** A file numbered 0 is a template, not a record. It is ignored, as are
-   files of any other name.
+   and a number.** A file numbered 0 is a template and a file named by date, such as
+   `2026-01-15-title.md`, is a note. Neither is a record. They are ignored, as are files of
+   any other name.
 4. **The built-in profiles read the common status and heading forms.** Status is read, in
    this order, from a `Status:` line, a bold `**Status:**` line, the first paragraph under
    `## Status`, and a YAML frontmatter `status:`. The first form present gives the status.

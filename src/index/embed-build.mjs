@@ -35,6 +35,7 @@ export async function embedGeneration({ endpoint, encoder }, { entries, missing,
     const texts = await inputsFor(wanted);
     const rows = [];
     let basis = null;
+    let warning = null;
     for (let i = 0; i < wanted.length; i += EMBED_BATCH_SIZE) {
       const batch = wanted.slice(i, i + EMBED_BATCH_SIZE);
       const inputs = texts.slice(i, i + EMBED_BATCH_SIZE);
@@ -50,6 +51,7 @@ export async function embedGeneration({ endpoint, encoder }, { entries, missing,
           vectors = result.embeddings;
           responseModel = result.model;
           basis = result.basis ?? basis;
+          warning = result.warning ?? warning;
         }
       } catch (error) {
         return failed(error.message);
@@ -69,7 +71,7 @@ export async function embedGeneration({ endpoint, encoder }, { entries, missing,
         rows.push({ ...batch[index], model: encoder.model, dims, vec: blob, encoder: identity, encoderKey: encoder.key });
       }
     }
-    return { state: 'embedded', rows, basis, replace: wanted.length === entries.length };
+    return { state: 'embedded', rows, basis, warning, replace: wanted.length === entries.length };
   };
   const result = await build(missing);
   if (refresh) {

@@ -368,6 +368,12 @@ export function warn(message) {
   state().warnings.push(message);
 }
 
+/** `warn` for the document, and the same words on stderr for a reader of text. */
+export function warnAndNote(message, { json }) {
+  warn(message);
+  if (!json) note(message);
+}
+
 /**
  * Drop what a previous run in this process recorded.
  *

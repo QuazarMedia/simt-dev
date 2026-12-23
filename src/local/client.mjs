@@ -15,7 +15,7 @@ import {
 } from './config.mjs';
 import { probeBuiltinEmbed } from '../index/embed-builtin.mjs';
 import { hasVectorSignal } from '../index/vector-values.mjs';
-import { dataBasis, requestJson } from './transport.mjs';
+import { dataBasis, redactSecrets, requestJson } from './transport.mjs';
 
 function guardEndpoint(endpoint, { allowRemote = false } = {}) {
   if (!endpoint || typeof endpoint !== 'object') {
@@ -214,6 +214,15 @@ export async function localChat(
   };
 }
 
+// A server can answer a name it does not serve with another model's vectors. It can also
+// answer under an alias of the same model, so this warns and never refuses.
+function substitutedModel(guard, answered) {
+  const name = typeof answered === 'string' ? answered.trim() : '';
+  if (!name || name === guard.model) return null;
+  return `the embedding endpoint answered with model "${redactSecrets(name, guard.apiKey)}", `
+    + `but \`local.embed.model\` names "${guard.model}"; check which model the server serves`;
+}
+
 /**
  * Send a `POST <baseUrl>/v1/embeddings` request to an OpenAI-compatible local server.
  */
@@ -294,6 +303,7 @@ export async function localEmbed(
     embeddings: rawVectors,
     dimensions,
     model: typeof res.data.model === 'string' ? res.data.model : guard.model,
+    warning: substitutedModel(guard, res.data.model),
     usage: res.data.usage ?? null,
     error: null,
     refusedRemote: false,
@@ -461,6 +471,7 @@ export async function probeLocal(
         url: config.embed.baseUrl,
         model: config.embed.model,
         responseModel: embedRes.ok ? embedRes.model : null,
+        warning: embedRes.warning ?? null,
         loopback: config.embed.loopback,
         modelListed: modelsRes.ok ? modelsRes.models.includes(config.embed.model) : null,
         models: modelsRes.ok ? modelsRes.models : [],

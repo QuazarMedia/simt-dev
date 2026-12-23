@@ -471,6 +471,7 @@ export async function reindex(root, opts = {}) {
     embedState: embeddingConflict ? 'failed' : embedded.state,
     embedError: embeddingConflict ? 'the index changed during embedding; retry the build' : embedded.error ?? null,
     embedCause: embedded.cause ?? null,
+    embedWarning: embedded.warning,
     embedBasis: persistResult.embedCommitted || persistResult.commitEmbedCommitted ? embedded.basis : null,
     ...(persistResult?.learning ? { learning: persistResult.learning } : {}),
     parsers: adapter.state,
@@ -488,7 +489,13 @@ function combineEmbedBuilds(files, commits) {
   const found = ['unavailable', 'failed', 'refused-remote', 'embedded', 'cached']
     .map((state) => builds.find((build) => build.state === state))
     .find(Boolean) ?? files;
-  return { state: found.state, error: found.error, cause: found.cause, basis: files.basis ?? commits.basis ?? null };
+  return {
+    state: found.state,
+    error: found.error,
+    cause: found.cause,
+    warning: files.warning ?? commits.warning ?? null,
+    basis: files.basis ?? commits.basis ?? null,
+  };
 }
 
 /** The nearest package directory for every listed path, computed once per build. */

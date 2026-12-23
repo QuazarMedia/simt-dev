@@ -21,6 +21,7 @@ import { FORMATTABLE, GATES } from '../hooks/gates.mjs';
 import { loadManifest } from '../manifest/schema.mjs';
 import { decisionRecords } from '../decisions/catalog.mjs';
 import { decisionKey, parseDecisionKey } from '../decisions/index.mjs';
+import { incompleteLines, repositoryReadState } from '../decisions/read-errors.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { registryLocation } from '../graph/load.mjs';
 import {
@@ -281,7 +282,9 @@ async function reportPath(target, flags, { root, files, filesList = null, filesS
       return cachedRoots;
     },
   };
-  const payload = { ok: true, command: 'why', root, path: target };
+  const { refusal, incomplete } = await repositoryReadState(root);
+  if (refusal) return fail(refusal.detail, EXIT.CONFIG, refusal.remedy);
+  const payload = { ok: true, command: 'why', root, path: target, incomplete };
   if (flags.retrieval === 'v1') {
     const [authority, corpus] = await Promise.all([loadDecisionAuthority(root), loadCorpus(root)]);
     const records = authority.records;
@@ -329,7 +332,8 @@ async function reportPath(target, flags, { root, files, filesList = null, filesS
   if (items.length === 0 && historical.length === 0 && witnesses.length === 0) {
     // `none` alone read as a broken command. The second line says which records were
     // consulted, so an ungoverned file is distinguishable from a search that never ran.
-    emit(`none     nothing recorded names ${target}\nnote     looked for a decision simt-affects entry, a rule/skill/lesson path list, and a gate extension`);
+    emit([`none     nothing recorded names ${target}`, 'note     looked for a decision simt-affects entry, a rule/skill/lesson path list, and a gate extension',
+      ...incompleteLines(incomplete)].join('\n'));
     return EXIT.OK;
   }
   emit([
@@ -337,18 +341,21 @@ async function reportPath(target, flags, { root, files, filesList = null, filesS
     ...witnesses,
     ...historical.map((item) => `historical ${item.id}  ${item.detail}${item.supersededBy ? `  superseded by ${item.supersededBy}` : ''}`),
     ...payload.conflicts.map((item) => `conflict   ${item.id}  ${item.conflicts.join(', ')}`),
+    ...incompleteLines(incomplete),
   ].join('\n'));
   return EXIT.OK;
 }
 
-function reportUnresolved(root, flags, unresolved) {
-  const payload = { ok: true, command: 'why', root, unresolved };
+async function reportUnresolved(root, flags, unresolved) {
+  const { refusal, incomplete } = await repositoryReadState(root);
+  if (refusal) return fail(refusal.detail, EXIT.CONFIG, refusal.remedy);
+  const payload = { ok: true, command: 'why', root, unresolved, incomplete };
   if (isJson(flags)) {
     emitJson(payload);
     return EXIT.OK;
   }
   const lines = unresolved.map((item) => `UNRESOLVED-AFFECTS  ${item.token}  ${item.id}`);
-  emit([`unresolved  ${unresolved.length}`, ...lines].join('\n'));
+  emit([`unresolved  ${unresolved.length}`, ...lines, ...incompleteLines(incomplete)].join('\n'));
   return EXIT.OK;
 }
 

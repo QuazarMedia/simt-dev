@@ -17,7 +17,8 @@
 import { realpath } from 'node:fs/promises';
 import { repoContext } from '../context.mjs';
 import { join, relative, resolve, sep } from 'node:path';
-import { decisionReadErrors, renderDecisionsIndex, renderRepositoryDecisionsIndex } from '../decisions/index-doc.mjs';
+import { renderDecisionsIndex, renderRepositoryDecisionsIndex } from '../decisions/index-doc.mjs';
+import { decisionReadErrors, incompleteLines, partitionReadErrors, unreadRecord } from '../decisions/read-errors.mjs';
 import { applyPlan, change } from '../write/plan.mjs';
 import { readBefore } from '../diff.mjs';
 import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
@@ -356,11 +357,19 @@ async function loadDecisionsFor(root, all) {
     ok: errors.length === 0,
     decisions,
     errors,
+    ...(await partitionReadErrors(view)),
     origins,
     byKey,
     findings: view.findings,
     authority: view,
   };
+}
+
+/** A refused repository authority still answers from the package baseline (ADR-270 ruling 5). */
+function requirePackageOnly(refusal, keys) {
+  if (refusal && keys.some((key) => parseDecisionKey(key)?.source !== PACKAGE_SOURCE_ID)) {
+    rulesFailure(refusal.detail, refusal.remedy, EXIT.CONFIG);
+  }
 }
 
 /** The catalogue both surfaces answer from: every rule, its decisions, and the selection. */
@@ -405,13 +414,19 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
   if (qualified || /^ADR-\d{3,}$/i.test(what)) {
     const localId = qualified?.localId ?? what.toUpperCase();
     const key = qualified ? decisionKey(qualified.source, localId) : null;
-    const { ok, decisions, errors, origins, byKey, authority } = await loadDecisionsFor(root, all);
-    if (!ok) {
-      rulesFailure(errors[0], 'the decision records must be readable for provenance to work', EXIT.CONFIG);
-    }
+    const { decisions, refusal, incomplete, origins, byKey, authority } = await loadDecisionsFor(root, all);
+    requirePackageOnly(refusal, [key ?? localId]);
     const numbered = decisions.filter((decision) => decision.localId === localId);
     const candidates = key ? decisions.filter((decision) => decision.key === key) : numbered;
     const answers = key ? candidates : repositoryFirst(candidates);
+    // A bare id is the repository's first, so its unread record must not yield to the package's.
+    const unread = key
+      ? incomplete.find((entry) => entry.key === key)
+      : !answers.some((decision) => decision.origin === 'repo') && incomplete.find((entry) => parseDecisionKey(entry.key).localId === localId);
+    if (unread) {
+      const { message, remedy } = unreadRecord(unread);
+      rulesFailure(message, remedy, EXIT.USAGE);
+    }
     const record = answers.length === 1 ? answers[0] : null;
     if (!record) {
       const sources = authority.sources.map((source) => source.id);
@@ -434,6 +449,7 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
       replacement: facts.inForce && facts.inForce.key !== facts.key ? facts.inForce : null,
       inForce: facts.inForce,
       rules: rules.filter((r) => citations(r.body, ruleDecisionSource(r, authority)).includes(record.key)).map((r) => r.id),
+      incomplete,
     };
   }
   const rule = rules.find((r) => r.id === what);
@@ -445,12 +461,10 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
       EXIT.USAGE,
     );
   }
-  const { ok, decisions, errors, origins, byKey, authority } = await loadDecisionsFor(root, all);
-  if (!ok) {
-    rulesFailure(errors[0], 'the decision records must be readable for provenance to work', EXIT.CONFIG);
-  }
+  const { decisions, refusal, incomplete, origins, byKey, authority } = await loadDecisionsFor(root, all);
   const index = new Map(decisions.map((decision) => [decision.key, decision]));
   const cited = citations(rule.body, ruleDecisionSource(rule, authority));
+  requirePackageOnly(refusal, cited);
   const others = rules.filter((r) => r.id !== rule.id && citations(r.body, ruleDecisionSource(r, authority)).some((c) => cited.includes(c)));
   return {
     direction: 'rule',
@@ -472,6 +486,7 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
     others: others.map((r) => r.id),
     origins,
     byKey,
+    incomplete,
   };
 }
 
@@ -546,6 +561,11 @@ export async function whyCommand(args, flags) {
   return facts.direction === 'decision' ? adrDirection(facts, flags) : ruleDirection(facts, flags);
 }
 
+function emitProvenance(lines, { incomplete }) {
+  const unread = incompleteLines(incomplete);
+  emit([...lines, ...(unread.length > 0 ? ['', ...unread] : [])].join('\n'));
+}
+
 function ruleDirection(facts, flags) {
   const lines = [`${facts.rule} - ${facts.title ?? '(no title)'}`, '', `source  ${facts.source} (${facts.origin})`];
 
@@ -556,7 +576,7 @@ function ruleDirection(facts, flags) {
       '  this rule cites no decision, so nothing settles it and nothing can overturn it.',
       '  Either cite the ADR that produced it, or accept that it is this repo\'s own policy.',
     );
-    emit(lines.join('\n'));
+    emitProvenance(lines, facts);
     return EXIT.OK;
   }
 
@@ -564,6 +584,11 @@ function ruleDirection(facts, flags) {
   for (const d of facts.adrs) {
     const label = d.key ?? d.id;
     if (d.missing) {
+      const unread = facts.incomplete.find((entry) => entry.key === d.key);
+      if (unread) {
+        lines.push(`  ${label}  UNREAD - the record exists but could not be read`);
+        continue;
+      }
       lines.push(`  ${label}  MISSING - the rule cites it, but neither this repo nor this installation has a record of it`);
       lines.push(`          remedy: list the known decisions with: ${CLI} rules decisions`);
       continue;
@@ -584,7 +609,7 @@ function ruleDirection(facts, flags) {
     lines.push('', `shares a decision with ${facts.others.join(', ')}`);
   }
 
-  emit(lines.join('\n'));
+  emitProvenance(lines, facts);
   return EXIT.OK;
 }
 
@@ -606,7 +631,7 @@ function adrDirection(facts, flags) {
   const replacement = facts.inForce && facts.inForce.key !== d.key ? facts.inForce : null;
   if (!facts.inForce && d.effective === false) {
     lines.push('', 'in force   NONE - no unique effective replacement establishes policy for this record');
-    emit(lines.join('\n'));
+    emitProvenance(lines, facts);
     return EXIT.OK;
   }
   const effective = replacement ?? d;
@@ -660,7 +685,7 @@ function adrDirection(facts, flags) {
     );
   }
 
-  emit(lines.join('\n'));
+  emitProvenance(lines, facts);
   // A superseded record is not a failure; it is the supersession rule working.
   // The caller asked a question and got a true answer.
   return EXIT.OK;

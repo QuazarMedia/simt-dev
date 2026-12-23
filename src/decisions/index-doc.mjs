@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { applyPlan, change } from '../write/plan.mjs';
 import { loadDecisionAuthority } from './authority.mjs';
+import { decisionReadErrors } from './read-errors.mjs';
 import { resolveDecisionSources } from './source.mjs';
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -148,24 +149,6 @@ export async function repositoryIndexState(inputRoot, authority) {
     after,
     count: repoRows.length,
   };
-}
-
-// The findings that mean the authority did not read every record it was pointed at. A
-// source that cannot be read does not fail the load: it yields the records that were
-// readable, so anything drawn from the result is missing rows.
-const DECISION_READ_ERRORS = new Set([
-  'decision-config-invalid',
-  'decision-source-escape',
-  'decision-profile-invalid',
-  'decision-id-mismatch',
-  'decision-read-bound-exceeded',
-]);
-
-/** The details of every blocking finding that says the record set is incomplete; empty when it is whole. */
-export function decisionReadErrors(view) {
-  return (view.findings ?? [])
-    .filter((finding) => finding.blocking && DECISION_READ_ERRORS.has(finding.code))
-    .map((finding) => finding.detail);
 }
 
 /**

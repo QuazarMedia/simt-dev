@@ -155,6 +155,8 @@ export async function repositoryIndexState(inputRoot, authority) {
 // readable, so anything drawn from the result is missing rows.
 const DECISION_READ_ERRORS = new Set([
   'decision-config-invalid',
+  'decision-source-ambiguous',
+  'decision-profile-ambiguous',
   'decision-source-escape',
   'decision-profile-invalid',
   'decision-id-mismatch',
@@ -165,7 +167,7 @@ const DECISION_READ_ERRORS = new Set([
 export function decisionReadErrors(view) {
   return (view.findings ?? [])
     .filter((finding) => finding.blocking && DECISION_READ_ERRORS.has(finding.code))
-    .map((finding) => finding.detail);
+    .map((finding) => (finding.remedy ? `${finding.detail}; ${finding.remedy}` : finding.detail));
 }
 
 /**

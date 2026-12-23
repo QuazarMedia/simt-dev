@@ -56,11 +56,11 @@ export async function decisionDiagnosis(root, withDiffs, manifestError = null, s
       });
     }
   } else if (!resolved.ok && !manifestError) {
-    for (const problem of resolved.problems) {
+    for (const entry of resolved.findings) {
       findings.push({
-        id: 'decision-config-invalid',
-        detail: problem,
-        remedy: `run: ${CLI} conf lint`,
+        id: entry.code,
+        detail: entry.detail,
+        remedy: entry.remedy ?? `run: ${CLI} conf lint`,
         why: 'authority configuration fails closed until repaired by a human',
         safe: false,
       });
@@ -88,7 +88,17 @@ export async function decisionDiagnosis(root, withDiffs, manifestError = null, s
   return {
     summary: {
       ok: resolved.ok && (authority?.ok ?? false),
-      sources: resolved.sources.map((s) => ({ id: s.id, kind: s.kind, dir: s.dir, profile: s.profile })),
+      sources: resolved.sources.map((s) => ({
+        id: s.id,
+        kind: s.kind,
+        dir: s.dir,
+        profile: s.profile,
+        ...(s.kind === 'repository' && {
+          dirOrigin: s.dirOrigin,
+          profileOrigin: s.profileOrigin,
+          unrecognized: (authority?.findings ?? []).filter((f) => f.code === 'decision-file-unrecognized' && f.source === s.id).length,
+        }),
+      })),
       index: indexState.configured ? { path: indexState.relPath, state: indexState.stale ? 'stale' : 'current' } : null,
       cache: cacheState,
       conflicts: authority?.conflicts?.length ?? 0,

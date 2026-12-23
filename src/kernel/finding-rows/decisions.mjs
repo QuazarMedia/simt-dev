@@ -4,7 +4,42 @@
 
 import { CLI } from '../../name.mjs';
 
+/** Declaring a profile, in the form the declaration already takes: `sources` rejects the shorthand keys. */
+const declareProfile = (source) => (source
+  ? `run: ${CLI} conf set decisions.sources <json> --yes, with "profile" set on source \`${source}\``
+  : `run: ${CLI} conf set decisions.profile <id> --yes`);
+
 export const DECISION_ROWS = {
+  'decision-profile-ambiguous': {
+    weight: 'blocking',
+    remedy: ({ source } = {}) => declareProfile(source),
+    explain: {
+      what: 'A decision directory with no declared profile holds both `ADR-NNN-*.md` and `NNN-*.md` files, so none of its records are read.',
+      why: 'ADR-340: an undeclared profile is chosen by filename style, and two styles leave nothing to choose by.',
+      fix: (remedy) => remedy(),
+      example: '`ADR-001-a.md` beside `002-b.md` in `docs/adr/`; `<id>` is `simt` or `numbered`.',
+    },
+  },
+  'decision-source-ambiguous': {
+    weight: 'blocking',
+    remedy: () => `run: ${CLI} conf set decisions.dir <path> --yes`,
+    explain: {
+      what: 'More than one conventional decision directory holds records and none is declared, so no repository record is read.',
+      why: 'ADR-340: detection picks the one directory that holds records and never chooses between two by order.',
+      fix: (remedy) => remedy(),
+      example: 'Records in both `docs/adr/` and `doc/adr/`.',
+    },
+  },
+  'decision-file-unrecognized': {
+    weight: 'advisory',
+    remedy: ({ source } = {}) => `rename the file to the form the profile reads, or ${declareProfile(source)}`,
+    explain: {
+      what: 'A file named like a decision record does not match the active profile’s filename form, so it is not read.',
+      why: 'ADR-340: a record the tool cannot read is a finding, never a silent zero.',
+      fix: (remedy) => remedy(),
+      example: '`12-x.md` under the `numbered` profile, which reads `NNN-title.md`.',
+    },
+  },
   'decision-config-invalid': {
     weight: 'blocking',
     explain: {

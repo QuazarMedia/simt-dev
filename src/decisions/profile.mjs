@@ -5,7 +5,10 @@ import { readBoundedFile, rawDecisionDigest } from './bytes.mjs';
 
 export const MAX_DECISION_PROFILE_BYTES = 64 * 1024;
 
-const FILE_STYLES = new Set(['adr-dashed', 'numbered-dashed']);
+const FILE_STYLES = Object.freeze({
+  'adr-dashed': Object.freeze({ pattern: /^ADR-(\d{3,})-(.+)\.md$/i, form: 'ADR-NNN-title.md' }),
+  'numbered-dashed': Object.freeze({ pattern: /^(\d{3,})-(.+)\.md$/i, form: 'NNN-title.md' }),
+});
 const HEADING_STYLES = new Set(['adr-dash', 'adr-space-colon']);
 const SECTION_KINDS = ['rulings', 'rejected', 'consequences'];
 const PROFILE_KEYS = new Set(['version', 'file', 'heading', 'status', 'sections']);
@@ -77,7 +80,7 @@ export function validateDecisionProfile(value) {
   if (!isObject(value.file)) problems.push('profile.file must be an object');
   else {
     unknownKeys(value.file, new Set(['style']), 'profile.file', problems);
-    if (!FILE_STYLES.has(value.file.style)) problems.push(`unknown profile.file.style "${value.file.style}"`);
+    if (!Object.hasOwn(FILE_STYLES, value.file.style)) problems.push(`unknown profile.file.style "${value.file.style}"`);
   }
 
   let prefix = 'ADR';
@@ -160,11 +163,13 @@ export async function loadDecisionProfile(source) {
 
 export function decisionFileId(profile, file) {
   const name = String(file).split('/').pop();
-  const pattern = profile.file.style === 'numbered-dashed'
-    ? /^(\d{3,})-(.+)\.md$/i
-    : /^ADR-(\d{3,})-(.+)\.md$/i;
-  const match = pattern.exec(name);
+  const match = FILE_STYLES[profile.file.style].pattern.exec(name);
   return match ? { ok: true, localId: `ADR-${match[1]}`, slug: match[2] } : { ok: false, localId: null };
+}
+
+/** The filename a profile reads, as a reader would write it. */
+export function decisionFileForm(profile) {
+  return FILE_STYLES[profile.file.style].form;
 }
 
 export function decisionHeading(profile, body) {

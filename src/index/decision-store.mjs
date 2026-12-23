@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { join, posix, resolve } from 'node:path';
 
 import { within } from '../trust/paths.mjs';
@@ -11,7 +11,8 @@ import {
   PACKAGE_SOURCE_ID,
 } from '../decisions/config.mjs';
 import { resolveDecisionSources } from '../decisions/source.mjs';
-import { decisionFileId, loadDecisionProfile, MAX_DECISION_PROFILE_BYTES } from '../decisions/profile.mjs';
+import { loadDecisionProfile, MAX_DECISION_PROFILE_BYTES } from '../decisions/profile.mjs';
+import { recordFiles } from '../decisions/records.mjs';
 import { MAX_DECISION_TEMPLATE_BYTES } from '../decisions/template.mjs';
 
 export const DECISION_SCHEMA = `
@@ -136,22 +137,21 @@ async function sourceFact(source, maxRecordBytes, remainingBytes, remainingRecor
     profileProblems: profile.problems,
   };
 
-  let entries;
+  let listed;
   try {
-    entries = await readdir(source.path, { withFileTypes: true });
+    listed = await recordFiles(source.path, profile.ok ? profile.profile : null);
   } catch (error) {
     return {
       source: base,
       state: error.code === 'ENOENT' ? 'missing' : error.code ?? 'unreadable',
       candidates: 0,
       files: [],
+      unrecognized: [],
       bytes: 0,
       exhausted: false,
     };
   }
-  const candidates = entries
-    .filter((entry) => profile.ok && decisionFileId(profile.profile, entry.name).ok)
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const candidates = listed.filter((entry) => entry.ok);
   const files = [];
   let bytes = 0;
   let exhausted = false;
@@ -173,6 +173,8 @@ async function sourceFact(source, maxRecordBytes, remainingBytes, remainingRecor
     state: 'read',
     candidates: candidates.length,
     files,
+    // In the digest, so that adding one cannot leave a warm cache hiding its finding.
+    unrecognized: listed.filter((entry) => !entry.ok).map((entry) => entry.name).slice(0, MAX_DECISION_RECORDS),
     bytes,
     exhausted: exhausted || candidates.length > remainingRecords,
   };

@@ -1,6 +1,6 @@
 # Plan 0024 — Lifecycle hooks for plan and slice commands
 
-Status: **complete**
+Status: **closed** — 7 row(s): 7 Complete · 2026-12-23
 
 ## 1. Scope
 

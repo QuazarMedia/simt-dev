@@ -155,14 +155,14 @@ agent, and confirm every instruction in it is one that agent can act on.
 
 <!-- simt:begin -->
 <!-- simt:generated -->
-<!-- simt:sha=bdafed3a91aa3b2c176c389345905b59cf258adc -->
+<!-- simt:sha=4d5dd7b88127eb65fc216b470340156462138808 -->
 <!-- simt:sources=rules/core.md,rules/stacks/python.md,rules/work/decisions.md,rules/mdc/intake-questions.mdc,rules/mdc/slice-commit.mdc,rules/mdc/test-gate.mdc -->
 <!-- Generated content. Do not edit by hand - your changes are overwritten.
      Run `simt sync --yes` to regenerate, or `simt check` to see what is stale. -->
 
 ## Core
 
-Where a rule cites a decision, run `simt rules why ADR-NNN` to read it,
+Where a rule cites a decision, run `simt rules why simt:ADR-NNN` to read it,
 including whether it is still in force.
 
 These rules are stack-agnostic. Whatever is specific to your stack, your product or your

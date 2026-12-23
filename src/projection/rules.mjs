@@ -689,20 +689,11 @@ export async function packageRegions(root, flags, rootProfiles = null) {
 }
 
 /**
- * Selection is pure set intersection: core always, then every profile whose
- * `simt-applies` intersects the repo's signals. `node` is the fallback, so it is only
- * chosen when nothing more specific matched — otherwise every JS repo would
- * receive both node and react-web.
- *
- * `signals` is stack tags ∪ facts (ADR-013). A profile may name either, and a
- * fact is the more durable choice because it survives the framework being
- * replaced.
- *
- * `shadowed` lists profiles that replaced one they outrank, so a caller can
- * report it rather than silently changing what a repo receives.
+ * One rule per id: the profiles a repository actually has, and the ones replaced.
+ * Every reader of a rule by id goes through this, or it answers with a body the
+ * repository has replaced.
  */
-export function select(rules, stack, facts = []) {
-  const notes = [];
+export function shadowRules(rules) {
   const shadowed = [];
   const ids = new Map();
   for (const rule of rules) {
@@ -739,7 +730,25 @@ export function select(rules, stack, facts = []) {
   }
   const keep = new Set(ids.values());
 
-  const effective = rules.filter((r) => r.id === null || keep.has(r));
+  return { effective: rules.filter((r) => r.id === null || keep.has(r)), shadowed };
+}
+
+/**
+ * Selection is pure set intersection: core always, then every profile whose
+ * `simt-applies` intersects the repo's signals. `node` is the fallback, so it is only
+ * chosen when nothing more specific matched — otherwise every JS repo would
+ * receive both node and react-web.
+ *
+ * `signals` is stack tags ∪ facts (ADR-013). A profile may name either, and a
+ * fact is the more durable choice because it survives the framework being
+ * replaced.
+ *
+ * `shadowed` lists profiles that replaced one they outrank, so a caller can
+ * report it rather than silently changing what a repo receives.
+ */
+export function select(rules, stack, facts = []) {
+  const notes = [];
+  const { effective, shadowed } = shadowRules(rules);
   const effCore = effective.filter((r) => r.applies === 'always');
   const effProfiles = effective.filter((r) => Array.isArray(r.applies) && !r.fallback);
   const effFallbacks = effective.filter((r) => r.fallback);

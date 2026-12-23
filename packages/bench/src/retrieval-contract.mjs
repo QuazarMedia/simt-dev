@@ -10,6 +10,7 @@ export const PRIMARY_ENDPOINTS = Object.freeze({
   'lexical-heldout': 'reciprocalRank',
   'identifier-masked': 'reciprocalRank',
   'verbose-body': 'reciprocalRank',
+  'plain-words': 'reciprocalRank',
   'vocabulary-gap': 'reciprocalRank',
   'zero-overlap-symptom': 'reciprocalRank',
   'error-literal': 'reciprocalRank',
@@ -32,6 +33,7 @@ export const DECLARED_SIGMA = Object.freeze({
   'lexical-120': 0.21,
   'lexical-heldout': 0.20,
   'lexical-legacy-30': 0.11,
+  'plain-words': 0.20, // dev:ADR-318
   'real-composite': 0.38,
   'verbose-body': 0.18,
 });

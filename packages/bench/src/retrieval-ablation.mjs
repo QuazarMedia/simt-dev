@@ -6,9 +6,9 @@ import {
 } from '../../../src/index/retrieval-mode.mjs';
 import { cmp } from '../../../src/util/sort.mjs';
 import {
-  MARGIN_FLOOR, MARGIN_POLICY, PRIMARY_ENDPOINTS, gatePower, stratumMargin, summarizeLedgerUnits, unitOf,
+  MARGIN_FLOOR, MARGIN_POLICY, MINIMUM_EFFECT, PRIMARY_ENDPOINTS, gatePower, stratumMargin, summarizeLedgerUnits, unitOf,
 } from './retrieval-contract.mjs';
-import { publicRetrievalTask } from './multitask-corpus.mjs';
+import { PLAIN_WORDS_STRATUM, publicRetrievalTask } from './multitask-corpus.mjs';
 import { attributeDisplacement, leaveOneOutRestoration, renderSevereLedgerRows } from './retrieval-attribution.mjs';
 import {
   gradeGovernance, gradeImpact, gradePacket, gradeRanking, PACKET_BUDGETS, summarizeRetrieval,
@@ -299,6 +299,37 @@ export const PROMOTION_GATE_BARS = Object.freeze({
   latencyCount: Object.freeze(10_000),
 });
 
+const passesNonInferiority = (row) => row.nonInferior === true && (row.bhNonInferiorRejected ?? true);
+
+/**
+ * The bar of dev:ADR-318 ruling 3 for one arm of a v4 or v5 report: the gain on plain-words
+ * prompts, no other stratum below its margin, and severe-loss commits within the cap.
+ */
+export function evaluatePlainWordsBar(report, armName) {
+  const arm = report.arms.find(({ name }) => name === armName);
+  if (!arm) throw new Error(`retrieval report has no arm: ${armName}`);
+  const primary = arm.comparisons.filter((row) => row.primary);
+  const measured = (row) => row !== undefined && row.verdict !== 'incomplete' && row.favorableDelta !== null;
+  const gate = (name, row, value, pass) => ({
+    gate: name, value, verdict: !measured(row) ? 'unmeasured' : pass ? 'pass' : 'fail',
+  });
+  const plain = primary.find((row) => row.stratum === PLAIN_WORDS_STRATUM);
+  const share = arm.ledger?.lossUnitShare ?? null;
+  const maxShare = report.ledgerMaxSevereShare ?? V4_LEDGER_MAX_SEVERE_SHARE;
+  const gates = [
+    gate(`plain-words gain >= ${MINIMUM_EFFECT}`, plain, plain?.favorableDelta ?? null, plain?.favorableDelta >= MINIMUM_EFFECT),
+    gate('plain-words 95% lower bound > 0', plain, plain?.ci95?.[0] ?? null, plain?.superior === true),
+    ...primary.filter((row) => row !== plain)
+      .map((row) => gate(`non-inferior ${row.stratum}`, row, row.ci95?.[0] ?? null, passesNonInferiority(row))),
+    {
+      gate: `severe-loss commits <= ${maxShare * 100}%`,
+      value: share,
+      verdict: share === null || !arm.ledger.total ? 'unmeasured' : share <= maxShare ? 'pass' : 'fail',
+    },
+  ];
+  return { gates, cleared: gates.every(({ verdict }) => verdict === 'pass') };
+}
+
 /**
  * Evaluate the promotion gate bars over an ablation report and optional scale rows.
  * Every bar yields a row with a `pass`, `fail` or `unmeasured` verdict; the run
@@ -317,7 +348,7 @@ export function evaluateRetrievalGates(report, scale = null) {
       for (const row of arm.comparisons ?? []) {
         if (PRIMARY_ENDPOINTS[row.stratum] !== row.metric) continue;
         const margin = row.margin ?? MARGIN_FLOOR;
-        const passNi = row.nonInferior === true && (row.bhNonInferiorRejected ?? true);
+        const passNi = passesNonInferiority(row);
         gates.push({
           arm: arm.name,
           gate: `non-inferior (margin=${margin.toFixed(3)}, q=${q}) ${row.stratum}:${row.metric}`,
@@ -408,6 +439,7 @@ function gradeObservation(task, label, observation) {
     case 'lexical-heldout':
     case 'identifier-masked':
     case 'verbose-body':
+    case 'plain-words':
     case 'vocabulary-gap':
     case 'zero-overlap-symptom':
     case 'error-literal':

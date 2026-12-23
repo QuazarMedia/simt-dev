@@ -2,7 +2,7 @@
 // content: it is gitignored, and a second run with the same blobs writes the same
 // rows (ADR-089).
 
-import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
+import { EXIT, emit, emitJson, fail, isJson, warnAndNote } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { SQLITE_FILE, reindex } from '../index/store.mjs';
 import { isModernRetrieval, retrievalMode } from '../index/retrieval-mode.mjs';
@@ -106,6 +106,7 @@ export async function indexCommand(args, flags) {
   const file = SQLITE_FILE;
   const ignored = await isIgnored(root, file);
   const payload = { ok: true, command: 'index', root, file, ignored, ...result };
+  if (result.embedWarning) warnAndNote(result.embedWarning, { json: isJson(flags) });
   // `--embed` asked for a dense channel and got none: that is not a successful build
   // with a footnote. ADR-292 ruling 2 says the state carries the reason, so the reason
   // and the remedy travel to text, JSON and the exit code alike.

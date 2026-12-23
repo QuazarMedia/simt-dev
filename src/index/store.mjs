@@ -449,6 +449,7 @@ export async function reindex(root, opts = {}) {
     embedState: embeddingConflict ? 'failed' : embedBuild.state,
     embedError: embeddingConflict ? 'the index changed during embedding; retry the build' : embedBuild.error ?? null,
     embedCause: embedBuild.cause ?? null,
+    embedWarning: embedBuild.warning ?? null,
     embedBasis: persistResult.embedCommitted ? embedBuild.basis ?? null : null,
     ...(persistResult?.learning ? { learning: persistResult.learning } : {}),
     parsers: adapter.state,

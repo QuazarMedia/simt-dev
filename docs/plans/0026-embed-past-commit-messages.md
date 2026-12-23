@@ -124,7 +124,7 @@ defects that exist either way.
 | EM08 | replace the single file vector with file windows, if they earn it | dense | L | `src/index/encoder.mjs`, `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-store.mjs`, `test/index-file-windows.test.mjs` | EM06 | Queued | — |
 | EM09 | fine-tune on the text the index embeds | finetune | M | `src/finetune/dataset.mjs`, `src/finetune/evaluate.mjs`, `packages/embed/train/train.py`, `test/finetune-served-text.test.mjs` | EM06 | Queued | — |
 | EM10 | measure recall on the ranking that is served | bench | S | `src/index/map.mjs`, `src/commands/map.mjs`, `test/map-recall-served.test.mjs` | EM01 | In progress | — |
-| EM11 | report a substituted model and correct the guide | surfaces | S | `src/local/client.mjs`, `src/commands/local.mjs`, `docs/guides/retrieval.md`, `test/local-model-mismatch.test.mjs` | — | In progress | — |
+| EM11 | report a substituted model and correct the guide | surfaces | S | `src/local/client.mjs`, `src/commands/local.mjs`, `docs/guides/retrieval.md`, `test/local-model-mismatch.test.mjs` | — | Complete | a7b9edad656c71485db1de45892cc1f89ff27ea6 |
 
 ### EM01 — record the commit-vector contract, the opt-in and the new bar
 

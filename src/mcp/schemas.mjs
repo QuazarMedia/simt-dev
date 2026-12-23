@@ -287,8 +287,16 @@ export const output = {
       withdrawnBy: { type: 'array', items: { type: 'object' } },
       inForce: { type: 'object' },
       rules: { type: 'array', items: { type: 'string' } },
+      incomplete: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { key: { type: 'string' }, path: { type: 'string' }, detail: { type: 'string' } },
+          required: ['key', 'path', 'detail'],
+        },
+      },
     },
-    required: ['direction', 'id'],
+    required: ['direction', 'id', 'incomplete'],
   },
   check: {
     type: 'object',

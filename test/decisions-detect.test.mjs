@@ -117,6 +117,21 @@ test('two populated candidates are ambiguous, read nothing, and name the remedy'
   assert.deepEqual((await refusal(root)).codes, []);
 });
 
+test('a lookup in an ambiguous repository is refused with the remedy, and package records answer', async () => {
+  const root = await consumer({
+    'docs/adr/001-a.md': numbered('001', 'a'),
+    'doc/adr/0001-b.md': numbered('0001', 'b'),
+  });
+  for (const args of [['rules', 'why', 'repo:ADR-001'], ['rules', 'why', 'ADR-001'], ['why', 'repo:ADR-001'], ['why', 'README.md']]) {
+    const result = await run(root, args);
+    assert.equal(result.code, 3, args.join(' '));
+    assert.match(result.stderr, cmd('{cli} conf set decisions.dir <path> --yes'), args.join(' '));
+  }
+  const shipped = await run(root, ['rules', 'why', 'simt:ADR-001']);
+  assert.equal(shipped.code, 0, shipped.stderr);
+  assert.match(shipped.stdout, /^simt:ADR-001 - /m);
+});
+
 test('mixed filename styles are ambiguous until a profile is declared', async () => {
   const root = await consumer({
     'docs/adr/ADR-001-a.md': dashed('001', 'a'),

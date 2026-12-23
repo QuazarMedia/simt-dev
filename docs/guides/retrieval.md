@@ -184,8 +184,8 @@ confidence diagnostics:
   when `eta === 0`). On verbose prompts, `map --explain --json` also emits
   `feedback.queryDistillation`.
 
-Run `simt rules why ADR-NNN` (for example `simt rules why ADR-285` through
-`ADR-291`) to inspect the rationale behind any cited retrieval decision.
+Run `simt rules why simt:ADR-NNN` (for example `simt rules why simt:ADR-285`
+through `simt:ADR-291`) to inspect the rationale behind any cited retrieval decision.
 
 ## Trace a source edit and select tests
 

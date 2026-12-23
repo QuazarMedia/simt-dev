@@ -198,10 +198,14 @@ function publicDecision(record) {
   };
 }
 
-function ruleDecisionSource(rule, view = null) {
-  if (rule.origin !== 'local') return PACKAGE_SOURCE_ID;
-  const repositories = (view?.sources ?? []).filter((source) => source.kind === 'repository');
-  return repositories.length === 1 ? repositories[0].id : DEFAULT_SOURCE_ID;
+/** The decision keys a rule rests on; every surface reads a rule's provenance through this. */
+function ruleCitations(rule, view) {
+  if (rule.origin === 'local') {
+    const repositories = (view?.sources ?? []).filter((source) => source.kind === 'repository');
+    return citations(rule.body, repositories.length === 1 ? repositories[0].id : DEFAULT_SOURCE_ID);
+  }
+  // Another source's id in shipped text names no record of the reader's: it is an example.
+  return citations(rule.body, PACKAGE_SOURCE_ID).filter((key) => parseDecisionKey(key)?.source === PACKAGE_SOURCE_ID);
 }
 
 function effectiveDecision(record, view, decisions) {
@@ -379,11 +383,9 @@ export async function rulesCatalogue(root, { selectFor = null, ctx = null } = {}
   // the selection there, so it gets its own context rather than this repository answer.
   const selection = selectFor ? await selectionFor(rules, selectFor, repoContext(selectFor)) : null;
   const resolved = await resolveDecisionSources(root ?? PACKAGE_ROOT);
-  const repositories = resolved.sources.filter((source) => source.kind === 'repository');
-  const localDecisionSource = repositories.length === 1 ? repositories[0].id : DEFAULT_SOURCE_ID;
   return {
     rules: sorted(rules).map((r) => {
-      const decisionKeys = citations(r.body, r.origin === 'local' ? localDecisionSource : PACKAGE_SOURCE_ID);
+      const decisionKeys = ruleCitations(r, resolved);
       return {
         id: r.id,
         title: r.title,
@@ -448,7 +450,7 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
       supersededBy: facts.supersededBy ? decisions.find((decision) => decision.key === facts.supersededBy) ?? null : null,
       replacement: facts.inForce && facts.inForce.key !== facts.key ? facts.inForce : null,
       inForce: facts.inForce,
-      rules: rules.filter((r) => citations(r.body, ruleDecisionSource(r, authority)).includes(record.key)).map((r) => r.id),
+      rules: rules.filter((r) => ruleCitations(r, authority).includes(record.key)).map((r) => r.id),
       incomplete,
     };
   }
@@ -463,9 +465,9 @@ export async function rulesWhyFacts(root, what, { all = false, ctx = null } = {}
   }
   const { decisions, refusal, incomplete, origins, byKey, authority } = await loadDecisionsFor(root, all);
   const index = new Map(decisions.map((decision) => [decision.key, decision]));
-  const cited = citations(rule.body, ruleDecisionSource(rule, authority));
+  const cited = ruleCitations(rule, authority);
   requirePackageOnly(refusal, cited);
-  const others = rules.filter((r) => r.id !== rule.id && citations(r.body, ruleDecisionSource(r, authority)).some((c) => cited.includes(c)));
+  const others = rules.filter((r) => r.id !== rule.id && ruleCitations(r, authority).some((c) => cited.includes(c)));
   return {
     direction: 'rule',
     id: rule.id,
@@ -510,7 +512,7 @@ export async function showCommand(args, flags) {
 
   const shadows = shadowed.filter((s) => s.ok && s.id === id).map((s) => s.replaced);
   const resolved = await resolveDecisionSources(root);
-  const decisionKeys = citations(rule.body, ruleDecisionSource(rule, resolved));
+  const decisionKeys = ruleCitations(rule, resolved);
   const adrs = decisionKeys.map((key) => parseDecisionKey(key)?.localId ?? key);
   if (isJson(flags)) {
     emitJson({ ok: !rule.error, ...rule, shadows, adrs, decisionKeys });

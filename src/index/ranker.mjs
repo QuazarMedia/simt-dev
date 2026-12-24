@@ -95,6 +95,7 @@ const CHANNEL_FAMILIES = Object.freeze({
   stem: 'lex',
   ccae: 'lex',
   commit_ir: 'hist',
+  commit_dense: 'hist',
   commit_walk: 'hist',
   coupling: 'hist',
   translation: 'sem',

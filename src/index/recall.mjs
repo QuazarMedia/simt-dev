@@ -99,7 +99,7 @@ export async function measureRecall(root, opts = {}) {
     const served = await rankServedMap(root, prompt, {
       retrieval, embed: true, allowRemote: opts.allowRemote === true, fetchImpl: opts.fetchImpl,
     });
-    const vectors = served.loaded.embeddings;
+    const vectors = served.loaded.embeddings.length ? served.loaded.embeddings : served.commits;
     embedVectors = {
       total: vectors.length,
       withSignal: vectors.filter((row) => hasVectorSignal(row.vec)).length,

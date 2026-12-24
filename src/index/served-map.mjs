@@ -2,6 +2,7 @@
 // measurement cannot drift onto a ranking no run is served (ADR-318).
 
 import { BM25F_FIELDS, V3_BM25F_FIELDS } from './bm25f.mjs';
+import { readCommitVectors } from './commit-vectors.mjs';
 import { loadLiveGraph } from './live.mjs';
 import { rankFiles } from './map.mjs';
 import { isModernRetrieval, isV3OrHigher, isV4OrHigher } from './retrieval-mode.mjs';
@@ -34,7 +35,8 @@ export async function rankServedMap(root, task, {
   ]);
   if (loaded.broken) throw new Error(loaded.indexError?.message ?? 'the index cannot be read');
   const bm25 = !experimental && searching ? await searchFtsBm25(root, task, { fts: loaded.fts }) : [];
-  const queryVector = embed && loaded.embeddings.length > 0
+  const commits = isV3OrHigher(retrieval) ? await readCommitVectors(root, { embed }) : [];
+  const queryVector = embed && (loaded.embeddings.length > 0 || commits.length > 0)
     ? await embedTaskQuery(root, task, { embed: true, allowRemote, fetchImpl })
     : null;
   const result = experimental
@@ -47,5 +49,5 @@ export async function rankServedMap(root, task, {
         : {}),
     })
     : null;
-  return { loaded, result, queryVector, ranked: result?.ranked ?? rankFiles({ ...loaded, bm25, queryVector, task }) };
+  return { loaded, commits, result, queryVector, ranked: result?.ranked ?? rankFiles({ ...loaded, bm25, queryVector, task }) };
 }

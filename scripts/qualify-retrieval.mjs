@@ -23,7 +23,7 @@ import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { readRankerState } from '../src/index/ranker.mjs';
 import {
-  ALL_LEVERS, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS, isV4OrHigher, isV5,
+  ALL_LEVERS, COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS, isV4OrHigher, isV5,
 } from '../src/index/retrieval-mode.mjs';
 import { searchFtsBm25FBundle } from '../src/index/store.mjs';
 import { fingerprint } from '../src/resolve/fingerprint.mjs';
@@ -62,7 +62,9 @@ const V5_ONLY_SET = new Set(V5_ONLY_LEVERS);
 const CONTRIBUTION_WINDOW = 30;
 const V4_RANKING_LEVERS = new Set(ALL_LEVERS.filter((l) => !NON_RANKING_LEVERS.includes(l)));
 const DENSE_FEATURE = 'dense-calibrated';
-const hasDense = (features) => features.includes(DENSE_FEATURE);
+const hasDense = (features) => features.includes(DENSE_FEATURE) || features.includes(COMMIT_DENSE_LEVER);
+const CHANNEL_SELECTORS = new Set([DENSE_FEATURE, COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER]);
+const channelsOf = (features) => features.filter((feature) => CHANNEL_SELECTORS.has(feature));
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const lexOptions = {
   '+bm25f-ident': { feedbackEnabled: false, directional: false, coupling: false },
@@ -88,11 +90,13 @@ function rankingOptionsForArm(arm, features) {
     return {
       ...lexOptions[isV5(retrieval) ? 'full-v5' : 'full-v4'],
       ...(arm === 'full-v4-unconditional' ? { unconditional: true } : {}),
-      v4Levers: features.filter((feature) => (isV5(retrieval) ? ALL_LEVER_NAMES : V4_LEVER_SET).has(feature)),
+      v4Levers: features.filter((feature) => (isV5(retrieval) ? ALL_LEVER_NAMES : V4_LEVER_SET).has(feature)
+        || CHANNEL_SELECTORS.has(feature)),
       embed: hasDense(features),
     };
   }
   if (lexOptions[arm]) return lexOptions[arm];
+  if (arm.startsWith('full-v3+')) return { ...lexOptions['full-v3'], levers: channelsOf(features), embed: hasDense(features) };
   if (arm.startsWith('+')) {
     return { commitIr: true, conceptMap: true, qppFusion: true, sdm: true, hitsWalk: true, retrieval: 'v3' };
   }
@@ -156,9 +160,9 @@ async function addCommitHistory(root, commits = []) {
 function armRetrievalMode(arm) {
   if (arm === 'full-v5' || arm.startsWith('full-v5+') || arm.startsWith('full-v5-no-')) return 'v5';
   if (arm.startsWith('+') && V5_ONLY_SET.has(arm.slice(1))) return 'v5';
-  if (arm === 'full-v4' || arm === 'full-v4+dense' || arm === 'full-v4-unconditional' || arm.startsWith('full-v4-no-')) return 'v4';
+  if (arm === 'full-v4' || arm.startsWith('full-v4+') || arm === 'full-v4-unconditional' || arm.startsWith('full-v4-no-')) return 'v4';
   if (arm.startsWith('+') && V4_LEVER_SET.has(arm.slice(1))) return 'v4';
-  if (arm === 'full-v3') return 'v3';
+  if (arm === 'full-v3' || arm.startsWith('full-v3+')) return 'v3';
   return 'v2';
 }
 
@@ -414,7 +418,7 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
             : (options.retrieval === 'v4' ? V4_DEFAULT_LEVERS.filter((l) => V4_RANKING_LEVERS.has(l)) : []));
         const effectiveRetrieval = isV4OrHigher(options.retrieval) && rankingLevers.length === 0 ? 'v3' : (options.retrieval ?? 'v2');
         const embed = hasDense(features);
-        const rankKey = `rank:${embed ? encoder : 'off'}:${effectiveRetrieval}:${Boolean(options.unconditional)}:${rankingLevers.join(',')}:${Boolean(options.commitIr)}:${Boolean(options.conceptMap)}:${Boolean(options.qppFusion)}:${Boolean(options.sdm)}:${Boolean(options.hitsWalk)}:${options.feedbackEnabled ?? true}:${options.directional ?? true}:${options.coupling ?? true}`;
+        const rankKey = `rank:${embed ? encoder : 'off'}:${channelsOf(features).join(',')}:${effectiveRetrieval}:${Boolean(options.unconditional)}:${rankingLevers.join(',')}:${Boolean(options.commitIr)}:${Boolean(options.conceptMap)}:${Boolean(options.qppFusion)}:${Boolean(options.sdm)}:${Boolean(options.hitsWalk)}:${options.feedbackEnabled ?? true}:${options.directional ?? true}:${options.coupling ?? true}`;
         return replay(rankKey, async () => {
           const graph = await graphFor(fresh, embed);
           const stateMode = isV5(effectiveRetrieval) ? 'v5' : 'v4';
@@ -500,14 +504,14 @@ async function corpusEvaluation(baseline, baselinePath, directory, corpus, {
         const targetRoot = task.base ? lexicalAfter : after;
         const isFullDefaultArm = arm === 'full-v4' || arm === 'full-v4-unconditional' || arm === 'full-v5';
         const v4Levers = isV4OrHigher(retrieval) && !isFullDefaultArm
-          ? features.filter((f) => (isV5(retrieval) ? ALL_LEVER_NAMES.has(f) : V4_LEVER_SET.has(f)))
-          : null;
+          ? features.filter((f) => (isV5(retrieval) ? ALL_LEVER_NAMES.has(f) : V4_LEVER_SET.has(f)) || CHANNEL_SELECTORS.has(f))
+          : (arm.startsWith('full-v3+') ? channelsOf(features) : null);
         const defaultCompLevers = isV5(retrieval) ? V5_DEFAULT_LEVERS : V4_DEFAULT_LEVERS;
         const activeCompLevers = v4Levers ?? (isV4OrHigher(retrieval) ? defaultCompLevers : []);
         const effectiveCompRetrieval = isV4OrHigher(retrieval) && activeCompLevers.length === 0 ? 'v3' : retrieval;
         const useExactPack = isV4OrHigher(effectiveCompRetrieval) && (!v4Levers || v4Levers.includes('exact-pack') || v4Levers.includes('anchor-pack'));
         const embed = hasDense(features);
-        const compositeKey = `composite:${effectiveCompRetrieval}:${activeCompLevers.join(',')}:${split}:${repack}:${nash}:${scopeSpans}:${embed ? encoder : 'off'}`;
+        const compositeKey = `composite:${effectiveCompRetrieval}:${channelsOf(features).join(',')}:${activeCompLevers.join(',')}:${split}:${repack}:${nash}:${scopeSpans}:${embed ? encoder : 'off'}`;
         return replay(compositeKey, async () => {
           const packets = {};
           const denseQueries = [];

@@ -77,13 +77,13 @@ export function writeCommitFts(db, commitFtsRows) {
     .run('commit_fts', '1');
 }
 
-function aggregateCommitHits(scoredCommits, allowPath, limit) {
+export function aggregateCommitHits(scoredCommits, allowPath, limit) {
   const byFile = new Map();
-  for (const { sha, age, fileCount, files, bm25, subject } of scoredCommits) {
-    if (!(bm25 > 0) || !Array.isArray(files) || !files.length) continue;
+  for (const { sha, age, fileCount, files, relevance, subject } of scoredCommits) {
+    if (!(relevance > 0) || !Array.isArray(files) || !files.length) continue;
     const decay = 2 ** (-Math.max(0, Number(age) || 0) / AGE_HALF_LIFE);
     const sizePenalty = 1 / Math.log2(1 + Math.max(1, Number(fileCount) || files.length));
-    const commitScore = bm25 * decay * sizePenalty;
+    const commitScore = relevance * decay * sizePenalty;
     if (!(commitScore > 0)) continue;
     for (const path of files) {
       if (allowPath && !allowPath(path)) continue;
@@ -136,7 +136,7 @@ export function scoreCommitRows(rows, task, { allowPath = null, limit = 30, term
       age: row.age ?? 0,
       fileCount: row.fileCount ?? row.file_count ?? 1,
       files,
-      bm25: scores[index] ?? 0,
+      relevance: scores[index] ?? 0,
       subject: row.rawSubject ?? row.subject ?? '',
     };
   });
@@ -164,7 +164,7 @@ export function scoreCommitMatches(matched, { allowPath = null, limit = 30 } = {
       age: row.age,
       fileCount: row.file_count,
       files,
-      bm25: row.score,
+      relevance: row.score,
     };
   });
   return aggregateCommitHits(scored, allowPath, limit);

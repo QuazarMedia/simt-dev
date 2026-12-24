@@ -17,7 +17,7 @@
 // answer the question (ADR-226).
 
 import { CLI } from '../name.mjs';
-import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
+import { EXIT, emit, emitJson, fail, isJson, warnAndNote } from '../output/index.mjs';
 import { SECTIONS, DEFAULT_BRIEF_BYTES, explainPacket } from '../brief/packet.mjs';
 import { explainComposite, parseSubtaskId } from '../brief/drilldown.mjs';
 import { assembleBrief } from '../brief/assemble.mjs';
@@ -87,6 +87,7 @@ export async function briefCommand(args, flags, commands = []) {
       result.indexError?.code === 'INDEX_BUSY' ? 'wait for the other index run, then retry' : `run: ${CLI} index`,
     );
   }
+  if (result.embeddingNote) warnAndNote(result.embeddingNote, { json: isJson(flags) });
   const { root, kind, basis, task, scope, budget: ceiling, items, packed, sections } = result;
   const cut = new Set(packed.cut);
   const explanation = flags.explain === true

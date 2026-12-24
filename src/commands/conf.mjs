@@ -25,6 +25,7 @@ import { commandRoot } from '../repo-root.mjs';
 import { detailsOf, emitReport, finding } from '../report.mjs';
 import { invalidateCheckCache } from '../status.mjs';
 
+const EMBED_USE = 'local.embed.use';
 const KEYS = new Set([
   'decisions',
   'decisions.dir',
@@ -35,6 +36,7 @@ const KEYS = new Set([
   'decisions.historicalCutoff',
   'decisions.maxRecordBytes',
   'decisions.sources',
+  EMBED_USE,
   ...PLAN_CONFIG_KEYS,
   ...LIFECYCLE_EVENTS.map((row) => `gates.${row.key}`),
 ]);
@@ -221,6 +223,22 @@ function showGate(loaded, key, root, flags) {
   return problems.length === 0 ? EXIT.OK : EXIT.CONFIG;
 }
 
+function showEmbedUse(loaded, root, flags) {
+  const problems = loaded.exists && loaded.manifest === null ? [...loaded.problems] : [];
+  const declared = loaded.manifest === null ? undefined : declaredAt(loaded.manifest, EMBED_USE.split('.'));
+  if (declared !== undefined && typeof declared !== 'boolean') problems.push(`${EMBED_USE} must be true or false`);
+  const payload = {
+    ok: problems.length === 0,
+    command: 'conf show',
+    root,
+    key: EMBED_USE,
+    ...(declared === undefined ? { value: false, origin: 'default' } : { value: declared, origin: 'manifest' }),
+    ...(problems.length === 0 ? {} : { problems }),
+  };
+  present(payload, () => renderPlanShow(payload), flags);
+  return problems.length === 0 ? EXIT.OK : EXIT.CONFIG;
+}
+
 export async function confShowCommand(args, flags) {
   if (args.length > 1) return fail('conf show takes at most one key', EXIT.USAGE, `run: ${CLI} conf show [key]`);
   const key = args[0] ?? 'decisions';
@@ -229,6 +247,7 @@ export async function confShowCommand(args, flags) {
   const loaded = await loadManifest(root);
   if (isPlanKey(key)) return showPlan(root, loaded, key, flags);
   if (isGateKey(key)) return showGate(loaded, key, root, flags);
+  if (key === EMBED_USE) return showEmbedUse(loaded, root, flags);
   const resolved = await resolveDecisionSources(root);
   const shown = shownValue(loaded.manifest, resolved, key);
   const payload = {
@@ -301,6 +320,9 @@ export async function confLintCommand(args, flags) {
 }
 
 function parseValue(key, raw) {
+  if (key === EMBED_USE) {
+    return raw === 'true' || raw === 'false' ? { value: raw === 'true' } : { error: `${key} must be true or false` };
+  }
   if (isGateKey(key)) {
     try {
       return { value: JSON.parse(raw) };

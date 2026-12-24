@@ -51,7 +51,7 @@ import { commandCard } from '../kernel/card.mjs';
 import { scopeHits } from '../index/govern.mjs';
 import { selectDecisions } from '../decisions/select.mjs';
 import { rankFiles, renderMap, spelledPaths } from '../index/map.mjs';
-import { embedTaskQuery } from '../index/vectors.mjs';
+import { requestEmbeddings } from '../index/embed-request.mjs';
 import { isModernRetrieval, isV3OrHigher, resolveRetrievalLevers } from '../index/retrieval-mode.mjs';
 import { searchFtsBm25, searchFtsBm25FBundle } from '../index/store.mjs';
 import { coverage } from '../index/coverage.mjs';
@@ -249,6 +249,7 @@ export async function assembleBrief({
   scopeSpans = false,
   seen = null,
   recordSeen = true,
+  embedTimeoutMs = undefined,
   levers = null,
   v4Levers = null,
 } = {}) {
@@ -263,6 +264,7 @@ export async function assembleBrief({
   // A view is the same packet with the other sections never collected, so it shares the
   // packer, the budget and the cut line rather than a second arithmetic (ADR-226).
   const section = only === null ? null : String(only).toUpperCase();
+  const embedOptions = { embed: flags?.embed === true, allowRemote: flags?.allowRemote === true, timeoutMs: embedTimeoutMs };
   if (isModernRetrieval(retrieval) || subtask !== null) {
     const [{ decomposePrompt }, { extractConstraints }] = await Promise.all([
       import('./decompose.mjs'),
@@ -278,8 +280,11 @@ export async function assembleBrief({
     const constrained = parsedConstraints !== null && (parsedConstraints.constraints.length > 0 || parsedConstraints.cautions.length > 0);
     if (selected || parts.length > 1 || constrained) {
       const { assembleCompositeBrief } = await import('./multi.mjs');
-      const result = await assembleCompositeBrief({ root, task, parts: selected ? [selected] : parts,
+      const dense = await requestEmbeddings(root, task, embedOptions);
+      const result = await assembleCompositeBrief({ root, task, parts: selected ? [selected] : parts, dense,
         paths, budget, flags, build, commands, section, subtask, retrieval, nash, scopeSpans: effectiveScopeSpans, seen: effectiveSeen, recordSeen, levers: explicitLevers });
+      const why = dense.note();
+      if (why) result.embeddingNote = why;
       if (proof && !result.cold) result.proof = await summarizeProof(root, result.items, result.packed, budget, true);
       return result;
     }
@@ -299,6 +304,9 @@ export async function assembleBrief({
   const pending = named ? parsePathList(paths) : null;
 
   const searching = task.trim().length > 0;
+  // A view that ranks no file asks for no vector.
+  const ranks = need(['FILES', 'TESTS', 'DECISIONS', 'LESSONS', 'FEDERATION', 'CAUTIONS']);
+  const dense = await requestEmbeddings(root, ranks ? task : '', embedOptions);
   const [graph, preloadedBundle, conformalState] = await Promise.all([
     loadLiveGraph(root, {
       build,
@@ -307,7 +315,7 @@ export async function assembleBrief({
       nativeLexical: isV3 && searching,
       binding: isV3 && searching,
       cochange: isV3 && searching,
-      embed: flags?.embed === true,
+      embed: dense.embed,
     }),
     isV3 && searching ? searchFtsBm25FBundle(root, task, {
       fields: useDocExpansion ? BM25F_FIELDS : V3_BM25F_FIELDS,
@@ -411,18 +419,14 @@ export async function assembleBrief({
   let singleScopes = null;
   let confidence = null;
   let likelyLimit = LIKELY_FILES;
-  if (need(['FILES', 'TESTS', 'DECISIONS', 'LESSONS', 'FEDERATION', 'CAUTIONS'])) {
+  if (ranks) {
     const bm25 = !isV3 && searching ? await searchFtsBm25(root, task, { fts }) : [];
     const queryVector =
-      !isV3 && flags?.embed === true && embeddings.length > 0
-        ? await embedTaskQuery(root, task, {
-            embed: true,
-            allowRemote: flags?.allowRemote === true,
-          })
-        : null;
+      !isV3 && dense.embed && embeddings.length > 0 ? await dense.embedQuery(task) : null;
     const v3Result = isV3 && searching
       ? await (await import('../index/map-v2.mjs')).rankMapV2(root, graph, task, {
-        embed: flags?.embed === true,
+        embed: dense.embed,
+        embedQuery: dense.embedQuery,
         allowRemote: flags?.allowRemote === true,
         ...(flags?.onDense ? { onDense: flags.onDense, explain: true } : {}),
         preloadedBundle: graph.nativeLexical && preloadedBundle && !preloadedBundle.error ? preloadedBundle : null,
@@ -781,8 +785,10 @@ export async function assembleBrief({
   const proofSummary = proof ? await summarizeProof(root, items, packed, budget) : undefined;
 
   const sections = keptSections(items, cut);
+  const embeddingNote = dense.note();
 
   return {
+    ...(embeddingNote ? { embeddingNote } : {}),
     root, kind, basis, task, scope, budget, items, packed, sections, proof: proofSummary,
     ...(selectedDecisions ? { decisions: selectedDecisions } : {}),
     ...(isV3 ? { retrieval } : {}),

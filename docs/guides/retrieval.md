@@ -18,16 +18,48 @@ same cache with zero rebuild required.
 
 ## Optional embeddings
 
-`--embed` is the only switch: no run reads a stored vector or sends a query embedding
-without it. Two modes exist behind `local.embed` in `simt.json`:
+Embeddings are off until a run asks for them. `local.embed.use: true` in `simt.json` asks on
+every run, and `simt map --embed` asks for one (`simt rules why simt:ADR-341`). Configuring a
+model is not a request: without one of the two, no run reads a stored vector or sends a query
+embedding.
+
+### Set it up
+
+1. Install the `@simt-dev/embed` package beside simt-dev. It brings `onnxruntime-node`, which
+   took 293 MB on disk on the machine measured; sizes differ by platform.
+2. Declare the model in `simt.json`:
+   `"local": { "embed": { "mode": "builtin", "model": "simt-embed-v1-int8" } }`.
+3. Build the vectors: `simt index --embed`. It embeds files and past commit messages. Run it
+   again in a repository whose vectors predate commit vectors, or after changing the model.
+4. Turn it on: `simt conf set local.embed.use true --yes`.
+
+`simt map`, `simt brief`, the prompt hook and the MCP `brief` tool then rank with embeddings.
+Commit the key to turn it on for everyone who works in the repository. Each machine needs the
+package and its own vectors. Where something is missing, the run returns the ranking without
+embeddings and says why (stderr, `notices` in JSON, `note` in MCP), so two machines can rank
+the same tree differently. The prompt hook waits at most 3 seconds for the query embedding.
+The opt-in never contacts a remote endpoint.
+
+### What to expect
+
+On 404 plain-words requests reworded from the commits of three open-source libraries,
+embeddings raised the mean reciprocal rank of the first right file in `v3` by 0.034 (95%
+interval 0.025 to 0.043), and 2.0% of commits had a severe loss (0.25 or more). The gain is
+modest. It measures the file order of `simt map`, not whether an agent finishes more tasks,
+and a repository with few or terse commit messages was not tested. A single-task packet lists
+only the files a path or symbol in the task matches, when any does, so there embeddings
+reorder those files and add none.
+
+### Models
+
+Two modes exist behind `local.embed`:
 
 - `{"url": "http://127.0.0.1:11434/v1", "model": "nomic-embed-code"}` calls an
   OpenAI-compatible endpoint. Non-loopback URLs are refused without `--allow-remote`.
 - `{"mode": "builtin", "model": "simt-embed-v1-int8"}` runs the bundled INT8 model
   in-process and opens no socket. The model comes in the `@simt-dev/embed` package, not
-  in simt-dev itself, so install that package beside simt-dev (`ADR-297`). Without it,
-  the channel is reported as unavailable (`simt local doctor` names the remedy) and no
-  placeholder vector is written.
+  in simt-dev itself (`ADR-297`). Without it, the channel is reported as unavailable
+  (`simt local doctor` names the remedy) and no placeholder vector is written.
 
 `simt index --embed` on a build that cannot provide the channel exits 1 and prints the
 cause and the remedy. It does not write placeholder vectors or report success.

@@ -127,7 +127,7 @@ async function rankMapV2Scoped(root, graph, task, {
   qppFusion = false, sdm = false, hitsWalk = false,
   retrieval = null, channels = null, outputLimit = null, top1Probability = null,
   grammarRows = null, calibration = undefined, ranker = undefined,
-  embed = false, allowRemote = false, levers = null, v4Levers = null, onDense = null,
+  embed = false, allowRemote = false, embedQuery = null, levers = null, v4Levers = null, onDense = null,
 } = {}) {
   const twoStage = isV4OrHigher(retrieval);
   const explicitLevers = levers ?? v4Levers;
@@ -170,9 +170,11 @@ async function rankMapV2Scoped(root, graph, task, {
   const commitVectors = isV3OrHigher(retrieval) && commitDense && (queryVector || shouldEmbed)
     ? readCommitVectors(root, { embed: true })
     : Promise.resolve([]);
-  const embedQuery = () => embedTaskQuery(root, task, { embed: true, allowRemote });
+  const queryFor = () => (embedQuery
+    ? embedQuery(task)
+    : embedTaskQuery(root, task, { embed: true, allowRemote }));
   const queryEmbedding = !queryVector && shouldEmbed
-    ? (useFileVectors ? embedQuery() : commitVectors.then((commits) => (commits.length ? embedQuery() : null)))
+    ? (useFileVectors ? queryFor() : commitVectors.then((commits) => (commits.length ? queryFor() : null)))
     : null;
   queryEmbedding?.catch(() => {});
   const fts = graph.nativeLexical ? undefined : graph.fieldedRows;

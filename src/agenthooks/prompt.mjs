@@ -18,6 +18,7 @@ import { assembleBrief } from '../brief/assemble.mjs';
 import { buildPacket, DEFAULT_BRIEF_BYTES, PROMPT_CAP_BYTES } from '../brief/packet.mjs';
 import { retrievalMode } from '../index/retrieval-mode.mjs';
 import { readManifest } from '../projection/manifest.mjs';
+import { note } from '../output/index.mjs';
 import { repoRoot } from '../repo-root.mjs';
 import { CLI } from '../name.mjs';
 import { localRel } from '../state.mjs';
@@ -31,6 +32,8 @@ const BIN_PATH = fileURLToPath(new URL('../../bin/simt.mjs', import.meta.url));
 const MAX_SESSIONS = 32;
 const MAX_SESSION_IDS = 256;
 const INDEX_REFRESH_COOLDOWN_MS = 60_000;
+// The harness kills the hook after 10 seconds, and the rest of the packet needs most of them.
+const EMBED_TIMEOUT_MS = 3000;
 
 const TRIVIAL_PHRASES = new Set([
   'yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'sure', 'k',
@@ -196,7 +199,9 @@ export async function deliverPrompt(row, payload, { root: flagRoot } = {}) {
     build: false,
     federate: false,
     seen: optIn.seen || null,
+    embedTimeoutMs: EMBED_TIMEOUT_MS,
   });
+  if (result.embeddingNote) note(`note     ${result.embeddingNote}`);
   if (result.error) return { skipped: 'the packet could not be assembled' };
   if (result.cold) {
     if (optIn.backgroundIndex) {

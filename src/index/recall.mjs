@@ -20,12 +20,12 @@ export const EMBED_MRR_GAIN_BAR = 0.03;
 /**
  * The bar is a release gate, never a runtime switch: it is read from mined tasks and gold
  * patches held outside the worktree, so a verdict kept as state would rank the same tree
- * differently on the machine that measured it and in CI. ADR-131 ruling 2 also keeps the
- * vector path out of every run that did not name it (ADR-224, ADR-318 ruling 4).
+ * differently on the machine that measured it and in CI. Only a request reaches the vector
+ * path (ADR-224, ADR-318 ruling 4, ADR-341).
  */
 export const EMBEDDINGS_SWITCH = '--embed';
 export const EMBEDDINGS_DEFAULT = 'off';
-export const EMBEDDINGS_DEFAULT_REASON = `off — ${EMBEDDINGS_SWITCH} is the only switch, and no measurement changes the default (ADR-131 ruling 2)`;
+export const EMBEDDINGS_DEFAULT_REASON = `off — a run asks with ${EMBEDDINGS_SWITCH}, a repository with local.embed.use, and no measurement changes either (ADR-341)`;
 
 function reciprocalRank(ranked, gold) {
   const first = ranked.findIndex((row) => gold.includes(row.path));

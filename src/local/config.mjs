@@ -8,6 +8,9 @@
 //     "embed": { "url": "http://127.0.0.1:11434/v1", "model": "nomic-embed-code" }
 //   }
 //
+// `local.embed.use: true` asks every ranking run for embeddings (ADR-341); without it they
+// are used only by a run that passes `--embed`.
+//
 // Each role also accepts an optional `apiKey` (a non-empty string). When present it is
 // sent as an `Authorization: Bearer <key>` header, for servers that require a token
 // (omlx, llama.cpp `--api-key`, OpenAI-compatible gateways). Omitted by default.
@@ -94,6 +97,10 @@ const EMBED_MODES = ['http', 'builtin'];
 function parseEndpoint(role, entry, { allowRemote = false } = {}) {
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
     return { endpoint: null, finding: `\`local.${role}\` must be an object with \`url\` and \`model\`` };
+  }
+
+  if (role === 'embed' && entry.use !== undefined && typeof entry.use !== 'boolean') {
+    return { endpoint: null, finding: '`local.embed.use` must be true or false' };
   }
 
   const mode = entry.mode === undefined ? (entry.url !== undefined ? 'http' : 'builtin') : entry.mode;
@@ -267,6 +274,8 @@ export function parseLocalConfig(manifest, { allowRemote = false } = {}) {
 
   return {
     configured,
+    // Kept beside the endpoint so an opt-in over a broken `local.embed` can still say why.
+    embedUse: block.embed?.use === true,
     chat: parsedRoles.chat,
     embed: parsedRoles.embed,
     findings,

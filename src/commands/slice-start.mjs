@@ -1,10 +1,10 @@
 // `simt slice start`: create the slice worktree, branch, brief, lease and row transition.
 
 import { existsSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { dirname, relative } from 'node:path';
+import { rm } from 'node:fs/promises';
+import { relative } from 'node:path';
 
-import { assembleSliceBrief } from '../plan/brief.mjs';
+import { assembleSliceBrief, writeCachedBrief } from '../plan/brief.mjs';
 import { declaredHooks, declaredLines } from '../hooks/lifecycle.mjs';
 import { DEFAULT_TTL_SECONDS } from '../lease.mjs';
 import { CLI } from '../name.mjs';
@@ -229,6 +229,8 @@ export async function startSlice(root, id, flags, prompt) {
     note(`note     brief retrieval fell back to SLICE CONTRACT (${packet.error})`);
   }
 
+  if (packet.embeddingNote) note(`note     ${packet.embeddingNote}`);
+
   const hookValues = (from, to) => sliceHookValues({
     main,
     manifest,
@@ -293,8 +295,7 @@ export async function startSlice(root, id, flags, prompt) {
   };
 
   try {
-    await mkdir(dirname(briefPath), { recursive: true });
-    await writeFile(briefPath, packet.text, 'utf8');
+    await writeCachedBrief(main, briefPath, packet.text);
     briefWritten = true;
   } catch (error) {
     await rollbackStart();

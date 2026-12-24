@@ -87,10 +87,10 @@ export const ENTRIES = {
                            completes; deterministic bytes; stdout only - redirect
                            or source it)`,
   'conf lint': `${CLI} conf lint             validate decision and plans configuration and source containment`,
-  'conf set': `${CLI} conf set <key> <value>  set one decision or plans setting; previewed, --yes writes
+  'conf set': `${CLI} conf set <key> <value>  set one decision, plans or local.embed.use setting; previewed, --yes writes
                            (structured values are JSON; --diff prints the manifest diff)`,
   'conf show': `${CLI} conf show [key]       show a typed setting, its origin and resolved decision sources`,
-  'conf unset': `${CLI} conf unset <key>      remove one decision or plans setting; previewed, --yes writes`,
+  'conf unset': `${CLI} conf unset <key>      remove one of those settings; previewed, --yes writes`,
   'decide lint': `${CLI} decide lint             check every record for the structure a supersession needs
                            (the same question as --check, which is its alias)`,
   'decide new': `${CLI} decide new [<title>]    scaffold an ADR with the next free number, a Status: line,
@@ -633,7 +633,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --allow-remote          local doctor / distill / review: allow non-loopback model
                          URLs (refused by default)
 --embed                 index / map / brief: compute or query optional local vector embeddings
-                        (never on by default: --embed is the only switch)
+                        (never on by default: only --embed or local.embed.use asks)
 --labels <path>         bench critic: the labelled set of historical diffs to score
                         (default .simt/critic-labels.jsonl; one human-written
                         {sha, verdict} pair per line)

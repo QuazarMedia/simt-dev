@@ -15,7 +15,7 @@ import {
 } from '../commands/slice-shared.mjs';
 import { loadDecisionAuthority } from '../decisions/authority.mjs';
 import { redactEstate, redactInternalPaths } from '../decisions/index.mjs';
-import { assembleSliceBrief } from '../plan/brief.mjs';
+import { assembleSliceBrief, briefMatchesOptIn } from '../plan/brief.mjs';
 import { formatCounts, planNext, planStatus } from '../plan/index.mjs';
 import { loadMdcRules } from '../projection/mdc.mjs';
 import { desiredRegion, loadRules } from '../projection/rules.mjs';
@@ -278,7 +278,7 @@ export async function readResource(uri, root = process.cwd()) {
     const sliceConfig = await loadSliceConfig(main);
     if (validateContainment(main, parsed.id, sliceConfig).error) return null;
     const { briefPath } = briefPlace(main, parsed.id);
-    if (existsSync(briefPath)) {
+    if (existsSync(briefPath) && await briefMatchesOptIn(main, briefPath)) {
       const text = await readFile(briefPath, 'utf8');
       return { uri, mimeType: 'text/markdown', text };
     }

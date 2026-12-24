@@ -1,10 +1,12 @@
 // Section-aware slice brief builder (`SLICE CONTRACT`, predecessor receipts, acceptance, bounded assembly).
 
 import { existsSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
 
 import { assembleBrief } from '../brief/assemble.mjs';
 import { canonicalId } from '../decisions/record-id.mjs';
+import { embedOptIn } from '../index/embed-request.mjs';
 import { CLI } from '../name.mjs';
 import { loadPlanState } from './state.mjs';
 
@@ -213,6 +215,7 @@ export async function assembleSliceBrief({
   let cold = false;
   let fallback = false;
   let error = null;
+  let embeddingNote;
 
   if (effectiveBudget === 0 || bodyBudget >= 128) {
     const packet = await assembleBrief({
@@ -222,6 +225,7 @@ export async function assembleSliceBrief({
       budget: bodyBudget,
       build,
     });
+    embeddingNote = packet.embeddingNote;
     if (packet.error) {
       error = packet.error;
       fallback = true;
@@ -246,7 +250,23 @@ export async function assembleSliceBrief({
     cold,
     fallback,
     error,
+    ...(embeddingNote ? { embeddingNote } : {}),
     extracted,
     predecessors,
   };
+}
+
+// A cached brief is keyed by the embedding opt-in as well as by the slice: the marker beside it
+// says it was assembled opted in, so a packet ranked the other way is never served (ADR-341).
+const embedMarker = (briefPath) => `${briefPath}.embed`;
+
+export async function briefMatchesOptIn(main, briefPath) {
+  return existsSync(embedMarker(briefPath)) === await embedOptIn(main);
+}
+
+export async function writeCachedBrief(main, briefPath, text) {
+  await mkdir(dirname(briefPath), { recursive: true });
+  await writeFile(briefPath, text, 'utf8');
+  if (await embedOptIn(main)) await writeFile(embedMarker(briefPath), '', 'utf8');
+  else await rm(embedMarker(briefPath), { force: true });
 }

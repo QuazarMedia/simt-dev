@@ -27,6 +27,8 @@ embedding.
 
 1. Install the `@simt-dev/embed` package beside simt-dev. It brings `onnxruntime-node`, which
    took 293 MB on disk on the machine measured; sizes differ by platform.
+   If npm answers 404, the package is not published yet: declare a loopback server in step 2
+   instead (see Models below).
 2. Declare the model in `simt.json`:
    `"local": { "embed": { "mode": "builtin", "model": "simt-embed-v1-int8" } }`.
 3. Build the vectors: `simt index --embed`. It embeds files and past commit messages. Run it

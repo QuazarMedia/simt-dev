@@ -24,10 +24,10 @@ without it. Two modes exist behind `local.embed` in `simt.json`:
 - `{"url": "http://127.0.0.1:11434/v1", "model": "nomic-embed-code"}` calls an
   OpenAI-compatible endpoint. Non-loopback URLs are refused without `--allow-remote`.
 - `{"mode": "builtin", "model": "simt-embed-v1-int8"}` runs the bundled INT8 model
-  in-process and opens no socket. The model lives in `packages/embed` in a simt-dev
-  checkout and is not part of the published tarball, so an installed copy reports the
-  channel as unavailable (`simt local doctor` names the remedy) instead of writing
-  placeholder vectors.
+  in-process and opens no socket. The model comes in the `@simt-dev/embed` package, not
+  in simt-dev itself, so install that package beside simt-dev (`ADR-297`). Without it,
+  the channel is reported as unavailable (`simt local doctor` names the remedy) and no
+  placeholder vector is written.
 
 `simt index --embed` on a build that cannot provide the channel exits 1 and prints the
 cause and the remedy. It does not write placeholder vectors or report success.
@@ -38,9 +38,12 @@ to the new deployment revision before rebuilding. Dense search uses sparse
 ranking until the query and stored vectors have a compatible encoder identity.
 
 Builtin vectors cover at most 128 tokens (`tokenizer.json` `truncation`), so a long file is
-represented by its first ~90 words. The INT8 session is not batch-invariant: the same text
-can differ by about 0.6% cosine when a row of a different length shares the batch, so a
-rebuild is the unit of comparison, not one file's vector (`ADR-292`).
+represented by its first ~90 words. Each input is encoded on its own, so a file's vector
+does not depend on which other files are embedded with it.
+
+An HTTP server can answer with a model other than the one `local.embed.model` names.
+`simt local doctor` and `simt index --embed` then warn with both names. The warning does
+not change the exit status, because some servers answer under an alias of the same model.
 
 ## Brief a prompt with several tasks
 

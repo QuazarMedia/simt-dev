@@ -64,13 +64,14 @@ function siftDown(heap, at) {
  * Rank positive cosine similarities within one encoder generation, best first, ties by path.
  * `accept` filters candidates and `limit` keeps only the best that pass, so the result equals
  * ranking everything, filtering, then slicing - without sorting rows that are never returned.
+ * A matrix keyed by something other than a path names each result by its own field.
  * The array carries a non-enumerable `stats` of every scanned cosine, not just the accepted
  * ones: `{ scanned, mean, sigma }`, with `sigma` the population standard deviation.
  */
 export function rankByCosine(embeddings, queryVector, { limit = Infinity, accept = null } = {}) {
   const qVec = compatibleQueryVector(embeddings, queryVector);
   if (!qVec) return [];
-  const { dims, data, norms, paths } = embeddingMatrix(embeddings, qVec.length);
+  const { dims, data, norms, paths, field = 'path' } = embeddingMatrix(embeddings, qVec.length);
   const qNorm = vectorNorm(qVec);
   const heap = [];
   let sum = 0;
@@ -100,7 +101,8 @@ export function rankByCosine(embeddings, queryVector, { limit = Infinity, accept
       }
     }
   }
-  const ranked = heap.sort((a, b) => (better(a, b) ? -1 : 1));
+  heap.sort((a, b) => (better(a, b) ? -1 : 1));
+  const ranked = field === 'path' ? heap : heap.map(({ path, score }) => ({ [field]: path, score }));
   const mean = paths.length ? sum / paths.length : 0;
   Object.defineProperty(ranked, 'stats', {
     value: { scanned: paths.length, mean, sigma: Math.sqrt(Math.max(0, (paths.length ? sumSquares / paths.length : 0) - mean * mean)) },

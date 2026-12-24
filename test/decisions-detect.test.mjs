@@ -189,7 +189,7 @@ test('a registry source is detected on its own and its remedy keeps the registry
   assert.match(lint.stdout, cmd('{cli} conf set decisions.sources <json> --yes, with "profile" set on source `notes`'));
 });
 
-test('templates and files that are not records are ignored', async () => {
+test('templates, dated notes and files that are not records are ignored', async () => {
   const root = await consumer({
     'docs/adr/001-a.md': numbered('001', 'a'),
     'docs/adr/README.md': '# readme\n',
@@ -197,6 +197,8 @@ test('templates and files that are not records are ignored', async () => {
     'docs/adr/adr-template.md': '# template\n',
     'docs/adr/0000-template.md': '# template\n',
     'docs/adr/ADR-000-template.md': '# template\n',
+    'docs/adr/2026-01-15-kickoff.md': '# notes\n',
+    'docs/adr/2026-02-03-review.md': '# notes\n',
   });
   const source = await repoSource(root);
   assert.equal(source.profile, 'numbered');

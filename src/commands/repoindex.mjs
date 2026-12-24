@@ -2,7 +2,7 @@
 // content: it is gitignored, and a second run with the same blobs writes the same
 // rows (ADR-089).
 
-import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
+import { EXIT, emit, emitJson, fail, isJson, warnAndNote } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
 import { SQLITE_FILE, reindex } from '../index/store.mjs';
 import { isModernRetrieval, retrievalMode } from '../index/retrieval-mode.mjs';
@@ -106,6 +106,7 @@ export async function indexCommand(args, flags) {
   const file = SQLITE_FILE;
   const ignored = await isIgnored(root, file);
   const payload = { ok: true, command: 'index', root, file, ignored, ...result };
+  if (result.embedWarning) warnAndNote(result.embedWarning, { json: isJson(flags) });
   // `--embed` asked for a dense channel and got none: that is not a successful build
   // with a footnote. ADR-292 ruling 2 says the state carries the reason, so the reason
   // and the remedy travel to text, JSON and the exit code alike.
@@ -141,10 +142,13 @@ export async function indexCommand(args, flags) {
     ...(result.embedCoverage
       ? [`vectors  ${result.embedCoverage.vectors}/${result.embedCoverage.files} files (${Math.round(result.embedCoverage.ratio * 100)}%)`]
       : []),
+    ...(result.commitEmbedCoverage
+      ? [`vectors  ${result.commitEmbedCoverage.vectors}/${result.commitEmbedCoverage.commits} commits (${Math.round(result.commitEmbedCoverage.ratio * 100)}%)`]
+      : []),
     `ms       ${result.ms}`,
   ];
   if (flags.embed !== true && (result.embedState === 'failed' || result.embedState === 'unavailable')) {
-    lines.push(`note     changed files were not re-embedded (${result.embedError ?? 'unknown error'}); rerun: ${CLI} index --embed`);
+    lines.push(`note     changed files or new commits were not embedded (${result.embedError ?? 'unknown error'}); rerun: ${CLI} index --embed`);
   }
   if (result.parsers === 'missing') lines.push('note     index.parsers did not load, so the built-in extractors ran');
   if (result.parsers === 'refused') {

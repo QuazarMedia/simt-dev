@@ -5,7 +5,7 @@
 // without `--allow-remote` (ADR-075).
 
 import { resolve } from 'node:path';
-import { EXIT, emit, emitJson, fail, isJson } from '../output/index.mjs';
+import { EXIT, emit, emitJson, fail, isJson, warnAndNote } from '../output/index.mjs';
 import { CLI, MANIFEST_FILE } from '../name.mjs';
 import { probeLocal } from '../local/client.mjs';
 import { embedRemedy } from '../local/config.mjs';
@@ -86,6 +86,7 @@ export async function localDoctorCommand(args, flags) {
 
   const error = result.ok ? null : result.findings[0] ?? `local model probe failed (${result.status})`;
   const remedy = result.ok ? null : remedyFor(result);
+  if (result.embed?.warning) warnAndNote(result.embed.warning, { json: isJson(flags) });
 
   if (isJson(flags)) {
     emitJson(

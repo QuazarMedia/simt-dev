@@ -6,8 +6,13 @@ All notable changes to this package are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-24
+
 ### Added
 
+- `local.embed.use` in `simt.json` (`ADR-341`) asks every ranking run for embeddings: `simt map`, `simt brief`, the prompt hook and the MCP `brief` tool. `simt conf set local.embed.use true --yes` writes it, and the default is off. It covers the builtin model and loopback endpoints, never a remote one. The builtin model needs the `@simt-dev/embed` package, which npm does not serve at this release: until it does, use a loopback server. Where the model or the vectors are missing, or the encoder is too slow for the prompt hook's 3 seconds, the run returns the ranking without embeddings and says why once. In a single-task packet whose task matches files by path or symbol, embeddings reorder those files and add none.
+- `simt index --embed` also embeds past commit messages, and ranking with embeddings scores files by the past commits a task resembles (`ADR-341`). On 404 plain-words requests reworded from commits of three open-source libraries, embeddings raised the mean reciprocal rank of the first right file in `v3` by 0.034 (95% interval 0.025 to 0.043), with a severe loss on 2.0% of commits. The first result found without embeddings keeps the lead. `index` reports how many commits have a vector beside the file coverage.
+- `simt local doctor` and `simt index --embed` warn with both names when an embedding server answers as a model other than the configured one. The exit status does not change.
 - A repository's decision records are found without a `decisions` declaration (`ADR-340`). The directory is the one conventional `docs/` or `doc/` path that holds records, and the profile follows the filenames: `ADR-NNN-title.md` reads as `simt`, `NNN-title.md` as `numbered`. Templates (`0000-*.md`) and files named by date (`2026-01-15-title.md`) are not records. A declared directory or profile is used as written. `simt conf show decisions` and `simt doctor` say whether each was declared, detected or defaulted.
 - Three findings: `decision-source-ambiguous` and `decision-profile-ambiguous` (blocking), and `decision-file-unrecognized` (warning), for a file that looks like a record but that the profile cannot read.
 - A `Postponed` tracker state (`ADR-338`), for a slice that still has to be done but has been deprioritized: `simt plan done <id> --state postponed --yes`. It is never returned as ready work, a slice that depends on it does not wait for it, it does not count as done in progress, and `simt plan archive` treats it as unfinished. A document whose unfinished rows are all postponed reads `postponed`. A repository that declares its own `states` list adds it itself, with `"role": "postponed"`.
@@ -20,6 +25,9 @@ All notable changes to this package are recorded here. The format follows
 - One unreadable record no longer refuses the others. `simt rules why`, `simt why` and the MCP `rules_why` tool answer and list the unread files in `incomplete`; `simt decide lint` and `simt check` still fail.
 - `simt why <path>` exits 3 when the decision configuration is invalid or ambiguous. It used to leave the repository's records out without saying so.
 - Shipped rule and agent instructions for reading a citation name the package source, `simt:`. No behaviour is invalidated. Adopted rule regions report stale until `simt sync --yes`.
+- In a repository that already has file vectors, the first `simt index` after upgrading also embeds its commit history, even when no file changed.
+- `simt map --recall` ranks through the function `simt map` uses and honours `--retrieval`. It reports mean reciprocal rank and the paired gain with its interval. Its JSON gains `retrieval`, `mrr`, `embedMrr`, `mrrDelta`, `mrrCi95` and `gainClearsBar`, and loses `embedAccepted`, which applied a 10-point recall bar that no longer decides anything.
+- `simt finetune export` writes the text the index embeds: a commit message with an earlier message on the same files, and with each changed file as it was before the commit. The dataset schema is 2, so an earlier export is refused and has to be run again. `simt finetune evaluate` ranks past commits as `simt map` does, and its output no longer has `bar`.
 
 ### Fixed
 
@@ -27,6 +35,8 @@ All notable changes to this package are recorded here. The format follows
 - Shipped rule text cites only records the package ships, so a repository's own record is no longer reported as restated by a shipped rule.
 - Plans, reviews and research filed in the default `.simt/docs/` directories are found by `simt brief` when no index has been built, as they already were with one.
 - `simt index` no longer stores tracked files the live reader refuses: `.env` files, `node_modules`, and everything under `.simt/` outside `.simt/docs/` (`ADR-339`). The text of a committed `.env` file was in the local search table. An index built by an earlier version keeps those rows until `simt index` runs again, which removes them. If a removed path held a package manifest, that run re-extracts every file, and stored vectors need `simt index --embed` again.
+- `simt slice finish` reports the real reason when the gate refuses before running, such as a version pin that does not match, instead of failing with a `TypeError`.
+- `simt watch` no longer reports a new directory as deleted on macOS versions that announce it with a rename event.
 
 ## [0.17.0] — 2026-12-15
 

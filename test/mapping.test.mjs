@@ -130,7 +130,7 @@ test('simt tests lists the importing test and refuses a path the index does not 
 const GOLD = {
   'src/agenthooks/decide.mjs': ['test/agenthooks.test.mjs', 'test/agenthooks-audit.test.mjs', 'test/agenthooks-custom.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/work-agenthooks.test.mjs'],
   'src/agenthooks/policy.mjs': ['test/agenthooks.test.mjs', 'test/lease.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/agenthooks-fixture.mjs'],
-  'src/agenthooks/render.mjs': ['test/agenthooks.test.mjs', 'test/lessons.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/agenthooks-fixture.mjs'],
+  'src/agenthooks/render.mjs': ['test/agenthooks.test.mjs', 'test/lessons.test.mjs', 'test/agenthooks-delivery.test.mjs', 'test/agenthooks-fixture.mjs', 'test/embed-opt-in.test.mjs'],
   'src/argv.mjs': ['test/help.test.mjs', 'test/unit.test.mjs', 'test/completions.test.mjs', 'test/argv-repeat.test.mjs', 'test/spec.test.mjs', 'test/naming.test.mjs'],
   'src/bench/ablate.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],
   'src/bench/grade.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],
@@ -143,7 +143,7 @@ const GOLD = {
   'src/commands/evidence.mjs': ['test/ledger.test.mjs'],
   'src/commands/help.mjs': ['test/naming.test.mjs', 'test/help.test.mjs', 'test/spec.test.mjs'],
   'src/commands/hooks.mjs': ['test/ledger.test.mjs', 'test/hooks-context.test.mjs'],
-  'src/commands/map.mjs': ['test/map.test.mjs'],
+  'src/commands/map.mjs': ['test/map.test.mjs', 'test/index-commit-dense.test.mjs', 'test/embed-opt-in.test.mjs'],
   'src/commands/repoindex.mjs': ['test/index.test.mjs', 'test/index-commit-vectors.test.mjs'],
   'src/commands/skills.mjs': ['test/help.test.mjs', 'test/skills-context.test.mjs'],
   'src/commands/skillsinstall.mjs': ['test/install.test.mjs'],

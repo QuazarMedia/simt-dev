@@ -16,14 +16,14 @@ class SimtDev < Formula
   license "Apache-2.0"
 
   if OS.mac? && Hardware::CPU.arm?
-    url "https://github.com/QuazarMedia/simt-dev/releases/download/v0.17.0/simt-dev-0.17.0-darwin-arm64"
-    sha256 "1928fcf4bf30c3580cf6750d5ec74baee74a665b6479a6bc0dba1829de26e3aa"
+    url "https://github.com/QuazarMedia/simt-dev/releases/download/v0.18.0/simt-dev-0.18.0-darwin-arm64"
+    sha256 "d19861aa7bd82ce7a6d4c1a2adbd4b5cf265b86c0a88e2349f76a8733c304919"
   elsif OS.mac?
-    url "https://github.com/QuazarMedia/simt-dev/releases/download/v0.17.0/simt-dev-0.17.0-darwin-x64"
-    sha256 "0beb4d9fd38759e8bc79b0e0b3dd34fd4069270ebe832446e415fb46db691578"
+    url "https://github.com/QuazarMedia/simt-dev/releases/download/v0.18.0/simt-dev-0.18.0-darwin-x64"
+    sha256 "3f09a2f0d507f1105be11f7449d6b020ee548d3cbdbf51e5b053d1729c95d787"
   else
-    url "https://github.com/QuazarMedia/simt-dev/releases/download/v0.17.0/simt-dev-0.17.0-linux-x64"
-    sha256 "0766cc23cae11d6298428db9d2cfe746bf073a082e1f6ed3d78fe061c538cf35"
+    url "https://github.com/QuazarMedia/simt-dev/releases/download/v0.18.0/simt-dev-0.18.0-linux-x64"
+    sha256 "524d278bce465a32f227662052e1bebd7f28812aff1913b83d12ede7d451bf5e"
   end
 
   def install

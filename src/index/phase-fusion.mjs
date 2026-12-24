@@ -25,6 +25,7 @@ export const CHANNEL_FAMILY = Object.freeze({
   stem: 'F_lex',
   ccae: 'F_lex',
   commit_ir: 'F_hist',
+  commit_dense: 'F_hist',
   commit_walk: 'F_hist',
   hyper_walk: 'F_hist',
   translation: 'F_sem',
@@ -50,6 +51,7 @@ export const PHASE_MAX_PHI = Object.freeze({
   entity: 2.0,
   stem: 2.0,
   commit_ir: 2.0,
+  commit_dense: 1.25,
   code_lsa: 1.25,
   translation: 0.90,
   embedding: 1.0,
@@ -65,6 +67,7 @@ export const PHASE_MAX_PHI = Object.freeze({
 export const PHASE_LAMBDA = Object.freeze({
   bm25f: 0.96,
   commit_ir: 0.96,
+  commit_dense: 0.96,
   code_lsa: 0.96,
   translation: 0.96,
   embedding: 0.96,

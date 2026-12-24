@@ -25,6 +25,7 @@ export const CHANNEL_FAMILIES = Object.freeze({
   stem: 'lex',
   ccae: 'lex',
   commit_ir: 'hist',
+  commit_dense: 'hist',
   commit_walk: 'hist',
   hyper_walk: 'hist',
   translation: 'hist',

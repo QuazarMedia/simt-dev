@@ -188,6 +188,12 @@ export const CORE_V4_CHANNELS = Object.freeze([
     produce: (ctx) => ctx.commitHits,
   },
   {
+    id: 'commit_dense',
+    weight: 0.70,
+    maxPhi: 1.25,
+    produce: (ctx) => ctx.commitDenseHits ?? [],
+  },
+  {
     id: 'commit_walk',
     weight: (ctx) => (lexicallyConfident(ctx) ? 0.25 : 0.65),
     maxPhi: 1.25,

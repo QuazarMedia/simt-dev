@@ -41,6 +41,7 @@ const CHANNEL_TO_FAMILY = Object.freeze({
   stem: 'F_lex',
   ccae: 'F_lex',
   commit_ir: 'F_hist',
+  commit_dense: 'F_hist',
   commit_walk: 'F_hist',
   hyper_walk: 'F_hist',
   translation: 'F_sem',

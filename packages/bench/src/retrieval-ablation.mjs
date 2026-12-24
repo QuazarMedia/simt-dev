@@ -2,7 +2,7 @@ import {
   DEFAULT_BOOTSTRAP_SAMPLES, DEFAULT_BOOTSTRAP_SEED, MIN_PAIRD_TASKS, createRng, mean, pairedMeanCi,
 } from '../../../src/measure/stats.mjs';
 import {
-  V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS,
+  COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS,
 } from '../../../src/index/retrieval-mode.mjs';
 import { cmp } from '../../../src/util/sort.mjs';
 import {
@@ -59,6 +59,18 @@ const v4Arms = new Map([
     [...FEATURES, ...TRACK_A, ...TRACK_B, ...V4_DEFAULT_LEVERS.filter((l) => l !== lever)],
   ]),
 ]);
+// Plan 0026: which vectors a ranking reads, one arm each. Named on request only, so that a default
+// run keeps its arms and gates.
+const v3Features = [...FEATURES, ...TRACK_A, ...TRACK_B];
+const commitVectorArms = [
+  ['full-v3+dense', [...v3Features, DENSE_FEATURE]],
+  ['full-v3+commit-dense', [...v3Features, COMMIT_DENSE_LEVER]],
+  ['full-v3+commit-dense+dense', [...v3Features, COMMIT_DENSE_LEVER, DENSE_FEATURE]],
+  ['full-v3+commit-keywords', [...v3Features, COMMIT_KEYWORDS_LEVER]],
+  ['full-v4+commit-dense', [...v4Features, COMMIT_DENSE_LEVER]],
+  ['full-v5+commit-dense', [...v5Features, COMMIT_DENSE_LEVER]],
+];
+const ON_REQUEST_ARMS = new Set(['full-v5-no-ccae', ...commitVectorArms.map(([name]) => name)]);
 const v5Arms = new Map([
   ['full-v3', [...FEATURES, ...TRACK_A, ...TRACK_B]],
   ['full-v4', v4Features],
@@ -72,9 +84,10 @@ const v5Arms = new Map([
     `full-v5-no-${lever}`,
     [...FEATURES, ...TRACK_A, ...TRACK_B, ...V5_DEFAULT_LEVERS.filter((l) => l !== lever)],
   ]),
+  ...commitVectorArms,
 ]);
 export const V4_RETRIEVAL_ARMS = Object.freeze([...v4Arms.keys()].filter((name) => name !== 'full-v4-unconditional'));
-export const V5_RETRIEVAL_ARMS = Object.freeze([...v5Arms.keys()].filter((name) => name !== 'full-v5-no-ccae'));
+export const V5_RETRIEVAL_ARMS = Object.freeze([...v5Arms.keys()].filter((name) => !ON_REQUEST_ARMS.has(name)));
 
 export function retrievalArmFeatures(suite, name) {
   const registry = suite === 'v5' ? v5Arms : suite === 'v4' ? v4Arms : arms;

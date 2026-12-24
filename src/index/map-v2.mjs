@@ -12,6 +12,8 @@ import { readRankerSupportBatch } from './ranker-guard.mjs';
 import { STAGE1_CAPS, buildV4ChannelRegistry, denseConfidence, guardDenseTop1, guardHistoricalHits } from './channels.mjs';
 import { diversifyRankedList, diversifyXquad } from './diversify.mjs';
 import { applySetCompletion, completeChangeSet } from './change-grammar.mjs';
+import { COMMIT_DENSE_LIMIT, scoreCommitDense } from './commit-dense.mjs';
+import { readCommitVectors } from './commit-vectors.mjs';
 import { exactEntityCandidates, searchEntityCandidates } from './entities.mjs';
 import { readFileHits, searchCommitIr, searchCommitIrWithSeeds } from './graph-read.mjs';
 import { searchCommitWalk } from './commit-walk.mjs';
@@ -32,7 +34,9 @@ import { searchWithConceptMap, searchWithFeedback } from './prf.mjs';
 import { CHANNEL_FAMILIES } from './cord-calibrate.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { SHORT_REGIME_MAX_TERMS, resolveQueryTermWeights } from './query-terms.mjs';
-import { isV4OrHigher, resolveRetrievalLevers } from './retrieval-mode.mjs';
+import {
+  COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, isV3OrHigher, isV4OrHigher, resolveRetrievalLevers,
+} from './retrieval-mode.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import { searchBmwBm25F } from './bmw-index.mjs';
 import { nativeConceptualPartners, searchFtsBm25FBundle } from './store.mjs';
@@ -155,10 +159,18 @@ async function rankMapV2Scoped(root, graph, task, {
   }
   // The encoder's cold start (tens to hundreds of ms) overlaps the lexical work below
   // instead of following it; the rejection is still delivered where the result is awaited.
-  const shouldEmbed = (explicitLevers === null
-    ? twoStage || retrieval === 'v3' : leverOn('dense-calibrated')) && embed;
-  const queryEmbedding = !queryVector && shouldEmbed && graph.embeddings?.length > 0
-    ? embedTaskQuery(root, task, { embed: true, allowRemote })
+  // Without explicit levers a request for embeddings uses both kinds of vector.
+  const requested = explicitLevers === null ? null : new Set(explicitLevers);
+  const fileDense = requested?.has('dense-calibrated') ?? true;
+  const commitDense = requested?.has(COMMIT_DENSE_LEVER) ?? true;
+  const shouldEmbed = isV3OrHigher(retrieval) && (fileDense || commitDense) && embed;
+  const useFileVectors = Boolean((queryVector || (shouldEmbed && fileDense)) && graph.embeddings?.length > 0);
+  const commitVectors = isV3OrHigher(retrieval) && commitDense && (queryVector || shouldEmbed)
+    ? readCommitVectors(root, { embed: true })
+    : Promise.resolve([]);
+  const embedQuery = () => embedTaskQuery(root, task, { embed: true, allowRemote });
+  const queryEmbedding = !queryVector && shouldEmbed
+    ? (useFileVectors ? embedQuery() : commitVectors.then((commits) => (commits.length ? embedQuery() : null)))
     : null;
   queryEmbedding?.catch(() => {});
   const fts = graph.nativeLexical ? undefined : graph.fieldedRows;
@@ -382,6 +394,9 @@ async function rankMapV2Scoped(root, graph, task, {
       ? searchCommitIrWithSeeds(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') })
       : searchCommitIr(root, task, { rows: commitRows, allowPath, limit: stage1Limit('commit_ir') }))
     : null;
+  const keywordControlPromise = requested?.has(COMMIT_KEYWORDS_LEVER)
+    ? searchCommitIr(root, task, { rows: commitRows, allowPath, limit: COMMIT_DENSE_LIMIT })
+    : null;
   const translationPromise = leverOn('translation')
     ? searchTranslationChannel(root, task, {
       bm25fCandidates: lexical,
@@ -491,7 +506,12 @@ async function rankMapV2Scoped(root, graph, task, {
     ? couplingHits(fts ?? overlayRows, changes, couplingAnchors, paths, nativePartners, stage1Limit('coupling'))
     : [];
   const effectiveQueryVector = queryVector ?? await queryEmbedding;
-  const embeddingHits = effectiveQueryVector && graph.embeddings?.length
+  const commits = await commitVectors;
+  const commitDenseHits = effectiveQueryVector && commits.length
+    ? scoreCommitDense(commits, effectiveQueryVector, { allowPath })
+    : [];
+  const keywordControlHits = (await keywordControlPromise) ?? [];
+  const embeddingHits = effectiveQueryVector && useFileVectors
     ? rankByCosine(graph.embeddings, effectiveQueryVector, {
       limit: stage1Limit('embedding'), accept: (path) => paths.has(path),
     })
@@ -552,6 +572,7 @@ async function rankMapV2Scoped(root, graph, task, {
       directional,
       directionalHits,
       ...historical,
+      commitDenseHits,
       commitWalkHits,
       codeLsaHits,
       couplingHits: couplingList,
@@ -583,6 +604,12 @@ async function rankMapV2Scoped(root, graph, task, {
     ];
     if (embeddingHits.length) {
       lists.push({ id: 'embedding', weight: 1.5, items: embeddingHits });
+    }
+    if (commitDenseHits.length) {
+      lists.push({ id: 'commit_dense', weight: 0.70, maxPhi: 1.25, items: commitDenseHits });
+    }
+    if (keywordControlHits.length) {
+      lists.push({ id: 'commit_keywords', weight: 0.70, maxPhi: 1.25, items: keywordControlHits });
     }
   }
   if (lists.every(({ items }) => items.length === 0)) {
@@ -738,8 +765,9 @@ async function rankMapV2Scoped(root, graph, task, {
   }
   if (onDense) {
     onDense({
-      attempted: Boolean(shouldEmbed && graph.embeddings?.length),
-      dimensions: compatibleQueryVector(graph.embeddings, effectiveQueryVector)?.length ?? null,
+      attempted: Boolean(shouldEmbed && (useFileVectors || commits.length)),
+      dimensions: (compatibleQueryVector(graph.embeddings, effectiveQueryVector)
+        ?? compatibleQueryVector(commits, effectiveQueryVector))?.length ?? null,
       hits: embeddingHits.length,
       // A measured query can leave dense out of fusion: zero confidence weighs it at zero (dev:ADR-304).
       gated: embeddingConfidence === 0 && embeddingHits.length > 0,

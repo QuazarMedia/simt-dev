@@ -44,6 +44,12 @@ export const V5_DEFAULT_LEVERS = Object.freeze([...V5_BASE_LEVERS, ...V5_ONLY_LE
 
 export const ALL_LEVERS = Object.freeze([...V4_LEVERS, ...V5_ONLY_LEVERS]);
 
+// Benchmark arms only, outside the lever lists so that no default or per-lever arm gains them.
+// `commit-dense` selects the commit vectors as `dense-calibrated` selects the file vectors;
+// `commit-keywords` is the no-model control for them (dev:ADR-318).
+export const COMMIT_DENSE_LEVER = 'commit-dense';
+export const COMMIT_KEYWORDS_LEVER = 'commit-keywords';
+
 const RETRIEVAL_MODE_SET = new Set(RETRIEVAL_MODES);
 
 export function retrievalMode(value) {

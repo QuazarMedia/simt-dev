@@ -171,7 +171,7 @@ export function formatRecall(result) {
   const tree = result?.tree
     ? `\ntree     ${result.tree.commit ? result.tree.commit.slice(0, 8) : 'uncommitted'} (${result.tree.files} files${worktree})`
     : '';
-  const mode = result?.retrieval ? `\nranking  retrieval ${result.retrieval}, as \`${CLI} map\` ranks` : '';
+  const mode = result?.retrieval ? `\nranking  retrieval ${result.retrieval}, through the ranking \`${CLI} map\` uses` : '';
   if (!result?.measured || result.recall === null) {
     return `recall@10 unmeasured (${result?.reason ?? 'not run'})${mode}${tree}`;
   }

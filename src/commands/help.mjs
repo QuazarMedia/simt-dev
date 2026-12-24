@@ -632,8 +632,9 @@ const FLAGS = `--public               work schedule: withhold private tracker id
                          (a bench.json marked unmeasured, or missing)
 --allow-remote          local doctor / distill / review: allow non-loopback model
                          URLs (refused by default)
---embed                 index / map / brief: compute or query optional local vector embeddings
-                        (never on by default: only --embed or local.embed.use asks)
+--embed                 index / map: compute or query optional local vector embeddings
+                        (never on by default: only --embed or local.embed.use asks,
+                        and the key covers brief, which takes no flag)
 --labels <path>         bench critic: the labelled set of historical diffs to score
                         (default .simt/critic-labels.jsonl; one human-written
                         {sha, verdict} pair per line)

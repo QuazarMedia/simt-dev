@@ -1,6 +1,6 @@
 # Plan 0026 — Embed past commit messages
 
-Status: **in progress**
+Status: **blocked**
 
 ## 1. Scope
 
@@ -121,8 +121,8 @@ defects that exist either way.
 | EM05 | hold severe losses under the cap | ranking | M | `src/index/commit-dense.mjs`, `src/index/channels.mjs`, `src/index/map-v2.mjs`, `test/index-commit-dense-guard.test.mjs` | EM02, EM04 | Complete | ea350c0622f016505f7244095edea10f5690bbe0 |
 | EM06 | measure once on unseen tasks and decide go or no-go | bench | M | `scripts/qualify-retrieval.mjs`, `docs/research/evidence/` | EM05 | Complete | 8a17cf6ec0ba3660614bb02808615a62cfc4aef3 |
 | EM07 | one opt-in reaches brief, the prompt hook and MCP | surfaces | M | `src/local/config.mjs`, `src/brief/assemble.mjs`, `src/brief/multi.mjs`, `src/commands/map.mjs`, `src/agenthooks/prompt.mjs`, `test/embed-opt-in.test.mjs` | EM06, EM10 | Complete | e6debfbfd73c84403d40726a2ec0e3fb6fbcdc7a |
-| EM08 | replace the single file vector with file windows, if they earn it | dense | L | `src/index/encoder.mjs`, `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-store.mjs`, `test/index-file-windows.test.mjs` | EM06 | In progress | — |
-| EM09 | fine-tune on the text the index embeds | finetune | M | `src/finetune/dataset.mjs`, `src/finetune/evaluate.mjs`, `packages/embed/train/train.py`, `test/finetune-served-text.test.mjs` | EM06 | Complete | 78ffad130add3007a7e1ba66699dbfdf938e4a76 |
+| EM08 | replace the single file vector with file windows, if they earn it | dense | L | `src/index/encoder.mjs`, `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-store.mjs`, `test/index-file-windows.test.mjs` | EM06 | Complete | 878b5f9bf6175cc9257c96c6dd8bcb29f31886a2 |
+| EM09 | fine-tune on the text the index embeds | finetune | M | `src/finetune/dataset.mjs`, `src/finetune/evaluate.mjs`, `packages/embed/train/train.py`, `test/finetune-served-text.test.mjs` | EM06 | Blocked | 78ffad130add3007a7e1ba66699dbfdf938e4a76 |
 | EM10 | measure recall on the ranking that is served | bench | S | `src/index/map.mjs`, `src/commands/map.mjs`, `test/map-recall-served.test.mjs` | EM01 | Complete | 3056c4b349d8f1f59069e5ed2d1407c0853c852d |
 | EM11 | report a substituted model and correct the guide | surfaces | S | `src/local/client.mjs`, `src/commands/local.mjs`, `docs/guides/retrieval.md`, `test/local-model-mismatch.test.mjs` | — | Complete | a7b9edad656c71485db1de45892cc1f89ff27ea6 |
 

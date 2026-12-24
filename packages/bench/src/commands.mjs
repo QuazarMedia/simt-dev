@@ -14,7 +14,7 @@ import { DEFAULT_MINE_TARGET, mineTasks } from './mine.mjs';
 import { buildCorpusDocument, verifyCorpusDocument, writeCorpusDocument } from '../../../src/measure/corpus.mjs';
 import { regradeRun, runBench } from './run.mjs';
 import { buildBenchReport } from './report.mjs';
-import { formatRecall, measureRecall } from '../../../src/index/map.mjs';
+import { formatRecall, measureRecall } from '../../../src/index/recall.mjs';
 import { ablateBench, renderRetrievalAblation, replayRetrievalAblation } from './ablate.mjs';
 import { runBenchProbes } from './probes.mjs';
 import { criticBench } from '../../../src/review/critic.mjs';

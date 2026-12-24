@@ -117,13 +117,13 @@ defects that exist either way.
 | EM01 | record the commit-vector contract, the opt-in and the new bar | contract | S | `docs/decisions/`, `docs/dev-decisions/`, `docs/decisions-index.md` | — | Complete | 6584bdf9bc6b88442487a532033bb19ad880e0cb |
 | EM02 | add a plain-words stratum to the retrieval benchmark | bench | M | `packages/bench/src/plain-words.mjs`, `packages/bench/src/multitask-corpus.mjs`, `packages/bench/src/retrieval-contract.mjs`, `packages/bench/src/retrieval-ablation.mjs`, `test/bench-plain-words.test.mjs` | EM01 | Complete | 2d42adb481c021ad30584b1656e62e95d400dbbf |
 | EM03 | store one vector per past commit | dense | L | `src/index/commit-vectors.mjs`, `src/index/encoder.mjs`, `src/index/persist.mjs`, `src/index/store.mjs`, `src/index/sqlite-read.mjs`, `test/index-commit-vectors.test.mjs` | EM01 | Complete | bfd3efd4a81c0bb18296c753eaf40d8bc37df751 |
-| EM04 | rank files by the past commits a prompt resembles | ranking | M | `src/index/commit-dense.mjs`, `src/index/commit-ir.mjs`, `src/index/channels.mjs`, `src/index/map-v2.mjs`, `test/index-commit-dense.test.mjs` | EM03 | Queued | — |
+| EM04 | rank files by the past commits a prompt resembles | ranking | M | `src/index/commit-dense.mjs`, `src/index/commit-ir.mjs`, `src/index/channels.mjs`, `src/index/map-v2.mjs`, `test/index-commit-dense.test.mjs` | EM03 | In progress | — |
 | EM05 | hold severe losses under the cap | ranking | M | `src/index/commit-dense.mjs`, `src/index/channels.mjs`, `src/index/map-v2.mjs`, `test/index-commit-dense-guard.test.mjs` | EM02, EM04 | Queued | — |
 | EM06 | measure once on unseen tasks and decide go or no-go | bench | M | `scripts/qualify-retrieval.mjs`, `docs/research/evidence/` | EM05 | Queued | — |
 | EM07 | one opt-in reaches brief, the prompt hook and MCP | surfaces | M | `src/local/config.mjs`, `src/brief/assemble.mjs`, `src/brief/multi.mjs`, `src/commands/map.mjs`, `src/agenthooks/prompt.mjs`, `test/embed-opt-in.test.mjs` | EM06, EM10 | Queued | — |
 | EM08 | replace the single file vector with file windows, if they earn it | dense | L | `src/index/encoder.mjs`, `src/index/embed-build.mjs`, `src/index/vectors.mjs`, `src/index/vector-store.mjs`, `test/index-file-windows.test.mjs` | EM06 | Queued | — |
 | EM09 | fine-tune on the text the index embeds | finetune | M | `src/finetune/dataset.mjs`, `src/finetune/evaluate.mjs`, `packages/embed/train/train.py`, `test/finetune-served-text.test.mjs` | EM06 | Queued | — |
-| EM10 | measure recall on the ranking that is served | bench | S | `src/index/map.mjs`, `src/commands/map.mjs`, `test/map-recall-served.test.mjs` | EM01 | In progress | — |
+| EM10 | measure recall on the ranking that is served | bench | S | `src/index/map.mjs`, `src/commands/map.mjs`, `test/map-recall-served.test.mjs` | EM01 | Complete | 3056c4b349d8f1f59069e5ed2d1407c0853c852d |
 | EM11 | report a substituted model and correct the guide | surfaces | S | `src/local/client.mjs`, `src/commands/local.mjs`, `docs/guides/retrieval.md`, `test/local-model-mismatch.test.mjs` | — | Complete | a7b9edad656c71485db1de45892cc1f89ff27ea6 |
 
 ### EM01 — record the commit-vector contract, the opt-in and the new bar

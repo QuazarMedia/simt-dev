@@ -136,7 +136,7 @@ export const BOOL_FLAGS = new Set([
   // the machine unless explicitly overridden (ADR-075).
   'allow-remote',
   // index / map / brief: opt into local vector embeddings configured under local.embed
-  //. Off by default unless recall@10 gains at least 10 points.
+  //. Off by default: a run that does not name it reads no vectors.
   'embed',
   // distill: regenerate a proposal that is already cached. Off by default because
   // the cache is the point - the same source at the same budget is the same answer,

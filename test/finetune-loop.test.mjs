@@ -181,8 +181,7 @@ test('the whole loop runs from a fixture repository', { timeout: 300000 }, async
   assert.equal(receipt.model.name, MODEL);
   assert.equal(receipt.model.source, 'local');
   assert.equal(receipt.baseline.name, 'simt-embed-v1-int8');
-  assert.equal(typeof receipt.recall.delta, 'number');
-  assert.equal(receipt.bar.verdict, 'below', 'the stand-in trainer copied the baseline, so the honest delta is zero');
+  assert.equal(receipt.recall.delta, 0, 'the stand-in trainer copied the baseline, so the honest delta is zero');
   assert.equal(receipt.dataset.leakage.leakFree, true);
   assert.equal(receipt.tasks.evaluated, 1, 'the April task is the holdout');
 

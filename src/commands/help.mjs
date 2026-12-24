@@ -123,10 +123,9 @@ export const ENTRIES = {
   'finetune evaluate': `${CLI} finetune evaluate [--model <name>] [--baseline <name>] [--dataset <dir>] [--limit <n>] [--out <file>] [--yes]
                             measure the fine-tuned model against the bundled
                             baseline on the export's holdout, and report the recall
-                            delta with its paired bootstrap interval against the
-                            ADR-224 bar (report-only: a below-bar delta is a
-                            finding, never a change to the shipped default; the
-                            receipt records the cutoff and the leakage counts)`,
+                            delta with its paired bootstrap interval (report-only:
+                            no delta changes the shipped default; the receipt
+                            records the cutoff and the leakage counts)`,
   'finetune export': `${CLI} finetune export [--cutoff <sha|date>] [--out <dir>] [--limit <n>] [--yes]
                             mine commit-to-file pairs from git history into a
                             leak-free temporal-holdout fine-tune dataset
@@ -223,7 +222,8 @@ export const ENTRIES = {
                            the files this task is most likely to touch, within
                            --budget bytes (default 2048; 0 is unlimited). outline
                            is paths, names adds exports, signatures adds the line.
-                           --recall reports gold-file recall@10 on mined tasks`,
+                           --recall scores that ranking on mined tasks: recall@10
+                           and mean reciprocal rank, with and without --embed`,
   mcp: `${CLI} mcp                    the read-only surface as MCP tools over stdio
                            (--list prints it without reading stdin; init, sync,
                            upgrade and the installers stay CLI-only by design)`,
@@ -633,8 +633,7 @@ const FLAGS = `--public               work schedule: withhold private tracker id
 --allow-remote          local doctor / distill / review: allow non-loopback model
                          URLs (refused by default)
 --embed                 index / map / brief: compute or query optional local vector embeddings
-                        (never on by default: --embed is the only switch, and the +10-point
-                        recall@10 bar is the precondition for shipping them on, not a switch)
+                        (never on by default: --embed is the only switch)
 --labels <path>         bench critic: the labelled set of historical diffs to score
                         (default .simt/critic-labels.jsonl; one human-written
                         {sha, verdict} pair per line)

@@ -81,6 +81,7 @@
     "./src/index/map-v2.mjs": "./src/index/map-v2.mjs",
     "./src/index/map.mjs": "./src/index/map.mjs",
     "./src/index/prf.mjs": "./src/index/prf.mjs",
+    "./src/index/recall.mjs": "./src/index/recall.mjs",
     "./src/index/retrieval-mode.mjs": "./src/index/retrieval-mode.mjs",
     "./src/index/store.mjs": "./src/index/store.mjs",
     "./src/knowledge/observations.mjs": "./src/knowledge/observations.mjs",

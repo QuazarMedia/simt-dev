@@ -130,7 +130,7 @@ simt explain <CODE>                                                             
 
 # finetune
 simt finetune env [--python <path>] [--requirements <path>] [--yes]                                                                             # provision a repo-local Python trainer environment from the pins @simt-dev/embed ships
-simt finetune evaluate [--model <name>] [--baseline <name>] [--dataset <dir>] [--limit <n>] [--out <file>] [--yes]                              # measure the fine-tuned model against the baseline and report the ADR-224 bar
+simt finetune evaluate [--model <name>] [--baseline <name>] [--dataset <dir>] [--limit <n>] [--out <file>] [--yes]                              # measure the fine-tuned model against the baseline and report the paired recall delta
 simt finetune export [--cutoff <sha|date>] [--out <dir>] [--limit <n>] [--yes]                                                                  # mine commit-to-file pairs into a leak-free temporal-holdout fine-tune dataset
 simt finetune import [--name <model>] [--from <dir>] [--yes]                                                                                    # validate a trained bundle and declare it in the repository model store
 simt finetune train [--dataset <dir>] [--out <dir>] [--python <path>] [--trainer <path>] [--yes]                                                # drive the external trainer over the fine-tune dataset and validate the bundle it produced

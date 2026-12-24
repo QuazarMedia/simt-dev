@@ -15,20 +15,22 @@ import { join } from 'node:path';
 import { git, capture, ensureGit, simt, tempDir } from './fixture.mjs';
 import {
   DAMPING,
-  EMBEDDINGS_DEFAULT,
-  EMBEDDINGS_DEFAULT_REASON,
-  EMBEDDINGS_SWITCH,
-  EMBED_RECALL_GAIN_BAR,
   ITERATIONS,
   RRF_K,
-  formatRecall,
   goldPaths,
-  measureRecall,
   rankFiles,
   recallAt10,
   renderMap,
   rrfFuse,
 } from '../src/index/map.mjs';
+import {
+  EMBEDDINGS_DEFAULT,
+  EMBEDDINGS_DEFAULT_REASON,
+  EMBEDDINGS_SWITCH,
+  EMBED_MRR_GAIN_BAR,
+  formatRecall,
+  measureRecall,
+} from '../src/index/recall.mjs';
 import { cosineSimilarity, rankByCosine } from '../src/index/vectors.mjs';
 import { mapCommand } from '../src/commands/map.mjs';
 import { loadLiveGraph } from '../src/index/live.mjs';
@@ -394,7 +396,7 @@ test('a file added after the build is visible to map without a manual index (ADR
 
 test('R28: hybrid retrieval fuses FTS5 bm25, graph proximity and resolver signals deterministically', async () => {
   assert.equal(RRF_K, 40);
-  assert.equal(EMBED_RECALL_GAIN_BAR, 0.1);
+  assert.equal(EMBED_MRR_GAIN_BAR, 0.03);
   assert.equal(ftsKindOf('docs/decisions/ADR-001.md', ''), 'decisions');
   assert.equal(ftsKindOf('docs/lessons/0001-x.md', ''), 'lessons');
   assert.equal(ftsKindOf('graph/skills.graph.json', ''), 'skills');
@@ -433,7 +435,7 @@ test('R28: hybrid retrieval fuses FTS5 bm25, graph proximity and resolver signal
   await rm(root, { recursive: true, force: true });
 });
 
-test('R28: SQLite vector blobs, brute-force cosine similarity, and +10-point recall@10 gate keep embeddings off by default', async () => {
+test('R28: SQLite vector blobs, brute-force cosine similarity, and the recall report keep embeddings off by default', async () => {
   const vec = [0.25, -0.5, 0.75, 1.0];
   const blob = encodeVectorBlob(vec);
   const decoded = decodeVectorBlob(blob);
@@ -515,86 +517,51 @@ test('R28: SQLite vector blobs, brute-force cosine similarity, and +10-point rec
   assert.equal(cachedIdx.embedState, 'cached');
   assert.equal(cachedIdx.embedBasis, null, 'a cached build made no exchange to describe');
 
-  // 3. Evaluate recall@10 gate: embeddings are accepted only when they raise recall@10 by >= 10 points.
+  // 3. The recall report, ranked by the default mode's own pipeline.
   await mkdir(join(root, '.simt', 'bench', 'tasks'), { recursive: true });
-  await writeFile(
-    join(root, '.simt', 'bench', 'tasks', 't-sem.json'),
-    JSON.stringify({ id: 't-sem', prompt: 'adjust semantic target behaviour' }),
-  );
   const vault = join(root, 'vault');
-  await mkdir(join(vault, 't-sem'), { recursive: true });
-  await writeFile(join(vault, 't-sem', 'gold.patch'), 'diff --git a/src/mod11.mjs b/src/mod11.mjs\n');
+  for (const id of ['t-1', 't-2']) {
+    await writeFile(
+      join(root, '.simt', 'bench', 'tasks', `${id}.json`),
+      JSON.stringify({ id, prompt: 'adjust semantic target behaviour' }),
+    );
+    await mkdir(join(vault, id), { recursive: true });
+    await writeFile(join(vault, id, 'gold.patch'), 'diff --git a/src/mod11.mjs b/src/mod11.mjs\n');
+  }
 
-  // Without embeddings, `src/mod11.mjs` is 12th alphabetically (outside top 10 -> recall 0).
   const withoutEmbed = await measureRecall(root, { vaultRoot: vault });
-  assert.equal(withoutEmbed.baseRecall, 0);
+  assert.equal(withoutEmbed.retrieval, 'v3');
   assert.equal(withoutEmbed.embeddingsDefault, 'off');
-  // No embedding arm was measured, so there is no verdict to report and no sentence
-  // about a switch that was never tested.
+  assert.equal(withoutEmbed.embedDelta, null);
+  assert.equal(withoutEmbed.gainClearsBar, false);
+  // No embedding arm was asked for, so there is no sentence about a switch never tested.
   assert.doesNotMatch(formatRecall(withoutEmbed), /embeddings/);
 
-  // With embeddings that align `t-sem` with `src/mod11.mjs`, recall rises from 0.0 to 1.0 (+100 pts >= +10 pts).
-  const withHelpfulEmbed = await measureRecall(root, {
+  const helpful = await measureRecall(root, { vaultRoot: vault, embed: true, fetchImpl: stubFetch });
+  assert.ok(helpful.mrrDelta >= EMBED_MRR_GAIN_BAR, `gain ${helpful.mrrDelta}`);
+  assert.ok(helpful.mrrCi95[0] > 0);
+  assert.equal(helpful.gainClearsBar, true);
+  assert.equal(helpful.embeddingsDefault, EMBEDDINGS_DEFAULT);
+  assert.equal(helpful.embeddingsDefault, 'off');
+  assert.match(helpful.embeddingsDefaultReason, new RegExp(EMBEDDINGS_SWITCH));
+  // The headline stays the default ranking's figure (ADR-224 ruling 2).
+  assert.equal(helpful.recall, helpful.baseRecall);
+  assert.equal(helpful.mrr, withoutEmbed.mrr);
+  assert.deepEqual(helpful.embedQueries, { attempted: 2, embedded: 2 });
+  assert.equal(helpful.embedVectors.withSignal, storedVecs.length);
+  assert.ok(formatRecall(helpful).includes(EMBEDDINGS_DEFAULT_REASON));
+  assert.match(formatRecall(helpful), /clear the gain figures .*clearing these figures alone does not satisfy the bar/s);
+
+  // A query the stored vectors cannot answer leaves the arm unmeasured, not at zero gain.
+  const unanswered = await measureRecall(root, {
     vaultRoot: vault,
     embed: true,
-    fetchImpl: stubFetch,
+    fetchImpl: async () => new Response('', { status: 500 }),
   });
-  assert.equal(withHelpfulEmbed.baseRecall, 0);
-  assert.equal(withHelpfulEmbed.embedRecall, 1);
-  assert.equal(withHelpfulEmbed.embedDelta, 1);
-  assert.equal(withHelpfulEmbed.embedAccepted, true);
-  // Accepted is reported, never applied: a default run still reads no vectors, because
-  // `--embed` is the switch and a vault-backed verdict is not a default every machine
-  // agrees on (ADR-131 ruling 2, ADR-224).
-  assert.equal(withHelpfulEmbed.embeddingsDefault, EMBEDDINGS_DEFAULT);
-  assert.equal(withHelpfulEmbed.embeddingsDefault, 'off');
-  assert.match(withHelpfulEmbed.embeddingsDefaultReason, /--embed/);
-  assert.match(withHelpfulEmbed.embeddingsDefaultReason, /ADR-224/);
-  // The headline stays the default ranking's figure even when the arm is accepted: the
-  // number a reader sees must be the one a default run achieves (ADR-224 ruling 2).
-  assert.equal(withHelpfulEmbed.recall, withHelpfulEmbed.baseRecall);
-  assert.equal(withHelpfulEmbed.recall, 0);
-  // One explanation, shared by the CLI and the JSON, not two phrasings that can drift.
-  assert.ok(formatRecall(withHelpfulEmbed).includes(EMBEDDINGS_DEFAULT_REASON));
-  assert.match(formatRecall(withHelpfulEmbed), /cleared the \+10-point bar \(\+100\.0\); off .*--embed/s);
-
-  // With unhelpful embeddings (+0 pts < +10 pts), embedAccepted is false and recall stays at baseRecall.
-  const withFlatEmbed = await measureRecall(root, {
-    vaultRoot: vault,
-    embeddings: storedVecs,
-    taskVectors: { 't-sem': { vec: [1, 0, 0, 0], encoder: storedVecs[0].encoder } },
-  });
-  assert.equal(withFlatEmbed.embedDelta, 0);
-  assert.equal(withFlatEmbed.embedAccepted, false);
-  // A real arm reports what it read and what it queried beside the delta, so a measured
-  // +0 cannot be mistaken for an arm that never ran.
-  assert.equal(withFlatEmbed.embedVectors.total, storedVecs.length);
-  assert.equal(withFlatEmbed.embedVectors.withSignal, storedVecs.length);
-  assert.equal(withFlatEmbed.embedQueries.attempted, 1);
-  assert.equal(withFlatEmbed.embedQueries.embedded, 1);
-  assert.equal(withFlatEmbed.embedUnavailableReason, null);
-
-  // A zero-vector index is not a measurement of the dense channel: it ranks nothing, so
-  // the arm would report exactly 0 and read as "embeddings add nothing".
-  const zeroVectors = storedVecs.map((row) => ({ ...row, vec: new Float32Array(row.vec.length) }));
-  const overZeros = await measureRecall(root, {
-    vaultRoot: vault,
-    embeddings: zeroVectors,
-    taskVectors: { 't-sem': [1, 0, 0, 0] },
-  });
-  assert.equal(overZeros.embedDelta, null);
-  assert.equal(overZeros.embedRecall, null);
-  assert.equal(overZeros.embedVectors.withSignal, 0);
-  assert.match(overZeros.embedUnavailableReason, /zero/);
-  assert.match(formatRecall(overZeros), /embeddings unmeasured/);
-  assert.match(formatRecall(overZeros), /zero-vector index/);
-  // The rejected branch reaches the same default by the same route; the reason travels
-  // with the report so a reader is not left guessing why `off` sits beside a verdict.
-  assert.equal(withFlatEmbed.embeddingsDefault, EMBEDDINGS_DEFAULT);
-  assert.equal(withFlatEmbed.embeddingsDefault, 'off');
-  assert.match(withFlatEmbed.embeddingsDefaultReason, new RegExp(EMBEDDINGS_SWITCH));
-  assert.ok(formatRecall(withFlatEmbed).includes(EMBEDDINGS_DEFAULT_REASON));
-  assert.match(formatRecall(withFlatEmbed), /did not clear the \+10-point bar \(\+0\.0\); off .*--embed/s);
+  assert.equal(unanswered.embedDelta, null);
+  assert.equal(unanswered.mrrDelta, null);
+  assert.match(unanswered.embedUnavailableReason, /no query vector/);
+  assert.match(formatRecall(unanswered), /embeddings unmeasured/);
 
   await rm(root, { recursive: true, force: true });
 });

@@ -180,7 +180,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt finetune env --yes`: provision a repo-local Python trainer environment from the pins @simt-dev/embed ships
 - `simt finetune train --yes`: drive the external trainer over the fine-tune dataset and validate the bundle it produced
 - `simt finetune import --yes`: validate a trained bundle and declare it in the repository model store
-- `simt finetune evaluate --yes`: measure the fine-tuned model against the baseline and report the ADR-224 bar
+- `simt finetune evaluate --yes`: measure the fine-tuned model against the baseline and report the paired recall delta
 - `simt bench ablate`: measure rule ablations or replay retrieval observations
 - `simt bench calibrate`: false-accept rate against expert labels, and the autonomy it does or does not justify
 - `simt bench compat`: compare two baselines, or audit the predecessor document

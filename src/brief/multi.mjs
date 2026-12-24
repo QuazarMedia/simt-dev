@@ -483,7 +483,7 @@ function deduplicateSubtaskHubs(subtasks, metaByIndex, root) {
   }
 }
 
-async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, levers = null, v4Levers = null, filePaths = null, onDense = null } = {}) {
+async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false, retrieval = null, embed = false, allowRemote = false, embedQuery = null, levers = null, v4Levers = null, filePaths = null, onDense = null } = {}) {
   const queries = new Map();
   const explicitLevers = levers ?? v4Levers ?? null;
   const activeLevers = resolveRetrievalLevers(retrieval, explicitLevers);
@@ -499,7 +499,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       hitsWalk: true,
       ...(retrieval ? { retrieval } : {}),
       ...(explicitLevers ? { levers: explicitLevers } : {}),
-      ...(embed ? { embed: true, allowRemote, onDense } : {}),
+      ...(embed ? { embed: true, allowRemote, embedQuery, onDense } : {}),
     }
     : {};
   const metaByIndex = [];
@@ -536,12 +536,15 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
       symbols: graph.symbols.filter(({ path }) => eligible.has(path)),
       fieldedRows: graph.fieldedRows.filter(({ ref }) => eligible.has(ref)),
     };
+    // v2 does not embed inside the ranking, so it is handed the vector.
+    const handed = !v3 && embed && embedQuery ? { queryVector: await embedQuery(task.query) } : {};
     if (!queries.has(key)) {
       queries.set(key, rankMapV2(root, local, task.query, {
         explain: true,
         coupling: true,
         includeTests: false,
         ...v3Options,
+        ...handed,
       }));
     }
     const rank = await queries.get(key);
@@ -558,6 +561,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
         coupling: true,
         includeTests: true,
         ...v3Options,
+        ...handed,
       });
       ({ projected, grammarMatches, explicitArtifactOnly, companionPaths } = projectWithGrammar(
         role,
@@ -605,6 +609,7 @@ async function retrieveSubtasks(root, graph, tasks, allowed, tests, { v3 = false
 
 export async function assembleCompositeBrief({
   root, task, parts, paths, budget, flags, build, commands, section, subtask = null, retrieval = 'v3', nash = false, scopeSpans = false, seen = null, recordSeen = true, levers = null, v4Levers = null,
+  dense = { embed: false },
 }) {
   const isV3 = isV3OrHigher(retrieval);
   const explicitLevers = levers ?? v4Levers ?? flags?.levers ?? flags?.v4Levers ?? null;
@@ -612,7 +617,7 @@ export async function assembleCompositeBrief({
   const need = (facets) => section === null || facets.includes(section);
   const pre = flags?._preloaded;
   const [graph, registry, lessons] = await Promise.all([
-    pre?.graph ?? loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true, embed: flags?.embed === true }),
+    pre?.graph ?? loadLiveGraph(root, { build, fielded: true, nativeLexical: true, binding: true, cochange: true, embed: dense.embed }),
     pre?.registry !== undefined ? pre.registry : (need(['SKILLS', 'CAUTIONS']) ? loadRegistry(null, { ...flags, root }) : null),
     pre?.lessons !== undefined ? pre.lessons : (need(['LESSONS']) ? lessonScopes(root) : []),
   ]);
@@ -630,7 +635,8 @@ export async function assembleCompositeBrief({
   const ranked = await retrieveSubtasks(root, graph, bound, allowed, tests, {
     v3: isV3,
     retrieval,
-    embed: flags?.embed === true,
+    embed: dense.embed,
+    embedQuery: dense.embedQuery,
     allowRemote: flags?.allowRemote === true,
     onDense: flags?.onDense ?? null,
     levers: explicitLevers,

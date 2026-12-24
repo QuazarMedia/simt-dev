@@ -1,8 +1,9 @@
 // `simt map` ranks the files a task is most likely to touch (ADR-091).
 // The staged cache is combined with working-tree edits for the current answer.
 
-import { EXIT, emit, emitJson, fail, isJson, present } from '../output/index.mjs';
+import { EXIT, emit, emitJson, fail, isJson, present, warnAndNote } from '../output/index.mjs';
 import { CLI } from '../name.mjs';
+import { requestEmbeddings } from '../index/embed-request.mjs';
 import { isModernRetrieval, retrievalMode } from '../index/retrieval-mode.mjs';
 import { DEFAULT_BUDGET, renderMap } from '../index/map.mjs';
 import { formatRecall, measureRecall } from '../index/recall.mjs';
@@ -31,12 +32,17 @@ export async function mapCommand(args, flags) {
   const experimental = isModernRetrieval(retrieval);
   let served;
   try {
+    const allowRemote = flags.allowRemote === true;
+    const dense = await requestEmbeddings(root, task, { embed: flags.embed === true, allowRemote });
     served = await rankServedMap(root, task, {
       retrieval,
-      embed: flags.embed === true,
-      allowRemote: flags.allowRemote === true,
+      embed: dense.embed,
+      embedQuery: dense.embedQuery,
+      allowRemote,
       explain: flags.explain === true,
     });
+    const why = dense.note();
+    if (why) warnAndNote(why, { json: isJson(flags) });
   } catch (error) {
     return fail(`could not map this repository (${error.message})`, EXIT.UNSUPPORTED, 'run this inside a git repository');
   }

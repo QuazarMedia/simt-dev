@@ -111,7 +111,7 @@ export function rankByCosine(embeddings, queryVector, { limit = Infinity, accept
 }
 
 /** Embed a task with the configured encoder, returning its vector and identity. */
-export async function embedTaskQuery(root, task, { embed = false, allowRemote = false, fetchImpl = undefined } = {}) {
+export async function embedTaskQuery(root, task, { embed = false, allowRemote = false, fetchImpl = undefined, timeoutMs } = {}) {
   if (!embed || !String(task ?? '').trim()) return null;
   const { embed: endpoint } = await readLocalConfig(root, { allowRemote });
   const encoder = await describeEncoder(endpoint, { root });
@@ -127,7 +127,9 @@ export async function embedTaskQuery(root, task, { embed = false, allowRemote = 
       return null;
     }
   } else {
-    const result = await localEmbed(endpoint, { input, allowRemote, fetchImpl });
+    // Aborting at the caller's limit closes the socket, so the process can exit on time.
+    const bounded = timeoutMs ? { ...endpoint, timeoutMs: Math.min(endpoint.timeoutMs, timeoutMs) } : endpoint;
+    const result = await localEmbed(bounded, { input, allowRemote, fetchImpl });
     if (!result.ok || result.embeddings.length !== 1) return null;
     [vector] = result.embeddings;
     responseModel = result.model;

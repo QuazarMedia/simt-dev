@@ -13,10 +13,11 @@ import { embedTaskQuery } from './vectors.mjs';
  * @param {string} root
  * @param {string} task
  * @param {{retrieval: string, embed?: boolean, allowRemote?: boolean, explain?: boolean,
- *   fetchImpl?: typeof fetch}} options
+ *   fetchImpl?: typeof fetch, embedQuery?: (task: string) => Promise<object|null>}} options
  */
 export async function rankServedMap(root, task, {
   retrieval, embed = false, allowRemote = false, explain = false, fetchImpl = undefined,
+  embedQuery = (query) => embedTaskQuery(root, query, { embed: true, allowRemote, fetchImpl }),
 }) {
   const experimental = isModernRetrieval(retrieval);
   const searching = task.trim().length > 0;
@@ -37,7 +38,7 @@ export async function rankServedMap(root, task, {
   const bm25 = !experimental && searching ? await searchFtsBm25(root, task, { fts: loaded.fts }) : [];
   const commits = isV3OrHigher(retrieval) ? await readCommitVectors(root, { embed }) : [];
   const queryVector = embed && (loaded.embeddings.length > 0 || commits.length > 0)
-    ? await embedTaskQuery(root, task, { embed: true, allowRemote, fetchImpl })
+    ? await embedQuery(task)
     : null;
   const result = experimental
     ? await (await import('./map-v2.mjs')).rankMapV2(root, loaded, task, {

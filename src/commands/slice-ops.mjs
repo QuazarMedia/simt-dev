@@ -1,13 +1,13 @@
 // Operational lifecycle commands for slices: `status`, `block`, and `gc`.
 
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { readdir, readFile, rm, stat } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
 
 import { readLeases, withLeaseLock, writeLeases } from '../lease.mjs';
 import { CLI } from '../name.mjs';
-import { EXIT, emit, emitJson, fail, isJson, note, writeMode } from '../output/index.mjs';
-import { assembleSliceBrief } from '../plan/brief.mjs';
+import { EXIT, emit, emitJson, fail, isJson, note, warnAndNote, writeMode } from '../output/index.mjs';
+import { assembleSliceBrief, briefMatchesOptIn, writeCachedBrief } from '../plan/brief.mjs';
 import { docStatusLines, planDone } from '../plan/index.mjs';
 import { loadPlanState } from '../plan/state.mjs';
 import { loadFormat } from '../plan/template.mjs';
@@ -538,7 +538,7 @@ export async function briefSlice(root, id, flags) {
   try {
     const st = await stat(briefPath);
     briefMtime = st.mtimeMs;
-    existingText = await readFile(briefPath, 'utf8');
+    existingText = await briefMatchesOptIn(main, briefPath) ? await readFile(briefPath, 'utf8') : null;
   } catch {
     existingText = null;
   }
@@ -585,8 +585,8 @@ export async function briefSlice(root, id, flags) {
     budget,
     build: flags.index !== false,
   });
-  await mkdir(dirname(briefPath), { recursive: true });
-  await writeFile(briefPath, assembled.text, 'utf8');
+  await writeCachedBrief(main, briefPath, assembled.text);
+  if (assembled.embeddingNote) warnAndNote(assembled.embeddingNote, { json: isJson(flags) });
   if (record !== null) {
     await writeSliceRecord(main, id, { ...record, briefHead: mainHead }).catch(() => {});
   }

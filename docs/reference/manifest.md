@@ -29,7 +29,7 @@ check that decides whether a value is valid.
 | `shared` | repo | rules carried at user level, recorded by `shared install` |
 | `decisions` | repo | the decision-corpus settings |
 | `federation` | repo | external code-graph MCP servers, each with its `command`, `args`, `tool`, `argument` |
-| `local` | repo | loopback `chat`/`embed` endpoints, off until named |
+| `local` | repo | loopback `chat`/`embed` endpoints, off until named; `local.embed.use` asks every ranking run for embeddings (see below) |
 | `test.runner` | repo | how this repository runs a selected set of test files |
 | `trust` | repo | the module specifiers this repository lets the tool execute (`trust.execute`) |
 | `work` | repo | what this repository produces, which directories own it, and how each part is validated |
@@ -210,6 +210,20 @@ first: the manifest it would produce is printed, `--yes` writes it through the j
 `simt undo` restores what it replaced, and a second run over a scope it already declared
 changes nothing. It never rewrites a scope the repository wrote, never invents a runner or a
 gate, and leaves every other key - including `work.version` - as it found it.
+
+## The embedding opt-in
+
+```json
+{ "local": { "embed": { "mode": "builtin", "model": "simt-embed-v1-int8", "use": true } } }
+```
+
+`local.embed.use` is a boolean, `false` when absent. When it is `true`, `simt map`,
+`simt brief`, the prompt hook and the MCP `brief` tool rank with embeddings, with the builtin
+model or a loopback `url`; a remote endpoint still needs `--allow-remote` on a run. It needs
+the `@simt-dev/embed` package (builtin mode) and vectors built by `simt index --embed`;
+without them a run ranks as if the key were absent and says why. `simt conf set
+local.embed.use true --yes` writes it, `simt conf show local.embed.use` reads it. Setup, install
+size and the measured effect are in the [retrieval guide](../guides/retrieval.md).
 
 ## Decision configuration
 

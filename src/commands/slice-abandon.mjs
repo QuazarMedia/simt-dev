@@ -224,6 +224,7 @@ export async function abandonSlice(root, id, flags) {
     await removeIfPresent(recordPath(main, id));
   }
   await removeIfPresent(briefPath);
+  await removeIfPresent(`${briefPath}.embed`);
 
   const released = await releaseSlice(main, id, session, { force: force || session === null });
   const leaseLine =

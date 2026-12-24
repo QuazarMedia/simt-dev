@@ -99,6 +99,7 @@ export async function briefPayload(args, { only = null } = {}) {
     ...(result.scopes ? { scopes: result.scopes } : {}),
     ...(result.confidence ? { confidence: result.confidence } : {}),
     ...(result.seen ? { seen: result.seen } : {}),
+    ...(result.embeddingNote ? { note: result.embeddingNote } : {}),
     ...result.composite,
     text: result.packed.text,
   };

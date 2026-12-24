@@ -842,7 +842,7 @@ export async function lsFiles(root) {
   return rows;
 }
 
-async function resolveAdapter(root, opts) {
+export async function resolveAdapter(root, opts) {
   if (opts.adapter) {
     // An injected parser is code this process was handed, not a file the
     // repository names. Its source is its identity, so a different reading is a
@@ -895,7 +895,7 @@ async function resolveAdapter(root, opts) {
   }
 }
 
-async function runExtract(filePath, text, lang, adapter) {
+export async function runExtract(filePath, text, lang, adapter) {
   if (adapter && typeof adapter.extract === 'function') {
     try {
       const got = await adapter.extract(filePath, text, lang);

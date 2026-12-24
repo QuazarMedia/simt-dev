@@ -12,9 +12,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { bootstrapCi, evaluateHoldout, pairedDeltas, recallForVector } from '../src/finetune/evaluate.mjs';
+import { bootstrapCi, evaluateHoldout, pairedDeltas } from '../src/finetune/evaluate.mjs';
 import { FINETUNE_SCHEMA_VERSION } from '../src/finetune/dataset.mjs';
-import { embeddingInput } from '../src/index/encoder.mjs';
 import { git, tempDir } from './fixture.mjs';
 
 test('pairedDeltas pairs task by task and drops a task either arm left unmeasured', () => {
@@ -37,21 +36,7 @@ test('the bootstrap interval is deterministic and brackets the mean', () => {
   assert.equal(bootstrapCi([]), null, 'an interval over no tasks is not a measurement');
 });
 
-test('recall@10 counts the gold files a ranking puts in the top ten', () => {
-  const corpus = [
-    { path: 'src/a.mjs', vec: [1, 0, 0] },
-    { path: 'src/b.mjs', vec: [0, 1, 0] },
-    { path: 'src/c.mjs', vec: [0, 0, 1] },
-  ];
-  assert.equal(recallForVector(corpus, [1, 0, 0], ['src/a.mjs']), 1);
-  assert.equal(recallForVector(corpus, [1, 0, 0], ['src/b.mjs']), 0);
-  assert.equal(recallForVector(corpus, [1, 0, 0], ['src/a.mjs', 'src/b.mjs']), 0.5);
-});
-
-test('the evaluator embeds the path, not a section it did not read', () => {
-  assert.equal(embeddingInput('src/a.mjs'), 'src/a.mjs\nsrc/a.mjs');
-});
-
+/** Three commits: two modules added, then a change to the first, which is the holdout task. */
 async function stageRepo() {
   const root = await tempDir('simt-finetune-eval-');
   await git(['init', '-q'], { cwd: root });
@@ -61,52 +46,62 @@ async function stageRepo() {
     await writeFile(path, body);
     await git(['add', '-A'], { cwd: root });
     await git(['commit', '-qm', subject], { cwd: root });
+    return (await git(['rev-parse', 'HEAD'], { cwd: root })).stdout.trim();
   };
-  await write('src/a.mjs', 'export const a = 1;\n', 'add module a');
-  await write('src/b.mjs', 'export const b = 1;\n', 'add module b');
-  return root;
+  const a = await write('src/a.mjs', 'export const a = 1;\n', 'add module a');
+  const b = await write('src/b.mjs', 'export const b = 1;\n', 'add module b');
+  const task = await write('src/a.mjs', 'export const a = 2;\n', 'fix module a');
+  const commits = [
+    { sha: task, age: 0, fileCount: 1, files: ['src/a.mjs'], text: 'fix module a\n' },
+    { sha: b, age: 1, fileCount: 1, files: ['src/b.mjs'], text: 'add module b\n' },
+    { sha: a, age: 2, fileCount: 1, files: ['src/a.mjs'], text: 'add module a\n' },
+  ];
+  return { root, commits, task };
 }
 
-async function writeDataset(root, rows) {
+const taskRow = (sha, over) => ({ query: 'fix module a\n', positives: ['src/a.mjs'], sourceCommit: sha, authorDate: 2, ...over });
+
+async function writeDataset({ root, commits }, rows) {
   const dir = join(root, '.simt', 'local', 'finetune');
   await mkdir(dir, { recursive: true });
   const manifest = {
     schemaVersion: FINETUNE_SCHEMA_VERSION,
     cutoff: { value: '2026-01-01', kind: 'date', timestamp: 1767225600, source: 'flag' },
-    counts: { commits: 2, pairs: rows.length, deduped: rows.length, train: 1, eval: rows.length },
+    counts: { commits: 3, pairs: rows.length, deduped: rows.length, train: 1, eval: rows.length },
     dedupe: { rule: 'test', removed: 0 },
     leakage: { leakFree: true, evalSourceShasInTrain: [], duplicatePairsAcrossSplit: [], panel: { available: false, total: 0, leaked: [], clean: [], unresolved: [] } },
     corpus: { files: 2 },
   };
+  const jsonl = (lines) => `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`;
   await writeFile(join(dir, 'manifest.json'), `${JSON.stringify(manifest)}\n`);
-  await writeFile(join(dir, 'train.jsonl'), `${JSON.stringify({ query: 'trained', positives: ['src/a.mjs'], sourceCommit: 'a'.repeat(40), authorDate: 1 })}\n`);
-  await writeFile(join(dir, 'eval.jsonl'), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  await writeFile(join(dir, 'eval.jsonl'), jsonl(rows));
+  await writeFile(join(dir, 'commits.jsonl'), jsonl(commits));
   return dir;
 }
 
 /**
- * A fake runtime: the fine-tuned arm answers the query vector the documents have, the
- * baseline answers an orthogonal one. Every ranking is therefore a hit for one arm and a
- * miss for the other, which is the difference the receipt must report.
+ * A fake runtime: both arms embed the commits alike, the fine-tuned arm answers a query near
+ * the commit that changed the gold file and the baseline one near the other commit.
  */
 const fakeLoader = async (name) => ({
   name,
   source: name === 'ft-model' ? 'local' : 'bundled',
   sha256: name === 'ft-model' ? 'f'.repeat(64) : null,
   dimensions: 2,
-  embedBatch: async (texts) => texts.map(() => [1, 0]),
+  embedBatch: async (texts) => texts.map((text) => (text.includes('module a') ? [1, 0] : [0, 1])),
   embedOne: async () => (name === 'ft-model' ? [1, 0] : [0, 1]),
 });
 
 test('the evaluator reports the paired delta and the CI as a finding', async () => {
-  const root = await stageRepo();
+  const staged = await stageRepo();
+  const { root } = staged;
   const rows = [
-    { query: 'fix module a', positives: ['src/a.mjs'], sourceCommit: 'b'.repeat(40), authorDate: 2 },
-    // The gold file is not in the corpus snapshot: counted unmeasured, never scored as a
+    taskRow(staged.task),
+    // The gold file is not in the task's parent tree: counted unmeasured, never scored as a
     // zero that would make the delta look better than it is.
-    { query: 'fix deleted module', positives: ['src/gone.mjs'], sourceCommit: 'c'.repeat(40), authorDate: 3 },
+    taskRow(staged.task, { positives: ['src/gone.mjs'] }),
   ];
-  const dir = await writeDataset(root, rows);
+  const dir = await writeDataset(staged, rows);
 
   const result = await evaluateHoldout({ root, datasetDir: dir, model: 'ft-model', loadEncoder: fakeLoader });
 
@@ -128,9 +123,9 @@ test('the evaluator reports the paired delta and the CI as a finding', async () 
 });
 
 test('the receipt is deterministic: two runs serialise identically', async () => {
-  const root = await stageRepo();
-  const rows = [{ query: 'fix module a', positives: ['src/a.mjs'], sourceCommit: 'b'.repeat(40), authorDate: 2 }];
-  const dir = await writeDataset(root, rows);
+  const staged = await stageRepo();
+  const { root } = staged;
+  const dir = await writeDataset(staged, [taskRow(staged.task)]);
 
   const first = await evaluateHoldout({ root, datasetDir: dir, model: 'ft-model', loadEncoder: fakeLoader });
   const second = await evaluateHoldout({ root, datasetDir: dir, model: 'ft-model', loadEncoder: fakeLoader });
@@ -140,16 +135,16 @@ test('the receipt is deterministic: two runs serialise identically', async () =>
 });
 
 test('a zero delta is reported, not treated as a failure', async () => {
-  const root = await stageRepo();
-  const rows = [{ query: 'fix module a', positives: ['src/a.mjs'], sourceCommit: 'b'.repeat(40), authorDate: 2 }];
-  const dir = await writeDataset(root, rows);
+  const staged = await stageRepo();
+  const { root } = staged;
+  const dir = await writeDataset(staged, [taskRow(staged.task)]);
 
   // Both arms answer the same vector: the delta is zero and the command still returns a
   // receipt (report-only).
   const flat = async (name) => ({
     name,
     dimensions: 2,
-    embedBatch: async (texts) => texts.map(() => [1, 0]),
+    embedBatch: async (texts) => texts.map((text) => (text.includes('module a') ? [1, 0] : [0, 1])),
     embedOne: async () => [1, 0],
   });
   const result = await evaluateHoldout({ root, datasetDir: dir, model: 'ft-model', loadEncoder: flat });
@@ -159,7 +154,7 @@ test('a zero delta is reported, not treated as a failure', async () => {
 });
 
 test('a missing export is a usage-shaped failure with the command that writes it', async () => {
-  const root = await stageRepo();
+  const { root } = await stageRepo();
   const result = await evaluateHoldout({ root, model: 'ft-model', loadEncoder: fakeLoader });
   assert.equal(result.ok, false);
   assert.match(result.error, /cannot read the export/);

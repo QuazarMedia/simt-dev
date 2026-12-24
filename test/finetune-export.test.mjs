@@ -39,7 +39,7 @@ test('toPairs keeps source files, drops test files and subject-less commits', ()
   ]);
   assert.equal(pairs.length, 1, 'only the source-bearing, subject-bearing commit is a pair');
   assert.deepEqual(pairs[0].positives, ['src/parser.mjs'], 'the test file is not a positive');
-  assert.equal(pairs[0].query, 'add parser');
+  assert.equal(pairs[0].query, 'add parser\n', 'the message as the index embeds it');
 });
 
 test('splitByCutoff puts the past in train and the future in eval', () => {
@@ -133,7 +133,8 @@ test('the manifest records the cutoff actually used and the counts on each side'
     commit({ letter: 'c', authorDate: 300, subject: 'add cache', files: ['src/cache.mjs'] }),
   ];
   const cutoff = { value: 'abc1234', kind: 'sha', timestamp: 250, source: 'flag' };
-  const { manifest } = buildDataset({ commits, cutoff });
+  const documents = new Map(commits.map((c) => [`${c.sha}\0${c.files[0]}`, `${c.files[0]}\ntext`]));
+  const { manifest } = buildDataset({ commits, cutoff, documents });
   assert.equal(manifest.schemaVersion, FINETUNE_SCHEMA_VERSION);
   assert.equal(manifest.cutoff.value, 'abc1234');
   assert.equal(manifest.cutoff.kind, 'sha');

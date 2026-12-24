@@ -2,33 +2,32 @@
 //
 // The delta this command prints answers one question: does serving the fine-tuned model
 // raise gold-file recall@10 on tasks the model did not train on? The answer is a finding,
-// never a switch. The command embeds the
-// repository's tracked files at the dataset's cutoff with each model in turn, ranks them
-// for every holdout query, and reports the paired mean difference with a bootstrap CI.
+// never a switch. Each model embeds the export's commit messages, ranks the commits before
+// each holdout task the way the index's commit channel does (dev:ADR-318), and the report is
+// the paired mean difference with a bootstrap CI.
 //
 // Two properties make the number readable:
 //
-//  - It is paired. Both models score the same tasks over the same document policy and
-//    the same corpus snapshot, so the difference is not an artefact of one model seeing
-//    more files or a longer document text.
+//  - It is paired. Both models score the same tasks over the same commits and the same
+//    text, so the difference is not an artefact of one model seeing more of either.
 //  - It is temporal. The tasks come from `finetune export`'s eval side, which is the
 //    commits after the cutoff, and the receipt carries the export's leakage report. A
-//    task whose gold file is gone from the corpus snapshot is counted unmeasured rather
-//    than scored against a corpus that cannot answer it.
+//    task with no earlier commit, or no gold file at its parent, is counted unmeasured.
 //
-// The receipt is deterministic: the corpus selection, the task order and the bootstrap
+// The receipt is deterministic: the commit selection, the task order and the bootstrap
 // seed are all fixed, so two runs over the same tree serialise identically.
 
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import { recallAt10 } from '../index/map.mjs';
-import { embeddingInput } from '../index/encoder.mjs';
-import { cosineSimilarity } from '../index/vectors.mjs';
+import { COCHANGE_WINDOW } from '../index/cochange.mjs';
+import { scoreCommitDense } from '../index/commit-dense.mjs';
+import { candidatePaths } from '../index/overlay.mjs';
+import { registerEmbeddingMatrix, vectorNorm } from '../index/vector-values.mjs';
 import { DEFAULT_OUT_DIR, FINETUNE_SCHEMA_VERSION } from './dataset.mjs';
 import { STATE_DIR } from '../name.mjs';
 import { gitPaths, gitText } from '../sys/git.mjs';
-import { cmp } from '../util/sort.mjs';
 
 /** Where the receipt lands when `--out` names nothing: local state, gitignored. */
 export const DEFAULT_RECEIPT_DIR = join(STATE_DIR, 'local', 'finetune-eval');
@@ -36,11 +35,9 @@ export const DEFAULT_RECEIPT_DIR = join(STATE_DIR, 'local', 'finetune-eval');
 /** The bundled model a fine-tuned model is measured against. */
 export const BASELINE_MODEL = 'simt-embed-v1-int8';
 
-/** How many holdout tasks are scored by default, and how many corpus files they may be
- *  scored over. Both are caps on wall-clock time, not on the claim: the receipt records
- *  the numbers it actually used. */
+/** How many holdout tasks are scored by default. A cap on wall-clock time, not on the
+ *  claim: the receipt records the number it actually used. */
 export const DEFAULT_TASK_LIMIT = 200;
-export const DEFAULT_CORPUS_LIMIT = 2000;
 
 /** The bootstrap: fixed seed, fixed resample count, percentile interval. */
 export const BOOTSTRAP_SEED = 0x53494d54;
@@ -110,22 +107,6 @@ export function bootstrapCi(deltas, { iterations = BOOTSTRAP_ITERATIONS, seed = 
   return { low: at(tail), high: at(1 - tail), confidence, iterations, seed };
 }
 
-/**
- * Rank a corpus for one query vector and score recall@10.
- *
- * @param {{path: string, vec: Float32Array|number[]}[]} corpus
- * @param {Float32Array|number[]} queryVector
- * @param {string[]} gold
- * @returns {number} recall@10
- */
-export function recallForVector(corpus, queryVector, gold) {
-  const ranked = corpus
-    .map((row) => ({ path: row.path, score: cosineSimilarity(row.vec, queryVector) }))
-    .filter((row) => row.score > 0)
-    .sort((a, b) => (a.score !== b.score ? (a.score < b.score ? 1 : -1) : cmp(a.path, b.path)));
-  return recallAt10(ranked, gold);
-}
-
 /** The default encoder loader: the builtin runtime, resolved through the repository's
  *  declaration first (ADR-298). Imported lazily so importing this module never loads
  *  onnxruntime. */
@@ -143,27 +124,31 @@ async function defaultLoadEncoder(name, root) {
   };
 }
 
-/** Corpus files at the snapshot the split was made against. */
-async function corpusPaths(root, ref) {
-  const listed = await gitPaths(root, ['ls-tree', '-r', '--name-only', ref]);
-  if (listed === null) throw new Error(`cannot list the tracked files at ${ref}`);
-  return listed.sort(cmp);
+/**
+ * What the index held when a task was asked: the commits before it, aged from that point,
+ * and the files of its parent tree. Gold the tree does not hold cannot be ranked.
+ */
+async function taskView(root, commits, task) {
+  const self = commits.find((commit) => commit.sha === task.sourceCommit);
+  if (!self) return null;
+  const history = commits
+    .filter((commit) => commit.age > self.age && commit.age - self.age <= COCHANGE_WINDOW)
+    .map((commit) => ({ ...commit, age: commit.age - self.age - 1 }));
+  const tree = await gitPaths(root, ['ls-tree', '-r', '--name-only', `${self.sha}^`]);
+  const live = new Set(candidatePaths(tree.map((path) => ({ path }))).map(({ path }) => path));
+  const gold = (task.positives ?? []).filter((path) => live.has(path));
+  return history.length && gold.length ? { query: String(task.query ?? ''), history, live, gold } : null;
 }
 
-/**
- * Keep every gold path and fill the rest to the cap, deterministically. Truncating the
- * corpus by path alone would drop a task's gold file and turn a miss into an
- * unmeasurable task; keeping the gold set preserves the question the split asked.
- */
-function cappedCorpus(paths, goldSet, limit) {
-  if (paths.length <= limit) return paths;
-  const kept = [];
-  for (const path of paths) if (goldSet.has(path)) kept.push(path);
-  for (const path of paths) {
-    if (kept.length >= limit) break;
-    if (!goldSet.has(path)) kept.push(path);
-  }
-  return kept.sort(cmp);
+/** Lay the vectors out as the index's reader does, so a ranking names each commit by sha. */
+function commitMatrix(commits, vectorBySha) {
+  const rows = commits.map((commit) => ({ ...commit, vec: vectorBySha.get(commit.sha) }));
+  const dims = rows[0].vec.length;
+  const data = new Float32Array(rows.length * dims);
+  rows.forEach((row, index) => data.set(row.vec, index * dims));
+  const norms = Float64Array.from(rows, (_, index) => vectorNorm(data.subarray(index * dims, (index + 1) * dims)));
+  registerEmbeddingMatrix(rows, { dims, data, norms, paths: rows.map((row) => row.sha), field: 'sha' });
+  return rows;
 }
 
 async function embedAll(encoder, texts, batchSize = 32) {
@@ -203,10 +188,12 @@ export async function evaluateHoldout({
 
   let manifest;
   let rows;
+  let commits;
+  const readRows = async (file) => (await readFile(join(dataset, file), 'utf8'))
+    .split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
   try {
     manifest = JSON.parse(await readFile(join(dataset, 'manifest.json'), 'utf8'));
-    const text = await readFile(join(dataset, 'eval.jsonl'), 'utf8');
-    rows = text.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
+    rows = await readRows('eval.jsonl');
   } catch (error) {
     return {
       ok: false,
@@ -222,6 +209,12 @@ export async function evaluateHoldout({
     };
   }
 
+  try {
+    commits = await readRows('commits.jsonl');
+  } catch (error) {
+    return { ok: false, error: `cannot read the export at ${dataset}: ${error?.message ?? String(error)}`, remedy: 'run: simt finetune export --yes' };
+  }
+
   const tasks = rows.slice(0, Number.isFinite(limit) && limit > 0 ? limit : rows.length);
   if (tasks.length === 0) {
     return {
@@ -231,32 +224,15 @@ export async function evaluateHoldout({
     };
   }
 
-  // The snapshot: the cutoff commit when the export recorded a SHA, otherwise HEAD. The
-  // receipt names both, because a corpus read from a different commit than the one the
-  // split was made against is a different question.
-  const ref = manifest?.cutoff?.kind === 'sha' ? String(manifest.cutoff.value) : 'HEAD';
-  let paths;
+  let views;
   try {
-    paths = await corpusPaths(root, ref);
+    views = [];
+    for (const task of tasks) views.push(await taskView(root, commits, task));
   } catch (error) {
-    return { ok: false, error: String(error?.message ?? error), remedy: 'check the cutoff commit is in this repository, then re-run the evaluation' };
+    return { ok: false, error: String(error?.message ?? error), remedy: 'check the holdout commits are in this repository, then re-run the evaluation' };
   }
-  if (paths.length === 0) {
-    return { ok: false, error: `no tracked files at ${ref}`, remedy: 'check the cutoff commit, then re-run the evaluation' };
-  }
+  const corpus = [...new Map(views.flatMap((view) => view?.history ?? []).map((commit) => [commit.sha, commit])).values()];
 
-  const goldSets = tasks.map((task) => new Set((task.positives ?? []).filter((path) => paths.includes(path))));
-  const goldAll = new Set(goldSets.flatMap((set) => [...set]));
-  const corpus = cappedCorpus(paths, goldAll, DEFAULT_CORPUS_LIMIT);
-  const corpusSet = new Set(corpus);
-  const measuredIndexes = [];
-  for (let i = 0; i < tasks.length; i += 1) {
-    const gold = goldSets[i];
-    const complete = gold.size > 0 && [...gold].every((path) => corpusSet.has(path));
-    if (complete) measuredIndexes.push(i);
-  }
-
-  const documents = corpus.map((path) => embeddingInput(path));
   const load = async (name) => {
     if (name === undefined || name === null || String(name).trim() === '') {
       throw new Error('no model name given');
@@ -268,16 +244,15 @@ export async function evaluateHoldout({
 
   const arm = async (name) => {
     const encoder = await load(name);
-    const docVectors = await embedAll(encoder, documents);
-    const corpusRows = corpus.map((path, index) => ({ path, vec: docVectors[index] }));
+    const vectors = await embedAll(encoder, corpus.map((commit) => commit.text));
+    const vectorBySha = new Map(corpus.map((commit, index) => [commit.sha, vectors[index]]));
     const recalls = new Array(tasks.length).fill(null);
-    for (const index of measuredIndexes) {
-      const vector = await encoder.embedOne(String(tasks[index].query ?? ''));
-      if (!vector) {
-        recalls[index] = null;
-        continue;
-      }
-      recalls[index] = recallForVector(corpusRows, vector, [...goldSets[index]]);
+    for (const [index, view] of views.entries()) {
+      if (!view) continue;
+      const vector = await encoder.embedOne(view.query);
+      if (!vector) continue;
+      const ranked = scoreCommitDense(commitMatrix(view.history, vectorBySha), vector, { allowPath: (path) => view.live.has(path) });
+      recalls[index] = recallAt10(ranked, view.gold);
     }
     return {
       name,
@@ -302,13 +277,13 @@ export async function evaluateHoldout({
   const head = await gitText(root, ['rev-parse', 'HEAD'], { allowFailure: true });
 
   const receipt = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     command: 'finetune evaluate',
     model: { name: candidateArm.name, source: candidateArm.source, sha256: candidateArm.sha256, dimensions: candidateArm.dimensions },
     baseline: { name: baselineArm.name, source: baselineArm.source, sha256: baselineArm.sha256, dimensions: baselineArm.dimensions },
     dataset: { dir: dataset, cutoff: manifest.cutoff ?? null, leakage: manifest.leakage ?? null },
-    tree: { commit: head?.trim() || null, corpusRef: ref },
-    corpus: { files: corpus.length, available: paths.length, limit: DEFAULT_CORPUS_LIMIT, documentPolicy: 'path-v1' },
+    tree: { commit: head?.trim() || null },
+    corpus: { commits: corpus.length, documentPolicy: 'commit-message-v1' },
     tasks: { total: tasks.length, evaluated: paired.tasks, unmeasured: tasks.length - paired.tasks },
     recall: { baseline: paired.baseline, model: paired.candidate, delta: paired.delta },
     ci,
@@ -332,7 +307,7 @@ export function formatReceipt(receipt) {
     `model      ${receipt.model.name}${receipt.model.source === 'local' ? ` (declared, sha256=${receipt.model.sha256?.slice(0, 12) ?? 'unknown'})` : ''}`,
     `baseline   ${receipt.baseline.name}`,
     `cutoff     ${receipt.dataset.cutoff?.value ?? 'unknown'} (${receipt.dataset.cutoff?.kind ?? 'unknown'}) @ ${receipt.dataset.cutoff?.timestamp ?? 'unknown'}`,
-    `corpus     ${receipt.corpus.files} of ${receipt.corpus.available} files at ${receipt.tree.corpusRef}`,
+    `corpus     ${receipt.corpus.commits} commit messages`,
     `tasks      ${receipt.tasks.evaluated} evaluated, ${receipt.tasks.unmeasured} unmeasured (of ${receipt.tasks.total})`,
     `recall@10  baseline ${format(receipt.recall.baseline)}  model ${format(receipt.recall.model)}`,
     `delta      ${signed} (${interval})`,

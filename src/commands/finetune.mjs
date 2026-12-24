@@ -1,8 +1,8 @@
-// `simt finetune export` / `simt finetune env` / `simt finetune train` — mine commit ->
-// changed-files pairs out of git history into a temporal-holdout fine-tune dataset with a
-// leakage report that proves the split is clean, provision the repo-local trainer
-// environment from the pins the package ships, then drive the external trainer over that
-// dataset and verify the bundle it declares.
+// `simt finetune export` / `simt finetune env` / `simt finetune train` — mine training pairs
+// out of git history into a temporal-holdout fine-tune dataset with a leakage report that
+// proves the split is clean, provision the repo-local trainer environment from the pins the
+// package ships, then drive the external trainer over that dataset and verify the bundle it
+// declares.
 //
 // These commands are the data, orchestration and validation layer only. They never train:
 // the trainer is external Python (ADR-012 keeps the Node runtime dependency-free; ADR-296
@@ -86,7 +86,7 @@ export async function finetuneExportCommand(args, flags) {
   }
 
   const written = mode.apply
-    ? `wrote    train.jsonl, eval.jsonl, manifest.json -> ${result.outDir}`
+    ? `wrote    train.jsonl, eval.jsonl, commits.jsonl, manifest.json -> ${result.outDir}`
     : `dry-run  nothing written; apply with: ${CLI} finetune export --cutoff ${result.cutoff.value} --yes`;
 
   emit([

@@ -47,7 +47,7 @@ import { indexContentDigest, qualificationCacheKey } from './qualify-cache-key.m
 import { preparePackageDecisions } from './qualify-package-decisions.mjs';
 import { buildQualificationIndex, preindexBaseShas, saveQualificationIndex } from './qualify-index.mjs';
 import {
-  ADOPTION_KEY, buildReceipt, mergeWorkerObservations, readBaseAdoption, receiptArmFeatures, writeReceipt,
+  ADOPTION_KEY, buildReceipt, mergeWorkerObservations, readBaseAdoption, receiptArmFeatures, writeRankings, writeReceipt,
 } from './qualify-receipt.mjs';
 import { hookEvaluation, scaleEvaluation } from './qualify-scale.mjs';
 import { applyV3Reference, readV3Reference } from './qualify-v3-reference.mjs';
@@ -612,6 +612,7 @@ async function main(argv) {
   let armsArg = null;
   let taskIdsFile = null;
   let observationsOut = null;
+  let saveRankings = false;
   let v3Reference = null;
   let packageDecisionsArg = null;
   let embedModel = DEFAULT_EMBED_MODEL;
@@ -649,6 +650,8 @@ async function main(argv) {
     } else if (argv[i] === '--observations-out' && argv[i + 1]) {
       observationsOut = resolve(argv[i + 1]);
       i += 1;
+    } else if (argv[i] === '--save-rankings') {
+      saveRankings = true;
     } else if (argv[i] === '--v3-reference' && argv[i + 1]) {
       v3Reference = resolve(argv[i + 1]);
       i += 1;
@@ -672,10 +675,13 @@ async function main(argv) {
   }
   const [baselinePath, directory, mode = 'all'] = positional;
   if (!baselinePath || !directory || !['all', 'quality', 'structure', 'scale', 'hooks', 'forensics'].includes(mode) || !['v2', 'v3', 'v4', 'v5'].includes(suite)) {
-    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--v3-reference <receipt.json.gz>] [--package-decisions <commit>] [--embed-model <name>] [--cache-keep <n>]  (--package-decisions: index every base with the package decisions frozen at this commit of the evaluator checkout, default the commit the --v3-reference receipt records; --cache-keep: preindexed-base cache keys retained under the cache root, most recently used first; default 2)');
+    throw new Error('usage: node scripts/qualify-retrieval.mjs <baseline-checkout> <empty-output-dir> [quality|structure|scale|hooks|forensics] [--suite v2|v3|v4|v5] [--corpus-repo <path> [--corpus-manifest <file>]] [--strata <csv>] [--arms <csv>] [--v3-reference <receipt.json.gz>] [--package-decisions <commit>] [--embed-model <name>] [--cache-keep <n>] [--save-rankings]  (--save-rankings: also write rankings.json.gz, the input of plain-words.mjs verdict; --package-decisions: index every base with the package decisions frozen at this commit of the evaluator checkout, default the commit the --v3-reference receipt records; --cache-keep: preindexed-base cache keys retained under the cache root, most recently used first; default 2)');
   }
   if (corpusManifest && (!corpusRepo || (suite !== 'v4' && suite !== 'v5'))) {
     throw new Error('--corpus-manifest requires --corpus-repo and a v4 or v5 suite');
+  }
+  if (saveRankings && (mode !== 'quality' || (suite !== 'v4' && suite !== 'v5'))) {
+    throw new Error('--save-rankings requires quality mode and a v4 or v5 suite');
   }
   if (v3Reference && (mode !== 'quality' || (suite !== 'v4' && suite !== 'v5'))) {
     throw new Error('--v3-reference requires quality mode and a v4 or v5 suite');
@@ -808,6 +814,7 @@ async function main(argv) {
         packageDecisions: { commit: packageDecisions.commit, digest: packageDecisions.digest },
       });
       const receipt = built && await writeReceipt(output, built);
+      if (saveRankings) await writeRankings(output, { suite, tasks: corpus.tasks, gold: corpus.gold, observations: evidence.observations });
       const gated = { gates: evaluateRetrievalGates(report, scaleRows) };
       if (pinnedV3) Object.assign(gated, applyV3Reference(gated.gates, built, pinnedV3));
       await writeFile(join(output, 'quality.json'),

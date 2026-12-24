@@ -161,6 +161,16 @@ export async function writeReceipt(directory, receipt) {
   };
 }
 
+export const RANKINGS_FILE = 'rankings.json.gz';
+
+/** Every full ranking of a run with its labels, so that runs over several repositories can be pooled. */
+export async function writeRankings(directory, { suite, tasks, gold, observations }) {
+  const kept = Object.fromEntries(Object.entries(observations).map(([arm, byTask]) => [
+    arm, Object.fromEntries(Object.entries(byTask).map(([id, { ranking }]) => [id, { ranking }])),
+  ]));
+  await writeFile(join(directory, RANKINGS_FILE), gzipSync(Buffer.from(canonicalJson({ suite, tasks, gold, observations: kept }))));
+}
+
 export async function readReceipt(path) {
   return JSON.parse(gunzipSync(await readFile(path)).toString('utf8'));
 }

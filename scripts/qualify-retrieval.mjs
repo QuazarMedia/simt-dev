@@ -23,7 +23,7 @@ import { loadLiveGraph } from '../src/index/live.mjs';
 import { rankMapV2 } from '../src/index/map-v2.mjs';
 import { readRankerState } from '../src/index/ranker.mjs';
 import {
-  ALL_LEVERS, COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS, isV4OrHigher, isV5,
+  ALL_LEVERS, COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, KEEP_LEAD_LEVER, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS, isV4OrHigher, isV5,
 } from '../src/index/retrieval-mode.mjs';
 import { searchFtsBm25FBundle } from '../src/index/store.mjs';
 import { fingerprint } from '../src/resolve/fingerprint.mjs';
@@ -63,7 +63,7 @@ const CONTRIBUTION_WINDOW = 30;
 const V4_RANKING_LEVERS = new Set(ALL_LEVERS.filter((l) => !NON_RANKING_LEVERS.includes(l)));
 const DENSE_FEATURE = 'dense-calibrated';
 const hasDense = (features) => features.includes(DENSE_FEATURE) || features.includes(COMMIT_DENSE_LEVER);
-const CHANNEL_SELECTORS = new Set([DENSE_FEATURE, COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER]);
+const CHANNEL_SELECTORS = new Set([DENSE_FEATURE, COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, KEEP_LEAD_LEVER]);
 const channelsOf = (features) => features.filter((feature) => CHANNEL_SELECTORS.has(feature));
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const lexOptions = {

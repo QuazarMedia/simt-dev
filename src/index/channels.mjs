@@ -32,6 +32,8 @@ export const DENSE_CONFIDENCE_A = 2.0;
 export const DENSE_CONFIDENCE_B = 3.0;
 // Dense alone may overturn the sparse top-1 only above this confidence (dev:ADR-304).
 export const DENSE_TOP1_CONFIDENCE = 0.6;
+// Added to the highest score so that a kept lead stays first when a consumer sorts by score.
+const LEAD_MARGIN = 1e-9;
 export const DENSE_BASE_WEIGHT = 1.5;
 // The mean ratio of confident to unconfident weight over translation, code_lsa and commit_walk.
 export const DENSE_LEXICAL_BACKOFF = 0.4;
@@ -55,10 +57,26 @@ export function denseConfidence(hits) {
  * confident, the sparse top-1 leads. The rest keeps the fused order.
  */
 export function guardDenseTop1(ranked, sparseRanked, confidence) {
+  return confidence >= DENSE_TOP1_CONFIDENCE ? ranked : keepTop1(ranked, sparseRanked);
+}
+
+function keepTop1(ranked, sparseRanked) {
   const lead = sparseRanked?.[0]?.path;
-  if (!lead || ranked[0]?.path === lead || confidence >= DENSE_TOP1_CONFIDENCE) return ranked;
+  if (!lead || ranked[0]?.path === lead) return ranked;
   const kept = ranked.find(({ path }) => path === lead);
   return kept ? [kept, ...ranked.filter((row) => row !== kept)] : ranked;
+}
+
+/**
+ * The first result found without any vector keeps the lead (dev:ADR-318). There is no confidence
+ * escape: on the development panel a commit ranking was confident on 4 of 804 prompts. The kept
+ * row also gets the highest score, because `brief` and the learned rankers order by score again.
+ */
+export function guardCommitDenseTop1(ranked, sparseRanked) {
+  const guarded = keepTop1(ranked, sparseRanked);
+  if (guarded === ranked) return ranked;
+  const [kept, ...rest] = guarded;
+  return [{ ...kept, rank: ranked[0].rank + LEAD_MARGIN }, ...rest];
 }
 
 // A channel reads a per-query bound from the context; the dense bounds apply only to a caller that measured confidence.

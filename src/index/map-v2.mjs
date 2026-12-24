@@ -9,7 +9,7 @@ import {
 } from './calibrate.mjs';
 import { applyGamRanker } from './ranker.mjs';
 import { readRankerSupportBatch } from './ranker-guard.mjs';
-import { STAGE1_CAPS, buildV4ChannelRegistry, denseConfidence, guardDenseTop1, guardHistoricalHits } from './channels.mjs';
+import { STAGE1_CAPS, buildV4ChannelRegistry, denseConfidence, guardCommitDenseTop1, guardDenseTop1, guardHistoricalHits } from './channels.mjs';
 import { diversifyRankedList, diversifyXquad } from './diversify.mjs';
 import { applySetCompletion, completeChangeSet } from './change-grammar.mjs';
 import { COMMIT_DENSE_LIMIT, scoreCommitDense } from './commit-dense.mjs';
@@ -35,7 +35,7 @@ import { CHANNEL_FAMILIES } from './cord-calibrate.mjs';
 import { fuseQppChannels } from './qpp.mjs';
 import { SHORT_REGIME_MAX_TERMS, resolveQueryTermWeights } from './query-terms.mjs';
 import {
-  COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, isV3OrHigher, isV4OrHigher, resolveRetrievalLevers,
+  COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, KEEP_LEAD_LEVER, isV3OrHigher, isV4OrHigher, resolveRetrievalLevers,
 } from './retrieval-mode.mjs';
 import { rerankWithSdm } from './sdm.mjs';
 import { searchBmwBm25F } from './bmw-index.mjs';
@@ -52,6 +52,8 @@ export {
 const LIMIT = 30;
 const SEED_CAP = 12;
 const CONFIDENT_LEADER_MARGIN = 0.30;
+// The channels whose results may not take the lead, with the control that stands in for them.
+const GUARDED_CHANNELS = new Set(['embedding', 'commit_dense', 'commit_keywords']);
 
 /**
  * Whether v4 fusion pools the history families. Pooling only helps behind a confident lexical
@@ -635,8 +637,15 @@ async function rankMapV2Scoped(root, graph, task, {
     const withoutDense = lists.filter(({ id }) => id !== 'embedding');
     if (withoutDense.length) fusion.ranked = guardDenseTop1(fusion.ranked, (calibrated?.adopted ? fuseCalibrated(withoutDense) : fuseLists(withoutDense)).ranked, embeddingConfidence);
   }
-  let sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) }))
-    .sort(tierFirst((row) => tier.get(row.path) === 1));
+  const exactFirst = tierFirst((row) => tier.get(row.path) === 1);
+  let sorted = fusion.ranked.map((row) => ({ ...row, resolver: Number(matched.has(row.path)) })).sort(exactFirst);
+  if (commitDenseHits.length || (keywordControlHits.length && requested.has(KEEP_LEAD_LEVER))) {
+    const unguarded = lists.filter(({ id }) => !GUARDED_CHANNELS.has(id));
+    if (unguarded.length) {
+      const sparse = calibrated?.adopted ? fuseCalibrated(unguarded) : fuseLists(unguarded);
+      sorted = guardCommitDenseTop1(sorted, [...sparse.ranked].sort(exactFirst));
+    }
+  }
   let docTokensByPath = null;
   let qTerms = null;
   let qTokenList = null;
@@ -671,7 +680,7 @@ async function rankMapV2Scoped(root, graph, task, {
       intent,
       root,
       kindPriorFn: kindPriorFor,
-    }).sort(tierFirst((row) => tier.get(row.path) === 1));
+    }).sort(exactFirst);
   }
   const completionResult = leverOn('change-grammar') && loadedGrammar.length > 0
     ? applySetCompletion(

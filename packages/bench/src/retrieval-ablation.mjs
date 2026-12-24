@@ -2,7 +2,7 @@ import {
   DEFAULT_BOOTSTRAP_SAMPLES, DEFAULT_BOOTSTRAP_SEED, MIN_PAIRD_TASKS, createRng, mean, pairedMeanCi,
 } from '../../../src/measure/stats.mjs';
 import {
-  COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS,
+  COMMIT_DENSE_LEVER, COMMIT_KEYWORDS_LEVER, KEEP_LEAD_LEVER, V4_LEVERS, V4_DEFAULT_LEVERS, V5_ONLY_LEVERS, V5_DEFAULT_LEVERS,
 } from '../../../src/index/retrieval-mode.mjs';
 import { cmp } from '../../../src/util/sort.mjs';
 import {
@@ -67,6 +67,7 @@ const commitVectorArms = [
   ['full-v3+commit-dense', [...v3Features, COMMIT_DENSE_LEVER]],
   ['full-v3+commit-dense+dense', [...v3Features, COMMIT_DENSE_LEVER, DENSE_FEATURE]],
   ['full-v3+commit-keywords', [...v3Features, COMMIT_KEYWORDS_LEVER]],
+  ['full-v3+commit-keywords+keep-lead', [...v3Features, COMMIT_KEYWORDS_LEVER, KEEP_LEAD_LEVER]],
   ['full-v4+commit-dense', [...v4Features, COMMIT_DENSE_LEVER]],
   ['full-v5+commit-dense', [...v5Features, COMMIT_DENSE_LEVER]],
 ];

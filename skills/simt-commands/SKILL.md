@@ -176,7 +176,7 @@ Commands marked `--yes` preview without it and write only with `--yes`. Paired r
 - `simt review`: review the staged diff against repository rules
 - `simt distill`: turn a repository into a skill or rule proposal
 - `simt local doctor`: the local model endpoints, and whether they answer
-- `simt finetune export --yes`: mine commit-to-file pairs into a leak-free temporal-holdout fine-tune dataset
+- `simt finetune export --yes`: mine commit history into a leak-free temporal-holdout fine-tune dataset of the text the index embeds
 - `simt finetune env --yes`: provision a repo-local Python trainer environment from the pins @simt-dev/embed ships
 - `simt finetune train --yes`: drive the external trainer over the fine-tune dataset and validate the bundle it produced
 - `simt finetune import --yes`: validate a trained bundle and declare it in the repository model store

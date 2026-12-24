@@ -70,9 +70,10 @@ def load_dataset(dataset):
 
 
 def training_examples(train_rows):
-    # MultipleNegativesRankingLoss trains (anchor, positive) pairs: the commit subject is
-    # the query, each changed file a positive. A row without a query or a positive is not
-    # an example a ranking loss can use, and is dropped rather than padded.
+    # MultipleNegativesRankingLoss trains (anchor, positive) pairs: the commit message is
+    # the query; an earlier commit message or a changed file's text, as the index embeds
+    # them, is a positive. A row without a query or a positive is not an example a ranking
+    # loss can use, and is dropped rather than padded.
     from sentence_transformers import InputExample
 
     examples = []

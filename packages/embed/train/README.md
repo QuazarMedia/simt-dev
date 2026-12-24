@@ -39,6 +39,11 @@ the trainer that ships beside the runtime your bundle must satisfy. A dry run (n
 
 ## The contract
 
+Training pairs hold the text the index embeds: a commit message with, as positives, an
+earlier commit message that changed one of the same files and each changed file as it
+stood before the commit. `simt finetune evaluate` ranks past commit messages for each
+holdout commit and scores the files they changed.
+
 `train.py --dataset <dir> --out <dir>` reads `train.jsonl` / `eval.jsonl` from the
 dataset directory and writes a bundle that mirrors the bundled model directory
 (`models/simt-embed-v1-int8/` in the package):

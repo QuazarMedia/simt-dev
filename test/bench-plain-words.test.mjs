@@ -11,7 +11,8 @@ import { listUntangledCommits } from '../packages/bench/src/mine.mjs';
 import {
   buildPlainWordsPanel, exportWriterInput, rejectPlainPrompt, sharedCommits,
 } from '../packages/bench/src/plain-words.mjs';
-import { evaluatePlainWordsBar, runRetrievalAblation } from '../packages/bench/src/retrieval-ablation.mjs';
+import { decidePlainWords, evaluatePlainWordsBar, runRetrievalAblation } from '../packages/bench/src/retrieval-ablation.mjs';
+import { RANKINGS_FILE, readReceipt, writeRankings } from '../scripts/qualify-receipt.mjs';
 import { ensureGit, git, tempDir } from './fixture.mjs';
 
 const exec = promisify(execFile);
@@ -128,4 +129,43 @@ test('the dev:ADR-318 bar needs the gain, its lower bound and the other strata',
     worse.gates.filter(({ verdict }) => verdict !== 'pass').map(({ gate }) => gate),
     ['non-inferior lexical-heldout', 'severe-loss commits <= 3%'],
   );
+});
+
+test('the decision pools runs, needs every control beaten, and leaves a split to the owner', async () => {
+  const arms = {
+    candidate: 'full-v3+commit-dense+dense', loose: 'full-v3+commit-keywords', held: 'full-v3+commit-keywords+keep-lead', shipped: 'full-v3+dense',
+  };
+  const run = (name, places) => {
+    const tasks = Array.from({ length: 30 }, (_, index) => ({ id: `${name}-${index}`, stratum: 'plain-words', prompt: 'p', sha: `${name}${index}` }));
+    const at = (place) => [...Array.from({ length: place - 1 }, (_, i) => `other${i}`), 'a'];
+    return {
+      suite: 'v5',
+      tasks,
+      gold: Object.fromEntries(tasks.map(({ id }) => [id, { files: ['a'] }])),
+      observations: Object.fromEntries(Object.entries(places)
+        .map(([arm, place]) => [arm, Object.fromEntries(tasks.map(({ id }) => [id, { ranking: at(place), contributions: {} }]))])),
+    };
+  };
+  const places = (over = {}) => ({ 'full-v3': 4, [arms.shipped]: 3, [arms.loose]: 3, [arms.held]: 3, [arms.candidate]: 2, ...over });
+  const decide = (over) => decidePlainWords([run('one', places(over)), run('two', places(over))], {
+    suite: 'v5', candidate: arms.candidate, controls: [arms.loose, arms.held], shipped: arms.shipped,
+  });
+  const go = await decide();
+  assert.equal(go.verdict, 'go');
+  assert.equal(go.report.tasks, 60);
+  assert.equal((await decide({ [arms.loose]: 2 })).verdict, 'owner-decides');
+  assert.equal((await decide({ [arms.loose]: 1, [arms.held]: 2 })).verdict, 'no-go');
+  assert.equal((await decide({ [arms.shipped]: 1 })).verdict, 'no-go');
+  assert.equal((await decide({ [arms.candidate]: 4 })).verdict, 'no-go');
+  await assert.rejects(decidePlainWords([run('one', places()), run('one', places())], { suite: 'v5' }), /share a task/);
+
+  const dirs = await Promise.all(['one', 'two'].map(async (name) => {
+    const dir = await tempDir(`rankings-${name}-`);
+    await writeRankings(dir, run(name, places()));
+    return dir;
+  }));
+  assert.deepEqual((await readReceipt(join(dirs[0], RANKINGS_FILE))).observations['full-v3']['one-0'], { ranking: ['other0', 'other1', 'other2', 'a'] });
+  const { stdout } = await exec(process.execPath, [SCRIPT, 'verdict', ...dirs, '--candidate', arms.candidate,
+    '--control', arms.loose, '--control', arms.held, '--shipped', arms.shipped], { maxBuffer: 16 * 1024 * 1024 });
+  assert.equal(JSON.parse(stdout).verdict, 'go');
 });

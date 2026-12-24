@@ -344,6 +344,44 @@ export function evaluatePlainWordsBar(report, armName) {
   return { gates, cleared: gates.every(({ verdict }) => verdict === 'pass') };
 }
 
+const PLAIN_WORDS_REFERENCE = 'full-v3';
+
+/**
+ * The dev:ADR-318 decision over one or more runs of the same arms. `candidate` must clear the bar,
+ * beat every control on plain-words prompts with an interval above 0, and score higher on average
+ * than `shipped`. Missing one control only leaves the decision to the owner (ruling 7).
+ */
+export async function decidePlainWords(runs, { suite, candidate, controls, shipped }) {
+  const tasks = runs.flatMap((run) => run.tasks);
+  if (new Set(tasks.map(({ id }) => id)).size !== tasks.length) throw new Error('two runs share a task');
+  const pooled = {
+    tasks,
+    gold: Object.assign({}, ...runs.map((run) => run.gold)),
+    observations: Object.fromEntries(Object.keys(runs[0].observations).map((arm) => [
+      arm, Object.assign({}, ...runs.map((run) => run.observations[arm])),
+    ])),
+  };
+  const replay = (baselineArm, selected) => replayRetrievalAblation(pooled, { suite, baselineArm, selected });
+  const report = await replay(PLAIN_WORDS_REFERENCE, Object.keys(pooled.observations));
+  const bar = evaluatePlainWordsBar(report, candidate);
+  const versus = async (other) => {
+    const arm = (await replay(other, [candidate])).arms.find(({ name }) => name === candidate);
+    const { favorableDelta, ci95 } = arm.comparisons.find((row) => row.primary && row.stratum === PLAIN_WORDS_STRATUM);
+    return { arm: other, delta: favorableDelta, ci95 };
+  };
+  const againstControls = [];
+  for (const control of controls) {
+    const row = await versus(control);
+    againstControls.push({ ...row, pass: row.ci95?.[0] > 0 });
+  }
+  const againstShipped = await versus(shipped);
+  againstShipped.pass = againstShipped.delta > 0;
+  const beaten = againstControls.filter(({ pass }) => pass).length;
+  const verdict = !bar.cleared || !againstShipped.pass || beaten === 0 ? 'no-go'
+    : beaten === controls.length ? 'go' : 'owner-decides';
+  return { verdict, candidate, bar, againstControls, againstShipped, report };
+}
+
 /**
  * Evaluate the promotion gate bars over an ablation report and optional scale rows.
  * Every bar yields a row with a `pass`, `fail` or `unmeasured` verdict; the run

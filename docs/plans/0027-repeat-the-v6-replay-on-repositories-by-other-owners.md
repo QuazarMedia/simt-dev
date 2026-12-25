@@ -67,7 +67,7 @@ the other doubles the L2 penalty.
 
 | ID | Slice | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| GR01 | rebuild the guarded replay and reproduce the archived figures | replay | M | `packages/bench/src/guarded-replay.mjs`, `scripts/replay-guarded.mjs`, `test/bench-guarded-replay.test.mjs` | — | In progress | — |
+| GR01 | rebuild the guarded replay and reproduce the archived figures | replay | M | `packages/bench/src/guarded-replay.mjs`, `scripts/replay-guarded.mjs`, `test/bench-guarded-replay.test.mjs` | — | Complete | 50c3b287232bab2f61aa8e45115224e9171c0b85 |
 | GR02 | run the replay on four public repositories and decide go or stop | measure | M | `docs/research/evidence/0027-gr02-public-replay.md` | GR01 | Queued | — |
 
 ### GR01 — rebuild the guarded replay and reproduce the archived figures

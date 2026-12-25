@@ -75,6 +75,7 @@
     "./src/graph/load.mjs": "./src/graph/load.mjs",
     "./src/hooks/dispatcher.mjs": "./src/hooks/dispatcher.mjs",
     "./src/index/commit-ir.mjs": "./src/index/commit-ir.mjs",
+    "./src/index/cord-calibrate.mjs": "./src/index/cord-calibrate.mjs",
     "./src/index/entities.mjs": "./src/index/entities.mjs",
     "./src/index/extract.mjs": "./src/index/extract.mjs",
     "./src/index/live.mjs": "./src/index/live.mjs",

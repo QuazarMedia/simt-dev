@@ -1,6 +1,6 @@
 # Plan 0027 — Repeat the v6 replay on repositories by other owners
 
-Status: **queued**
+Status: **in progress**
 
 ## 1. Scope
 
@@ -44,6 +44,18 @@ building. It adds no retrieval mode and changes no ranking.
 - **Otherwise stop.** M3 to M10 are dropped and the research note is closed.
 - No constant, input or repository changes after the first ranking.
 
+**Added after GR01 and before any of the four repositories was ranked.** Read literally, the note's
+gate gives `v4` as the challenger 4 severe-loss commits on simt-social and gains of +0.0654, +0.0116
+and +0.0602, where the note has 3, +0.0639, +0.0131 and +0.0544. Both shipped modes match the note
+exactly. GR01 searched 122 combinations of other readings, and two match all four figures. Both take
+the two leads as a share of the challenger's top score, and read the history support of `v3`'s first
+file from the challenger's list. One then swaps at or above the lowest accepted training probability;
+the other doubles the L2 penalty.
+
+- **The literal gate decides.** It is what the note specifies.
+- **Both reconstructions are reported beside it and decide nothing**, because they were found by
+  matching a result. If either would reverse the verdict, the report says so.
+
 ## 3. Waves
 
 | Wave | Slices |
@@ -55,7 +67,7 @@ building. It adds no retrieval mode and changes no ranking.
 
 | ID | Slice | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| GR01 | rebuild the guarded replay and reproduce the archived figures | replay | M | `packages/bench/src/guarded-replay.mjs`, `scripts/replay-guarded.mjs`, `test/bench-guarded-replay.test.mjs` | — | Queued | — |
+| GR01 | rebuild the guarded replay and reproduce the archived figures | replay | M | `packages/bench/src/guarded-replay.mjs`, `scripts/replay-guarded.mjs`, `test/bench-guarded-replay.test.mjs` | — | In progress | — |
 | GR02 | run the replay on four public repositories and decide go or stop | measure | M | `docs/research/evidence/0027-gr02-public-replay.md` | GR01 | Queued | — |
 
 ### GR01 — rebuild the guarded replay and reproduce the archived figures

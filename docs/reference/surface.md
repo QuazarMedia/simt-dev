@@ -265,6 +265,7 @@ next major, and removing one is a deprecation with a window like any other name.
 | `./src/graph/load.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/hooks/dispatcher.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/commit-ir.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
+| `./src/index/cord-calibrate.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/entities.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/extract.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |
 | `./src/index/live.mjs` | deprecate | the optional bench still imports this exact module; import from the package root instead |

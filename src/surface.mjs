@@ -269,6 +269,7 @@ export const LEGACY_DEEP_IMPORTS = [
   'graph/load.mjs',
   'hooks/dispatcher.mjs',
   'index/commit-ir.mjs',
+  'index/cord-calibrate.mjs',
   'index/entities.mjs',
   'index/extract.mjs',
   'index/live.mjs',

@@ -2,6 +2,13 @@
 
 Status: **in progress**
 
+**Outcome, 2026-12-25: stop. `v6` is not built.** M1 repeated the test on four public repositories,
+and [neither challenger passed](evidence/0027-gr02-public-replay.md). Against `v5` as shipped,
+`hyper-walk` is behind by 0.0153 (0.0042 to 0.0266), and `v4` is ahead by 0.0039, which is not proven
+(−0.0080 to +0.0156). Both are over the 2.5% severe-loss limit, at 2.71% and 3.33%. M2 is done, and
+role projection has [no proven composite gain](evidence/0028-cl02-composite-leak.md) at the corrected
+base. By M1's rule, M3 to M10 are not done. Everything below is as proposed before those results.
+
 **Short answer.** `v6` should keep `v3`'s ranking and let a second ranking, the challenger, change it
 within fixed limits. A swap of the first result is allowed only by a small gate that each repository
 trains on its own past commits.
@@ -439,16 +446,16 @@ with `simt plan done M1 --state planned --plan <document> --yes`.
 
 | Milestone | Title | Tier | Plan | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| M1 | Repeat the frozen test on repositories by other owners | probe | docs/plans/0027-repeat-the-v6-replay-on-repositories-by-other-owners.md | — | Planned | docs/plans/0027-repeat-the-v6-replay-on-repositories-by-other-owners.md |
-| M2 | Stop the composite stratum leaking its answers | test | docs/plans/0028-stop-the-composite-stratum-leaking-its-answers.md | — | Planned | docs/plans/0028-stop-the-composite-stratum-leaking-its-answers.md |
-| M3 | Choose the challenger and cut its severe losses | benchmark | — | M1 | Queued | — |
-| M4 | Add the v6 mode with the bounded merge and no swaps | feature | — | M3 | Queued | — |
-| M5 | Train the swap gate on each repository's own commits | feature | — | M4 | Queued | — |
-| M6 | Pack v6 composites with role projection | feature | — | M2,M4 | Queued | — |
-| M7 | Bound the cost of running two rankings | benchmark | — | M5,M6 | Queued | — |
-| M8 | Improve the challenger with per-file history units | research | — | M3 | Queued | — |
-| M9 | Register the contract and draw a pooled sealed panel | research | — | M2,M5,M6,M8 | Queued | — |
-| M10 | Qualify v6 once and record the verdict | benchmark | — | M7,M9 | Queued | — |
+| M1 | Repeat the frozen test on repositories by other owners | probe | docs/plans/archive/0027-repeat-the-v6-replay-on-repositories-by-other-owners.md | — | Complete | docs/plans/archive/0027-repeat-the-v6-replay-on-repositories-by-other-owners.md — bbd345bc921ab972ff924bf08e16085ccc890d71 |
+| M2 | Stop the composite stratum leaking its answers | test | docs/plans/archive/0028-stop-the-composite-stratum-leaking-its-answers.md | — | Complete | docs/plans/archive/0028-stop-the-composite-stratum-leaking-its-answers.md — 460ad7f3665426af615f2e565f46710590ff8628 |
+| M3 | Choose the challenger and cut its severe losses | benchmark | — | M1 | Accepted | Not done: M1 returned stop (plan 0027, GR02) |
+| M4 | Add the v6 mode with the bounded merge and no swaps | feature | — | M3 | Accepted | Not done: M1 returned stop (plan 0027, GR02) |
+| M5 | Train the swap gate on each repository's own commits | feature | — | M4 | Accepted | Not done: M1 returned stop (plan 0027, GR02) |
+| M6 | Pack v6 composites with role projection | feature | — | M2,M4 | Accepted | Not done: M1 returned stop (plan 0027, GR02) |
+| M7 | Bound the cost of running two rankings | benchmark | — | M5,M6 | Accepted | Not done: M1 returned stop (plan 0027, GR02) |
+| M8 | Improve the challenger with per-file history units | research | — | M3 | Accepted | Not done: M1 returned stop (plan 0027, GR02) |
+| M9 | Register the contract and draw a pooled sealed panel | research | — | M2,M5,M6,M8 | Accepted | Not done: M1 returned stop (plan 0027, GR02) |
+| M10 | Qualify v6 once and record the verdict | benchmark | — | M7,M9 | Accepted | Not done: M1 returned stop (plan 0027, GR02) |
 
 ### M1 — Repeat the frozen test on repositories by other owners
 

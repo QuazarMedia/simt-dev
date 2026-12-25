@@ -1,12 +1,12 @@
 # Plan 0027 — Repeat the v6 replay on repositories by other owners
 
-Status: **complete**
+Status: **closed** — 2 row(s): 2 Complete · 2026-12-25
 
 ## 1. Scope
 
 Lanes: replay, measure
 
-This plan is milestone M1 of [the v6 research note](../research/2026-12-21-retrieval-v6-a-guarded-challenger-over-the-v3-ranking.md).
+This plan is milestone M1 of [the v6 research note](../../research/2026-12-21-retrieval-v6-a-guarded-challenger-over-the-v3-ranking.md).
 It rebuilds the note's replay, runs it on four public repositories, and says whether `v6` is worth
 building. It adds no retrieval mode and changes no ranking.
 

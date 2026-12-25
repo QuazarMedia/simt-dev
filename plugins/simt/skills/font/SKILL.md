@@ -5,14 +5,14 @@ description: Installs the latest Simt Font release into the current repository, 
 
 # Add Simt Font
 
-Simt Font is a Latin and Arabic typeface, Regular and Bold, licensed under the SIL
-Open Font License 1.1. This add-on pins the newest `simt-font-vX.Y.Z` release of
+Simt Font is a Latin and Arabic typeface, licensed under the SIL Open Font License 1.1. This add-on pins the newest `simt-font-vX.Y.Z` release of
 https://github.com/QuazarMedia/simt-ui and installs these files into one directory:
 
-- `SimtFont-Regular.woff` and `SimtFont-Bold.woff`. The TTFs are added with `--ttf`,
+- `SimtFont-Regular.woff`, `SimtFont-SemiBold.woff` and `SimtFont-Bold.woff`. A release
+  before 0.8.1 has no SemiBold and is installed without it. The TTFs are added with `--ttf`,
   only if the user asks for them.
 - `OFL.txt`, which must ship with the fonts.
-- `simt-font.css`, which declares `font-family: "Simt Font"` at weights 400 and 700
+- `simt-font.css`, which declares `font-family: "Simt Font"` at weights 400, 600 and 700
   and assigns the family to no element.
 
 Each font is checked against `checksums.sha256` at the release's tag before anything

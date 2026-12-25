@@ -73,14 +73,17 @@ async function stageRemotes() {
   await put(join(fx, 'design/v/2.4.0/tokens.css'), '/* Generated SIMT Design Cosmos 2.4.0. */\n:root { --space-4: 4px; }\n');
 
   await repoWithTags(join(fx, 'simt-ui'), ['simt-font-v0.4.0', 'simt-font-v0.10.0', 'web-ui-v0.11.0']);
-  const fonts = {};
-  for (const name of ['SimtFont-Regular.woff', 'SimtFont-Bold.woff', 'SimtFont-Regular.ttf', 'SimtFont-Bold.ttf']) {
-    fonts[name] = `${name} bytes`;
-    await put(join(fx, 'ui-releases/simt-font-v0.10.0', name), fonts[name]);
+  // SemiBold is published only by the newer release, as in the real family.
+  for (const [version, weights] of [['0.4.0', ['Regular', 'Bold']], ['0.10.0', ['Regular', 'SemiBold', 'Bold']]]) {
+    const listed = [];
+    for (const name of weights.flatMap((weight) => [`SimtFont-${weight}.woff`, `SimtFont-${weight}.ttf`])) {
+      const bytes = `${name} ${version} bytes`;
+      await put(join(fx, `ui-releases/simt-font-v${version}`, name), bytes);
+      listed.push(`${sha256(bytes)}  fonts/${name.endsWith('.ttf') ? 'ttf' : 'webfonts'}/${name}`);
+    }
+    await put(join(fx, `ui-raw/simt-font-v${version}/simt-font/checksums.sha256`), `${listed.join('\n')}\n`);
+    await put(join(fx, `ui-raw/simt-font-v${version}/simt-font/OFL.txt`), 'Copyright 2026 fixture\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\n');
   }
-  const listed = Object.entries(fonts).map(([name, bytes]) => `${sha256(bytes)}  fonts/${name.endsWith('.ttf') ? 'ttf' : 'webfonts'}/${name}`);
-  await put(join(fx, 'ui-raw/simt-font-v0.10.0/simt-font/checksums.sha256'), `${listed.join('\n')}\n`);
-  await put(join(fx, 'ui-raw/simt-font-v0.10.0/simt-font/OFL.txt'), 'Copyright 2026 fixture\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\n');
 
   const env = {
     ...process.env,
@@ -272,16 +275,17 @@ test('the font add-on takes the newest font tag, verifies each font, and keeps t
   assert.equal(apply.code, 0, apply.err);
   assert.match(apply.out, /font {6}Simt Font 0\.10\.0/);
   const dest = join(repo, 'public/fonts/simt-font');
-  for (const name of ['SimtFont-Regular.woff', 'SimtFont-Bold.woff', 'OFL.txt', 'simt-font.css']) {
+  for (const name of ['SimtFont-Regular.woff', 'SimtFont-SemiBold.woff', 'SimtFont-Bold.woff', 'OFL.txt', 'simt-font.css']) {
     assert.ok(existsSync(join(dest, name)), name);
   }
   assert.ok(!existsSync(join(dest, 'SimtFont-Regular.ttf')), 'TTFs only with --ttf');
   const css = await readFile(join(dest, 'simt-font.css'), 'utf8');
   assert.match(css, /font-family: "Simt Font";\n {2}src: url\("\.\/SimtFont-Bold\.woff"\) format\("woff"\);\n {2}font-weight: 700;/);
+  assert.match(css, /src: url\("\.\/SimtFont-SemiBold\.woff"\) format\("woff"\);\n {2}font-weight: 600;/);
 
   const lines = await lockLines(repo);
   assert.equal(lines.filter((l) => l.startsWith('design ')).length, 1, 'the design line survives');
-  assert.equal(lines.filter((l) => l.startsWith('font ')).length, 4);
+  assert.equal(lines.filter((l) => l.startsWith('font ')).length, 5);
 
   const verified = run('addons-verify.sh', [], { cwd: repo, env });
   assert.equal(verified.code, 0, verified.out + verified.err);
@@ -289,6 +293,21 @@ test('the font add-on takes the newest font tag, verifies each font, and keeps t
   const changed = run('addons-verify.sh', [], { cwd: repo, env });
   assert.equal(changed.code, 1);
   assert.match(changed.out, /CHANGED {3}public\/fonts\/simt-font\/OFL\.txt/);
+});
+
+test('the font add-on installs a release from before SemiBold with the weights it has', async () => {
+  const { env } = await stageRemotes();
+  const repo = await targetRepo();
+  const apply = run('font-addon.sh', ['--yes', '--ttf', '--version', '0.4.0', '--dest', 'web/fonts'], { cwd: repo, env });
+  assert.equal(apply.code, 0, apply.err);
+  assert.doesNotMatch(apply.out, /SemiBold/);
+  const css = await readFile(join(repo, 'web/fonts/simt-font.css'), 'utf8');
+  assert.deepEqual([...css.matchAll(/font-weight: (\d+);/g)].map(([, weight]) => weight), ['400', '700']);
+  assert.ok(existsSync(join(repo, 'web/fonts/SimtFont-Bold.ttf')));
+
+  const update = run('font-addon.sh', ['--yes', '--ttf', '--dest', 'web/fonts'], { cwd: repo, env });
+  assert.equal(update.code, 0, update.err);
+  for (const name of ['SimtFont-SemiBold.woff', 'SimtFont-SemiBold.ttf']) assert.ok(existsSync(join(repo, 'web/fonts', name)), name);
 });
 
 test('the font add-on writes nothing when a font does not match the release digest', async () => {

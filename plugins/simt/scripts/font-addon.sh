@@ -48,8 +48,21 @@ is_version "$version" || die "not a Simt Font version: $version" 'pass x.y.z, fo
 tag=simt-font-v$version
 release="$SIMT_UI_RELEASES/$tag"
 raw="$SIMT_UI_RAW/$tag/simt-font"
-files='SimtFont-Regular.woff SimtFont-Bold.woff'
-[ "$ttf" = 0 ] || files="$files SimtFont-Regular.ttf SimtFont-Bold.ttf"
+fetch "$raw/checksums.sha256" "$work/checksums.sha256" || die "could not download $raw/checksums.sha256" 'check the network, then rerun'
+
+# The sha256 a release publishes for one file, empty when it does not publish it.
+published_sha() {
+  awk -v f="$1" '{ n = $2; sub(/.*\//, "", n); if (n == f) print $1 }' "$work/checksums.sha256"
+}
+
+# SemiBold joined the family in 0.8.1, so an older release is installed without it.
+weights='Regular:400 SemiBold:600 Bold:700'
+[ -n "$(published_sha SimtFont-SemiBold.woff)" ] || weights='Regular:400 Bold:700'
+files=''
+for weight in $weights; do files="$files SimtFont-${weight%%:*}.woff"; done
+if [ "$ttf" = 1 ]; then
+  for weight in $weights; do files="$files SimtFont-${weight%%:*}.ttf"; done
+fi
 installed=$(sed -n 's|^/\* Simt Font \([0-9.]*\).*|\1|p' "$dest/simt-font.css" 2>/dev/null | head -n 1)
 
 printf 'font      Simt Font %s  (%s)\n' "$version" "$release"
@@ -66,12 +79,11 @@ if [ "$yes" != 1 ]; then
   exit 0
 fi
 
-fetch "$raw/checksums.sha256" "$work/checksums.sha256" || die "could not download $raw/checksums.sha256" 'check the network, then rerun'
 fetch "$raw/OFL.txt" "$work/OFL.txt" || die "could not download $raw/OFL.txt" 'check the network, then rerun'
 grep -q 'SIL Open Font License' "$work/OFL.txt" || die "$raw/OFL.txt is not the font's license" 'nothing was written; rerun, and report it if it happens again'
 for file in $files; do
   fetch "$release/$file" "$work/$file" || die "could not download $release/$file" 'check the network, then rerun'
-  want=$(awk -v f="$file" '{ n = $2; sub(/.*\//, "", n); if (n == f) print $1 }' "$work/checksums.sha256")
+  want=$(published_sha "$file")
   [ -n "$want" ] || die "$file has no line in $raw/checksums.sha256" 'nothing was written; report it to the font project'
   [ "$(sha256_of "$work/$file")" = "$want" ] ||
     die "$file does not match the sha256 published for $tag" 'nothing was written; rerun, and report it if it happens again'
@@ -81,7 +93,7 @@ done
   printf '/* Simt Font %s, released as %s.\n' "$version" "https://github.com/QuazarMedia/simt-ui/releases/tag/$tag"
   printf '   SIL Open Font License 1.1: OFL.txt beside this file must ship with the fonts.\n'
   printf '   This file declares the family and assigns it to nothing; use font-family: "Simt Font". */\n'
-  for weight in Regular:400 Bold:700; do
+  for weight in $weights; do
     printf '\n@font-face {\n  font-family: "Simt Font";\n  src: url("./SimtFont-%s.woff") format("woff");\n' "${weight%%:*}"
     printf '  font-weight: %s;\n  font-style: normal;\n  font-display: swap;\n}\n' "${weight#*:}"
   done

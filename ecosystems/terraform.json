@@ -15,8 +15,5 @@
       "lint": "terraform validate"
     }
   },
-  "dependabot": [
-    { "order": 12, "fact": "has-terraform", "value": "terraform", "manifest": "*.tf" }
-  ],
   "languages": [{ "lang": "hcl", "exts": [".tf"] }]
 }

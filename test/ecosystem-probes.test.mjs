@@ -3,7 +3,6 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { ecosystems } from '../src/ci/dependabot.mjs';
 import { ecosystemGateRows, ecosystemProblems, loadEcosystems, matches } from '../src/ecosystem/records.mjs';
 import { validateRecord } from '../src/ecosystem/schema.mjs';
 import { lintRegistry } from '../src/graph/load.mjs';
@@ -59,7 +58,6 @@ test('probe schema accepts the generic matchers and refuses ambiguous or unsafe 
   ]) {
     assert.equal(validateRecord('probe-fixture', { ...record, card }).ok, false);
   }
-  assert.equal(validateRecord('probe-fixture', { ...record, dependabot: [{ unless: 'has-x', value: 'npm', manifest: 'package.json' }] }).ok, false);
   assert.equal(
     validateRecord('probe-fixture', { ...record, languages: [{ lang: 'fixture', exts: ['.x'], canonical: '.x' }] }).ok,
     false,
@@ -147,17 +145,18 @@ test('comment stripping removes code comments without hiding real declarations',
   assert.equal((await fingerprint(root)).facts.includes('has-uncommented'), true);
 });
 
-test('a malformed Dependabot exclusion quarantines the whole local record', async () => {
+test('a local record that still carries the retired dependabot field stays in force', async () => {
+  // The field shipped until simt:ADR-342. A repository that wrote one must not lose its
+  // gates to a quarantine because this tool stopped reading it.
   const root = await repo({
-    '.simt/ecosystems/bad-dependabot.json': {
+    '.simt/ecosystems/older.json': {
       v: 1,
-      id: 'bad-dependabot',
-      dependabot: [{ fact: 'has-fixture', unless: 'has-other', value: 'npm', manifest: 'package.json' }],
+      id: 'older',
+      dependabot: [{ fact: 'has-fixture', value: 'npm', manifest: 'package.json' }],
     },
   });
-  assert.equal(loadEcosystems(root).some((entry) => entry.id === 'bad-dependabot'), false);
-  assert.match(ecosystemProblems(root)[0].detail, /dependabot\[0\]\.unless/);
-  assert.deepEqual(ecosystems([], [], root), []);
+  assert.equal(loadEcosystems(root).some((entry) => entry.id === 'older'), true);
+  assert.deepEqual(ecosystemProblems(root), []);
 });
 
 test('malformed probe lists and card exclusions quarantine local records instead of crashing or applying', async () => {
@@ -215,7 +214,7 @@ test('registry lint accepts a root-local record fact when given that root vocabu
   assert.deepEqual(lintRegistry(registry, new Set(['has-text-probe'])).sync, []);
 });
 
-test('unless excludes a positive condition, a gate row and a Dependabot entry', async () => {
+test('unless excludes a positive condition and a gate row', async () => {
   assert.equal(matches({ fact: 'has-pubspec', unless: ['has-flutter'] }, { facts: new Set(['has-pubspec', 'has-flutter']) }), false);
   assert.equal(matches({ fact: 'has-pubspec', unless: ['has-flutter'] }, { facts: new Set(['has-pubspec']) }), true);
 
@@ -228,13 +227,10 @@ test('unless excludes a positive condition, a gate row and a Dependabot entry', 
       manifestOrder: 99,
       gates: { preCommit: ['lint'], unless: ['has-other'], commands: { lint: 'fixture lint' } },
       card: { focused: [{ kind: 'Fixture', condition: { fact: 'has-fixture', unless: ['has-other'] }, template: 'fixture test {file}' }] },
-      dependabot: [{ fact: 'has-fixture', unless: ['has-other'], value: 'npm', manifest: '/package.json' }],
     },
   });
   const row = ecosystemGateRows(root).find((entry) => entry.id === 'excluded');
   assert.deepEqual(row.unless, ['has-other']);
-  assert.deepEqual(ecosystems(['has-fixture', 'has-other'], [], root), []);
-  assert.deepEqual(ecosystems(['has-fixture'], [], root), [{ value: 'npm', manifest: '/package.json' }]);
   assert.deepEqual((await commandCard({ root, facts: ['has-fixture', 'has-other'] })).lines, []);
   assert.equal(
     (await commandCard({ root, facts: ['has-fixture'] })).lines.find((line) => line.verb === 'focused')?.command,

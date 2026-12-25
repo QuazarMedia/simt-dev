@@ -138,8 +138,7 @@ const GOLD = {
   'src/bench/probes.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],
   'src/bench/report.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],
   'src/bench/run.mjs': ['test/bench.test.mjs', 'test/bench2.test.mjs', 'test/bench3.test.mjs'],
-  'src/ci/dependabot.mjs': ['test/ci.test.mjs', 'test/naming.test.mjs', 'test/ci-dependabot.test.mjs', 'test/ecosystem-records.test.mjs', 'test/ecosystem-language-stacks.test.mjs', 'test/ecosystem-mobile-platform.test.mjs', 'test/ecosystem-partial-stacks.test.mjs', 'test/ecosystem-probes.test.mjs'],
-  'src/ci/workflow.mjs': ['test/ci.test.mjs', 'test/naming.test.mjs', 'test/binary.test.mjs', 'test/node-runner.test.mjs', 'test/ci-dependabot.test.mjs', 'test/ci-fixture.mjs'],
+  'src/ci/workflow.mjs': ['test/ci.test.mjs', 'test/naming.test.mjs', 'test/binary.test.mjs', 'test/node-runner.test.mjs', 'test/ci-fixture.mjs', 'test/graph-lint-wiring.test.mjs', 'test/workflow-resolvable.test.mjs'],
   'src/commands/evidence.mjs': ['test/ledger.test.mjs'],
   'src/commands/help.mjs': ['test/naming.test.mjs', 'test/help.test.mjs', 'test/spec.test.mjs'],
   'src/commands/hooks.mjs': ['test/ledger.test.mjs', 'test/hooks-context.test.mjs'],
@@ -176,7 +175,7 @@ const LANG = {
 };
 
 test('precision on 30 labelled files is at least 0.8', async () => {
-  assert.equal(Object.keys(GOLD).length, 40);
+  assert.equal(Object.keys(GOLD).length, 39);
   const root = new URL('..', import.meta.url).pathname;
   // A source archive has no `.git`; the walk answers the same question about the tree.
   const files = await trackedFiles(root);

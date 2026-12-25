@@ -3,7 +3,6 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { ecosystems, renderDependabot } from '../src/ci/dependabot.mjs';
 import {
   ecosystemGateRows,
   languageExts,
@@ -42,7 +41,6 @@ const PARTIAL_STACKS = [
     fact: 'has-composer',
     evidence: 'composer.json',
     profile: 'php',
-    dependabot: 'composer',
   },
   {
     name: 'Terraform',
@@ -51,7 +49,6 @@ const PARTIAL_STACKS = [
     absent: ['has-opentofu'],
     evidence: 'infra/network/main.tf',
     profile: 'terraform',
-    dependabot: 'terraform',
   },
   {
     name: 'OpenTofu',
@@ -60,7 +57,6 @@ const PARTIAL_STACKS = [
     absent: ['has-terraform'],
     evidence: 'infra/network/main.tofu',
     profile: 'terraform',
-    dependabot: 'terraform',
   },
   {
     name: 'Bun text lockfile',
@@ -68,7 +64,6 @@ const PARTIAL_STACKS = [
     fact: 'has-bun-lock',
     evidence: 'bun.lock',
     profile: 'bun',
-    dependabot: 'bun',
   },
   {
     name: 'Bun binary lockfile',
@@ -76,7 +71,6 @@ const PARTIAL_STACKS = [
     fact: 'has-bun-lock',
     evidence: 'bun.lockb',
     profile: 'bun',
-    dependabot: 'bun',
   },
   {
     name: 'Dockerfile',
@@ -84,7 +78,6 @@ const PARTIAL_STACKS = [
     fact: 'has-dockerfile',
     evidence: 'Dockerfile',
     profile: 'container',
-    dependabot: 'docker',
   },
   {
     name: 'Compose',
@@ -92,7 +85,6 @@ const PARTIAL_STACKS = [
     fact: 'has-compose',
     evidence: 'compose.yml',
     profile: 'compose',
-    dependabot: 'docker-compose',
   },
   {
     name: 'Dev Container',
@@ -100,7 +92,6 @@ const PARTIAL_STACKS = [
     fact: 'has-devcontainer',
     evidence: '.devcontainer/devcontainer.json',
     profile: 'devcontainer',
-    dependabot: 'devcontainers',
   },
   {
     name: 'Git submodules',
@@ -108,11 +99,10 @@ const PARTIAL_STACKS = [
     fact: 'has-submodules',
     evidence: '.gitmodules',
     profile: 'git-submodules',
-    dependabot: 'gitsubmodule',
   },
 ];
 
-test('partial stacks emit evidence, select their profiles and keep Dependabot coverage', async () => {
+test('partial stacks emit evidence and select their profiles', async () => {
   for (const row of PARTIAL_STACKS) {
     const found = await detect(row.files);
     assert.ok(found.facts.includes(row.fact), `${row.name}: missing ${row.fact}`);
@@ -134,8 +124,6 @@ test('partial stacks emit evidence, select their profiles and keep Dependabot co
 
     const { selected } = select(rules, found.stack, found.facts);
     assert.ok(selected.some((rule) => rule.id === row.profile), `${row.name}: profile was not selected`);
-    const watched = ecosystems(found.facts, found.stack, found.root);
-    assert.ok(watched.some((entry) => entry.value === row.dependabot), `${row.name}: Dependabot entry missing`);
   }
 });
 
@@ -160,48 +148,6 @@ test('PHP and HCL language metadata resolve their own extensions', () => {
   assert.equal(languageResolver().tofu, 'hcl');
   assert.equal(langOf('infra/main.tf'), 'hcl');
   assert.equal(langOf('infra/main.tofu'), 'hcl');
-});
-
-test('a Bun lockfile excludes both npm Dependabot rows without losing Bun', async () => {
-  for (const lockfile of ['bun.lock', 'bun.lockb']) {
-    const found = await detect({
-      'package.json': { name: 'example/bun', devDependencies: { typescript: '^5' } },
-      [lockfile]: '',
-    });
-    assert.deepEqual(ecosystems(found.facts, found.stack, found.root), [
-      { value: 'bun', manifest: 'bun.lock' },
-    ]);
-    const rendered = renderDependabot(found.facts, { stack: found.stack, root: found.root });
-    assert.match(rendered, /package-ecosystem: "bun"/);
-    assert.doesNotMatch(rendered, /package-ecosystem: "npm"/);
-  }
-
-  const npm = await detect({
-    'package.json': { name: 'example/npm', devDependencies: { typescript: '^5' } },
-    'package-lock.json': '{}',
-  });
-  assert.deepEqual(ecosystems(npm.facts, npm.stack, npm.root), [
-    { value: 'npm', manifest: 'package.json' },
-  ]);
-});
-
-test('Terraform and OpenTofu Dependabot rows dedupe by ecosystem value', async () => {
-  const terraform = await detect({ 'main.tf': '' });
-  assert.deepEqual(ecosystems(terraform.facts, terraform.stack, terraform.root), [
-    { value: 'terraform', manifest: '*.tf' },
-  ]);
-
-  const tofu = await detect({ 'main.tofu': '' });
-  assert.deepEqual(ecosystems(tofu.facts, tofu.stack, tofu.root), [
-    { value: 'terraform', manifest: '*.tofu' },
-  ]);
-
-  const both = await detect({ 'main.tf': '', 'main.tofu': '' });
-  assert.deepEqual(ecosystems(both.facts, both.stack, both.root), [
-    { value: 'terraform', manifest: '*.tf' },
-  ]);
-  const rendered = renderDependabot(both.facts, { stack: both.stack, root: both.root });
-  assert.equal(rendered.match(/package-ecosystem: "terraform"/g)?.length, 1);
 });
 
 test('Composer seeds only strict manifest lint and a project-local PHPUnit template', async () => {
@@ -319,7 +265,6 @@ test('Bun reuses Node script gates and the card runs committed scripts through B
     },
     'bun.lock': '',
   });
-  assert.equal(loadEcosystems(found.root).find((entry) => entry.id === 'bun').manifestOrder, undefined);
   assert.equal(ecosystemGateRows(found.root).some((entry) => entry.id === 'bun' || entry.id === 'node'), false);
   assert.deepEqual(defaultGates(found.stack, found.facts, found.root), defaultGates(found.stack, [], found.root));
 
@@ -335,10 +280,7 @@ test('Bun reuses Node script gates and the card runs committed scripts through B
   assert.match(rule.body, /npx/);
 });
 
-test('container-adjacent records keep guidance and Dependabot but seed no guessed gates or card commands', async () => {
-  const ids = ['docker', 'docker-compose', 'devcontainers', 'gitsubmodule'];
-  assert.deepEqual(ids.filter((id) => ecosystemGateRows().some((entry) => entry.id === id)), []);
-
+test('container-adjacent stacks seed no guessed gates or card commands', async () => {
   for (const files of [
     { Dockerfile: 'FROM scratch\n' },
     { 'compose.yml': 'services: {}\n' },
@@ -346,6 +288,7 @@ test('container-adjacent records keep guidance and Dependabot but seed no guesse
     { '.gitmodules': '' },
   ]) {
     const found = await detect(files);
+    assert.deepEqual(defaultGates(found.stack, found.facts, found.root), defaultGates([], [], found.root));
     const card = await commandCard({ root: found.root, stack: found.stack, facts: found.facts });
     assert.deepEqual(card.lines, []);
     assert.equal(card.text, '');

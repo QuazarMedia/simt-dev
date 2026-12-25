@@ -13,9 +13,6 @@
       { "order": 3, "kind": "Maven", "condition": { "fact": "has-maven-pom" }, "template": "./mvnw test -Dtest={class}" }
     ]
   },
-  "dependabot": [
-    { "order": 9, "fact": "has-maven-pom", "value": "maven", "manifest": "pom.xml" }
-  ],
   "languages": [
     { "lang": "java", "exts": [".java"], "testConventions": { "base": ["Tests?\\.(?:java|kt)$"] } },
     { "lang": "kotlin", "exts": [".kt", ".kts"], "testConventions": { "base": ["Tests?\\.(?:java|kt)$"] } }

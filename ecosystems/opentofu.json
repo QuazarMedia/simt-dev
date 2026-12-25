@@ -15,8 +15,5 @@
       "lint": "tofu validate"
     }
   },
-  "dependabot": [
-    { "order": 22, "fact": "has-opentofu", "value": "terraform", "manifest": "*.tofu" }
-  ],
   "languages": [{ "lang": "hcl", "exts": [".tofu"] }]
 }

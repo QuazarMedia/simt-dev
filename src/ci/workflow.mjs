@@ -140,16 +140,12 @@ function header(own) {
  * published under the name today, so the bytes executing a gate are not the bytes the
  * adopting repository reviewed, and a change to them arrives as a force-push or a
  * compromised token rather than as a diff. The pin is the commit; the comment beside it
- * is the release a reader recognises. The two actions this repository's own workflows
- * run are updated by Dependabot's `github-actions` ecosystem, which rewrites the pair
- * together, so those pins need no maintenance here.
+ * is the release a reader recognises. No updater moves these pins: change the
+ * commit and the release together, by hand.
  *
- * The major version moves by review, not by updater. `checkout` stayed on v4 while v7
- * carried breaking changes a gate should not absorb by re-running Dependabot; it moved
- * to v7.0.1 when the v7 line had run green in this repository's own workflows (the
- * checkout steps of the v7 Dependabot run all succeeded — only the template-drift
- * tests failed, which is the pin doing its job). `setup-node` stays on v4: no run has
- * yet proven a newer major here, and moving it is the same one reviewed line.
+ * The major version moves by review. `checkout` stayed on v4 while v7 carried breaking
+ * changes a gate should not absorb unread; it moved to v7.0.1 when the v7 line had run
+ * green in this repository's own workflows. `setup-node` stays on v4: no run has yet proven a newer major here, and moving it is the same one reviewed line.
  * `setup-bun` is in the consumer template and nowhere else, so its line moves when a
  * consumer hits the reason to move it; the commit pin is the whole point, because a
  * floating `@v2` on a third-party action runs whatever its author pushed that morning.

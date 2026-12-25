@@ -127,9 +127,9 @@ Two corollaries that are easy to get wrong:
 | `skills/simt-commands/SKILL.md` | Generated agent capability, CLI, MCP tool, prompt, and resource reference (`node scripts/docs-commands.mjs --yes`) |
 | `graph/skills.graph.json` | The skill registry: capabilities, variants, byte sizes |
 | `src/docs/` | Capability taxonomy (`capabilities.mjs`): the domain every command belongs to, read by `help --json` |
-| `scripts/` | Writers that only maintain this checkout and do not ship: `docs-commands.mjs` renders `docs/commands/`, `docs/reference/` and `skills/simt-commands/SKILL.md` (renderers in `scripts/docs/`); `ci.mjs` refreshes the two `.github` files |
+| `scripts/` | Writers that only maintain this checkout and do not ship: `docs-commands.mjs` renders `docs/commands/`, `docs/reference/` and `skills/simt-commands/SKILL.md` (renderers in `scripts/docs/`); `ci.mjs` refreshes the `.github` workflow |
 | `src/projection/` | Generated-region markers, rule selection, manifest, conflict scanning |
-| `src/ci/` | The two `.github` files simt-dev ships: the gate and the Dependabot config |
+| `src/ci/` | The `.github` workflow simt-dev ships: the gate |
 | `src/tsconfig.mjs` | The TypeScript base file, its floor, and the checks it cannot replace |
 | `src/toolchain.mjs` | The node, package-manager and `.nvmrc` pins, and the agreement between them |
 | `src/hooks/` | Gate definitions, the POSIX shim generator, the dispatcher |

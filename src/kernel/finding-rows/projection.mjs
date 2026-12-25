@@ -115,13 +115,13 @@ export const PROJECTION_ROWS = {
       example: 'A project header prepended above the generated region in AGENTS.md.',
     },
   },
-  // Advisory because the two `.github` files are written once by `init` at adoption and are
+  // Advisory because the workflow is written once by `init` at adoption and is
   // the repository's to decline.
   optional: {
     weight: 'advisory',
     slot: 'rules',
     explain: {
-      what: 'The repo runs GitHub Actions but lacks one of the two .github files `init` writes at adoption (\u201csimt-dev-check.yml\u201d, \u201cdependabot.yml\u201d): the file is offered, not present.',
+      what: 'The repo runs GitHub Actions but lacks the workflow `init` writes at adoption (\u201csimt-dev-check.yml\u201d): the file is offered, not present.',
       why: 'ADR-023: the file is written once at adoption and is the repository\u2019s file after that \u2014 a repo without it declined the offer. A decision is not a defect, so both commands report the absence with its remedy and leave the verdict green.',
       fix: `Run: ${CLI} init --yes to accept the offer, or leave it: the gate reports and passes.`,
       example: 'An Actions repo with no simt-dev-check.yml: OPTIONAL names the file and the remedy.',

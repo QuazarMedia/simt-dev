@@ -3,8 +3,8 @@
 // ADR-013: content is data, the engine is code. An ecosystem is a record under
 // `ecosystems/`, not a row in a table the engine edits. A new ecosystem arrives as a
 // new file; the engine — this loader and the views over it — never changes shape to
-// make a product work. The Dependabot entry, the card's build/focused/fallback lines,
-// the language tables and the manifest's gate rows are all READ from the same records,
+// make a product work. The card's build/focused/fallback lines, the language
+// tables and the manifest's gate rows are all READ from the same records,
 // so a product and its facets land together in one file and cannot drift apart.
 //
 // The shipped records live in `ecosystems/` at the package root. A repository may
@@ -187,21 +187,6 @@ export function ecosystemGateRows(root = null) {
       row.commands = r.gates?.commands ?? {};
       return row;
     });
-}
-
-/**
- * The Dependabot entries in the table's order. Each record contributes zero or more
- * `{fact?|stack?, value, manifest}` rows; the order is the records' `order`, not
- * detection's, so a config whose entry order followed readdir could not be diffed.
- * `ecosystems()` downstream deduplicates by `value`; this view only orders and flattens.
- */
-export function dependabotEntries(root = null) {
-  const entries = [];
-  for (const r of loadEcosystems(root)) {
-    for (const e of r.dependabot ?? []) entries.push({ ...e });
-  }
-  entries.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  return entries.map(({ order, ...rest }) => rest);
 }
 
 /** The card's build lines, in their first-match-wins order. */

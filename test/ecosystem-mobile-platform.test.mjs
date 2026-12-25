@@ -3,7 +3,6 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { ecosystems } from '../src/ci/dependabot.mjs';
 import { ecosystemGateRows, loadEcosystems } from '../src/ecosystem/records.mjs';
 import { validateRecord } from '../src/ecosystem/schema.mjs';
 import { defaultGates, planGates } from '../src/gates/index.mjs';
@@ -142,7 +141,7 @@ test('Flutter requires a Flutter SDK dependency and ignores incidental Flutter t
   }
 });
 
-test('Flutter excludes Dart gates and focused card while keeping pub Dependabot coverage', async () => {
+test('Flutter excludes Dart gates and focused card', async () => {
   const found = await detect({ 'pubspec.yaml': FLUTTER_PUBSPEC });
   assert.deepEqual(defaultGates(found.stack, found.facts, found.root), {
     preCommit: ['lint'],
@@ -165,9 +164,6 @@ test('Flutter excludes Dart gates and focused card while keeping pub Dependabot 
   ]);
   assert.doesNotMatch(card.text, /dart |flutter format|flutter build/);
   assert.ok(card.bytes <= CARD_LIMIT_BYTES);
-  assert.deepEqual(ecosystems(found.facts, found.stack, found.root), [
-    { value: 'pub', manifest: 'pubspec.yaml' },
-  ]);
 
   const dart = await detect({ 'pubspec.yaml': 'name: dart_only\n' });
   assert.deepEqual(defaultGates(dart.stack, dart.facts, dart.root), {

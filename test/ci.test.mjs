@@ -511,7 +511,7 @@ test('every action is pinned to the commit that runs it, with the release beside
   }
 });
 
-test('the pin and its release name the same commit Dependabot would', () => {
+test('the pin and its release name the same commit', () => {
   // The pairs are stated in the source table, so a reader can check them without a
   // network call. A SHA and a release that disagree is the failure the comment
   // invites: the line reads as pinned to v4.4.0 and is not.
@@ -850,15 +850,6 @@ test('ci refuses a repository that adopted simt-dev, and names the command that 
   assert.match(doc.error, /belongs to this repository/);
   assert.match(doc.remedy, cmd('{cli} init --yes'));
 });
-
-// ------------------------------------------------- the dependency-updates config
-//
-// Dependabot is a second `.github` file and not a third baseline, and the difference
-// is structural rather than editorial: `updates:` is a YAML list, two lists cannot be
-// concatenated, and so there is no region shape that could mean "these entries are
-// mine and those are yours". ADR-025's region mechanism has nothing to merge here.
-// Everything below is about that file being correct on its own terms.
-
 
 test('CI provisions the manager its install step uses (PR17)', () => {
   const pnpm = renderWorkflow({ manager: 'pnpm' });

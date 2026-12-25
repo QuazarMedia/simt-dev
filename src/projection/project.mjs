@@ -21,7 +21,6 @@ import { join } from 'node:path';
 
 import { baselineTargets, misplaced } from './baselines.mjs';
 import { BINARY_INSTALL_STEP, planWorkflow } from '../ci/workflow.mjs';
-import { planDependabot } from '../ci/dependabot.mjs';
 import { checkTsconfig } from '../tsconfig.mjs';
 import { checkToolchain } from '../toolchain.mjs';
 import { parse, inject, BEGIN, END } from './markers.mjs';
@@ -356,8 +355,8 @@ function targetFindings(target) {
 export async function checkTargets(root, flags = {}) {
   const desired = await desiredRegion(root, flags);
   // A frozen check compares the lock separately. Check findings never use a writer's lock target.
-  const [projection, workflowPlan, dependabot, tsconfig, toolchain, all, budgetTotal, declared] = await Promise.all([
-    projectionTargets(root, flags, desired, false), planWorkflow(root), planDependabot(root, flags.ctx),
+  const [projection, workflowPlan, tsconfig, toolchain, all, budgetTotal, declared] = await Promise.all([
+    projectionTargets(root, flags, desired, false), planWorkflow(root),
     checkTsconfig(root), checkToolchain(root, flags.ctx), loadMdcRules(), alwaysOnBytes(root), readDeclared(root),
   ]);
   const findings = [];
@@ -383,13 +382,11 @@ export async function checkTargets(root, flags = {}) {
 
   // The gate has to run where the merge happens, not only on the machine of whoever
   // remembers to run it, and a repo that already runs GitHub Actions is where the
-  // offer lands. But the offer is an offer: `init` writes both files once at adoption
-  // and a repo that declines them is making a decision, not carrying a defect, so
-  // their absence is reported with its remedy and left out of the verdict.
-  // Two `.github` files, one ownership rule, so one loop over both. The gate and the
-  // dependency-updates config fail for the same reason and are fixed the same way,
-  // and listing them separately is how the second copy of this rule gets written.
-  // a workflow that exists but cannot resolve simt-dev by any path the
+  // offer lands. But the offer is an offer: `init` writes the file once at adoption and
+  // a repo that declines it is making a decision, not carrying a defect, so its absence
+  // is reported with its remedy and left out of the verdict.
+  //
+  // A workflow that exists but cannot resolve simt-dev by any path the
   // locator tries is a green tick on a gate that never runs. The locator also tries
   // `$SIMT_DEV_BIN` and `simt` on PATH, and neither is evidence here: they describe the
   // machine running this check, and the workflow runs on one that shares neither
@@ -402,35 +399,29 @@ export async function checkTargets(root, flags = {}) {
     const unresolvable = await workflowResolvable(root, workflowPlan.source?.text ?? null);
     if (unresolvable) findings.push(unresolvable);
   }
-  for (const [plan, what] of [
-    [workflowPlan, 'nothing gates it'],
-    [dependabot, 'nothing watches its dependencies'],
-  ]) {
-    if (plan.action === 'create') {
-      findings.push({
-        file: plan.file,
-        status: 'optional',
-        detail: `this repo runs GitHub Actions but ${what}`,
-        remedy: `${CLI} init --yes`,
-      });
-    } else if (plan.action === 'refresh') {
-      // Only reachable in simt-dev's own repository, and only because these plans
-      // compare content there and nowhere else. A copy of the template that is
-      // allowed to drift stops being the template, so the drift is reported here
-      // rather than left for whoever next changes the template to notice by reading
-      // a diff.
-      findings.push({
-        file: plan.file,
-        status: 'drift',
-        detail: plan.reason,
-        remedy: 'node scripts/ci.mjs --yes',
-      });
-    }
+  if (workflowPlan.action === 'create') {
+    findings.push({
+      file: workflowPlan.file,
+      status: 'optional',
+      detail: 'this repo runs GitHub Actions but nothing gates it',
+      remedy: `${CLI} init --yes`,
+    });
+  } else if (workflowPlan.action === 'refresh') {
+    // Only reachable in simt-dev's own repository, and only because the plan compares
+    // content there and nowhere else. A copy of the template that is allowed to drift
+    // stops being the template, so the drift is reported here rather than left for
+    // whoever next changes the template to notice by reading a diff.
+    findings.push({
+      file: workflowPlan.file,
+      status: 'drift',
+      detail: workflowPlan.reason,
+      remedy: 'node scripts/ci.mjs --yes',
+    });
   }
 
   // TypeScript is the one baseline whose content a base file cannot enforce, because
   // `extends` lets a child override every key it sets. So absence is reported from the
-  // plan like the `.github` files, and the two things a base file structurally cannot
+  // plan like the workflow, and the two things a base file structurally cannot
   // fix come from `checkTsconfig` with their own remedies.
   findings.push(...tsconfig);
 

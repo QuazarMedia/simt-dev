@@ -97,7 +97,7 @@ test('an override that is valid merges over the shipped record', async () => {
   assert.deepEqual(node.languages, [{ lang: 'node', exts: ['.jsx'] }]);
   // A shipped field the local record omits stays, which is what makes an override
   // an override and not a replacement.
-  assert.ok(Array.isArray(node.dependabot));
+  assert.ok(Array.isArray(node.formatters));
 });
 
 test('the schema refuses a future version and a self-contradicting id', () => {

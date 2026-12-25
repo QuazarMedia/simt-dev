@@ -85,7 +85,7 @@ the command that fixes it, and what a reader sees.
 | `MANIFEST-UNREADABLE` | simt.json exists and cannot be read or parsed as JSON. doctor lists it and leaves the file alone; `check` reports the same file as manifest-invalid and fails. |
 | `MISMATCHED` | The repository commits more than one lockfile, or its `packageManager` field names a manager other than the one whose lockfile is committed. Either way the package manager is not a single answer. |
 | `MISPLACED` | The region is intact but not at the top of the file, so it overrides the settings below it — and in this format the last matching definition wins, so the repository’s own settings silently stop applying. |
-| `OPTIONAL` | The repo runs GitHub Actions but lacks one of the two .github files `init` writes at adoption (“simt-dev-check.yml”, “dependabot.yml”): the file is offered, not present. |
+| `OPTIONAL` | The repo runs GitHub Actions but lacks the workflow `init` writes at adoption (“simt-dev-check.yml”): the file is offered, not present. |
 | `ORPHANED` | A managed rule file this run would not write: narrowing a surface’s output left a file the tool once generated and now ignores. |
 | `PACK-DECLARED-TWICE` | The manifest declares the same pack twice: the second declaration is read as the first, so one of them is dead text. |
 | `PACK-DIGEST-MISMATCH` | The pack’s bytes no longer match the digest the manifest pins: someone edited the vendored copy, or vendored different bytes than the pin records. |

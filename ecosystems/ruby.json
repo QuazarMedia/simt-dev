@@ -16,8 +16,5 @@
       { "order": 11, "kind": "Ruby", "condition": { "fact": "has-gemfile" }, "template": "bundle exec rspec {file}" }
     ]
   },
-  "dependabot": [
-    { "order": 7, "fact": "has-gemfile", "value": "bundler", "manifest": "Gemfile" }
-  ],
   "languages": [{ "lang": "ruby", "exts": [".rb"] }]
 }

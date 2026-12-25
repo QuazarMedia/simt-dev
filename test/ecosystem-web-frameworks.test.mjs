@@ -94,7 +94,7 @@ test('framework probes do not infer a root framework from a nested package.json'
   assert.deepEqual(print.facts.filter((fact) => FRAMEWORK_FACTS.has(fact)), []);
 });
 
-test('framework records carry exact probes and no duplicate gate or Dependabot rows', () => {
+test('framework records carry exact probes and no duplicate gate rows', () => {
   const records = loadEcosystems();
   const gates = ecosystemGateRows();
   for (const framework of FRAMEWORKS) {
@@ -113,7 +113,6 @@ test('framework records carry exact probes and no duplicate gate or Dependabot r
     }
     assert.equal(record.manifestOrder, undefined, `${framework.record} must not seed a Node gate`);
     assert.equal(record.gates, undefined, `${framework.record} must not duplicate gate commands`);
-    assert.equal(record.dependabot, undefined, `${framework.record} must not duplicate npm Dependabot`);
     assert.equal(gates.some((row) => row.id === framework.record), false);
   }
 });

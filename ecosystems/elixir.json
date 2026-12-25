@@ -16,8 +16,5 @@
     "focused": [
       { "order": 13, "kind": "Elixir", "condition": { "fact": "has-mix" }, "template": "mix test {file}" }
     ]
-  },
-  "dependabot": [
-    { "order": 18, "fact": "has-mix", "value": "mix", "manifest": "mix.exs" }
-  ]
+  }
 }

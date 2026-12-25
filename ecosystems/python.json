@@ -10,10 +10,6 @@
       { "order": 2, "condition": { "facts": ["has-pyproject", "has-requirements"] }, "commands": { "test": "pytest" } }
     ]
   },
-  "dependabot": [
-    { "order": 3, "fact": "has-pyproject", "value": "pip", "manifest": "pyproject.toml" },
-    { "order": 4, "fact": "has-requirements", "value": "pip", "manifest": "requirements.txt" }
-  ],
   "languages": [
     { "lang": "python", "exts": [".py"], "testConventions": { "base": ["^test_[^/]+\\.py$"] } }
   ],

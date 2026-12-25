@@ -201,17 +201,15 @@ test('the guard above catches the shapes that shipped, and only those shapes', (
 test('no shipped artifact names the package as a program to run', async () => {
   // The source scan above reads src/ one line at a time. It cannot see a string that
   // arrives from two places, and it cannot read a rendered artifact as the reader
-  // will. These four bytes go into files an adopting repository keeps and a CI job
+  // will. These bytes go into files an adopting repository keeps and a CI job
   // executes, so they are checked as the bytes they become.
   const { renderShim } = await import('../src/hooks/shim.mjs');
   const { renderWorkflow } = await import('../src/ci/workflow.mjs');
-  const { renderDependabot } = await import('../src/ci/dependabot.mjs');
   const { help } = await import('../src/commands/help.mjs');
 
   const artifacts = {
     'the hook shim': renderShim('pre-commit'),
     'the adopting gate': renderWorkflow(),
-    'the dependabot file': renderDependabot([], { stack: ['node'] }),
   };
 
   // Help goes through the process because it is assembled from argv, and the question
@@ -230,32 +228,14 @@ test('no shipped artifact names the package as a program to run', async () => {
   assert.deepEqual(offenders, [], `these ship the package name as a command:\n${offenders.join('\n')}`);
 });
 
-test('both .github templates hand the same command to the reader', async () => {
-  // The fourth string was not a wrong word in a sentence; it was the two templates
-  // disagreeing. `.github/workflows/simt-dev-check.yml` said "Yours from here: simt"
-  // and `.github/dependabot.yml` said "Yours from here: simt-dev", from the same
-  // commit, in the same position, to the same reader - and the package installs
-  // exactly one of them.
-  //
-  // No spelling rule can separate that from "Canonical X rule managed by simt-dev",
-  // which is correct prose, so the assertion is on the agreement instead: both files
-  // are written into repositories this tool does not own, and a sentence they share
-  // is one contract with two implementations until something executes it.
+test('the workflow template hands its command to the reader', async () => {
+  // "Yours from here: simt-dev" shipped once, and the package installs no program of that
+  // name. No spelling rule can separate it from "managed by simt-dev", which is correct
+  // prose, so the assertion is on the sentence.
   const { renderWorkflow } = await import('../src/ci/workflow.mjs');
-  const { renderDependabot } = await import('../src/ci/dependabot.mjs');
-
-  const handover = (text) => {
-    const match = /Yours from here: (\S+)/.exec(text);
-    assert.ok(match, 'both templates hand the file over to a reader, and this one does not');
-    return match[1];
-  };
-
-  assert.equal(handover(renderWorkflow()), CLI);
-  assert.equal(
-    handover(renderDependabot([], { stack: ['node'] })),
-    CLI,
-    'the dependabot file names a different program than the gate next to it',
-  );
+  const match = /Yours from here: (\S+)/.exec(renderWorkflow());
+  assert.ok(match, 'the template no longer hands the file over to its reader');
+  assert.equal(match[1], CLI);
 });
 
 
@@ -498,11 +478,9 @@ test('every command the rendered finding text names exists, and takes the flags 
 test('the shipped templates name commands this binary has', async () => {
   const { renderShim } = await import('../src/hooks/shim.mjs');
   const { renderWorkflow } = await import('../src/ci/workflow.mjs');
-  const { renderDependabot } = await import('../src/ci/dependabot.mjs');
   const artifacts = {
     'the pre-commit shim': renderShim('pre-commit'),
     'the adopting gate': renderWorkflow(),
-    'the dependabot file': renderDependabot([], { stack: ['node'] }),
   };
   const problems = Object.entries(artifacts).flatMap(([what, text]) => scanReferences(text, what, { source: false }).problems);
   assert.deepEqual(problems, [], `these name a command or flag this binary does not have:\n${problems.join('\n')}`);

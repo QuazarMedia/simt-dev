@@ -210,21 +210,6 @@ export function validateRecord(id, rec, { bytes = 0 } = {}) {
     }
   }
 
-  if (rec.dependabot !== undefined) {
-    if (!Array.isArray(rec.dependabot)) bad('dependabot must be a list');
-    else {
-      for (const [i, entry] of rec.dependabot.entries()) {
-        if (!isObject(entry)) {
-          bad(`dependabot[${i}] must be an object`);
-          continue;
-        }
-        if (entry.unless !== undefined && (!strings(entry.unless) || !entry.unless.every((fact) => FACT.test(fact)))) {
-          bad(`dependabot[${i}].unless must be a list of has-* facts`);
-        }
-      }
-    }
-  }
-
   if (rec.formatters !== undefined) {
     if (!Array.isArray(rec.formatters)) bad('formatters must be a list');
     else {

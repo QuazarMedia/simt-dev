@@ -2,7 +2,6 @@
 // stays about deciding what to write. Every line is a decision with a reason.
 
 import { adapters } from '../agents/render.mjs';
-import { renderDependabot } from '../ci/dependabot.mjs';
 import { renderWorkflow, WORKFLOWS_DIR } from '../ci/workflow.mjs';
 import { readFileLinesPolicy } from '../limits/file-lines.mjs';
 import { gateList } from '../manifest/schema.mjs';
@@ -180,26 +179,6 @@ function render(payload, manifest, { npm = true, manager = null, version, packag
     lines.push(`            remedy: node scripts/ci.mjs --yes   (init does not write simt-dev's own copy)`);
   } else if (payload.ci.action === 'skip') {
     lines.push(`  ${'skip'.padEnd(9)} ${payload.ci.file}  ${payload.ci.reason}`);
-    lines.push(`            create ${WORKFLOWS_DIR}/ first if this repo is on GitHub Actions, then rerun init`);
-  }
-
-  // Same three states as the gate, and deliberately the same shape rather than a
-  // second formatting: both files exist for the same reason and a reader comparing
-  // the two plan rows is checking for a difference that means something, not one
-  // produced by two hand-written renderers.
-  const db = payload.dependabot;
-  if (db && db.action === 'create') {
-    lines.push(`  ${'create'.padEnd(9)} ${db.file}  ${renderDependabot(db.facts, { stack: db.stack, own: db.own, root: db.root }).length} bytes`);
-    lines.push(
-      db.own
-        ? `            watches ${db.ecosystems.join(', ')}; node scripts/ci.mjs --yes refreshes this copy when the template changes`
-        : `            watches ${db.ecosystems.join(', ') || 'github actions'} - one per manifest this repo has; yours to edit after this`,
-    );
-  } else if (db && db.action === 'refresh') {
-    lines.push(`  ${'refresh'.padEnd(9)} ${db.file}  ${db.reason}`);
-    lines.push(`            remedy: node scripts/ci.mjs --yes   (init does not write simt-dev's own copy)`);
-  } else if (db && db.action === 'skip') {
-    lines.push(`  ${'skip'.padEnd(9)} ${db.file}  ${db.reason}`);
     lines.push(`            create ${WORKFLOWS_DIR}/ first if this repo is on GitHub Actions, then rerun init`);
   }
 

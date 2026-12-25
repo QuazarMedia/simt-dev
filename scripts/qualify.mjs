@@ -45,7 +45,7 @@ const target = hostTarget();
 const offline = [
   stage('offline-suite', 'the correctness suite, with no network and a fixed worker count', 'npm', ['test']),
   stage('registry-lint', 'the skill registry is internally consistent', 'npm', ['run', 'lint']),
-  stage('generated-ci', 'the own workflow and dependabot copies match their templates', process.execPath, ['scripts/ci.mjs', '--check']),
+  stage('generated-ci', 'the own workflow copy matches its template', process.execPath, ['scripts/ci.mjs', '--check']),
   stage('index-benchmark', 'incremental indexing stays inside its declared budget', process.execPath, ['scripts/bench-index.mjs']),
 ];
 

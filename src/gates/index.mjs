@@ -47,7 +47,7 @@ const TAG_GATES = [
  * both: the region this repo reads and the gates its commits run.
  *
  * The row keys on the fact that proves the command's root entrypoint; a broader ecosystem
- * fact may still select guidance or Dependabot for nested projects without seeding a root
+ * fact may still select guidance for nested projects without seeding a root
  * command that cannot run.
  *
  * `commands` is what a FRESH manifest declares for each proposed gate, and it is written

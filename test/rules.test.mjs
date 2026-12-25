@@ -223,7 +223,6 @@ assert.deepEqual(leaking, [
     'ADR-016',
     'ADR-021',
     'ADR-023',
-    'ADR-026',
     'ADR-035',
     'ADR-055',
     'ADR-056',

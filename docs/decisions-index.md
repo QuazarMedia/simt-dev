@@ -248,3 +248,4 @@ in [architecture/history.md](architecture/history.md).
 | [339](decisions/ADR-339-the-index-holds-only-paths-a-live-read-may-see.md) | The index holds only paths a live read may see | accepted · 2026-12-22 |
 | [340](decisions/ADR-340-repository-decisions-are-found-read-and-cited-without-configuration.md) | Repository decisions are found, read and cited without configuration | accepted · 2026-12-23 |
 | [341](decisions/ADR-341-a-repository-opts-in-to-embeddings-once.md) | A repository opts in to embeddings once | accepted · 2026-12-24 |
+| [342](decisions/ADR-342-simt-dev-does-not-configure-dependency-updates.md) | simt-dev does not configure dependency updates | accepted · 2026-12-25 |

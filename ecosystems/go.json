@@ -18,9 +18,6 @@
       { "order": 4, "kind": "Go package", "condition": { "fact": "has-go-mod" }, "template": "go test ./{pkg} -run {Test}" }
     ]
   },
-  "dependabot": [
-    { "order": 5, "fact": "has-go-mod", "value": "gomod", "manifest": "go.mod" }
-  ],
   "languages": [{ "lang": "go", "exts": [".go"] }],
   "formatters": [
     {

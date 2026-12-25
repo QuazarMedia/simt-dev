@@ -1,5 +1,5 @@
 // Shared fixtures for the CI suites: the gate path, a runner that reports the exit code,
-// and the two repository shapes the workflow and Dependabot tests both start from.
+// and the two repository shapes the workflow tests start from.
 // Extracted when the suite crossed the line ceiling; two copies of a repo builder would
 // be two ideas of what a CI repo is.
 

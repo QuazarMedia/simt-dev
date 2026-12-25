@@ -29,7 +29,6 @@ import { diffField, emitDiffs, readBefore } from '../diff.mjs';
 import { readCapability } from '../hooks/capability.mjs';
 import { readHooksState } from '../compare/hooksstate.mjs';
 import { ciContract, planWorkflow, renderWorkflow } from '../ci/workflow.mjs';
-import { planDependabot, renderDependabot } from '../ci/dependabot.mjs';
 import { planTsconfigBase } from '../tsconfig.mjs';
 import {
   IDENTITY_FILE,
@@ -219,7 +218,6 @@ export async function initCommand(positional, flags) {
     ci.action = 'create';
     ci.reason = null;
   }
-  const dependabot = await planDependabot(root);
   const tsconfigBase = await planTsconfigBase(root);
   // The agent-hooks entry, absorbed into this run so the adoption enforces its own
   // projection while the agent works. Planned with the rest for the same reason, and
@@ -302,16 +300,6 @@ export async function initCommand(positional, flags) {
       ...(ciMode === 'external' ? { contract: ciContract({ npm, manager, version, gates: declaredGates }) } : {}),
     },
     identity: identityPlan,
-    dependabot: {
-      file: dependabot.file,
-      action: dependabot.action,
-      bytes: dependabot.bytes,
-      own: dependabot.own,
-      reason: dependabot.reason,
-      ecosystems: dependabot.ecosystems,
-      facts: dependabot.facts,
-      stack: dependabot.stack,
-    },
     tsconfigBase: {
       file: tsconfigBase.file,
       action: tsconfigBase.action,
@@ -503,17 +491,6 @@ export async function initCommand(positional, flags) {
         after: renderWorkflow({ own: payload.ci.own, npm, manager, version, packageManager: packageManagerDecl, gates: declaredGates }),
       });
     }
-    if (payload.dependabot.action === 'create') {
-      diffs.push({
-        path: payload.dependabot.file,
-        before: await readBefore(join(root, payload.dependabot.file)),
-        after: renderDependabot(payload.dependabot.facts, {
-          stack: payload.dependabot.stack,
-          own: payload.dependabot.own,
-          root: payload.dependabot.root,
-        }),
-      });
-    }
     for (const target of projected.targets) {
       if (target.action === 'unchanged' || target.action === 'malformed') continue;
       diffs.push({
@@ -629,26 +606,6 @@ export async function initCommand(positional, flags) {
     await mkdir(dirname(join(root, payload.ci.file)), { recursive: true });
     await journaledWriteFile(root, journal, join(root, payload.ci.file), renderWorkflow({ own: payload.ci.own, npm, manager, version, packageManager: packageManagerDecl, gates: declaredGates }));
     note(`wrote    ${payload.ci.file} (create; yours to edit from here, simt-dev will not rewrite it)`);
-  }
-  if (payload.dependabot.action === 'create') {
-    await mkdir(dirname(join(root, payload.dependabot.file)), { recursive: true });
-    // Rendered from the plan's facts, not from a fresh detection: the bytes printed
-    // in the plan below are the bytes written here, and re-detecting would make the
-    // printed entry list and the written one disagree the moment a manifest appears
-    // between the two calls.
-    await journaledWriteFile(
-      root,
-      journal,
-      join(root, payload.dependabot.file),
-      renderDependabot(payload.dependabot.facts, {
-        stack: payload.dependabot.stack,
-        own: payload.dependabot.own,
-        root: payload.dependabot.root,
-      }),
-    );
-    note(
-      `wrote    ${payload.dependabot.file} (create; watches ${payload.dependabot.ecosystems.join(', ') || 'github actions'} — yours to edit, simt-dev will not rewrite it)`,
-    );
   }
   // Every planned target is written, not just the AGENTS.md region. An adoption that
   // scaffolds the manifest and one region but leaves the `.mdc` rules for a later

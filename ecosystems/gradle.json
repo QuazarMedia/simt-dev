@@ -6,8 +6,5 @@
       { "order": 1, "kind": "Android", "condition": { "fact": "has-android-manifest" }, "template": "./gradlew :{module}:testDebugUnitTest --tests {class}" },
       { "order": 2, "kind": "JVM", "condition": { "stack": "gradle", "unless": ["has-kotlin-multiplatform", "has-compose-multiplatform"] }, "template": "./gradlew test --tests {class}" }
     ]
-  },
-  "dependabot": [
-    { "order": 13, "stack": "gradle", "value": "gradle", "manifest": "build.gradle" }
-  ]
+  }
 }

@@ -18,8 +18,5 @@
       { "order": 12, "kind": "Dart", "condition": { "fact": "has-pubspec", "unless": ["has-flutter"] }, "template": "dart test {file}" }
     ]
   },
-  "dependabot": [
-    { "order": 16, "fact": "has-pubspec", "value": "pub", "manifest": "pubspec.yaml" }
-  ],
   "languages": [{ "lang": "dart", "exts": [".dart"] }]
 }

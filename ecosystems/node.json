@@ -14,10 +14,6 @@
       }
     ]
   },
-  "dependabot": [
-    { "order": 1, "stack": "node", "unless": ["has-bun-lock"], "value": "npm", "manifest": "package.json" },
-    { "order": 2, "stack": "typescript", "unless": ["has-bun-lock"], "value": "npm", "manifest": "package.json" }
-  ],
   "languages": [
     { "lang": "javascript", "exts": [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"], "canonical": [".js", ".mjs", ".cjs", ".jsx"] },
     { "lang": "typescript", "exts": [".ts", ".tsx", ".js", ".mjs", ".jsx"], "canonical": [".ts", ".tsx"] }

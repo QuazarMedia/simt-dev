@@ -18,9 +18,6 @@
       { "order": 5, "kind": "Rust", "condition": { "fact": "has-cargo-toml" }, "template": "cargo test {name}" }
     ]
   },
-  "dependabot": [
-    { "order": 6, "fact": "has-cargo-toml", "value": "cargo", "manifest": "Cargo.toml" }
-  ],
   "languages": [{ "lang": "rust", "exts": [".rs"] }],
   "formatters": [
     {

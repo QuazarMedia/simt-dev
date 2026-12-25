@@ -18,8 +18,5 @@
       { "order": 9, "kind": "Swift", "condition": { "fact": "has-swift-package" }, "template": "swift test --filter {test}" }
     ]
   },
-  "dependabot": [
-    { "order": 17, "fact": "has-swift-package", "value": "swift", "manifest": "Package.swift" }
-  ],
   "languages": [{ "lang": "swift", "exts": [".swift"] }]
 }

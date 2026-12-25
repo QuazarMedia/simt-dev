@@ -3,9 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { ecosystems } from '../src/ci/dependabot.mjs';
 import {
-  dependabotEntries,
   ecosystemGateRows,
   languageExts,
   languageResolver,
@@ -103,12 +101,6 @@ test('a nested F# project proves NuGet and F# evidence and selects each profile 
   assert.equal(isTestPath('tests/ServiceTests.fs', root), true);
   assert.equal(isTestPath('apps/Service/UnitTests.fs', root), true);
   assert.equal(isTestPath('apps/Service/Library.fs', root), false);
-
-  const nuget = dependabotEntries(root).filter((entry) => entry.value === 'nuget');
-  assert.deepEqual(nuget.map((entry) => entry.manifest).sort(), ['*.csproj', '*.fsproj']);
-  assert.deepEqual(ecosystems(print.facts, print.stack, root).filter((entry) => entry.value === 'nuget'), [
-    { value: 'nuget', manifest: '*.csproj' },
-  ]);
 
   assert.equal(print.facts.includes('has-dotnet-root'), false);
   assert.deepEqual(defaultGates(print.stack, print.facts, root), defaultGates(print.stack, [], root));

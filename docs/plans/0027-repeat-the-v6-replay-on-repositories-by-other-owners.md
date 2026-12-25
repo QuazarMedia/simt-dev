@@ -1,6 +1,6 @@
 # Plan 0027 — Repeat the v6 replay on repositories by other owners
 
-Status: **in progress**
+Status: **complete**
 
 ## 1. Scope
 
@@ -68,7 +68,7 @@ the other doubles the L2 penalty.
 | ID | Slice | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | GR01 | rebuild the guarded replay and reproduce the archived figures | replay | M | `packages/bench/src/guarded-replay.mjs`, `scripts/replay-guarded.mjs`, `test/bench-guarded-replay.test.mjs` | — | Complete | 50c3b287232bab2f61aa8e45115224e9171c0b85 |
-| GR02 | run the replay on four public repositories and decide go or stop | measure | M | `docs/research/evidence/0027-gr02-public-replay.md` | GR01 | Queued | — |
+| GR02 | run the replay on four public repositories and decide go or stop | measure | M | `docs/research/evidence/0027-gr02-public-replay.md` | GR01 | Complete | bbd345bc921ab972ff924bf08e16085ccc890d71 |
 
 ### GR01 — rebuild the guarded replay and reproduce the archived figures
 

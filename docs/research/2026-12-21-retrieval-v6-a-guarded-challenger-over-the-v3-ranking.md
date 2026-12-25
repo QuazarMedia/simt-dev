@@ -1,6 +1,6 @@
 # Research 2026-12-21 — Retrieval v6: a guarded challenger over the v3 ranking
 
-Status: **queued**
+Status: **in progress**
 
 **Short answer.** `v6` should keep `v3`'s ranking and let a second ranking, the challenger, change it
 within fixed limits. A swap of the first result is allowed only by a small gate that each repository
@@ -439,8 +439,8 @@ with `simt plan done M1 --state planned --plan <document> --yes`.
 
 | Milestone | Title | Tier | Plan | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| M1 | Repeat the frozen test on repositories by other owners | probe | — | — | Queued | — |
-| M2 | Stop the composite stratum leaking its answers | test | — | — | Queued | — |
+| M1 | Repeat the frozen test on repositories by other owners | probe | docs/plans/0027-repeat-the-v6-replay-on-repositories-by-other-owners.md | — | Planned | docs/plans/0027-repeat-the-v6-replay-on-repositories-by-other-owners.md |
+| M2 | Stop the composite stratum leaking its answers | test | docs/plans/0028-stop-the-composite-stratum-leaking-its-answers.md | — | Planned | docs/plans/0028-stop-the-composite-stratum-leaking-its-answers.md |
 | M3 | Choose the challenger and cut its severe losses | benchmark | — | M1 | Queued | — |
 | M4 | Add the v6 mode with the bounded merge and no swaps | feature | — | M3 | Queued | — |
 | M5 | Train the swap gate on each repository's own commits | feature | — | M4 | Queued | — |

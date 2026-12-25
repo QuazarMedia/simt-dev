@@ -580,7 +580,9 @@ export async function buildRealCompositeTasks(root, commits, { count = 40 } = {}
     }
     cursor += 1;
     if (picked.length < 2) continue;
-    const base = picked[0].base;
+    // Commits arrive newest first and the prompt quotes their subjects, so only the oldest one's
+    // parent keeps every quoted answer out of the indexed history.
+    const base = picked.at(-1).base;
     const allPresent = await Promise.all(
       [...usedFiles].map((file) =>
         git(root, ['cat-file', '-e', `${base}:${file}`], { allowFailure: true }).then((out) => out !== null).catch(() => false),

@@ -1,6 +1,6 @@
 # Plan 0028 — Stop the composite stratum leaking its answers
 
-Status: **queued**
+Status: **in progress**
 
 ## 1. Scope
 
@@ -31,7 +31,7 @@ worth doing whether or not `v6` is built. No retrieval code changes.
 
 | ID | Slice | Lane | Tier | Files | Depends on | State | SHA / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| CL01 | index a composite task before its oldest commit | bench | M | `packages/bench/src/multitask-corpus.mjs`, `test/bench-v4-strata.test.mjs`, `test/bench-composite-leak.test.mjs` | — | Queued | — |
+| CL01 | index a composite task before its oldest commit | bench | M | `packages/bench/src/multitask-corpus.mjs`, `test/bench-v4-strata.test.mjs`, `test/bench-composite-leak.test.mjs` | — | Complete | c87bb2aa6db3fb81ad9561a5f9b70cd344b1ccf4 |
 | CL02 | measure what the leak was worth and record the rule | measure | M | `docs/research/evidence/0028-cl02-composite-leak.md`, `docs/dev-decisions/`, `docs/decisions-index.md` | CL01 | Queued | — |
 
 ### CL01 — index a composite task before its oldest commit

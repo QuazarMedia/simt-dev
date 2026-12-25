@@ -43,7 +43,7 @@ Each skill shows its plan and asks before it writes. It never commits or pushes.
 the `checksums.sha256` at that tag. The files go into one directory, `public/fonts/simt-font`
 by default:
 
-- `SimtFont-Regular.woff` and `SimtFont-Bold.woff`
+- `SimtFont-Regular.woff`, `SimtFont-SemiBold.woff` (from 0.8.1) and `SimtFont-Bold.woff`
 - `OFL.txt`
 - `simt-font.css`
 

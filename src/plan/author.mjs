@@ -147,12 +147,25 @@ function reviewSectionLines(id) {
   ];
 }
 
+// Plan and review scaffolds share one wave table: `plan add --wave` and
+// `plan batch --wave` only work on a document that already carries it.
+function waveSectionLines(format, id) {
+  const waveLabel = capitalize(format.waveLabel[0] ?? 'Wave');
+  const waveMembers = capitalize(format.waveMembers[0] ?? 'Slices');
+  return [
+    '## 3. Waves',
+    '',
+    `| ${waveLabel} | ${waveMembers} |`,
+    '| --- | --- |',
+    `| **0: foundation** | ${id} |`,
+    '',
+  ];
+}
+
 function renderPlanSkeleton({ label, title, dir, format, lanes, config }) {
   const wordTitle = capitalize(dir.word || dir.kind || 'Plan');
   const readyWrite = format.canonical(format.ready) ?? 'Queued';
   const id = initialSliceId(format);
-  const waveLabel = capitalize(format.waveLabel[0] ?? 'Wave');
-  const waveMembers = capitalize(format.waveMembers[0] ?? 'Slices');
   const sectionMarks = '#'.repeat(format.sectionDepth ?? 3);
 
   const columns = trackerColumns({
@@ -184,12 +197,7 @@ function renderPlanSkeleton({ label, title, dir, format, lanes, config }) {
     '',
     '- Cite governing ADRs or architectural constraints.',
     '',
-    '## 3. Waves',
-    '',
-    `| ${waveLabel} | ${waveMembers} |`,
-    '| --- | --- |',
-    `| **0: foundation** | ${id} |`,
-    '',
+    ...waveSectionLines(format, id),
     '## 4. Tracker',
     '',
     `| ${columns.map((c) => c.header).join(' | ')} |`,
@@ -314,7 +322,8 @@ function renderReviewSkeleton({ label, title, dir, format, lanes, config }) {
     '',
     '- Cite governing ADRs or architectural constraints.',
     '',
-    '## 3. Tracker',
+    ...waveSectionLines(format, id),
+    '## 4. Tracker',
     '',
     `| ${columns.map((c) => c.header).join(' | ')} |`,
     `| ${columns.map(() => '---').join(' | ')} |`,

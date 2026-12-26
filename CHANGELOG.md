@@ -10,6 +10,10 @@ All notable changes to this package are recorded here. The format follows
 
 - `/simt:font` installs the SemiBold weight, declared at `font-weight: 600`, beside Regular and Bold. A release before 0.8.1 has no SemiBold and is installed as before.
 
+### Changed
+
+- `simt plan new --kind reviews` scaffolds a Waves table, as a plan does, so `simt plan add --wave` and `simt plan batch --wave` work on a new review. Existing documents are not changed. In a new review the tracker is now section 4.
+
 ### Removed
 
 - Dependabot support (`ADR-342`). `simt init` no longer writes `.github/dependabot.yml`, `simt check` no longer offers it, and `simt init --json` has no `dependabot` key. A file an earlier version wrote is yours: no command changes or deletes it. A `dependabot` field in a record under `.simt/ecosystems/` is ignored.

@@ -1,10 +1,10 @@
 # Review 0006 — Retrieval v4 and v5 path to qualification
 
-Status: **blocked**
+Status: **closed** — 45 row(s): 42 Complete, 3 Accepted · 2026-12-26
 
 Verdict: **BLOCK**. v4 and v5 cannot replace v3 yet, and the S09 evidence cannot say how far each is from qualifying. S09's no-go mixes real ranking defects with measurement and learning defects. The learning layer is effectively off, the ledger misattributes its losses, the v3 reference moved, and several gates are too underpowered to pass at the effects v5 already shows. One ranking change is verified on the internal panel (RV15), and one plausible fix was tested and rejected (RV16). Fix measurement and learning first, then the ranking defects. After that, requalify on a fresh sealed panel under a power-analysed contract.
 
-Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its archived results in [the Plan 0016 benchmark report](../research/evidence/0016-benchmark-report.md) and `docs/research/evidence/0016-s09/`.
+Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its archived results in [the Plan 0016 benchmark report](../../research/evidence/0016-benchmark-report.md) and `docs/research/evidence/0016-s09/`.
 
 ## 1. Scope
 
@@ -37,10 +37,10 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 
 ## 2. Decision basis
 
-- [dev:ADR-273](../dev-decisions/ADR-273-retrieval-v4-non-inferiority-and-regression-ledger.md) sets the qualification contract: BH-corrected non-inferiority at a 0.010 margin on every stratum, superiority on the targeted strata, at most 2% severe regressions and no saturated rank-1 loss. Ruling 3 requires the ledger to name the channel with the largest log-odds change on the top-1. RV01 brings the implementation in line with that ruling. RV04 needs a new record that supersedes the contract's statistical design.
-- dev:ADR-275 and [dev:ADR-294](../dev-decisions/ADR-294-require-causal-learning-evidence-for-retrieval-confidence.md) set the learning guards and the causal evidence that confidence requires. RV10 and RV13 need a new ruling: the current thresholds cannot be met at the holdout sizes the guards actually see.
+- [dev:ADR-273](../../dev-decisions/ADR-273-retrieval-v4-non-inferiority-and-regression-ledger.md) sets the qualification contract: BH-corrected non-inferiority at a 0.010 margin on every stratum, superiority on the targeted strata, at most 2% severe regressions and no saturated rank-1 loss. Ruling 3 requires the ledger to name the channel with the largest log-odds change on the top-1. RV01 brings the implementation in line with that ruling. RV04 needs a new record that supersedes the contract's statistical design.
+- dev:ADR-275 and [dev:ADR-294](../../dev-decisions/ADR-294-require-causal-learning-evidence-for-retrieval-confidence.md) set the learning guards and the causal evidence that confidence requires. RV10 and RV13 need a new ruling: the current thresholds cannot be met at the holdout sizes the guards actually see.
 - dev:ADR-290 sets v5's family pooling at `max + 0.35·rest`. RV19 either restores that ruling or amends it.
-- [dev:ADR-291](../dev-decisions/ADR-291-retrieval-v4-and-v5-post-fix-qualification-verdict-and-default-v3-retention.md) keeps v3 as the default and promises default users a byte-frozen v3. RV03 makes that promise testable on real panels.
+- [dev:ADR-291](../../dev-decisions/ADR-291-retrieval-v4-and-v5-post-fix-qualification-verdict-and-default-v3-retention.md) keeps v3 as the default and promises default users a byte-frozen v3. RV03 makes that promise testable on real panels.
 - dev:ADR-295 binds dense vectors to an encoder generation. RV22 extends that identity to the runtime and to the input policy.
 - ADR-013 still holds: every fix stays inside the retrieval engine and adds no product-specific heuristic that a score cannot explain.
 
@@ -86,7 +86,7 @@ Reviewed baseline: `345f574e` on `main`, compared with the S09 evaluator and its
 | RV36 | Make learned state independent of how the index was built | P1 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs`, `src/index/store.mjs` | — | Complete | 99c455abb5ff5b76dc441636e2fdc8fc6aae9fb9 |
 | RV37 | Rank dense and sparse runs on the same working tree | P0 | qualification | S | `scripts/qualify-dense.mjs`, `scripts/qualify-index.mjs`, `scripts/qualify-retrieval.mjs` | — | Complete | fe5508b1131b67495ed1ab0285017ca4e116f072 |
 | RV38 | Keep shard workers from pruning the cache | P1 | qualification | S | `scripts/qualify-retrieval.mjs` | RV34 | Complete | d70be968da2b0a14f808571cc137067d1c563df0 |
-| RV39 | Diagnose the native-runtime failures under load | P2 | qualification | S | `test/finetune-loop.test.mjs`, `packages/embed/src/inference.mjs`, `src/index/embed-builtin.mjs` | — | Blocked | blocked: needs a recurrence: 103 attempts did not reproduce it; read the raw gate log when it fails |
+| RV39 | Diagnose the native-runtime failures under load | P2 | qualification | S | `test/finetune-loop.test.mjs`, `packages/embed/src/inference.mjs`, `src/index/embed-builtin.mjs` | — | Accepted | blocked: needs a recurrence: 103 attempts did not reproduce it; read the raw gate log when it fails — Accepted as a known risk: 103 attempts did not reproduce it; if it recurs, read the raw log in .simt/local/gate |
 | RV40 | Keep the ranker from reading an absent feature as evidence | P1 | learning | M | `src/index/ranker.mjs`, `src/index/training.mjs` | RV10 | Complete | 51f9e54a3bba50d0b1a83d135cc593a9513dfcaf |
 | RV41 | Adopt learned state only for a gain worth serving | P1 | learning | M | `src/index/adoption-guard.mjs` | RV40 | Accepted | no change: dev:ADR-308's rule stands; see Outcome |
 | RV42 | Train the v4 ranker on the base scores it is served over | P2 | learning | M | `src/index/training.mjs`, `src/index/ranker.mjs` | RV14 | Complete | 6aeea55e54dc3c4cbc3adf90e175e9d606e6eb7a |
@@ -110,9 +110,9 @@ The ranking slices change scores that the learned state was fitted on. Reindex a
 
 ### RV01 — Attribute ledger displacement inside the candidate's own fusion
 
-**Observed.** [`largestChannelDelta`](../../packages/bench/src/retrieval-ablation.mjs#L181) names the channel with the largest difference between the baseline arm's raw value and the candidate arm's raw value for the candidate's top-1. The two arms record different units:
+**Observed.** [`largestChannelDelta`](../../../packages/bench/src/retrieval-ablation.mjs#L181) names the channel with the largest difference between the baseline arm's raw value and the candidate arm's raw value for the candidate's top-1. The two arms record different units:
 
-- v3 and v4 record raw channel scores, because [`explainRanks`](../../src/index/explain.mjs) spreads the row.
+- v3 and v4 record raw channel scores, because [`explainRanks`](../../../src/index/explain.mjs) spreads the row.
 - v5 records phase-fusion contributions.
 - Calibrated fusion records nats.
 
@@ -188,7 +188,7 @@ The review replayed v3 on the same manifest at the reviewed baseline and traced 
 - **The new classifier kinds move v3.** `src/brief/kind.mjs` gained the research, chore and writing kinds after S09, and it feeds v3's walk intent. Those kinds alone account for the change from 0.5981 to 0.6043. No commit since S09 touches the index code.
 - **S09's own v3 cannot be reproduced.** Running S09's query-time code through the same harness on the same manifest gives 0.5981, not 0.5728. S09's two internal runs agree with each other. The remaining difference therefore comes from something its receipts do not pin: index-time code outside the index modules, or the environment.
 
-The `full-v3` arm runs the candidate checkout's own v3 code, so every paired comparison is against a v3 that moves with shared code. Comparisons from plan to plan are therefore confounded; v4's internal ledger went from 18 to 27 severe tasks across the same interval. [The freeze test](../../test/retrieval-v3-freeze.test.mjs) pins v3 only on a synthetic fixture.
+The `full-v3` arm runs the candidate checkout's own v3 code, so every paired comparison is against a v3 that moves with shared code. Comparisons from plan to plan are therefore confounded; v4's internal ledger went from 18 to 27 severe tasks across the same interval. [The freeze test](../../../test/retrieval-v3-freeze.test.mjs) pins v3 only on a synthetic fixture.
 
 **Change.** Snapshot the v3 top-k rankings of the internal panel at a pinned reference, then compare each run's `full-v3` arm with that snapshot. Report drift per stratum as its own gate, separate from the paired v4 and v5 comparison. A change that moves v3 must say so and carry its own decision, as dev:ADR-291 requires. Keep the paired comparison against the moving v3, because that is the decision the default user faces.
 
@@ -207,7 +207,7 @@ The `full-v3` arm runs the candidate checkout's own v3 code, so every paired com
 
 **Observed.** These figures are recomputed from the archived p-values and intervals.
 
-- **BH runs over every reported metric, not just the gated ones.** [`compareRetrieval`](../../packages/bench/src/retrieval-ablation.mjs#L426) corrects across 65 rows internally and 24 externally. Restricting BH to the gated hypotheses moves:
+- **BH runs over every reported metric, not just the gated ones.** [`compareRetrieval`](../../../packages/bench/src/retrieval-ablation.mjs#L426) corrects across 65 rows internally and 24 externally. Restricting BH to the gated hypotheses moves:
   - `full-v5` internal superiority from 5/7 to 6/7: identifier-masked R@10 goes from q 0.0649 to 0.0210;
   - `full-v4` from 2/7 to 3/7.
 
@@ -294,11 +294,11 @@ Per-stage timings are not reported, because `rankMapV2` has no hook for the hist
 
 **Observed.** The internal replay at the reviewed baseline took 28.5 minutes on eight workers, with about half of the 287 bases already cached. Building the remaining bases took about 23 minutes; evaluating 876 tasks across three arms took about 6.
 
-- **Cold builds by design.** The [preindex worker](../../scripts/qualify-index.mjs#L74) deletes `.simt` before every base, even though each worker's bases are adjacent in history.
-- **The cache is keyed on the evaluator's HEAD** ([key](../../scripts/qualify-retrieval.mjs#L263)). Any commit, including a docs-only one, invalidates every cached index. The reverse also holds: uncommitted changes never invalidate it. A run of a working tree whose training code changed reuses indexes whose learned state was trained by the committed code. Every per-slice panel figure for RV11 to RV19 was measured this way, so those figures reflect each slice's serving changes only.
-- **Every (task, arm) pair is evaluated three times** ([loop](../../packages/bench/src/retrieval-ablation.mjs#L506)) as a determinism check.
+- **Cold builds by design.** The [preindex worker](../../../scripts/qualify-index.mjs#L74) deletes `.simt` before every base, even though each worker's bases are adjacent in history.
+- **The cache is keyed on the evaluator's HEAD** ([key](../../../scripts/qualify-retrieval.mjs#L263)). Any commit, including a docs-only one, invalidates every cached index. The reverse also holds: uncommitted changes never invalidate it. A run of a working tree whose training code changed reuses indexes whose learned state was trained by the committed code. Every per-slice panel figure for RV11 to RV19 was measured this way, so those figures reflect each slice's serving changes only.
+- **Every (task, arm) pair is evaluated three times** ([loop](../../../packages/bench/src/retrieval-ablation.mjs#L506)) as a determinism check.
 - **The three panels run one after another.**
-- **The fixture template build fails intermittently.** In 3 of about 20 internal runs while landing RV01, RV16 and RV18, building the fixture template failed. Twice, `reindex` failed because the co-change `git log` could not read the parent of the fixture's head commit. Once, the fixture's own `git commit` failed with `Error building trees`. The run aborts before any task is evaluated, and a rerun of the same tree passes. [`commitFixture`](../../scripts/qualify-retrieval.mjs#L47) already retries a related race (`could not parse HEAD`).
+- **The fixture template build fails intermittently.** In 3 of about 20 internal runs while landing RV01, RV16 and RV18, building the fixture template failed. Twice, `reindex` failed because the co-change `git log` could not read the parent of the fixture's head commit. Once, the fixture's own `git commit` failed with `Error building trees`. The run aborts before any task is evaluated, and a rerun of the same tree passes. [`commitFixture`](../../../scripts/qualify-retrieval.mjs#L47) already retries a related race (`could not parse HEAD`).
 
 **Change.**
 
@@ -323,7 +323,7 @@ Ten consecutive internal runs have not been made yet. Incremental builds, concur
 
 ### RV07 — Draw every adoption bootstrap from the shared generator
 
-**Observed.** [`pairedBootstrapLower95`](../../src/index/ranker-guard.mjs#L71) draws `state % n` from the low bits of a mod-2^32 linear congruential generator.
+**Observed.** [`pairedBootstrapLower95`](../../../src/index/ranker-guard.mjs#L71) draws `state % n` from the low bits of a mod-2^32 linear congruential generator.
 
 - **Power-of-two holdouts.** When `n` is a power of two, each resample is a permutation of the sample, so the lower bound equals the sample mean. On noise with a mean of +0.012, the bound was positive in:
   - 26/40 series at n=32, 30/40 at n=64 and 28/40 at n=128;
@@ -332,7 +332,7 @@ Ten consecutive internal runs have not been made yet. Incremental builds, concur
   - Every internal base holds 300 commits, so its holdout is 90; all 287 rebuilt bases were checked, and the defect did not touch S09.
   - A repository with 105–106 eligible commits gets a holdout of 32, and one with 212–213 gets 64. That is where a consumer that opts into v4 or v5 starts.
 - **Parity alternates.** Draw parity strictly alternates. On an alternating ± series the generator reports a lower bound of 0 where a proper generator reports −0.02.
-- **Two more generators exist.** A second, separate Mulberry32 sits in [`retrieval-ablation.mjs`](../../packages/bench/src/retrieval-ablation.mjs#L81) next to the one in [`stats.mjs`](../../src/measure/stats.mjs#L14).
+- **Two more generators exist.** A second, separate Mulberry32 sits in [`retrieval-ablation.mjs`](../../../packages/bench/src/retrieval-ablation.mjs#L81) next to the one in [`stats.mjs`](../../../src/measure/stats.mjs#L14).
 
 **Change.** Draw the adoption guards' bootstrap from the generator in `src/measure/stats.mjs`, and delete the linear congruential generator. RV04 moves the harness onto the same generator, because it owns `retrieval-ablation.mjs`. Add a noise test that sweeps `n` across powers of two and their neighbours.
 
@@ -344,11 +344,11 @@ Ten consecutive internal runs have not been made yet. Incremental builds, concur
 
 ### RV08 — Fit learned curves and the ranker only on reachable candidates
 
-**Observed.** [Training](../../src/index/training.mjs#L165) injects every commit positive into the candidate pool, including positives that stage-1 never retrieved.
+**Observed.** [Training](../../../src/index/training.mjs#L165) injects every commit positive into the candidate pool, including positives that stage-1 never retrieved.
 
-- **The GAM fit does not filter them out.** [The fit loop](../../src/index/ranker.mjs#L325) keeps them; [the evaluation](../../src/index/ranker.mjs#L537) filters on `inStage1`.
+- **The GAM fit does not filter them out.** [The fit loop](../../../src/index/ranker.mjs#L325) keeps them; [the evaluation](../../../src/index/ranker.mjs#L537) filters on `inStage1`.
 - **The effect is large.** With 30% of positives injected, the `bm25fVsHistBalance` bin for "no lexical and no history evidence" saturates at +4 while the other bins fall to −0.5…−0.9. At serve time that bin boosts every candidate with no evidence, and the guard then rejects the model.
-- **The PAV curves likely share the bias (Source).** Unreachable gold inflates the "absent" and deep-rank bins, while negatives outside the pool are dropped ([calibrate.mjs](../../src/index/calibrate.mjs#L233)).
+- **The PAV curves likely share the bias (Source).** Unreachable gold inflates the "absent" and deep-rank bins, while negatives outside the pool are dropped ([calibrate.mjs](../../../src/index/calibrate.mjs#L233)).
 
 **Change.** Filter on `inStage1` in `fitMonotoneGam` and in the PAV fit. Report unreachable positives as a recall ceiling, not as training labels.
 
@@ -360,7 +360,7 @@ Ten consecutive internal runs have not been made yet. Incremental builds, concur
 
 ### RV09 — Judge adoption on the order that is served
 
-**Source.** The [ranker guard](../../src/index/ranker-guard.mjs#L262) sorts candidates by score alone. Serving and stage-1 pin tier-1 entities first (`map-v2.mjs`, `training-channels.mjs`). The baseline in the guard is therefore an order that is never served; that is the source of the phantom gain of `baseScore` over `stage1Order`. Q04 compensated by requiring the model to beat both orders, a two-comparison test that costs power.
+**Source.** The [ranker guard](../../../src/index/ranker-guard.mjs#L262) sorts candidates by score alone. Serving and stage-1 pin tier-1 entities first (`map-v2.mjs`, `training-channels.mjs`). The baseline in the guard is therefore an order that is never served; that is the source of the phantom gain of `baseScore` over `stage1Order`. Q04 compensated by requiring the model to beat both orders, a two-comparison test that costs power.
 
 **Change.** Evaluate every candidate order with the serving comparator, tier first. With η=0 the evaluated order then equals the stage-1 order, and the second comparison can go.
 
@@ -390,11 +390,11 @@ Ten consecutive internal runs have not been made yet. Incremental builds, concur
 
 Against cached learned state, v4 was unchanged at 24/31 gates and 20 severe rows. v5 held at 28/31 gates and 18 severe rows, with severe gains up from 53 to 57. The training fixes are therefore not where v4 and v5 will improve until the guards can accept a fit.
 
-The binding constraint is [`deltaR10Lower95 >= 0`](../../src/index/calibrate.mjs#L772). A typical rejection: ΔMRR +0.050 (lower bound +0.026) refused on an R@10 lower bound of −0.00995 when the mean R@10 change was −0.00006. The S09 leave-one-out arms for calibrated fusion, the GAM ranker, res-λ-GAM and margin-calib therefore measured nearly nothing; their rows match the full arm.
+The binding constraint is [`deltaR10Lower95 >= 0`](../../../src/index/calibrate.mjs#L772). A typical rejection: ΔMRR +0.050 (lower bound +0.026) refused on an R@10 lower bound of −0.00995 when the mean R@10 change was −0.00006. The S09 leave-one-out arms for calibrated fusion, the GAM ranker, res-λ-GAM and margin-calib therefore measured nearly nothing; their rows match the full arm.
 
 Simulation against the shipped guards shows why:
 
-- The severe-drop rule allows at most 1.5% of about 90 holdout commits, one commit ([ranker-guard.mjs](../../src/index/ranker-guard.mjs#L318)). A reranker where 6% of commits lose 0.5 RR passes it 2–4% of the time, whatever its net gain.
+- The severe-drop rule allows at most 1.5% of about 90 holdout commits, one commit ([ranker-guard.mjs](../../../src/index/ranker-guard.mjs#L318)). A reranker where 6% of commits lose 0.5 RR passes it 2–4% of the time, whatever its net gain.
 - Power at ΔMRR 0.04, 0.06 and 0.08 is 15%, 32% and 58% at n=90 with a 0.0025 tail. It would be 82%, 97% and 100% at n=250 with a 0.025 tail.
 - The existing noise test proves nothing. Gold has `baseScore` 5 against at most 1.5, so it always ranks first. With headroom, n=90 adopts 1/40 noise series.
 
@@ -445,11 +445,11 @@ All four new severe losses are synthetic composite tasks: `composite-010`, `-015
 
 ### RV11 — Select family weights on data the guard has not seen
 
-**Observed.** [`tuneFamilyWeights`](../../src/index/ranker-guard.mjs#L150) picks the best of ten candidates on the same holdout it reports, view by view, with no correction. It adopted family weights for 5/40 pure-noise series.
+**Observed.** [`tuneFamilyWeights`](../../../src/index/ranker-guard.mjs#L150) picks the best of ten candidates on the same holdout it reports, view by view, with no correction. It adopted family weights for 5/40 pure-noise series.
 
 - **The baseline is not the candidates' baseline.** It is the stage-1 order, while the candidates are scored on lists rebuilt with V5 default weights, no `maxPhi` and merged entity tiers.
 - **The result is served unconditionally.** Yet GAM base scores were built with uniform family weights.
-- **Serving reads learned state on every query.** [`readRankerSupportBatch`](../../src/index/ranker-guard.mjs#L371) reopens the database and JSON-parses the ranker model, the calibration and FILE_RECENCY, even when nothing was adopted. Phase fusion forces this path on every v5 query. FILE_RECENCY parsing takes 4.1 ms at 10k files and 24.7–26.5 ms at 50k, against a 50k p50 budget of 120–180 ms.
+- **Serving reads learned state on every query.** [`readRankerSupportBatch`](../../../src/index/ranker-guard.mjs#L371) reopens the database and JSON-parses the ranker model, the calibration and FILE_RECENCY, even when nothing was adopted. Phase fusion forces this path on every v5 query. FILE_RECENCY parsing takes 4.1 ms at 10k files and 24.7–26.5 ms at 50k, against a 50k p50 budget of 120–180 ms.
 
 **Change.**
 
@@ -541,7 +541,7 @@ No graded task changed, including the 20 of 36 real-composite tasks on bases whe
 
 **Observed.**
 
-- **The shrinkage is a step.** `recalibrateRecentBlock`'s prior weight jumps from 4R to R/2 at z²=4 ([cord-calibrate.mjs](../../src/index/cord-calibrate.mjs#L302)). Drift is measured in-sample, because the base model was also fitted on the recent fold. dev:ADR-294 ruling 2 requires smooth shrinkage.
+- **The shrinkage is a step.** `recalibrateRecentBlock`'s prior weight jumps from 4R to R/2 at z²=4 ([cord-calibrate.mjs](../../../src/index/cord-calibrate.mjs#L302)). Drift is measured in-sample, because the base model was also fitted on the recent fold. dev:ADR-294 ruling 2 requires smooth shrinkage.
 - **`clampProb(NaN)` returns NaN.** ECE then drops the row but keeps its weight.
 - **A comment has drifted.** The half-life comment says 120 commits; the code uses 160.
 - **The newest commits never reach serving.** After adoption, the served models are not refit on train plus holdout, so the newest 90 commits never inform them.
@@ -584,11 +584,11 @@ Adoption is unchanged except that confidence lost one base in each mode (v4 118,
 - The prompt is "Fix the symptom where double-clicking a button creates two orders in dedupe.mjs."
 - v4 ranks `src/impl/unit11.mjs` at 0.9401 over `src/dedupe.mjs` at 0.9237.
 - `unit11` is first in `commit_ir`, commit-walk and translation, and second in `directional`.
-- [The QPP fusion](../../src/index/qpp.mjs#L62) that calibrated fusion blends at 70% adds one contribution per channel. Its CombMNZ multiplier also rewards presence across correlated lists.
-- Translation is learned from commits, but [CORD classes it as semantic](../../src/index/cord-calibrate.mjs), so the history family's damping does not reach it.
+- [The QPP fusion](../../../src/index/qpp.mjs#L62) that calibrated fusion blends at 70% adds one contribution per channel. Its CombMNZ multiplier also rewards presence across correlated lists.
+- Translation is learned from commits, but [CORD classes it as semantic](../../../src/index/cord-calibrate.mjs), so the history family's damping does not reach it.
 - The guard lets `unit11` through because it is lexical #4, inside the top-5 corroboration window.
 - Removing any one of translation, commit-walk or calibrated fusion restores the gold. Removing the GAM ranker does not.
-- **On real repositories v4 never reaches calibrated fusion.** It runs only when calibration was adopted ([map-v2.mjs](../../src/index/map-v2.mjs#L516)), which happened on no internal base (RV10). On the real panel, v4 therefore fuses with the same `fuseQppChannels` as v3.
+- **On real repositories v4 never reaches calibrated fusion.** It runs only when calibration was adopted ([map-v2.mjs](../../../src/index/map-v2.mjs#L516)), which happened on no internal base (RV10). On the real panel, v4 therefore fuses with the same `fuseQppChannels` as v3.
 
 Two prototypes were tested on the internal panel at the reviewed baseline. Both change only v4's call to `fuseQppChannels`: they pool contributions by family (the maximum per family plus half of each secondary), count confident families rather than lists in CombMNZ, and classify translation as history evidence. The second pools only when the lexical leader is confident, meaning an exact anchor or a lexical top-1 margin of at least 0.30. v3 was byte-identical in every run.
 
@@ -626,16 +626,16 @@ Two prototypes were tested on the internal panel at the reviewed baseline. Both 
 
 ### RV16 — Guard the lexical leader on its margin alone
 
-**Observed.** Every margin guard requires `directLexMatch && top1Margin >= 0.30`: [`guardHistoricalHits`](../../src/index/channels.mjs#L66) and the channel weights at [lines 136–148](../../src/index/channels.mjs#L136).
+**Observed.** Every margin guard requires `directLexMatch && top1Margin >= 0.30`: [`guardHistoricalHits`](../../../src/index/channels.mjs#L66) and the channel weights at [lines 136–148](../../../src/index/channels.mjs#L136).
 
 - **`directLexMatch` and the margin come from different lists.** `directLexMatch` is a stem or resolver overlap on the top 5 of `feedbackInput`; the margin comes from `effectiveLexical`.
 - **Without `directLexMatch` there is no guard.** In simulation, a file with no lexical evidence that is first in `commit_ir`, hyper-walk, code-lsa and translation beats a bm25f leader by margins up to 0.58. That cannot happen under v3's RRF.
-- **With the guard active, it still leaks.** Commit hits survive for the whole lexical top 5 ([line 71](../../src/index/channels.mjs#L71)), so a rival at lexical #2 beats the leader at margins up to 0.57 (v3: 0.44). RV15's `unit11` passed as lexical #4.
+- **With the guard active, it still leaks.** Commit hits survive for the whole lexical top 5 ([line 71](../../../src/index/channels.mjs#L71)), so a rival at lexical #2 beats the leader at margins up to 0.57 (v3: 0.44). RV15's `unit11` passed as lexical #4.
 - **The 0.30 threshold means different things in different places (Source).**
   - The guard and CCAE measure it on `effectiveLexical`, which applies the kind prior twice and adds a phrase bonus.
   - Selective expansion measures on raw BM25 over non-meta documents.
   - Phase fusion measures lexical-family energy.
-- **Commit-walk is never guarded at all.** [`guardHistoricalHits`](../../src/index/channels.mjs#L65) filters `commit_ir` and translation hits. Commit-walk hits pass untouched, and only their weight drops on a confident query.
+- **Commit-walk is never guarded at all.** [`guardHistoricalHits`](../../../src/index/channels.mjs#L65) filters `commit_ir` and translation hits. Commit-walk hits pass untouched, and only their weight drops on a confident query.
 - **But guarding commit-walk makes v4 worse on the real panel.** The review put commit-walk under the same guard as `commit_ir`, on top of RV15's confident-leader pooling. On the internal panel:
   - gates fell from 21/31 to 16/31;
   - severe losses rose from 21 to 26;
@@ -662,7 +662,7 @@ Two prototypes were tested on the internal panel at the reviewed baseline. Both 
 
 ### RV17 — Seed hyper-walk from the guarded commit set
 
-**Observed.** [Hyper-walk](../../src/index/map-v2.mjs#L335) is seeded with the raw `commit_ir` seeds before [the guard](../../src/index/map-v2.mjs#L447) runs. In simulation, the S02 documentation guard dropped `docs/research/old-note.md` from `commit_ir`, but hyper-walk still emitted it first. It tied with the code file at 0.605867 and won on path order. The same commit is also counted twice in the history family: once through `commit_ir`, and again through hyper-walk at residual weight 0.65.
+**Observed.** [Hyper-walk](../../../src/index/map-v2.mjs#L335) is seeded with the raw `commit_ir` seeds before [the guard](../../../src/index/map-v2.mjs#L447) runs. In simulation, the S02 documentation guard dropped `docs/research/old-note.md` from `commit_ir`, but hyper-walk still emitted it first. It tied with the code file at 0.605867 and won on path order. The same commit is also counted twice in the history family: once through `commit_ir`, and again through hyper-walk at residual weight 0.65.
 
 **Change.** Apply the S02 documentation guard to hyper-walk's seeds, dropping the documentation paths the guard removes from `commit_ir`. Count a commit once per family. Do not otherwise narrow the walk's seeds: RV16 shows a rule that narrows walk evidence costs more than it saves.
 
@@ -674,7 +674,7 @@ Two prototypes were tested on the internal panel at the reviewed baseline. Both 
 
 ### RV18 — Keep query-term reweighting from replacing a confident leader
 
-**Observed.** On a 30-term query with uniform document frequency, non-identifier terms after position 20 drop to weight 0.15 while title terms sit near 0.95 ([query-terms.mjs](../../src/index/query-terms.mjs#L195)). Those weights flow into:
+**Observed.** On a 30-term query with uniform document frequency, non-identifier terms after position 20 drop to weight 0.15 while title terms sit near 0.95 ([query-terms.mjs](../../../src/index/query-terms.mjs#L195)). Those weights flow into:
 
 - the bm25f rescore;
 - `commit_ir`, where they switch scoring from SQLite bm25 to a JS BM25 whose average length comes from the matched rows only;
@@ -718,7 +718,7 @@ The reproduction did find one weakness worth its own measurement, though it is n
 
 **Observed.**
 
-- **The residual weights depart from dev:ADR-290.** The ruling sets family pooling at `max + 0.35·rest`; [the code](../../src/index/phase-fusion.mjs#L14) uses 1.0 for the lexical and graph families, 0.65 for history and 0.50 for semantic.
+- **The residual weights depart from dev:ADR-290.** The ruling sets family pooling at `max + 0.35·rest`; [the code](../../../src/index/phase-fusion.mjs#L14) uses 1.0 for the lexical and graph families, 0.65 for history and 0.50 for semantic.
 - **The consensus damping margin includes stem.** A stem hit on the rival cut `lexTop1Margin` from 0.49 to 0.30, which raised the rival's consensus multiplier from 1.049 to 1.126.
 - **`commit_ir` has no `maxPhi` of its own.** It falls back to the 2.0 ceiling bm25f uses. Lists led by one commit reached phi 1.59–2.0 in simulation.
 - **One commit is counted twice in the history family (from RV17).** `commit_ir` and `commit_walk` are separate lists in `F_hist`, so a commit's files contribute through both. RV17 left this here because deduplicating it changes the family pooling.
@@ -749,7 +749,7 @@ On the full panel, v5 holds at 28/31 gates and 18 severe rows. v4 rises from 23 
 
 ### RV20 — Remove no-op levers and unordered SQL limits
 
-**Observed.** `margin-calib` appears only in [the lever list](../../src/index/retrieval-mode.mjs#L38); `full-v5-no-margin-calib` is identical to `full-v5` in S09.
+**Observed.** `margin-calib` appears only in [the lever list](../../../src/index/retrieval-mode.mjs#L38); `full-v5-no-margin-calib` is identical to `full-v5` in S09.
 
 **Source.** Three queries take a `limit` with no tie-break, so which rows they return depends on rowid order and can change after a rebuild:
 
@@ -770,7 +770,7 @@ Accept is only partly met. A new test proves that the source reads every lever. 
 
 ### RV21 — Gate the dense channel by its own confidence
 
-**Observed.** Dense has a fixed weight of 1.5 ([channels.mjs](../../src/index/channels.mjs#L158)), while translation, code-lsa and commit-walk back off when the lexical match is strong.
+**Observed.** Dense has a fixed weight of 1.5 ([channels.mjs](../../../src/index/channels.mjs#L158)), while translation, code-lsa and commit-walk back off when the lexical match is strong.
 
 - **Normalisation stretches it.** Both fusers min-max normalise each channel's top 30, so dense's top hit always scores 1.0 however flat its cosines are.
 - **Its confidence is pinned at the floor.** Its phi is floored at 0.25, and five real queries measured only 0.25–0.45, so the floor decides.
@@ -816,7 +816,7 @@ The sparse arm has 20 severe rows, so Accept holds on this panel. The v3, v4 and
 - 0.9927 between two different batches;
 - 0.9912 for a query padded to 128 vs at its exact length.
 
-Documents run padded to 128 in batches of 32, while incremental rebuilds embed only the changed files. An index's vectors therefore depend on its build history, and queries and documents are encoded under different conditions. The [identity](../../packages/embed/src/identity.mjs) hashes the model and the code but not the onnxruntime version, which `package.json` allows to float within `^1.20.0`.
+Documents run padded to 128 in batches of 32, while incremental rebuilds embed only the changed files. An index's vectors therefore depend on its build history, and queries and documents are encoded under different conditions. The [identity](../../../packages/embed/src/identity.mjs) hashes the model and the code but not the onnxruntime version, which `package.json` allows to float within `^1.20.0`.
 
 **Change.** Encode every input alone at its exact length. That makes a query 7.2 → 1.1 ms and documents about 10% slower. Version the input policy, add the runtime version to the identity, reindex, and remeasure recall as ADR-292 ruling 4 requires.
 
@@ -828,7 +828,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 ### RV23 — Re-embed changed files on every reindex path
 
-**Source.** Watch, `openIndex` and init reindex without `embed`, and every changed source's vectors are deleted when it is rewritten ([persist.mjs](../../src/index/persist.mjs#L528)). They return only on an explicit `index --embed`. Dense therefore misses exactly the recently edited files, often the likeliest targets, and nothing reports the gap.
+**Source.** Watch, `openIndex` and init reindex without `embed`, and every changed source's vectors are deleted when it is rewritten ([persist.mjs](../../../src/index/persist.mjs#L528)). They return only on an explicit `index --embed`. Dense therefore misses exactly the recently edited files, often the likeliest targets, and nothing reports the gap.
 
 **Change.** Re-embed changed files whenever a vector generation exists and embedding is configured. Report vector coverage over listed files wherever dense is reported.
 
@@ -842,8 +842,8 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 **Observed.** These timings are from a synthetic 50k × 384 index.
 
-- **Loading.** [`readEmbeddings`](../../src/index/embed-build.mjs#L92) runs on every graph load where dense is on and costs 250–520 ms of SQL. Its `order by path` alone costs about 165 ms. Decoding plus per-float revalidation adds 135 ms.
-- **Scoring.** [`rankByCosine`](../../src/index/vectors.mjs#L50) recomputes both norms per row and sorts all N rows, for 33 ms. A pre-normalised contiguous `Float32Array` with top-80 selection returns the identical top 80 in 11.6 ms.
+- **Loading.** [`readEmbeddings`](../../../src/index/embed-build.mjs#L92) runs on every graph load where dense is on and costs 250–520 ms of SQL. Its `order by path` alone costs about 165 ms. Decoding plus per-float revalidation adds 135 ms.
+- **Scoring.** [`rankByCosine`](../../../src/index/vectors.mjs#L50) recomputes both norms per row and sorts all N rows, for 33 ms. A pre-normalised contiguous `Float32Array` with top-80 selection returns the identical top 80 in 11.6 ms.
 - **Cold start.** The query embedding's cold start (89–211 ms) is awaited after the lexical work, not started on entry.
 
 **Change.**
@@ -864,7 +864,7 @@ Documents run padded to 128 in batches of 32, while incremental rebuilds embed o
 
 **Observed.**
 
-- **Token sets.** v5 builds token sets for the ranker and VRisker over every row ([map-v2.mjs](../../src/index/map-v2.mjs#L532)): 10.8 ms per query on the native path (96 rows) and 246 ms on the non-native path (2,736 rows). Only query-term membership is ever read.
+- **Token sets.** v5 builds token sets for the ranker and VRisker over every row ([map-v2.mjs](../../../src/index/map-v2.mjs#L532)): 10.8 ms per query on the native path (96 rows) and 246 ms on the non-native path (2,736 rows). Only query-term membership is ever read.
 - **Narrower token sets suffice.** Checking only the query terms, instead of building full token sets, brought one query from 12.4 to 7.4 ms with identical results.
 - **The verbose query-terms probe.** It costs 14.9 ms of SQL (a 25-term OR matching 1,801 of 2,736 rows, sorted by bm25) plus 23 ms of tokenising, though BMW has already computed the same inputs.
 
@@ -914,7 +914,7 @@ Half of the planned change was not made: the probe still reads its rows through 
 
 **Verify.** `node scripts/qualify-retrieval.mjs <baseline> <out> quality --suite v5 --arms full-v3,full-v4,full-v5`, then `node --test test/retrieval-ablation.test.mjs`.
 
-**Outcome.** Neither v4 nor v5 qualifies, so v3 stays the default. dev:ADR-317 records the verdict and supersedes dev:ADR-291 ruling 1. `03e2f503` lands [the evidence report](../research/evidence/review-0006-rv26-requalification.md) with the panel, the gated receipt and the gates.
+**Outcome.** Neither v4 nor v5 qualifies, so v3 stays the default. dev:ADR-317 records the verdict and supersedes dev:ADR-291 ruling 1. `03e2f503` lands [the evidence report](../../research/evidence/review-0006-rv26-requalification.md) with the panel, the gated receipt and the gates.
 
 The panel was mined once from simt-social, before any arm ran on it: 1,416 tasks from 425 commits. Its stratum sizes against what RV04 asks for:
 
@@ -945,7 +945,7 @@ The first v5 run stopped at the determinism check before computing any metric. R
 
 - **Mean `rankMapV2` time.** v3 about 150 ms, v4 about 410 ms, v5 about 270 ms.
 - **Concurrency does not help.** `node:sqlite` is synchronous, so the `Promise.all` over channels overlaps only file I/O, and every channel's SQL runs in sequence on the main thread.
-- **Translation's `target_hits` query** reads 20k–67k postings through [`idx_file_terms_term`](../../src/index/lexical-store.mjs#L19), which indexes `(term, source_id)` without `tf`, so every posting costs a primary-key lookup.
+- **Translation's `target_hits` query** reads 20k–67k postings through [`idx_file_terms_term`](../../../src/index/lexical-store.mjs#L19), which indexes `(term, source_id)` without `tf`, so every posting costs a primary-key lookup.
   - An index on `(term, source_id, tf)` took the query from 18–64 ms to 3–8 ms, with byte-identical output on all five tasks.
   - The same query recomputes each candidate's `sum(tf)` document length by scanning 86k–273k rows (4–12 ms), though that length changes only at index time.
 - **Database connections.** A v4 call opens 8 connections, at about 0.6 ms each, and issues 117 cold `prepare` calls.
@@ -984,7 +984,7 @@ Median times on this repository, six prompts with five runs each:
 
 **Observed.** Pseudo-relevance feedback and concept-map expansion score each expansion term with its own FTS5 query.
 
-- **The cost.** v4 runs about 40 expansion terms per query, and the five test tasks averaged 34 concept terms. Each term is an FTS5 query ([prf.mjs](../../src/index/prf.mjs#L135)) that ranks every match by `bm25` and returns 200 full-text rows. In total that is 1,826 rows and 58 ms of SQL per query, followed by about 180 ms of splitting every field in JS.
+- **The cost.** v4 runs about 40 expansion terms per query, and the five test tasks averaged 34 concept terms. Each term is an FTS5 query ([prf.mjs](../../../src/index/prf.mjs#L135)) that ranks every match by `bm25` and returns 200 full-text rows. In total that is 1,826 rows and 58 ms of SQL per query, followed by about 180 ms of splitting every field in JS.
 - **The lever.** Turning `selective-expansion` off saves about 173 ms of v4's 410 ms.
 - **The prototype.** Scoring the same terms from the BMW sidecar took 159 ms for 170 terms, against 1,248 ms for SQL plus JS.
 - **The catch: results are not byte-identical.** 138 of 170 term lists match exactly and 153 of 170 top-10s match. The differences come from FTS5's top-200 pre-cut and how document frequency is counted.
@@ -1029,7 +1029,7 @@ No severe loss was added or removed. v5's severe gains rose from 49 to 50.
 
 ### RV29 — Cache build-derived walk structures by build identity
 
-**Source.** Every query rebuilds structures that depend only on the build ([commit-walk.mjs](../../src/index/commit-walk.mjs#L322)):
+**Source.** Every query rebuilds structures that depend only on the build ([commit-walk.mjs](../../../src/index/commit-walk.mjs#L322)):
 
 - it decodes `commit-graph.csr` and rebuilds its maps;
 - it recomputes the degree arrays, with a sort and a `pow` per file and per commit;
@@ -1148,7 +1148,7 @@ The measured slice relaxed the RV10 noise test's bar to fit. That bar is what ca
 
 **Verify.** `node --test test/retrieval-v3-freeze.test.mjs test/qualify-v3-reference.test.mjs`.
 
-**Outcome.** The kinds stay in v3. dev:ADR-305 records that, narrowing dev:ADR-291 ruling 2, and pins [`v3-reference-internal.json.gz`](../research/evidence/v3-reference-internal.json.gz): the `full-v3` arm of the internal panel, rebuilt at `8429bb82`. A run at `8429bb82` with `--v3-reference` pointed at it compared 780 rankings and moved none. A test ties the file to the digest the record names, so the reference cannot be replaced without a record that supersedes that ruling.
+**Outcome.** The kinds stay in v3. dev:ADR-305 records that, narrowing dev:ADR-291 ruling 2, and pins [`v3-reference-internal.json.gz`](../../research/evidence/v3-reference-internal.json.gz): the `full-v3` arm of the internal panel, rebuilt at `8429bb82`. A run at `8429bb82` with `--v3-reference` pointed at it compared 780 rankings and moved none. A test ties the file to the digest the record names, so the reference cannot be replaced without a record that supersedes that ruling.
 
 ### RV33 — Make the remaining learned inputs causal
 
@@ -1180,7 +1180,7 @@ The first out-of-fold fold keeps the pooled QPP rank, because serving ranks that
 
 **Observed.** Since RV06, the cache key follows the content of the index inputs. Any change under `src/`, committed or not, therefore rebuilds all 287 bases, which takes about 45 minutes. Each key also keeps about 24 GB, and nothing removes an old key. Comparing a slice with `main` costs two full builds, and a few comparisons fill the disk.
 
-The [preindex worker](../../scripts/qualify-index.mjs#L74) still deletes `.simt` before every base, and the three panels still run one after another. RV06's wall-time target and its ten-run check are both unmeasured.
+The [preindex worker](../../../scripts/qualify-index.mjs#L74) still deletes `.simt` before every base, and the three panels still run one after another. RV06's wall-time target and its ten-run check are both unmeasured.
 
 **Change.**
 

@@ -688,7 +688,7 @@ Each has to be recorded before M9 draws the panel.
 - A neural reranker or embeddings in the default mode.
 - Retrying ideas that were already measured and rejected: a rule that narrows the commit walk (RV16),
   walk features for the ranker (RV30), or a minimum effect for adoption (RV41). They are recorded in
-  [Review 0006](../../reviews/0006-retrieval-v4-and-v5-path-to-qualification.md).
+  [Review 0006](../../reviews/archive/0006-retrieval-v4-and-v5-path-to-qualification.md).
 
 ## How the replay was done
 

@@ -2,7 +2,7 @@
 
 Status: accepted · 2026-10-09 · amends ADR-025
 **Affects:** `src/projection/baselines.mjs`, `test/baselines.test.mjs`,
-`docs/research/0001-centralise-agent-rules.md`. Closes S30 of
+`docs/research/archive/0001-centralise-agent-rules.md`. Closes S30 of
 `docs/reviews/archive/0002-full-review-adoption-and-public-release.md`.
 
 ## Context

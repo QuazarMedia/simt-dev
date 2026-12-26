@@ -390,6 +390,8 @@ test('review directories scaffold verdict front matter and finding sections (ADR
   assert.match(body, /^# Review 0001 — Release Audit/);
   assert.match(body, /Verdict: \*\*pending\*\*/);
   assert.match(body, /Reviewed baseline:/);
+  assert.match(body, /## 3\. Waves\n\n\| Wave \| Slices \|\n\| --- \| --- \|\n\| \*\*0: foundation\*\* \| S01 \|/);
+  assert.match(body, /## 4\. Tracker/);
   assert.match(body, /\| ID \| Slice \| Priority \| Lane \| Tier \| Files \| Depends on \| State \| SHA \/ evidence \|/);
   assert.match(body, /\| S01 \| Release Audit \(initial finding\) \| P1 \|/);
   assert.match(body, /\*\*Observed\.\*\*/);
@@ -401,9 +403,10 @@ test('review directories scaffold verdict front matter and finding sections (ADR
 
   // plan add extends a review with the finding vocabulary.
   const docRef = path.split('/').pop().replace(/\.md$/, '');
-  const added = cli(['plan', 'add', docRef, 'S02', 'Second finding', '--yes', '--root', root]);
+  const added = cli(['plan', 'add', docRef, 'S02', 'Second finding', '--wave', '0', '--yes', '--root', root]);
   assert.equal(added.code, 0, added.stderr);
   const after = await readFile(join(root, path), 'utf8');
+  assert.match(after, /\| \*\*0: foundation\*\* \| S01, S02 \|/);
   const s02 = after.slice(after.indexOf('### S02'));
   assert.match(s02, /\*\*Observed\.\*\*/);
   assert.match(s02, /\*\*Change\.\*\*/);

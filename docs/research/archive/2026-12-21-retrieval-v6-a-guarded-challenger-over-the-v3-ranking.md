@@ -1,12 +1,12 @@
 # Research 2026-12-21 — Retrieval v6: a guarded challenger over the v3 ranking
 
-Status: **in progress**
+Status: **closed** — 10 row(s): 2 Complete, 8 Accepted · 2026-12-26
 
 **Outcome, 2026-12-25: stop. `v6` is not built.** M1 repeated the test on four public repositories,
-and [neither challenger passed](evidence/0027-gr02-public-replay.md). Against `v5` as shipped,
+and [neither challenger passed](../evidence/0027-gr02-public-replay.md). Against `v5` as shipped,
 `hyper-walk` is behind by 0.0153 (0.0042 to 0.0266), and `v4` is ahead by 0.0039, which is not proven
 (−0.0080 to +0.0156). Both are over the 2.5% severe-loss limit, at 2.71% and 3.33%. M2 is done, and
-role projection has [no proven composite gain](evidence/0028-cl02-composite-leak.md) at the corrected
+role projection has [no proven composite gain](../evidence/0028-cl02-composite-leak.md) at the corrected
 base. By M1's rule, M3 to M10 are not done. Everything below is as proposed before those results.
 
 **Short answer.** `v6` should keep `v3`'s ranking and let a second ranking, the challenger, change it
@@ -59,20 +59,20 @@ This document proposes the design and the order of work. It implements nothing.
 
 ## 2. Decision basis
 
-- [dev:ADR-317](../dev-decisions/ADR-317-retrieval-v3-stays-the-default-after-the-sealed-requalification.md)
+- [dev:ADR-317](../../dev-decisions/ADR-317-retrieval-v3-stays-the-default-after-the-sealed-requalification.md)
   keeps `v3` as the default. It forbids retuning `v4` or `v5` and scoring them again on the
   simt-social panel, and it requires another sealed panel for the next attempt. It names the lost
   first results as the target.
-- [dev:ADR-306](../dev-decisions/ADR-306-retrieval-qualification-gates-are-sized-to-their-strata.md)
+- [dev:ADR-306](../../dev-decisions/ADR-306-retrieval-qualification-gates-are-sized-to-their-strata.md)
   sets the gates, the endpoints and the single look at a sealed panel.
-- [dev:ADR-307](../dev-decisions/ADR-307-the-severe-loss-cap-is-3-of-commits.md) caps severe-loss
+- [dev:ADR-307](../../dev-decisions/ADR-307-the-severe-loss-cap-is-3-of-commits.md) caps severe-loss
   commits at 3%.
-- [dev:ADR-316](../dev-decisions/ADR-316-the-v3-reference-is-measured-over-package-decisions-frozen-at-its-commit.md)
+- [dev:ADR-316](../../dev-decisions/ADR-316-the-v3-reference-is-measured-over-package-decisions-frozen-at-its-commit.md)
   pins `v3`'s rankings. `v6` must not move them.
-- [dev:ADR-275](../dev-decisions/ADR-275-guarded-deterministic-per-repo-learning.md) ruling 1 limits
+- [dev:ADR-275](../../dev-decisions/ADR-275-guarded-deterministic-per-repo-learning.md) ruling 1 limits
   learned parameters to the repository's own history, learned at index time. The gate proposed here
   is trained that way.
-- [dev:ADR-183](../dev-decisions/ADR-183-a-bar-declared-after-the-numbers-is-not-a-bar.md): a bar
+- [dev:ADR-183](../../dev-decisions/ADR-183-a-bar-declared-after-the-numbers-is-not-a-bar.md): a bar
   declared after the numbers is not a bar.
 - `simt:ADR-012`, `simt:ADR-075` and `simt:ADR-090`: no runtime dependencies, nothing leaves the
   machine, and optional adapters stay off until named.
@@ -80,7 +80,7 @@ This document proposes the design and the order of work. It implements nothing.
 ## What stopped v4 and v5
 
 The sealed run is recorded in
-[the RV26 report](evidence/review-0006-rv26-requalification.md): 1,416 tasks from 425 commits. Both
+[the RV26 report](../evidence/review-0006-rv26-requalification.md): 1,416 tasks from 425 commits. Both
 modes passed 9 of 11 gates and failed the same two.
 
 | Gate | `v4` | `v5` | Needed |
@@ -132,7 +132,7 @@ about the same share of commits:
 | `+vrisker` | first 8 | 5.88% |
 | `+exact-pack`, ranked as `v3` | all | 0.47% |
 
-So most of the loss comes from code they share. [`map-v2.mjs:126`](../../src/index/map-v2.mjs) switches on
+So most of the loss comes from code they share. [`map-v2.mjs:126`](../../../src/index/map-v2.mjs) switches on
 two changes for any `v4` or `v5` ranking, whatever its levers:
 
 - expansion terms are scored by a different scorer (line 291);
@@ -164,15 +164,15 @@ rises on all four strata. Without phase fusion, `v5`'s lower end on `identifier-
 ### The learned layer never sees v3
 
 The adoption guard reports a comparison with `v3`, but
-[`training.mjs:251`](../../src/index/training.mjs) sets `v3Order` to the mode's own first-stage
+[`training.mjs:251`](../../../src/index/training.mjs) sets `v3Order` to the mode's own first-stage
 order. The causal evaluator has no `v3` branch
-([`training-channels.mjs:219`](../../src/index/training-channels.mjs)). So nothing learned today is
+([`training-channels.mjs:219`](../../../src/index/training-channels.mjs)). So nothing learned today is
 trained or checked against the ranking it has to beat.
 
 ### The composite stratum leaks its answers
 
 `buildRealCompositeTasks` joins the subjects of two to four commits and indexes the parent of the
-**newest** one ([`multitask-corpus.mjs:580`](../../packages/bench/src/multitask-corpus.mjs)). The
+**newest** one ([`multitask-corpus.mjs:580`](../../../packages/bench/src/multitask-corpus.mjs)). The
 older commits are therefore already in the indexed history, with the exact subject the prompt quotes
 and the exact files that count as correct.
 
@@ -184,7 +184,7 @@ default.
 ### One smaller defect
 
 `v5` scores its main lexical list over the extended fields, but its feedback terms over `v3`'s
-fields. [`map-v2.mjs:311`](../../src/index/map-v2.mjs) calls `searchWithFeedback` without passing
+fields. [`map-v2.mjs:311`](../../../src/index/map-v2.mjs) calls `searchWithFeedback` without passing
 `fields`. Its effect is not measured.
 
 ## The proposed design
@@ -223,7 +223,7 @@ correct first file with a wrong one.** Take `v3`'s first correct file, by its ra
 The severe-loss cap on ranking tasks becomes a limit on one yes-or-no decision per prompt. The
 replay agrees: the merge without swaps has 0 severe losses with either challenger.
 
-`guardDenseTop1` in [`channels.mjs:57`](../../src/index/channels.mjs) already works this way for
+`guardDenseTop1` in [`channels.mjs:57`](../../../src/index/channels.mjs) already works this way for
 dense ranking. `v6` extends the idea to every channel.
 
 ### The swap gate
@@ -526,12 +526,12 @@ merge. Reuse `v3`'s channel results wherever the inputs are identical. Two harne
 first:
 
 - `evaluateRetrievalGates` applies this contract only to suites named `v4` or `v5`
-  ([`retrieval-ablation.mjs:310`](../../packages/bench/src/retrieval-ablation.mjs));
+  ([`retrieval-ablation.mjs:310`](../../../packages/bench/src/retrieval-ablation.mjs));
 - `armRetrievalMode` treats an unknown arm as `v2`
-  ([`qualify-retrieval.mjs:162`](../../scripts/qualify-retrieval.mjs)).
+  ([`qualify-retrieval.mjs:162`](../../../scripts/qualify-retrieval.mjs)).
 
 `simt brief` shows only the files whose path or symbols match the prompt when there are any
-([`assemble.mjs:468`](../../src/brief/assemble.mjs)). The merge must hold on that displayed order
+([`assemble.mjs:468`](../../../src/brief/assemble.mjs)). The merge must hold on that displayed order
 too, not only on `simt map`'s.
 
 **Accept.**
@@ -551,7 +551,7 @@ too, not only on `simt map`'s.
 **Work.** Train the gate at index time beside the existing models, on up to 300 commits, and refit
 every 25 new commits as they do. Three things differ from the replay and need care:
 
-- **The trainer has no real `v3` order.** [`training.mjs:251`](../../src/index/training.mjs) has to
+- **The trainer has no real `v3` order.** [`training.mjs:251`](../../../src/index/training.mjs) has to
   record `v3`'s true ranking for each past commit.
 - **Past rankings are approximated.** The replay used an index built at each commit. The trainer
   estimates the same rankings from one index, so the two must be compared.
@@ -688,7 +688,7 @@ Each has to be recorded before M9 draws the panel.
 - A neural reranker or embeddings in the default mode.
 - Retrying ideas that were already measured and rejected: a rule that narrows the commit walk (RV16),
   walk features for the ranker (RV30), or a minimum effect for adoption (RV41). They are recorded in
-  [Review 0006](../reviews/0006-retrieval-v4-and-v5-path-to-qualification.md).
+  [Review 0006](../../reviews/0006-retrieval-v4-and-v5-path-to-qualification.md).
 
 ## How the replay was done
 

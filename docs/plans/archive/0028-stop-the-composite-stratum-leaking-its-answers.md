@@ -6,7 +6,7 @@ Status: **closed** — 2 row(s): 2 Complete · 2026-12-25
 
 Lanes: bench, measure
 
-This plan is milestone M2 of [the v6 research note](../../research/2026-12-21-retrieval-v6-a-guarded-challenger-over-the-v3-ranking.md).
+This plan is milestone M2 of [the v6 research note](../../research/archive/2026-12-21-retrieval-v6-a-guarded-challenger-over-the-v3-ranking.md).
 A `real-composite` task joins the subjects of two to four commits but is indexed at the parent of
 the newest, so the older commits, with their exact subjects and files, are already in the history
 that is searched. This plan fixes the mining rule and measures how much the leak was worth. It is

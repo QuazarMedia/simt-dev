@@ -21,14 +21,13 @@
 # the job.
 name: simt-dev own gate
 
-# Pull requests ask whether a change may merge; a push to `main` asks whether
-# what already merged is sound. This repository merges locally, so a merge never
-# opens a pull request — without the second trigger the commit that lands on
-# `main` is the one no gate ran on.
+# Pull requests ask whether a change may merge. This repository merges
+# locally, so a merge never opens a pull request, and no push trigger runs the
+# gate on what already landed: a run against `main` is one a person starts by
+# hand (`workflow_dispatch`).
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 # Read-only is enough to check a repo, and a gate job does not need to write to it.
 permissions:

@@ -252,18 +252,17 @@ function skeleton(name, steps, { matrix = null, timeoutMinutes = 5, gateMain = f
   const job = matrix?.node ? '\${{ matrix.os }} node \${{ matrix.node }}' : name;
   // Two trigger blocks, because the two copies answer different questions. An
   // adopting repository merges through pull requests, which is where its gate runs.
-  // This repository merges locally, so a merge never opens a pull request: without a
-  // push trigger the commit that lands on `main` is the one no gate ever ran on
-  //. Each block ships only in the copy whose claim it states.
+  // This repository merges locally, so a merge never opens a pull request: the gate
+  // for what landed on `main` is a run a person starts by hand. No copy triggers on
+  // a push. Each block ships only in the copy whose claim it states.
   const trigger = gateMain
-    ? `# Pull requests ask whether a change may merge; a push to \`main\` asks whether
-# what already merged is sound. This repository merges locally, so a merge never
-# opens a pull request — without the second trigger the commit that lands on
-# \`main\` is the one no gate ran on.
+    ? `# Pull requests ask whether a change may merge. This repository merges
+# locally, so a merge never opens a pull request, and no push trigger runs the
+# gate on what already landed: a run against \`main\` is one a person starts by
+# hand (\`workflow_dispatch\`).
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 `
     : `# Pull requests only, and that is a decision rather than a default.
 #

@@ -145,13 +145,16 @@ test('a repository without npm installs the release binary in CI and still runs 
   assert.match(yaml, /releases\/download\/v[\d.]+/);
 });
 
-test("the own gate also runs on a push to main, because this repository merges locally (Q57)", () => {
-  // `pull_request` alone asked a question this repository never answers: `main`
-  // receives merges made in a checkout, so the merge commit that lands there is the
-  // one commit no gate ever ran on. The adopting copy keeps the pull_request-only
-  // ruling, which is that repository's decision to make.
+test("the own gate runs on pull requests and by hand, and never on a push (supersedes Q57)", () => {
+  // Q57 gave the own copy a push trigger because this repository merges locally and
+  // the merge commit was the one no gate ran on. The fleet ruling is now that no CI
+  // workflow starts on a push: the own copy keeps `pull_request` and gains
+  // `workflow_dispatch`, so a run against what landed on `main` is started by hand.
+  // The adopting copy keeps the pull_request-only ruling, which is that repository's
+  // decision to make.
   const own = renderWorkflow({ own: true });
-  assert.match(own, /^on:\n {2}pull_request:\n {2}push:\n {4}branches: \[main\]$/m);
+  assert.match(own, /^on:\n {2}pull_request:\n {2}workflow_dispatch:$/m);
+  assert.doesNotMatch(own, /^ {2}push:/m, 'no copy of the workflow starts on a push');
   // The timeout has to fit the slowest leg or it fails a passing run: macOS took
   // 4 min 28 s of a 5-minute budget before this changed.
   assert.match(own, /^ {4}timeout-minutes: 15$/m);

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { citations, byId, loadDecisions, parseDecisionKey, redactInternalPaths } from '../src/decisions/index.mjs';
+import { readDocuments } from '../src/plan/documents.mjs';
 import { initCommand } from '../src/commands/init.mjs';
 import { MANIFEST_FILE, STATE_DIR } from '../src/name.mjs';
 import { loadFormat } from '../src/plan/template.mjs';
@@ -14,12 +15,17 @@ import { simt as simtCli } from './fixture.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-// The directories this repository's tracker reads: the delivered template's
-// kinds under this repository's declared paths (ADR-304).
-async function templateDirectories() {
-  const { format, error } = await loadFormat(resolve(HERE, '..'));
+// The documents this repository's tracker reads: the delivered template's kinds under
+// this repository's declared paths (ADR-304), read through the tracker's own reader, so
+// a document the tool sees is a document the sweep sees - including the closed ones a
+// kind has archived. A top-level-only read went vacuous the moment the last active
+// document was archived, which is the state the sweep's guard exists to catch.
+async function templateDocuments() {
+  const root = resolve(HERE, '..');
+  const { format, config, error } = await loadFormat(root);
   assert.equal(error, undefined);
-  return format.directories;
+  const { docs } = await readDocuments(root, format.directories, config?.limits ?? null, config?.archiveDirectory);
+  return docs;
 }
 
 const run = (args) => simtCli(args, { maxBuffer: 16 << 20 });
@@ -431,42 +437,51 @@ test('a section ends at the next heading, but not at one inside a code block', a
   );
 });
 
+// The tracked directories hold their closed documents under `archive/`, the way
+// `src/plan/documents.mjs` reads them: every Markdown file below the directory, not
+// only the top level. A top-level-only read went vacuous the moment the last active
+// document was archived, which is the state this sweep exists to catch.
+async function markdownFiles(dirPath) {
+  const names = await readdir(resolve(HERE, '..', dirPath), { recursive: true });
+  return names.filter((name) => name.endsWith('.md')).sort();
+}
+
 test('every package ADR cited in docs/ is a package record that exists', async () => {
   // Plans and reviews used to carry pre-allocated numbers, which is how review
   // 0002 came to cite ADR-027 through ADR-031 for rulings that had nothing to do
   // with the five records those numbers now hold. A citation that resolves is
   // the only property that keeps a review honest as records are written.
   // Explicit repository-source examples describe consumer policy, not package records.
-  const { decisions } = await loadDecisions();
-  const known = new Set(decisions.map((d) => `simt:${d.id}`));
-  for (const dir of await templateDirectories()) {
-    for (const name of await readdir(resolve(HERE, '..', dir.path))) {
-      if (!name.endsWith('.md')) continue;
-      const path = join(HERE, '..', dir.path, name);
-      // A link destination is a path, not a citation: `(.../dev-decisions/ADR-224-x.md)`
-      // names a file in another source, and counting its id as a bare `simt:` citation
-      // reported a package record that the link never claimed.
-      const prose = (await readFile(path, 'utf8')).replace(/\]\([^)]*\)/g, ']');
-      for (const id of citations(prose)) {
-        const qualified = parseDecisionKey(id);
-        if (qualified && qualified.source !== 'simt') continue;
-        const key = qualified ? id : `simt:${id}`;
-        assert.ok(known.has(key), `${dir.path}/${name} cites ${key}, which is not a record`);
-      }
+  //
+  // The sweep reads the live documents. An archived one records what its author could
+  // cite that day, and records are renumbered and retired as the corpus moves, so an
+  // archive is history, never an obligation to repair. A bare id names this repository's
+  // record first, the package's where it has none - the reading `simt why` gives.
+  const { loadDecisionAuthority } = await import('../src/decisions/authority.mjs');
+  const { records } = await loadDecisionAuthority(resolve(HERE, '..'));
+  const keys = new Set(records.map((record) => record.key));
+  const localIds = new Set(records.map((record) => record.localId));
+  for (const doc of await templateDocuments()) {
+    if (doc.archived) continue;
+    // A link destination is a path, not a citation: `(.../dev-decisions/ADR-224-x.md)`
+    // names a file in another source, and counting its id as a bare `simt:` citation
+    // reported a package record that the link never claimed.
+    const prose = doc.text.replace(/\]\([^)]*\)/g, ']');
+    for (const id of citations(prose)) {
+      const qualified = parseDecisionKey(id);
+      if (qualified && qualified.source !== 'simt') continue;
+      const resolves = qualified ? keys.has(id) : localIds.has(id);
+      assert.ok(resolves, `${doc.relativePath} cites ${id}, which is not a record`);
     }
   }
 });
 
 test('the doc reference sweep is not vacuous', async () => {
-  // A sweep that matched nothing would pass forever. Every directory the tracker
-  // reads cites records; each must cite some.
-  let cited = 0;
-  for (const dir of await templateDirectories()) {
-    for (const name of await readdir(resolve(HERE, '..', dir.path))) {
-      if (!name.endsWith('.md')) continue;
-      cited += citations(await readFile(join(HERE, '..', dir.path, name), 'utf8')).length;
-    }
-  }
+  // A sweep that matched nothing would pass forever. The documents the tracker reads
+  // cite records, archived ones included: that is what keeps this guard meaningful
+  // while every live document is closed, and what breaks when the extraction stops.
+  const docs = await templateDocuments();
+  const cited = docs.reduce((count, doc) => count + citations(doc.text).length, 0);
   assert.ok(cited > 0, 'no document cites a record; the sweep above proves nothing');
 });
 

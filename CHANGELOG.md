@@ -8,7 +8,8 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
-- `/simt:font` installs the SemiBold weight, declared at `font-weight: 600`, beside Regular and Bold. A release before 0.8.1 has no SemiBold and is installed as before.
+- `/simt:font` installs Simt Display and Simt Text, with one stylesheet that declares both, from a release that publishes them. An earlier release installs Simt Font as before, now with SemiBold at `font-weight: 600` where it has it (from 0.8.1).
+- An update from Simt Font to the pair deletes nothing: the old files are named and stay in `.simt/addons.lock`.
 
 ### Changed
 

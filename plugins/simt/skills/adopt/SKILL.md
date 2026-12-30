@@ -1,6 +1,6 @@
 ---
 name: adopt
-description: Adopts the current repository into simt-dev at the latest release, pinned to that exact version, and offers SIMT Design and Simt Font as opt-in add-ons. Use when the user asks to "adopt this repo into simt", "set up simt-dev", "install simt", "run simt init", or to move an adopted repository to the latest simt-dev.
+description: Adopts the current repository into simt-dev at the latest release, pinned to that exact version, and offers SIMT Design and the SIMT fonts as opt-in add-ons. Use when the user asks to "adopt this repo into simt", "set up simt-dev", "install simt", "run simt init", or to move an adopted repository to the latest simt-dev.
 ---
 
 # Adopt a repository into simt-dev
@@ -36,8 +36,9 @@ Ask with `AskUserQuestion`, in one call with two questions:
    reason in the question. On the binary channel, also give the file name, source and
    size from the plan.
 2. **Add-ons** (`multiSelect: true`): "SIMT Design <version>" (an agent skill, plus
-   token CSS for a web project) and "Simt Font <version>" (WOFF webfonts and an
-   `@font-face` stylesheet). Neither is preselected.
+   token CSS for a web project) and "SIMT fonts <version>" (WOFF webfonts
+   of Simt Display and Simt Text, or of Simt Font before 0.9.0, and an `@font-face`
+   stylesheet). Neither is preselected.
 
 When the user skips the first question, stop. Nothing has been written.
 
@@ -64,7 +65,7 @@ For each add-on the user chose, read and follow the plugin's own skill for it, w
 the confirmation step already done:
 
 - SIMT Design: `${CLAUDE_PLUGIN_ROOT}/skills/design/SKILL.md`
-- Simt Font: `${CLAUDE_PLUGIN_ROOT}/skills/font/SKILL.md`
+- SIMT fonts: `${CLAUDE_PLUGIN_ROOT}/skills/font/SKILL.md`
 
 ## 5. Verify and report
 

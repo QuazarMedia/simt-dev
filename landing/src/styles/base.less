@@ -158,6 +158,16 @@ main:focus {
   margin-inline: auto;
 }
 
+// A label longer than a phone is wide wraps inside its button.
+.button {
+  @media (width < 480px) {
+    max-width: 100%;
+    padding-block: var(--space-2);
+    white-space: normal;
+    text-align: center;
+  }
+}
+
 .section {
   position: relative;
   padding-block: var(--space-section);
@@ -187,7 +197,7 @@ main:focus {
 }
 
 .section-title {
-  font-size: clamp(2rem, 1.3rem + 2.6vw, 3.4rem);
+  font-size: ~"clamp(2rem, 1.3rem + 2.65vw, 3.4rem)";
 }
 
 .section-lede {

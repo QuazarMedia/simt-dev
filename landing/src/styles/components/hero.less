@@ -112,12 +112,12 @@
 
 .hero__title-display {
   display: block;
-  font-size: clamp(2.9rem, 1.45rem + 5.8vw, 6.2rem);
+  font-size: ~"clamp(2.9rem, 1.45rem + 6vw, 6.2rem)";
   line-height: 0.96;
   letter-spacing: -0.045em;
 
   &:lang(ar) {
-    font-size: clamp(2.6rem, 1.4rem + 5vw, 5.4rem);
+    font-size: ~"clamp(2.6rem, 1.4rem + 5vw, 5.4rem)";
     line-height: 1.25;
     letter-spacing: 0;
   }
@@ -179,7 +179,7 @@
   display: block;
   max-width: 26ch;
   margin-block-start: var(--space-6);
-  font-size: clamp(1.25rem, 1rem + 0.95vw, 1.75rem);
+  font-size: ~"clamp(1.25rem, 1rem + 0.95vw, 1.75rem)";
   font-weight: 500;
   line-height: 1.28;
   letter-spacing: -0.015em;

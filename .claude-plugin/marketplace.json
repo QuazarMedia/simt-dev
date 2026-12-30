@@ -10,7 +10,7 @@
     {
       "name": "simt",
       "source": "./plugins/simt",
-      "description": "Adopt any repository into simt-dev at the latest release, pinned, with SIMT Design and Simt Font as opt-in add-ons.",
+      "description": "Adopt any repository into simt-dev at the latest release, pinned, with SIMT Design and the SIMT fonts as opt-in add-ons.",
       "category": "development"
     }
   ]

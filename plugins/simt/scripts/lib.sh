@@ -98,6 +98,19 @@ recorded_sha() {
   if [ -f "$ADDONS_LOCK" ]; then awk -v p="$1" '!/^#/ && $4 == p { print $3 }' "$ADDONS_LOCK"; fi
 }
 
+# The recorded lines of add-on $1 whose file is still there and is none of the paths
+# that follow it: what an install leaves in place, and the lock should go on covering.
+lock_kept() {
+  [ -f "$ADDONS_LOCK" ] || return 0
+  kept_addon=$1
+  shift
+  while read -r addon ver sha path source; do
+    [ "$addon" = "$kept_addon" ] && [ -f "$path" ] || continue
+    case " $* " in *" $path "*) continue ;; esac
+    printf '%s %s %s %s %s\n' "$addon" "$ver" "$sha" "$path" "$source"
+  done <"$ADDONS_LOCK"
+}
+
 # A file this plugin did not write, or one edited since it did, is someone's work.
 # It is replaced only when the caller passed --force.
 guard_overwrite() {

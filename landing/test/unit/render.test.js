@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -433,6 +433,21 @@ describe("landing page per-locale rendering", () => {
         expect(getAttr(checked[0], "value")).toBe(items[0].id);
       }
     });
+  });
+});
+
+describe("stylesheets", () => {
+  it("hand fluid sizes to the browser: Less adds up unescaped arithmetic inside clamp(), min(), and max()", () => {
+    const stylesDir = fileURLToPath(new URL("../../src/styles/", import.meta.url));
+    const unescaped = readdirSync(stylesDir, { recursive: true })
+      .filter((file) => file.endsWith(".less"))
+      .flatMap((file) =>
+        readFileSync(resolve(stylesDir, file), "utf8")
+          .split("\n")
+          .filter((line) => /(?<!~")\b(?:clamp|min|max)\([^;]*\s[-+*]\s/.test(line))
+          .map((line) => `${file}: ${line.trim()}`),
+      );
+    expect(unescaped).toEqual([]);
   });
 });
 

@@ -99,6 +99,7 @@
 
 .surface-panel__copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 
   h3 {
@@ -110,10 +111,17 @@
   }
 }
 
+// A title whose longest word does not fit beside the icon moves below it.
 .surface-panel__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
+
+  h3 {
+    flex: 1 1 min-content;
+    max-width: max-content;
+  }
 }
 
 .surface-panel__icon {

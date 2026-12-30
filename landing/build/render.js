@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import Handlebars from "handlebars";
 import { renderFooter, renderScrollToTop } from "@simt-dev/web-ui";
 import { preferenceBootstrap } from "@simt-dev/web-ui/bootstrap";
-import { absoluteUrl, localePath, locales, site } from "../site.config.js";
+import { absoluteUrl, defaultLocale, localePath, locales, site } from "../site.config.js";
 import * as content from "../src/content.js";
 import { formatHtml, formatText, loadCatalog, lookup } from "./i18n.js";
 import { structuredData } from "./structured-data.js";
@@ -85,7 +85,7 @@ function footerHtml(hbs, catalog, view) {
   const brand = hbs.compile(readFileSync(`${templatesDir}partials/brand.hbs`, "utf8"), {
     strict: true,
   })(view);
-  const { links, site: siteInfo } = view;
+  const { links, locale, site: siteInfo } = view;
   return renderFooter({
     brand,
     tagline: text("footer.tagline"),
@@ -126,6 +126,7 @@ function footerHtml(hbs, catalog, view) {
       author: { href: siteInfo.author.url, label: text("footer.author"), rel: "author" },
     },
     notes: [text("footer.privacyNote")],
+    englishHref: locale.code === defaultLocale.code ? undefined : localePath(defaultLocale),
   });
 }
 

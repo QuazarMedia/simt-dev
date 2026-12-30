@@ -376,6 +376,22 @@ describe("landing page per-locale rendering", () => {
       }
     });
 
+    it("offers the default-language page in the footer only on translated pages", () => {
+      const lines = [
+        ...structuralHtml.matchAll(/<p\b[^>]*class="site-footer__language"[^>]*>([\s\S]*?)<\/p>/gi),
+      ];
+      const links = lines.flatMap((line) => matchTags(line[1], "a"));
+
+      if (locale.code === defaultLocale.code) {
+        expect(links).toHaveLength(0);
+        return;
+      }
+      expect(lines).toHaveLength(1);
+      expect(links).toHaveLength(1);
+      expect(getAttr(links[0], "href")).toBe(localePath(defaultLocale));
+      expect(getAttr(links[0], "hreflang")).toBe(defaultLocale.hreflang);
+    });
+
     it("has zero inline style=/on*= attributes, safe target=_blank links, and no leaked placeholders or debug strings", () => {
       expect(structuralHtml).not.toMatch(/<[^>]+?\sstyle\s*=/i);
       expect(structuralHtml).not.toMatch(/<[^>]+?\son[a-z]+\s*=/i);

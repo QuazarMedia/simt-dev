@@ -57,8 +57,9 @@ runtime: the command works with no Node installed.
 Then run `/simt:adopt` in the repository. It pins the latest release through the same
 channel the git hooks look in: a devDependency where there is a `package.json`, and
 otherwise the binary described in the next section. It then runs `simt init`, and
-`simt hooks install` if you choose to. It also offers two opt-in add-ons:
-[SIMT Design](https://design.simt.app), as a project agent skill, and the SIMT fonts
+`simt hooks install` if you choose to. It also offers three opt-in add-ons:
+[SIMT Design](https://design.simt.app), as a project agent skill,
+[SIMT Icons](https://design.simt.app/icons), and the SIMT fonts
 (Simt Display and Simt Text from release 0.9.0, Simt Font before it). It
 shows each plan and asks before writing anything. The
 [plugin's README](../plugins/simt/README.md) lists every file it writes.

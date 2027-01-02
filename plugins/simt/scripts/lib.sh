@@ -13,6 +13,7 @@
 : "${SIMT_UI_GIT:=https://github.com/QuazarMedia/simt-ui}"
 : "${SIMT_UI_RELEASES:=https://github.com/QuazarMedia/simt-ui/releases/download}"
 : "${SIMT_UI_RAW:=https://raw.githubusercontent.com/QuazarMedia/simt-ui}"
+: "${SIMT_MAVEN_REPOSITORY:=https://repo1.maven.org/maven2}"
 
 ADDONS_LOCK=.simt/addons.lock
 
@@ -82,6 +83,39 @@ tag_versions() {
     sed -n "s|^.*refs/tags/$1||p" |
     grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' |
     sort -t . -k 1,1nr -k 2,2nr -k 3,3nr
+}
+
+# $1, a directory relative to the top level, then each directory above it, the top
+# level last.
+dirs_up() {
+  at=$1
+  while [ "$at" != . ]; do
+    printf '%s\n' "$at"
+    at=$(dirname "$at")
+  done
+  printf '.\n'
+}
+
+# The package manager of the Node package in $1, a directory relative to the top level,
+# as "<manager> <what names it>". The same order the hooks' own installer uses: a
+# lockfile names the manager, then the packageManager field, then npm. A workspace keeps
+# both above its packages, so each is looked for from $1 up to the top level.
+node_manager() {
+  for up in $(dirs_up "$1"); do
+    for lock in pnpm:pnpm-lock.yaml yarn:yarn.lock bun:bun.lock bun:bun.lockb npm:package-lock.json; do
+      [ -f "$up/${lock#*:}" ] || continue
+      found="$up/${lock#*:}"
+      printf '%s %s\n' "${lock%%:*}" "${found#./}"
+      return
+    done
+  done
+  for up in $(dirs_up "$1"); do
+    declared=$(json_string packageManager "$up/package.json" | cut -d @ -f 1)
+    case $declared in
+      pnpm | yarn | bun | npm) printf '%s packageManager\n' "$declared"; return ;;
+    esac
+  done
+  printf 'npm package.json\n'
 }
 
 # A path with whitespace would split the lock's columns, so it is refused rather than

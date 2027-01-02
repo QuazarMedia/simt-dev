@@ -1,8 +1,8 @@
 # simt: a Claude Code plugin
 
 Adopts any repository into [simt-dev](https://github.com/QuazarMedia/simt-dev) at the
-latest release, pinned to that exact version. Two add-ons are opt-in:
-[SIMT Design](https://design.simt.app) and
+latest release, pinned to that exact version. Three add-ons are opt-in:
+[SIMT Design](https://design.simt.app), [SIMT Icons](https://design.simt.app/icons) and
 [the SIMT fonts](https://github.com/QuazarMedia/simt-ui/tree/main/simt-font).
 
 ## Install
@@ -16,8 +16,9 @@ latest release, pinned to that exact version. Two add-ons are opt-in:
 
 | Skill | What it does |
 | --- | --- |
-| `/simt:adopt` | Installs the latest simt-dev, runs `simt init --harness claude` and optionally `simt hooks install`, then offers the two add-ons |
-| `/simt:design` | Pins the current SIMT Design as a project agent skill, plus its token CSS for a web project |
+| `/simt:adopt` | Installs the latest simt-dev, runs `simt init --harness claude` and optionally `simt hooks install`, then offers the three add-ons |
+| `/simt:design` | Pins the current SIMT Design as a project agent skill, plus its token CSS for a web project, adds the library for the stack, and guides new SIMT interface by the specification |
+| `/simt:icons` | Adds SIMT Icons: the library for the stack, or named SVG files where there is none |
 | `/simt:font` | Pins the newest SIMT fonts release: WOFF2 (or WOFF) webfonts, `OFL.txt` and an `@font-face` stylesheet |
 
 Each skill shows its plan and asks before it writes. It never commits or pushes.
@@ -38,6 +39,18 @@ Each skill shows its plan and asks before it writes. It never commits or pushes.
 
 - `.claude/skills/simt-design/SKILL.md`
 - for a web project, `simt-design-tokens.css` in the stylesheet directory you choose
+
+**The SIMT libraries** come with SIMT Design and SIMT Icons, by the repository's stack:
+
+- A web project (a `package.json` with an `index.html`, `public/`, `static/` or a web
+  framework) gets `@simt-dev/web-ui` as an exact-pinned dependency, through its own
+  package manager.
+- Compose (Android API 28+, or Kotlin Multiplatform iOS) uses `app.simt:app-ui`, or
+  `app.simt:app-icons` for icons alone, from Maven Central. The plugin prints the
+  coordinate and the agent declares it; no script edits a Gradle file.
+- Other stacks have no library. SIMT Icons then lands as the SVG files you name, with
+  `LICENSE`, in `public/icons/simt` or `assets/icons/simt` by default. The site publishes
+  no digest for them, so they are trusted on first use.
 
 **The SIMT fonts** are pinned from the newest `simt-font-v*` tag. Each font is checked
 against the `checksums.sha256` at that tag. A release from 0.9.0 on has Simt Display, for
@@ -68,4 +81,5 @@ unless you rerun it with `--force`.
 
 `git`, `curl`, and `shasum` or `sha256sum`, on macOS or Linux. The scripts are POSIX
 `sh` and need no Node, Python or jq. The binary channel exists for repositories that
-have none of those.
+have none of those. SIMT Icons as SVG files also needs `unzip`, and
+adding the web library needs the repository's package manager.

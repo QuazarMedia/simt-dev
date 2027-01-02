@@ -8,6 +8,8 @@ All notable changes to this package are recorded here. The format follows
 
 ### Added
 
+- `/simt:icons` adds SIMT Icons by the repository's stack: `@simt-dev/web-ui` on the web, the `app.simt:app-icons` coordinate for Compose, and named SVG files elsewhere. It never edits a Gradle file.
+- `/simt:design` also adds the SIMT library for the stack, and guides new interface by the installed specification. `/simt:adopt` offers SIMT Icons as a third add-on.
 - `/simt:font` installs Simt Display and Simt Text, with one stylesheet that declares both, from a release that publishes them. An earlier release installs Simt Font as before, now with SemiBold at `font-weight: 600` where it has it (from 0.8.1).
 - An update from Simt Font to the pair deletes nothing: the old files are named and stay in `.simt/addons.lock`.
 - `/simt:font` installs WOFF2 webfonts from a release that publishes them for every face installed, and WOFF otherwise. An update from WOFF deletes nothing: the `.woff` files are named and stay in `.simt/addons.lock`.

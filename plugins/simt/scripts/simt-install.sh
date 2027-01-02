@@ -29,27 +29,10 @@ done
 require_tools
 enter_repo
 
-# The same order the hooks' own installer uses: a lockfile names the manager, then the
-# packageManager field, then npm.
-node_manager() {
-  if [ -f pnpm-lock.yaml ]; then echo 'pnpm pnpm-lock.yaml'
-  elif [ -f yarn.lock ]; then echo 'yarn yarn.lock'
-  elif [ -f bun.lock ]; then echo 'bun bun.lock'
-  elif [ -f bun.lockb ]; then echo 'bun bun.lockb'
-  elif [ -f package-lock.json ]; then echo 'npm package-lock.json'
-  else
-    declared=$(json_string packageManager package.json | cut -d @ -f 1)
-    case $declared in
-      pnpm | yarn | bun | npm) echo "$declared packageManager" ;;
-      *) echo 'npm package.json' ;;
-    esac
-  fi
-}
-
 if [ -n "$channel" ]; then
   why='--channel'
 elif [ -f package.json ]; then
-  set -- $(node_manager)
+  set -- $(node_manager .)
   channel=$1 why=$2
 else
   channel=binary why='no package.json'

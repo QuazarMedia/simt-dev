@@ -18,7 +18,7 @@ latest release, pinned to that exact version. Two add-ons are opt-in:
 | --- | --- |
 | `/simt:adopt` | Installs the latest simt-dev, runs `simt init --harness claude` and optionally `simt hooks install`, then offers the two add-ons |
 | `/simt:design` | Pins the current SIMT Design as a project agent skill, plus its token CSS for a web project |
-| `/simt:font` | Pins the newest SIMT fonts release: WOFF webfonts, `OFL.txt` and an `@font-face` stylesheet |
+| `/simt:font` | Pins the newest SIMT fonts release: WOFF2 (or WOFF) webfonts, `OFL.txt` and an `@font-face` stylesheet |
 
 Each skill shows its plan and asks before it writes. It never commits or pushes.
 
@@ -42,15 +42,16 @@ Each skill shows its plan and asks before it writes. It never commits or pushes.
 **The SIMT fonts** are pinned from the newest `simt-font-v*` tag. Each font is checked
 against the `checksums.sha256` at that tag. A release from 0.9.0 on has Simt Display, for
 headings, and Simt Text, for body text. They go into one directory, `public/fonts/simt` by
-default:
+default. The webfonts are WOFF2 where the release publishes it for every face installed,
+and WOFF otherwise:
 
-- `SimtDisplay-*.woff` (400, 600, 700) and `SimtText-*.woff` (400, 500, 600, 700)
+- `SimtDisplay-*` (400, 600, 700) and `SimtText-*` (400, 500, 600, 700)
 - `OFL.txt`
 - `simt-fonts.css`
 
-An earlier release installs Simt Font into `public/fonts/simt-font`: `SimtFont-*.woff`,
-`OFL.txt` and `simt-font.css`. An update to the pair leaves those files in place and says
-which they are.
+An earlier release installs Simt Font into `public/fonts/simt-font`: `SimtFont-*`
+webfonts, `OFL.txt` and `simt-font.css`. An update to the pair, or to another webfont
+format, leaves the earlier files in place and says which they are.
 
 Every add-on file is listed in `.simt/addons.lock` with its version, sha256 and source.
 To check that none has changed:

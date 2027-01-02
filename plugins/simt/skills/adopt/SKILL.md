@@ -36,7 +36,7 @@ Ask with `AskUserQuestion`, in one call with two questions:
    reason in the question. On the binary channel, also give the file name, source and
    size from the plan.
 2. **Add-ons** (`multiSelect: true`): "SIMT Design <version>" (an agent skill, plus
-   token CSS for a web project) and "SIMT fonts <version>" (WOFF webfonts
+   token CSS for a web project) and "SIMT fonts <version>" (WOFF2 or WOFF webfonts
    of Simt Display and Simt Text, or of Simt Font before 0.9.0, and an `@font-face`
    stylesheet). Neither is preselected.
 

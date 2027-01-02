@@ -1,6 +1,6 @@
 ---
 name: font
-description: Installs the latest release of the SIMT fonts, Simt Display for headings and Simt Text for body text, into the current repository, with WOFF webfonts, license and an @font-face stylesheet, each font verified against the release's published sha256. Use when the user asks to "add the Simt font", "install Simt Font", "update the Simt font", "add the SIMT typeface" or "add Simt Display and Simt Text".
+description: Installs the latest release of the SIMT fonts, Simt Display for headings and Simt Text for body text, into the current repository, with WOFF2 or WOFF webfonts, license and an @font-face stylesheet, each font verified against the release's published sha256. Use when the user asks to "add the Simt font", "install Simt Font", "update the Simt font", "add the SIMT typeface" or "add Simt Display and Simt Text".
 ---
 
 # Add the SIMT fonts
@@ -16,10 +16,13 @@ installs depends on what that release publishes:
 | Simt Font | a release from before the pair (0.9.0), for all text | 400, 600, 700 |
 
 A release with the pair installs Simt Display and Simt Text, not Simt Font, into one
-directory: their WOFF files (`SimtText-Medium.woff` and so on), `OFL.txt`, which must ship
+directory: their webfonts (`SimtText-Medium.woff2` and so on), `OFL.txt`, which must ship
 with the fonts, and `simt-fonts.css`, which declares both families and assigns neither.
 
-An older release installs `SimtFont-*.woff`, `OFL.txt` and `simt-font.css`, which declares
+The webfonts are WOFF2 where the release publishes it for every face installed, and WOFF
+otherwise (`SimtText-Medium.woff`). One install holds one format.
+
+An older release installs `SimtFont-*` webfonts, `OFL.txt` and `simt-font.css`, which declares
 `font-family: "Simt Font"`. A weight a release does not publish is left out (before 0.8.1
 there is no SemiBold). The TTFs are added with `--ttf`, only if the user asks for them.
 
@@ -46,18 +49,30 @@ is written. Each file is recorded in `.simt/addons.lock`.
    h1, h2 { font-family: "Simt Display", system-ui, sans-serif; } /* headings of 24 px and more */
    ```
 
+When the fonts are served with a long or immutable cache, their URL has to change with their
+content, because a release keeps the file names. Either let the bundler hash them, with a
+`--dest` outside the directory that is served as is and the stylesheet imported by the
+build, or put them in a versioned directory.
+
 If `.claude/skills/simt-design/SKILL.md` exists, read its typography rule (C07). Since SIMT
 Design 2.5.0 it names Simt Display and Simt Text. An earlier edition names other families
 for interface text: the pair, or Simt Font, is then a brand face, and that rule governs
 body and control text. If only Simt Font is installed and the edition is 2.5.0 or later,
 the rule asks for the pair, so Simt Font is a brand face there as well.
 
-## Updating from Simt Font
+## Updating
 
-The update to the pair deletes nothing. The files of Simt Font stay where they are and stay
-in `.simt/addons.lock`; the preview and the result name each of them on a `KEEP` line. Tell
-the user they can be removed once nothing uses `font-family: "Simt Font"` any more, and do
-not remove them unasked. The next install drops the lock lines of removed files.
+An update deletes nothing. The earlier files it does not overwrite stay where they are and
+stay in `.simt/addons.lock`; the preview and the result name these on `KEEP` lines:
+
+- the files of Simt Font, on an update to the pair. They can be removed once nothing uses
+  `font-family: "Simt Font"` any more.
+- the webfonts in the other format, such as the `.woff` files on an update to a WOFF2
+  release. The new stylesheet no longer names them; they can be removed once nothing else,
+  such as a preload link, does.
+
+Tell the user, and do not remove them unasked. The next install drops the lock lines of
+removed files.
 
 ## Refusals
 

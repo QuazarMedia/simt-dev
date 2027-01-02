@@ -1,8 +1,9 @@
 #!/bin/sh
-# Install the latest release of the SIMT fonts: the WOFF webfonts, their license and
-# an @font-face stylesheet, each checked against the release's published sha256. A
+# Install the latest release of the SIMT fonts: the webfonts, their license and an
+# @font-face stylesheet, each checked against the release's published sha256. A
 # release that publishes Simt Display and Simt Text installs that pair; one from
-# before it installs Simt Font.
+# before it installs Simt Font. The webfonts are WOFF2 where the release publishes
+# it for every face installed, and WOFF otherwise.
 #
 # Usage: font-addon.sh [--yes] [--dest <dir>] [--ttf] [--version x.y.z] [--force]
 #
@@ -79,6 +80,12 @@ else
 fi
 [ -n "$faces" ] || die "$raw/checksums.sha256 publishes no webfont this add-on installs" 'nothing was written; report it to the font project'
 
+# One webfont format per install, for the file names and the stylesheet alike.
+format=woff2 other_format=woff
+for face in $faces; do
+  [ -n "$(published_sha "${face%:*}.woff2")" ] || format=woff other_format=woff2
+done
+
 # A web build serves public/ or static/ as the site root, so fonts placed there are
 # reachable by URL with no bundler configuration.
 if [ -z "$dest" ]; then
@@ -90,7 +97,7 @@ fi
 plain_path "$dest"
 
 files=''
-for face in $faces; do files="$files ${face%:*}.woff"; done
+for face in $faces; do files="$files ${face%:*}.$format"; done
 if [ "$ttf" = 1 ]; then
   for face in $faces; do files="$files ${face%:*}.ttf"; done
 fi
@@ -113,15 +120,35 @@ simt_font_paths() {
   done
 }
 
-# Installing the pair leaves an earlier Simt Font where it is: the repository may
-# still name it.
-old_files=''
-[ "$css" != "$PAIR_CSS" ] || old_files=$(printf '%s\n' "$kept" | simt_font_paths)
+# The paths among the recorded lines read from stdin that hold a face being installed,
+# in the webfont format it is not being installed in.
+superseded_paths() {
+  superseded=''
+  for face in $faces; do superseded="$superseded ${face%:*}.$other_format"; done
+  while read -r _ _ _ path _; do
+    case " $superseded " in
+      *" ${path##*/} "*) printf '%s\n' "$path" ;;
+    esac
+  done
+}
+
+# An update deletes nothing, since the repository may still name an earlier file:
+# installing the pair leaves Simt Font, and a change of format leaves the other one.
+font_files=''
+[ "$css" != "$PAIR_CSS" ] || font_files=$(printf '%s\n' "$kept" | simt_font_paths)
+superseded_files=$(printf '%s\n' "$kept" | superseded_paths)
+
+# Names the kept paths in $1, each marked $2, and says in $3 when they can go.
+report_kept() {
+  [ -n "$1" ] || return 0
+  for path in $1; do printf 'KEEP      %s  (%s)\n' "$path" "$2"; done
+  printf 'note      %s\n' "$3"
+}
 report_old_files() {
-  [ -n "$old_files" ] || return 0
-  # shellcheck disable=SC2086
-  printf 'KEEP      %s  (Simt Font, left as it is)\n' $old_files
-  printf 'note      the KEEP files can be removed once nothing uses font-family: "Simt Font" any more\n'
+  report_kept "$font_files" 'Simt Font, left as it is' \
+    'the Simt Font KEEP files can be removed once nothing uses font-family: "Simt Font" any more'
+  report_kept "$superseded_files" ".$other_format, superseded by .$format" \
+    "the superseded .$other_format files can be removed once nothing names them any more"
 }
 
 printf 'font      %s %s  (%s)\n' "$label" "$version" "$release"
@@ -159,7 +186,7 @@ done
   printf '   %s */\n' "$usage_note"
   for face in $faces; do
     name=${face%%-*}
-    printf '\n@font-face {\n  font-family: "Simt %s";\n  src: url("./%s.woff") format("woff");\n' "${name#Simt}" "${face%:*}"
+    printf '\n@font-face {\n  font-family: "Simt %s";\n  src: url("./%s.%s") format("%s");\n' "${name#Simt}" "${face%:*}" "$format" "$format"
     printf '  font-weight: %s;\n  font-style: normal;\n  font-display: swap;\n}\n' "${face#*:}"
   done
 } >"$work/$css"
